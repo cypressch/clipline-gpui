@@ -1,7 +1,7 @@
 //! 备注：卡片上的常驻展示（三套）+ 添加/编辑弹窗（两种皮肤）。
 //!
 //! 设计口径（Design Critic 2026-11-26）：
-//! - 常驻展示 A 纸底便签条 22 高（accent 7% 底 + 左 2px accent、9px ✎ + 11px 单行），
+//! - 常驻展示 A 纸底便签条 22 高（纯白纸 + 左 2px accent、9px ❝ + 11px 单行、按像素宽度截断），
 //!   B 右上角书签角（只表示「有备注」），C 顶部 4px 高亮条（最显眼、正文少一行）；
 //! - 弹窗 A 小纸条 420×300（与稿纸同族、横格 22、Ctrl+Enter/Esc、清除备注在左下），
 //!   B 小票 320 宽（同尺寸、无横格、底部「贴上」）；
@@ -16,8 +16,9 @@ use crate::shell::theme::{with_alpha, Palette};
 use super::category::NoteStyle;
 use super::{fs, rs, LineView};
 
-/// 备注正文在卡片上最多显示多少字（便签 18 / 竖票 20 / 票根 24）。
-const STRIP_CHARS: usize = 18;
+/// 便签条单行可用文字宽（px）：卡片 180 − 左右 12×2 = 156，减 px 6×2 = 144，
+/// 再减左图标 9 + gap 4 = 131，取 130 留 1px 余量。
+const STRIP_TEXT_W: f32 = 130.;
 /// 备注输入上限：备注是短文本，但不拦人（超了只变色）。
 pub(crate) const NOTE_LIMIT: usize = 200;
 
@@ -43,12 +44,10 @@ pub(crate) fn card_note(
     palette: Palette,
     space_above: f32,
 ) -> Option<Div> {
-    // 便签条是单行，按字数截到 18 字（带省略号）。
-    let strip_text = if body.chars().count() > STRIP_CHARS {
-        format!("{}…", body.chars().take(STRIP_CHARS).collect::<String>())
-    } else {
-        body.to_string()
-    };
+    // 便签条只画一行：按**像素宽度**截断（不是按字数），超出补「…」。
+    // 旧实现按 18 个字硬截，「8 个 ASCII + 10 个中文」这种组合 18 字照样塞不进 131px →
+    // 文字在 22px 的条里折成两行、上下各溢出一截，就是用户截图红箭头指的那处错位。
+    let strip_text = truncate_one_line(body, STRIP_TEXT_W);
     let accent = palette.accent;
     let ink = palette.ink;
     // 三款先按像素宽度折行：票宽 132（内宽 112）、票根 172（内宽 152）、便签单行。
@@ -97,11 +96,15 @@ pub(crate) fn card_note(
                         .w(px(2.))
                         .bg(accent),
                 )
-                .child(div().text_size(fs(9.)).text_color(accent).child("✎"))
+                // 图标不能再跟「编辑内容」的 ✎ 撞（用户报的）：改成引号，读作「这里是一段备注文字」。
+                .child(div().text_size(fs(9.)).text_color(accent).child("❝"))
                 .child(
                     div()
                         .flex_1()
+                        .min_w(px(0.))
                         .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_size(fs(11.))
                         .text_color(ink)
                         .child(strip_text.clone()),
@@ -248,6 +251,34 @@ fn wrap_by_width(text: &str, max_w: f32) -> (String, usize) {
         out.push('…');
     }
     (out, line)
+}
+
+/// 单行截断：按像素宽度累加，放不下就补「…」（便签条用）。
+///
+/// 与 `wrap_by_width` 同一套字宽口径（中文 11、ASCII 6），区别是这里绝不折行：
+/// 便签条只有 22px 高，一折行就会上下溢出错位。
+fn truncate_one_line(text: &str, max_w: f32) -> String {
+    let width = |c: char| if c.is_ascii() { 6. } else { 11. };
+    let mut out = String::new();
+    let mut used = 0.;
+    for ch in text.chars() {
+        let w = width(ch);
+        if used + w > max_w {
+            // 省略号本身也占地：放不下就先把尾部字删掉，保证整行不越界。
+            while let Some(last) = out.chars().next_back() {
+                if used + 11. <= max_w {
+                    break;
+                }
+                out.pop();
+                used -= width(last);
+            }
+            out.push('…');
+            return out;
+        }
+        out.push(ch);
+        used += w;
+    }
+    out
 }
 
 /// 备注输入条：贴在「被点的那张卡片」下沿（208×34），唯一的输入形态。
@@ -523,6 +554,7 @@ mod tests {
 mod line_tests {
     // 只测纯函数：按**像素宽度**折行（不是按字数）。
     use super::wrap_by_width;
+    use super::truncate_one_line;
 
     #[test]
     fn wraps_by_pixel_width_not_char_count() {
@@ -549,5 +581,22 @@ mod line_tests {
         assert_eq!(lines, 2);
         assert!(text.ends_with('…'), "截断要补省略号：{text}");
         assert_eq!(text.lines().count(), 2);
+    }
+
+    /// 便签条：只画一行，超宽按像素宽度截断 + 「…」，绝不折行。
+    #[test]
+    fn strip_truncates_one_line_by_pixel_width() {
+        // 用户截图那条：8 个 ASCII(6px) + 10 个中文(11px) = 158px，比 18 个字短，但塞不进 130px。
+        let s = truncate_one_line("FluxDown自定义资源管理器命令", 130.);
+        assert!(s.ends_with('…'), "超宽要截断：{s}");
+        assert!(!s.contains('\n'), "便签条只许一行");
+        let used: f32 = s.chars().map(|c| if c.is_ascii() { 6. } else { 11. }).sum();
+        assert!(used <= 130., "截断后仍超宽：{used}");
+
+        // 放得下就原样、不加省略号。
+        assert_eq!(truncate_one_line("DataGrip配置文件", 130.), "DataGrip配置文件");
+        assert_eq!(truncate_one_line("密码", 130.), "密码");
+        // 短文本本来就不截。
+        assert!(!truncate_one_line("一二三", 130.).contains('…'));
     }
 }

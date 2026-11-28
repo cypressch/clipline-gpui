@@ -226,7 +226,8 @@ impl LineView {
                                         .rounded_bl(rs(999.)).rounded_br(rs(999.)))
                                     .child(name)
                             }))
-                            // 备注标识：白底票根 + 1px 边 + ✎，只回答「有没有」。没备注就不画。
+                            // 备注标识：白底票根 + 1px 边 + ❝，只回答「有没有」。没备注就不画。
+                            // 标题用的 ❝ 跟卡片便签条那个图标一致（原来是 ✎，与「编辑内容」撞车）。
                             .children(preview_note.is_some().then(|| {
                                 div()
                                     .h(px(20.))
@@ -244,7 +245,7 @@ impl LineView {
                                     .rounded_br(rs(999.))
                                     .text_size(fs(11.))
                                     .text_color(palette.ink_soft)
-                                    .child(div().text_size(fs(10.)).text_color(palette.accent).child("✎"))
+                                    .child(div().text_size(fs(10.)).text_color(palette.accent).child("❝"))
                                     .child("备注")
                             }))
                             // 来源：图标 + 「名字 · 时间」。以前只画了文字，右上角看着像缺一块。
@@ -341,31 +342,34 @@ impl LineView {
                             .min_h(px(0.))
                             .w_full()
                             .overflow_y_scroll()
-                            .child(content)
-                            // 备注票（稿子 preview.html）：正文之后、页脚之前，宽满、左 3px accent、
-                            // 12/18 最多 3 行；没备注就整块不画，也不留空白。
-                            .children(preview_note.clone().map(|body| {
-                                let text: String = body.chars().take(90).collect();
-                                let more = body.chars().count() > 90;
-                                div()
-                                    .mt(px(10.))
-                                    .px(px(10.))
-                                    .py(px(6.))
-                                    .w_full()
-                                    .bg(rgb(0xFFFFFF))
-                                    .border_1()
-                                    .border_color(rgb(0xE7DFD8))
-                                    .border_l_3()
-                                    .text_size(fs(12.))
-                                    .line_height(px(18.))
-                                    .text_color(palette.ink)
-                                    .child(if more {
-                                        format!("{text}…")
-                                    } else {
-                                        text
-                                    })
-                            })),
+                            .child(content),
                     )
+                    // 备注票（稿子 preview.html）：**常驻预览卡底部**，不跟着正文长度跑。
+                    // 放在正文滚动区之外、页脚之上，作为 flex 列里紧挨 body 的兄弟：body 是
+                    // flex_1 + min_h(0)，正文再多也只会在上面自己滚，永远压不到这张票；
+                    // 反过来票也不挤正文（flex_shrink_0）。用户报的「随内容动态调节、互相遮挡」
+                    // 就是旧写法的根因——票当时是长在 body 滚动区里的。
+                    .children(preview_note.clone().map(|body| {
+                        let text: String = body.chars().take(90).collect();
+                        let more = body.chars().count() > 90;
+                        div()
+                            .flex_shrink_0()
+                            .px(px(10.))
+                            .py(px(6.))
+                            .w_full()
+                            .bg(rgb(0xFFFFFF))
+                            .border_1()
+                            .border_color(rgb(0xE7DFD8))
+                            .border_l_3()
+                            .text_size(fs(12.))
+                            .line_height(px(18.))
+                            .text_color(palette.ink)
+                            .child(if more {
+                                format!("{text}…")
+                            } else {
+                                text
+                            })
+                    }))
                     // 底部 28px 渐隐：暗示「下面还有」。
                     // 这层是全宽矩形，必须自己按卡片相同的半径收圆：否则它会把卡片底部
                     // 两个圆角整块盖成直角（全不透明端 #FFFDFB 直接铺到边界框的角上）。
