@@ -1,0 +1,310 @@
+//! 设置窗：四个页面 + 窗口壳（标题栏/侧栏/底栏）。
+//!
+//! 拆分约定（见 docs/ARCHITECTURE.md §3）：
+//! - 本文件：页面枚举、SettingsView 状态与改键逻辑、打开窗口；
+//! - window.rs：Render 实现与外壳；
+//! - pages/：每页一个文件，invoke 再按「键帽 / 绳」细分；
+//! - widgets.rs：跨页复用的行、分段按钮、绳子滑杆；
+//! - fonts.rs：字体下拉浮层。
+
+mod fonts;
+mod pages;
+mod resize;
+mod widgets;
+mod window;
+
+use gpui_kit::*;
+
+use crate::shell::app_state;
+use crate::shell::autostart;
+use crate::shell::i18n::{self, Lang};
+use crate::storage;
+
+/// 设置页标识。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    /// 常规。
+    General,
+    /// 呼出与快捷键。
+    Invoke,
+    /// 剪贴板。
+    Clipboard,
+    /// 外观。
+    Look,
+}
+
+impl Page {
+    /// 左侧栏展示的全部页面。
+    fn all() -> [Page; 4] {
+        [Page::General, Page::Invoke, Page::Clipboard, Page::Look]
+    }
+
+    /// 页面的本地化名称。
+    fn title(self, lang: Lang) -> &'static str {
+        match self {
+            Page::General => i18n::t(lang, "general"),
+            Page::Invoke => i18n::t(lang, "invoke"),
+            Page::Clipboard => i18n::t(lang, "clipboard"),
+            Page::Look => i18n::t(lang, "look"),
+        }
+    }
+}
+
+/// 设置窗口的根视图。
+pub struct SettingsView {
+    /// 当前选中的页面。
+    page: Page,
+    /// 是否正在等用户按新的组合键。
+    capturing: bool,
+    /// 操作结果提示（改键成功 / 自启动失败等）。
+    status: Option<String>,
+    /// 提示是否为成功态（决定提示用绿色还是强调色）。
+    status_ok: bool,
+    /// 被拒的组合键：失败后先展示 2.4s，再回落当前生效值。
+    rejected: Option<String>,
+    /// 开机自启动当前状态。
+    autostart_enabled: bool,
+    /// 全局设置订阅：切语言 / 主题时本窗口重绘。
+    _sub: Option<Subscription>,
+    /// 打开动效进度（0→1）。
+    enter: f32,
+    /// 是否已经启动过打开动效。
+    anim_started: bool,
+    /// 打开时的设置快照，「取消」时回滚。
+    snapshot: Option<crate::storage::Settings>,
+    /// 字体下拉是否展开。
+    font_menu_open: bool,
+    /// 字体搜索框。
+    font_input: gpui_kit::Entity<gpui_kit::component::input::InputState>,
+    _font_sub: Option<Subscription>,
+    /// 字体列表分页（不走滚动，翻页访问全部字体）。
+    font_page: usize,
+    /// 正在拖边框改大小的状态（None 表示没在拖）。
+    resize: Option<resize::ResizeDrag>,
+}
+
+impl SettingsView {
+    /// 创建设置视图，默认停在外观页（便于验收主题切换）。
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let font_input = cx.new(|cx| {
+            gpui_kit::component::input::InputState::new(window, cx).placeholder("搜索字体…")
+        });
+        let _font_sub =
+            Some(
+                cx.subscribe_in(&font_input, window, |this, state, event, _window, cx| {
+                    if matches!(event, gpui_kit::component::input::InputEvent::Change) {
+                        let _ = state.read(cx);
+                        this.font_page = 0;
+                        cx.notify();
+                    }
+                }),
+            );
+        Self {
+            page: Page::General,
+            capturing: false,
+            status: None,
+            status_ok: false,
+            rejected: None,
+            autostart_enabled: autostart::enabled(),
+            _sub: None,
+            enter: 0.0,
+            anim_started: false,
+            snapshot: None,
+            font_menu_open: false,
+            font_input,
+            _font_sub,
+            font_page: 0,
+            resize: None,
+        }
+    }
+
+    /// 订阅全局设置，语言 / 主题改动后立刻重绘。
+    fn watch(&mut self, cx: &mut Context<Self>) {
+        self._sub = Some(cx.observe_global::<app_state::AppState>(|_this, cx| cx.notify()));
+    }
+
+    /// 开始抓取新的组合键，并用定时任务轮询结果。
+    fn begin_capture(&mut self, cx: &mut Context<Self>) {
+        if self.capturing {
+            return;
+        }
+        self.capturing = true;
+        self.status = None;
+        self.rejected = None;
+        crate::platform::hotkey_capture::start();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(120))
+                    .await;
+                let captured = crate::platform::hotkey_capture::poll();
+                let keep_running = this.update(cx, |view, cx| {
+                    match captured {
+                        Some(spec) => {
+                            view.capturing = false;
+                            view.apply_hotkey(&spec, cx);
+                            cx.notify();
+                            false
+                        }
+                        // 还没抓到就继续等；按 Esc 取消或外部结束后退出等待。
+                        None if !crate::platform::hotkey_capture::is_capturing() => {
+                            view.capturing = false;
+                            cx.notify();
+                            false
+                        }
+                        None => view.capturing,
+                    }
+                });
+                if !matches!(keep_running, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// 保存新快捷键并立即重注册全局热键。
+    fn apply_hotkey(&mut self, spec: &str, cx: &mut Context<Self>) {
+        let lang = i18n::resolve(&app_state::read(cx).settings.lang);
+        match crate::platform::hotkey::rebind(spec) {
+            Ok(()) => {
+                let updated = app_state::update(cx, |settings| {
+                    settings.hotkey_clip = spec.to_string();
+                });
+                let lang = i18n::resolve(&updated.lang);
+                match storage::save_settings(&updated) {
+                    Ok(()) => {
+                        self.status = Some(format!("{} {}", i18n::t(lang, "rebound"), spec));
+                        self.status_ok = true;
+                        self.rejected = None;
+                    }
+                    Err(err) => {
+                        self.status = Some(format!("{}：{err}", i18n::t(lang, "save_failed")));
+                        self.status_ok = false;
+                    }
+                }
+            }
+            Err(err) => {
+                // 详细原因只进日志；界面给用户一句能看懂、能行动的话。
+                eprintln!("改键失败：{err}");
+                self.status = Some(i18n::t(lang, "invalid_hotkey").to_string());
+                self.status_ok = false;
+                // 先把被拒的组合键挂在绳上，2.4s 后回落旧值，只留红色提示。
+                self.rejected = Some(spec.to_string());
+                let target = spec.to_string();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(2400))
+                        .await;
+                    let _ = this.update(cx, |view, cx| {
+                        if view.rejected.as_deref() == Some(target.as_str()) {
+                            view.rejected = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+}
+
+/// 当前设置窗的原生句柄（0 表示还没开过或已关闭）。
+///
+/// 黄点把窗口最小化后窗口仍然存在，托盘「设置…」和绳子上的齿轮都要把这扇窗口
+/// 还原出来，而不是再开一个新的；否则每点一次就多一个设置窗，各自持一份没保存的修改。
+static SETTINGS_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// 用户拖出来的窗口大小（逻辑像素）。绿灯最大值后再还原时用它，
+/// 不然每次都会退回设计稿的 920×640，拖过的尺寸白费。
+static WINDOWED_SIZE: std::sync::Mutex<Option<(f32, f32)>> = std::sync::Mutex::new(None);
+
+/// 进入最大化前先把当前客户区尺寸记下来。
+pub(super) fn remember_windowed_size(window: &Window) {
+    if let Ok(size) = crate::platform::win_frame::client_logical_size(window)
+        && let Ok(mut slot) = WINDOWED_SIZE.lock()
+    {
+        *slot = Some(size);
+    }
+}
+
+/// 还原时用上次的窗口化尺寸；没记过就用设计稿尺寸。
+pub(super) fn windowed_size() -> (f32, f32) {
+    WINDOWED_SIZE
+        .lock()
+        .ok()
+        .and_then(|slot| *slot)
+        .unwrap_or((920.0, 640.0))
+}
+
+/// 打开设置窗口：独立面板，居中、置顶、无系统标题栏（自绘 Mac 交通灯）。
+pub fn open(cx: &mut App) {
+    // 已经有一扇活着（可能被最小化了）：还原置前，不再开第二个。
+    let existing = SETTINGS_HWND.load(std::sync::atomic::Ordering::Relaxed);
+    if existing != 0 {
+        if crate::platform::win_frame::restore_window(existing).is_ok() {
+            return;
+        }
+        // 窗口已经被红点关掉了，句柄作废，按新开处理。
+        SETTINGS_HWND.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+    // 创建前先算好居中位置，避免窗口先在左上角落一下再跳到中间。
+    let (ox, oy) = crate::platform::win_frame::centered_origin(920.0, 640.0);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds {
+            origin: point(px(ox), px(oy)),
+            // 窗口与面板同尺寸：不再留出一圈透明阴影边，视觉上就是红圈范围。
+            size: size(px(920.), px(640.)),
+        })),
+        titlebar: None,
+        focus: true,
+        // 先隐藏，等第一帧画好再显示，减少透明窗创建时的黑底闪帧。
+        show: false,
+        kind: WindowKind::PopUp,
+        // 这两个开关对 PopUp 窗口不生效（GPUI 只给非 PopUp 分支拼 WS_THICKFRAME /
+        // WS_MINIMIZEBOX），真正的改大小与最小化都是我们自己做的：
+        // 改大小看 settings/resize.rs，最小化看黄灯那颗点的 minimize_window。
+        is_resizable: false,
+        is_minimizable: true,
+        window_min_size: Some(size(px(920.), px(640.))),
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    };
+    let result = cx.open_window(options, |window, cx| {
+        let view = cx.new(|cx| SettingsView::new(window, cx));
+        // 订阅全局设置，改语言/主题后立刻重绘。
+        view.update(cx, |this, cx| this.watch(cx));
+        cx.new(|cx| base::Root::new(view, window, cx))
+    });
+    match result {
+        Ok(handle) => {
+            // 先居中置顶，等两帧后再显示并抢焦点。
+            let _ = handle.update(cx, |_root, window, _cx| {
+                // 记下句柄：最小化后靠它把同一扇窗口还原回来。
+                if let Ok(hwnd) = crate::platform::win_frame::hwnd_of(window) {
+                    SETTINGS_HWND.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
+                }
+                let _ = crate::platform::win_frame::center_on_monitor(window, 920.0, 640.0);
+                // 主窗降级 + 设置窗置顶：设置窗始终盖在晾衣绳之上。
+                crate::platform::win_frame::demote_main_window();
+                let _ = crate::platform::win_frame::own_by_main_window(window);
+                let _ = crate::platform::win_frame::set_topmost(window);
+                let _ = crate::platform::app_icon::set_window_icon(window);
+            });
+            cx.spawn(async move |cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(40))
+                    .await;
+                let _ = handle.update(cx, |_root, window, _cx| {
+                    let _ = crate::platform::win_frame::center_on_monitor(window, 920.0, 640.0);
+                    let _ = crate::platform::win_frame::show_window(window);
+                    let _ = crate::platform::win_frame::set_topmost(window);
+                    window.activate_window();
+                });
+            })
+            .detach();
+        }
+        Err(err) => eprintln!("打开设置窗口失败：{err}"),
+    }
+}

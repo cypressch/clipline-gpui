@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="desktop windows">
+<title>编辑内容 · 稿纸卡 · ClipLine</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  /* 「编辑内容」卡片设计稿（双击 / 右键菜单「编辑内容」/ 悬停左下角 ✎ 三个入口都进这张纸）。
+     只用于方案评审与交接，不参与 UI 验收；尺寸按 1:1 画，数值以本文表格为准。 */
+  * { box-sizing: border-box; }
+  body { margin:0; padding:26px 32px 56px; background:var(--bg); color:var(--ink);
+         font-family:var(--font); font-size:var(--fs-13); -webkit-font-smoothing:antialiased; }
+  h1 { font-size:var(--fs-18); margin:0 0 4px; font-weight:650; }
+  h2 { font-size:var(--fs-15); margin:32px 0 6px; font-weight:640; }
+  .lede { color:var(--ink-2); margin:0 0 2px; }
+  .note { color:var(--muted); font-size:var(--fs-12); margin:0 0 16px; }
+  code { font-family:var(--mono); font-size:11.5px; background:var(--surface-2); padding:1px 5px; border-radius:var(--r-xs); }
+
+  .themes { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:0 0 14px; }
+  .themes span { color:var(--muted); font-size:var(--fs-12); }
+  .themes button { font:inherit; font-size:var(--fs-12); cursor:pointer; display:inline-flex; align-items:center;
+    gap:6px; padding:5px 11px 5px 8px; border-radius:var(--r-pill); border:1px solid var(--line);
+    background:var(--surface); color:var(--ink-2); }
+  .themes button[aria-pressed="true"] { border-color:var(--acc); color:var(--ink); font-weight:600; }
+  .themes i { width:12px; height:12px; border-radius:999px; border:1px solid rgba(0,0,0,.12); }
+
+  /* 舞台：绳子窗口局部，1:1（900×427 = 920 窗口的中间一段） */
+  .stage { position:relative; width:900px; height:427px; overflow:hidden;
+           border:1px solid var(--line); border-radius:var(--r-md);
+           background:linear-gradient(180deg,#FCFAF8,#F2EEEA); }
+  .rope { position:absolute; left:0; right:0; top:86px; height:60px; }
+  .card { position:absolute; width:180px; height:204px; padding:14px 12px; background:#fff;
+          border-radius:var(--r-sm); box-shadow:var(--shadow-soft); }
+  .card i { display:block; height:6px; border-radius:3px; background:#F1ECE7; margin:0 0 7px; }
+  .card .cap { position:absolute; left:12px; bottom:10px; font-size:9.5px; color:#A79E99; }
+  .card.dim { opacity:.45; }
+
+  /* ── 稿纸卡：640×300，一张从绳上取下来的纸（不再别回形针）── */
+  .sheet {
+    position:absolute; left:130px; top:63px; width:640px; height:300px;
+    background:#fff; border-radius:var(--r-sm);
+    box-shadow:0 12px 32px rgba(62,52,46,.20), 0 2px 6px rgba(62,52,46,.10);
+  }
+  .sheet.focus { box-shadow:0 0 0 2px color-mix(in srgb, var(--acc) 20%, transparent),
+                             0 12px 32px rgba(62,52,46,.20), 0 2px 6px rgba(62,52,46,.10); }
+
+  /* 头部 40 */
+  .hd { position:absolute; left:20px; right:20px; top:0; height:40px; display:flex; align-items:center; }
+  .pill { display:inline-flex; align-items:center; height:20px; padding:0 8px; border-radius:var(--r-pill);
+          background:color-mix(in srgb, var(--acc) 30%, #fff); color:var(--acc);
+          font-size:11px; font-weight:600; letter-spacing:.02em; }
+  .hd .count { margin-left:auto; margin-right:12px; font-size:11px; color:#A79E99; font-variant-numeric:tabular-nums; }
+  .hd .x { width:24px; height:24px; border-radius:8px; display:flex; align-items:center; justify-content:center;
+           color:#6F666B; font-size:12px; }
+  .hd .x:hover { background:#F4F1EF; }
+  .rule { position:absolute; left:12px; right:12px; height:1px;
+          background-image:repeating-linear-gradient(90deg,#EDE8E4 0 4px,transparent 4px 8px); }
+
+  /* 正文：横格稿纸 + 红边线；文字 13/22，与横格严格对齐 */
+  .body { position:absolute; left:20px; right:20px; top:52px; height:188px; padding-left:32px;
+          font-size:13px; line-height:22px; color:var(--ink); overflow:hidden;
+          background-image:repeating-linear-gradient(180deg, #F1EBE5 0 1px, transparent 1px 22px); }
+  .body .redline { position:absolute; left:24px; top:-4px; bottom:0; width:1px;
+                   background:color-mix(in srgb, var(--acc) 26%, transparent); }
+  .body .fade { position:absolute; left:0; right:0; bottom:0; height:20px;
+                background:linear-gradient(180deg, rgba(255,255,255,0), #fff); }
+  .caret { display:inline-block; width:1px; height:14px; background:var(--acc); vertical-align:-2px; margin-left:1px; }
+
+  /* 底部 60：状态 + 两个胶囊按钮 */
+  .ft { position:absolute; left:20px; right:20px; bottom:0; height:60px; display:flex; align-items:center; }
+  .state { display:flex; align-items:center; gap:6px; font-size:10.5px; color:#A79E99; }
+  .dot { width:6px; height:6px; border-radius:999px; background:var(--acc); }
+  .btns { margin-left:auto; display:flex; gap:8px; }
+  .btn { height:30px; padding:0 14px; border-radius:var(--r-pill); display:inline-flex; align-items:center;
+         font-size:13px; font-weight:600; }
+  .btn.ghost { color:#6F666B; }
+  .btn.ghost:hover { background:#F4F1EF; }
+  .btn.save { padding:0 16px; background:var(--acc); color:#fff; }
+  .btn.save.off { background:#F4F1EF; color:#A79E99; font-weight:500; }
+  .btn.saved { background:color-mix(in srgb, var(--acc) 12%, #fff); color:var(--acc); }
+
+  /* 状态条：1× 的底部 60px 裁片 */
+  .states { display:flex; gap:14px; flex-wrap:wrap; }
+  .st { width:320px; }
+  .st .crop { position:relative; height:60px; background:#fff; border:1px solid var(--line);
+              border-radius:10px; padding:0 16px; display:flex; align-items:center; }
+  .st .crop .rule { left:0; right:0; top:0; }
+  .st small { display:block; margin-top:6px; color:var(--muted); font-size:10.5px; }
+  .st b { display:block; font-size:var(--fs-12); font-weight:620; margin-bottom:6px; }
+
+  /* 4× 细节 */
+  .zoom { position:absolute; transform-origin:top left; }
+
+  table { border-collapse:collapse; width:900px; margin:8px 0 0; font-size:var(--fs-12); }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  td code { white-space:nowrap; }
+</style>
+</head>
+<body>
+
+<h1>编辑内容 · 稿纸卡</h1>
+<p class="lede">三个入口都进这张纸：<b>双击卡片</b>、<b>右键菜单「编辑内容」</b>、<b>悬停时左下角的 ✎</b>。<b>640×300</b> 居中放在绳子窗口里，读作「把这张纸从绳上取下来，正在写」。正文是横格稿纸 + 一条淡红边线，底部一条虚线缝边，右边两个胶囊按钮。</p>
+<p class="note">现状是 gpui-kit 的默认白板（<code>left/right 180 · top 18 · h 270</code>、裸 <code>Textarea</code> + 两个默认按钮），没有任何主题痕迹。下面所有数值都是 1:1；强调色跟着主题走，纸永远是白的。</p>
+
+<div class="themes">
+  <span>主题</span>
+  <button data-t="pink" aria-pressed="true"><i style="background:#E2648F"></i>粉</button>
+  <button data-t="soft" aria-pressed="false"><i style="background:#D97757"></i>柔彩</button>
+  <button data-t="silver" aria-pressed="false"><i style="background:#B4B9C0"></i>银灰</button>
+  <button data-t="linen" aria-pressed="false"><i style="background:#C3A570"></i>棉麻</button>
+  <button data-t="porcelain" aria-pressed="false"><i style="background:#E4E4E8"></i>奶白</button>
+  <button data-t="graphite" aria-pressed="false"><i style="background:#5C616A"></i>石墨</button>
+</div>
+
+<div class="stage">
+  <svg class="rope" viewBox="0 0 900 60" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 20 C 225 73, 675 73, 900 20" fill="none" stroke="var(--rope)" stroke-width="4" stroke-linecap="round"/>
+  </svg>
+  <div class="card dim" style="left:64px;top:100px">
+    <i style="width:92%"></i><i style="width:74%"></i><i style="width:52%"></i><span class="cap">文本 · Chrome 14:20</span>
+  </div>
+  <div class="card dim" style="left:660px;top:100px">
+    <i style="width:92%"></i><i style="width:74%"></i><i style="width:52%"></i><span class="cap">文本 · Chrome 14:20</span>
+  </div>
+
+  <!-- 稿纸卡（聚焦态 + 有修改） -->
+  <div class="sheet focus" id="sheet">
+
+    <div class="hd">
+      <span class="pill">文字</span>
+      <span class="count" id="count">126 字</span>
+      <span class="x">✕</span>
+    </div>
+    <div class="rule" style="top:40px"></div>
+
+    <div class="body">
+      <span class="redline"></span>
+      https://github.com/clipline/clipline/issues/42<br>
+      复现步骤：呼出绳子 → 右键第二张卡 → 选「编辑内容」<br>
+      期望：卡片平铺在绳前，正文可改，保存后写回。<br>
+      另外：长文本要能滚到底，滚到底再滚不能翻页。<span class="caret"></span>
+      <span class="fade"></span>
+    </div>
+
+    <div class="rule" style="top:239px"></div>
+    <div class="ft">
+      <span class="state"><span class="dot"></span>未保存</span>
+      <span class="btns">
+        <span class="btn ghost">取消</span>
+        <span class="btn save">保存</span>
+      </span>
+    </div>
+  </div>
+</div>
+
+<h2>底部一条：三个状态（1× 裁片）</h2>
+<p class="note">按钮是胶囊（跟底部筛选/搜索框同一套圆角），右缘对齐纸的内边距。没改动时「保存」是灰的（<code>#F4F1EF</code> 底 + <code>#A79E99</code> 字），一改动立刻变强调色 —— 这是这张卡唯一需要“亮一下”的地方。</p>
+<div class="states">
+  <div class="st">
+    <b>① 无修改（刚打开）</b>
+    <div class="crop">
+      <div class="rule"></div>
+      <span class="btns" style="margin-left:auto">
+        <span class="btn ghost">取消</span><span class="btn save off">保存</span>
+      </span>
+    </div>
+    <small>左侧状态区留空，不闪字</small>
+  </div>
+  <div class="st">
+    <b>② 有修改</b>
+    <div class="crop">
+      <div class="rule"></div>
+      <span class="state"><span class="dot"></span>未保存</span>
+      <span class="btns" style="margin-left:auto">
+        <span class="btn ghost">取消</span><span class="btn save">保存</span>
+      </span>
+    </div>
+    <small>6px 圆点 + 「未保存」10.5px #A79E99</small>
+  </div>
+  <div class="st">
+    <b>③ 已保存（600ms 后回 ①）</b>
+    <div class="crop">
+      <div class="rule"></div>
+      <span class="btns" style="margin-left:auto">
+        <span class="btn ghost">取消</span><span class="btn saved">已保存 ✓</span>
+      </span>
+    </div>
+    <small>按钮文字换掉、纸面上扬 2px 再落回</small>
+  </div>
+</div>
+
+<h2>细节（4×）</h2>
+<p class="note">纸的左上角留空，不放任何装饰件 —— 纸感由横格、红边线和两条虚线缝边来承担。类型胶囊沿用预览卡那枚（<code>accent@30</code> 底 + accent 字）；字数与 ✕ 与头部同一行，不额外加高；按钮是胶囊，右缘对齐纸的内边距。</p>
+<div class="stage" style="height:330px">
+  <div class="zoom" style="left:120px;top:84px;transform:scale(2)">
+    <div style="position:relative;height:40px;width:260px;display:flex;align-items:center">
+      <span class="pill">文字</span>
+      <span style="margin-left:24px;font-size:11px;color:#A79E99">126 字</span>
+      <span class="x" style="margin-left:20px;display:flex">✕</span>
+    </div>
+  </div>
+  <div style="position:absolute;left:250px;top:168px;font-size:10px;color:var(--muted)">头部 h40：类型胶囊 h20 · 字数 11px · ✕ 24×24</div>
+
+  <div class="zoom" style="left:120px;top:200px;transform:scale(2)">
+    <div style="position:relative;height:30px;display:flex;gap:8px">
+      <span class="btn ghost" style="background:#F4F1EF">取消</span>
+      <span class="btn save">保存</span>
+      <span class="btn save off">保存</span>
+      <span class="btn saved">已保存 ✓</span>
+    </div>
+  </div>
+  <div style="position:absolute;left:250px;top:272px;font-size:10px;color:var(--muted)">按钮四态（左→右）：取消 · 保存(有改动) · 保存(无改动) · 已保存 —— 高 30，padding 0 14 / 保存 0 16</div>
+</div>
+
+<h2>交接数值</h2>
+<table>
+  <tr><th style="width:150px">项</th><th>值</th></tr>
+  <tr><td>纸面</td><td><b>640 × 300</b> · 圆角 <code>rs(12)</code> · 白 <code>#FFFFFF</code> · 阴影 <code>0 12 32 rgba(62,52,46,.20)</code> + <code>0 2 6 rgba(62,52,46,.10)</code></td></tr>
+  <tr><td>位置</td><td>水平 <code>(窗口宽 − 640)/2</code>（920 → 140）· 垂直 <code>(427 − 300)/2 ≈ 63</code>；<code>editor_bounds</code> 必须与纸同尺寸，点纸外关闭；纸的左上角留空，不放任何装饰件</td></tr>
+  <tr><td>横格与行高</td><td>横格间距 <b>必须等于 Textarea 实测行高</b>：能设 <code>line_height 22</code> 就照 22 画；设不了就量一次实际行高、把横格间距改成那个值 —— <b>不要删横格</b>，它是这张纸的主要「纸感」来源</td></tr>
+  <tr><td>三个入口</td><td>双击卡片（双击不再触发复制，见 §16.7 的 pending_copy）· 右键菜单「编辑内容」· 悬停卡片时<b>左下角 ✎</b>（24×24，与 ⌕/✕/☆ 同一套图标，<code>left 4 · bottom 4</code>）。三者都走同一个 <code>begin_edit</code>，行为完全一致</td></tr>
+  <tr><td>链接卡</td><td>与文字卡<b>同一张纸、同一套正文样式</b>（13px，不换等宽）：正文就是那段 URL；类型胶囊显示「链接」。<b>没有备注区</b> —— 备注功能已整体取消（预览卡、编辑卡、右键菜单三处一起下线；<code>data.json</code> 里的 <code>note</code> 字段保留不动，只是不再显示/编辑）</td></tr>
+  <tr><td>头部（h40）</td><td>类型胶囊 <code>h20 · padding 0 8 · radius 999 · accent@30 底 · accent 11/600</code>；字数 11px <code>#A79E99</code>，右缘留 12 给 ✕；✕ <code>24×24 · radius 8 · hover #F4F1EF</code>；底边 1px 虚线 <code>#EDE8E4</code>（4-4），左右各缩 12</td></tr>
+  <tr><td>正文</td><td><code>left/right 20 · top 52 · h 188</code>，内边距左 32；字号 13 / 行高 <b>22</b>，文字 <code>#2E2A2C</code>（14.2:1）；横格 1px <code>#F1EBE5</code> 每 22 一格（间距＝Textarea 实测行高）；稿纸红边线 1px <code>accent@26</code> 在 <code>x=44</code>；底部 20px 白→透明渐隐；长文本在正文内滚动，<b>滚到底再滚不翻页</b></td></tr>
+  <tr><td>底部（h60）</td><td>顶边 1px 虚线 <code>#EDE8E4</code>；左侧状态：6px 圆点 <code>accent</code> + 10.5px <code>#A79E99</code>；右侧按钮 h30 胶囊，间距 8，右缘对齐 <code>x=620</code></td></tr>
+  <tr><td>按钮四态</td><td>取消：文字 <code>#6F666B</code>，hover 底 <code>#F4F1EF</code>｜保存（有修改）：<code>accent</code> 底 + 白字 600｜保存（无修改）：<code>#F4F1EF</code> 底 + <code>#A79E99</code> 字、不可点｜已保存：<code>accent@12</code> 底 + accent 字，600ms 后回灰</td></tr>
+  <tr><td>聚焦</td><td>纸外描边 <code>2px accent@20</code>（不位移、不改内边距，避免文字抖动）；正文插入符 1×14 accent</td></tr>
+  <tr><td>动效</td><td>打开：<code>top −8</code> 落回 + 90ms 淡入（120ms 位移）；关闭：上抬 6px / 90ms 淡出；保存成功：纸面上扬 2px / 60ms 回弹 + 阴影 <code>lg→xl→lg</code>。只动 <code>top</code>/<code>opacity</code>/阴影</td></tr>
+  <tr><td>键盘</td><td><code>Ctrl+Enter</code> 保存 · <code>Esc</code>：无修改直接关；有修改第一次只把提示换成「再按 Esc 丢弃修改」（3s 后复原），第二次才关 · <code>Tab</code> 在正文/取消/保存间循环</td></tr>
+  <tr><td>超限</td><td>超过 20000 字：字数变 <code>#C0352B</code>、后缀「超出 N 字」，保存置灰不可点；正文红色不铺底（只改字色，避免整块红）</td></tr>
+  <tr><td>无障碍</td><td>✕ 与两个按钮都得有可读名（关闭 / 取消 / 保存）；按钮高 30 ≥ 24 命中；焦点环 <code>2px accent@40 · offset 2</code>；正文是真 <code>Textarea</code>，不能自绘假光标</td></tr>
+  <tr><td>与别处的关系</td><td>编辑打开时：右键不出菜单、双指/滚轮不翻页、Esc 优先关编辑；编辑与预览互斥（<code>open_menu</code> 已有同款判断）</td></tr>
+</table>
+
+<script>
+  const THEMES = {
+    pink:      { rope:"#E9C9D3", top:"#F7A8C4", bottom:"#E2648F", acc:"#F27BA6", wire:"#E780A3", ink:"#2E2A2C" },
+    soft:      { rope:"#C9B79A", top:"#E3B7A3", bottom:"#D97757", acc:"#D97757", wire:"#E09075", ink:"#2E2A2C" },
+    silver:    { rope:"#9AA0A8", top:"#F2F3F5", bottom:"#B4B9C0", acc:"#D97757", wire:"#C2C6CB", ink:"#2E2A2C" },
+    linen:     { rope:"#B8A07A", top:"#EAD8B2", bottom:"#C3A570", acc:"#D97757", wire:"#CEB58A", ink:"#2E2A2C" },
+    porcelain: { rope:"#D7D7DB", top:"#FFFFFF", bottom:"#E4E4E8", acc:"#D97757", wire:"#E9E9EC", ink:"#2E2A2C" },
+    graphite:  { rope:"#4A4E56", top:"#5C616A", bottom:"#2E323A", acc:"#D97757", wire:"#797D85", ink:"#1C1E22" },
+  };
+
+  function applyTheme(key) {
+    const t = THEMES[key], r = document.documentElement.style;
+    r.setProperty("--rope", t.rope);
+    r.setProperty("--peg-top", t.top);
+    r.setProperty("--peg-bottom", t.bottom);
+    r.setProperty("--acc", t.acc);
+    document.querySelectorAll(".themes button[data-t]").forEach(b =>
+      b.setAttribute("aria-pressed", String(b.dataset.t === key)));
+  }
+
+  document.querySelectorAll(".themes button[data-t]").forEach(b =>
+    b.addEventListener("click", () => applyTheme(b.dataset.t)));
+  applyTheme("pink");
+</script>
+</body>
+</html>

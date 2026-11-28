@@ -1,0 +1,163 @@
+// ClipLine-GPUI：基于 Rust + GPUI 的 ClipLine 重构工程。
+//
+// 约定：本工程每个函数都必须有中文注释，说明它做了什么。
+
+//! 入口只负责组装各层：app（应用壳层）/ line（晾衣绳主界面）/ clipboard（剪贴板域）/
+//! storage（数据与时间）/ migrate（旧数据迁移）/ platform（Win32 集成）。
+//!
+//! 双击 exe 不弹黑色终端窗口：日志改写到 %APPDATA%\clipline.chenclub.top\clipline.log，
+//! 见 platform::log_file（它把 stdout/stderr 接到日志文件上，所以现有的
+//! println!/eprintln! 全部原样落盘）。
+#![windows_subsystem = "windows"]
+
+mod shell;
+mod clipboard;
+mod line;
+mod migrate;
+mod platform;
+mod storage;
+
+use gpui_kit::*;
+
+// 入口里按原来的模块名引用各层，避免把业务代码改成深层路径（模块搬家但名字不变）。
+use crate::shell::{app_state, settings, theme};
+use crate::platform::{
+    esc_hook, global_click, hotkey, single_instance, tray, win_frame,
+};
+
+/// 构造主界面窗口参数：贴主屏顶部、整屏宽、427 逻辑像素高（底部只比胶囊低 5px）、透明、置顶、不抢焦点。
+fn line_window_options(app: &mut App) -> WindowOptions {
+    // 取主显示器的边界；取不到时退回 1920×1080 的保守假设。
+    let screen = app.primary_display().map(|d| d.bounds()).unwrap_or_else(|| Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(1920.), px(1080.)),
+    });
+    WindowOptions {
+        // 先按整屏宽、427 高给出初值，创建后再用 Win32 做帧边界补偿。
+        window_bounds: Some(WindowBounds::Windowed(Bounds {
+            origin: screen.origin,
+            size: size(screen.size.width, px(427.)),
+        })),
+        // 不要标题栏与系统装饰，做成覆盖层。
+        titlebar: None,
+        window_decorations: Some(WindowDecorations::Client),
+        // 创建时不抢焦点，避免打断用户正在操作的程序。
+        focus: false,
+        show: true,
+        // PopUp 在 Windows 上对应 WS_EX_TOPMOST | WS_EX_TOOLWINDOW（置顶、不占任务栏）。
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        // 覆盖层永远不是「活动窗口」，GPUI 默认会把非活动窗口限到约 30fps；
+        // 这里关掉非活动限帧，避免动画被腰斩。
+        inactive_frame_interval: None,
+        // 窗口背景透明，才能透出桌面。
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    }
+}
+
+/// 打开主界面的透明覆盖窗（绳子版式），根背景透明。
+/// 组件库默认会给根表面铺主题背景色，这里用 Root 的实例样式把它覆盖为全透明。
+fn open_transparent_window(options: WindowOptions, theme: theme::ThemeId, cx: &mut App) -> WindowHandle<base::Root> {
+    cx.open_window(options, |window, cx| {
+        // 先创建内容视图。
+        let view = cx.new(|cx| line::LineView::new(theme, window, cx));
+        // 再用 base::Root 包一层；实例样式优先于插件默认样式，因此透明生效。
+        cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
+    })
+    .expect("Failed to open window")
+}
+
+/// 程序入口：把真正的主逻辑放到大栈线程里跑。
+///
+/// debug 构建下 line.rs 的 render 栈帧很大，Windows 默认 1MB 主线程栈会 stack overflow。
+fn main() {
+    let handle = std::thread::Builder::new()
+        .name("clipline-main".to_string())
+        .stack_size(32 * 1024 * 1024)
+        .spawn(run_app)
+        .expect("创建主线程失败");
+    let _ = handle.join();
+}
+
+/// 真正的主逻辑：DPI、单实例、创建窗口与全局钩子。
+fn run_app() {
+    // 先把日志接到文件：GUI 子系统没有控制台，越早接管越不会丢开头的日志。
+    platform::log_file::install();
+    // 数据目录骨架（便携版 exe 同级 ClipLineData）：data/images、data/icons、log。
+    if let Err(err) = storage::prepare_dirs() {
+        eprintln!("准备数据目录失败：{err}");
+    }
+    // 先声明 DPI 感知，再创建窗口，否则 Windows 会按 150% 位图缩放我们的画面。
+    win_frame::enable_per_monitor_dpi();
+    // 单实例：已有进程在跑时直接退出，避免两个实例抢同一个全局快捷键。
+    if !single_instance::acquire() {
+        eprintln!("已有 ClipLine 实例在运行，本进程退出");
+        return;
+    }
+    // --settings 启动时直接打开设置窗口，方便脚本化验收设置页。
+    let settings_mode = std::env::args().any(|arg| arg == "--settings");
+    application().with_assets(assets::Assets).run(move |cx| {
+        // 初始化 Kit 各层（主题、组件、资源）。
+        init(cx);
+        // 读取设置（首次运行会写入默认 settings.json）。
+        let (settings, warning) = storage::load_settings();
+        if let Some(warning) = warning {
+            eprintln!("设置读取警告：{warning}");
+        }
+        if storage::settings_path().exists() {
+            // 已存在就不覆盖，避免把用户改动冲掉。
+        } else if let Err(err) = storage::save_settings(&settings) {
+            eprintln!("写入默认设置失败：{err}");
+        } else {
+            eprintln!("已写入默认设置：{}", storage::settings_path().display());
+        }
+        let theme = theme::ThemeId::from_key(&settings.theme);
+        // 安装跨窗口全局状态，供设置窗口读写。
+        app_state::install(cx, settings.clone());
+        // 先启动剪贴板监听并加载已有数据，再创建窗口，保证首帧就能读到已有卡片。
+        clipboard::start();
+        // 先按主屏尺寸算出窗口参数，再创建窗口。
+        let options = line_window_options(cx);
+        let handle = open_transparent_window(options, theme, cx);
+        // 记录绳子窗口句柄，并注册全局快捷键（呼出/收起）。
+        if let Ok(Ok(raw)) = handle.update(cx, |_root, window, _cx| {
+            win_frame::hwnd_of(window).map(|hwnd| hwnd.0 as isize)
+        }) {
+            hotkey::set_line_hwnd(raw);
+            // 全局点击监听：点到绳子窗口外时也收起绳子。
+            global_click::install();
+            // 全局 Esc：绳子放下时按 Esc 收起。
+            esc_hook::install();
+            if let Err(err) = hotkey::spawn(&settings.hotkey_clip) {
+                eprintln!("{err}");
+            }
+        }
+        // 窗口/任务栏图标（构建时嵌入的 icon.ico）。
+        let _ = handle.update(cx, |_root, window, _cx| {
+            let _ = crate::platform::app_icon::set_window_icon(window);
+            // 透明覆盖层不该带系统窗口阴影/圆角/边框（用户反馈「边缘像有阴影」）。
+            let _ = win_frame::disable_window_edge_shadow(window);
+        });
+        // 覆盖层需要做像素级对齐。
+        match handle.update(cx, |_root, window, _cx| {
+            win_frame::fit_client_to_monitor(window, 427.0)
+        }) {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => eprintln!("窗口对齐失败：{err}"),
+            Err(err) => eprintln!("更新窗口失败：{err}"),
+        }
+        if settings_mode {
+            settings::open(cx);
+        }
+        // 托盘图标：左键显示/隐藏绳子，右键菜单可开设置或退出。
+        tray::install("ClipLine");
+        // P-05：首次发现旧版数据时弹迁移提示；选过「以后不再提示」或已导入过就不再弹。
+        // 放在窗口对齐之后：对齐会把绳子窗口重新提到 topmost，提示窗必须最后打开才能在上面。
+        if migrate::has_pending() && !migrate::prompt_skipped() {
+            migrate::view::open(cx);
+        }
+    });
+}

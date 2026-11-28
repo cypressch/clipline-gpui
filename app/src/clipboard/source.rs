@@ -1,0 +1,199 @@
+//! 来源应用与图标：取剪贴板所有者进程名，并把它的图标导成内容寻址 PNG。
+//!
+//! 从 clipboard/mod.rs 拆出来（原文件破 1000 行）：这里只有 Win32 取进程/抽图标，
+//! 与剪贴板正文解析无关。图标按 exe 路径缓存在内存，落盘文件名是内容指纹。
+
+use std::os::windows::ffi::OsStrExt;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Graphics::Gdi::{
+    DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, DIB_RGB_COLORS,
+};
+use windows::Win32::System::DataExchange::GetClipboardOwner;
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::Shell::ExtractIconExW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyIcon, GetForegroundWindow, GetIconInfo, GetWindowThreadProcessId, HICON, ICONINFO,
+};
+use windows::core::PWSTR;
+
+use crate::storage;
+use crate::storage::db::{self, asset::AssetKind};
+
+pub(super) fn clipboard_source() -> (Option<String>, Option<PathBuf>, String) {
+    unsafe {
+        // 优先用剪贴板所有者窗口；很多程序用 OpenClipboard(NULL) 写入，没有所有者，
+        // 这时退回到当前前台窗口（用户复制时通常就在来源程序里）。
+        let mut target = GetClipboardOwner().unwrap_or_default();
+        if target.0.is_null() {
+            target = GetForegroundWindow();
+        }
+        if target.0.is_null() {
+            return (None, None, String::new());
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(target, Some(&mut pid));
+        // 自己进程的窗口不算来源。
+        if pid == 0 || pid == GetCurrentProcessId() {
+            return (None, None, String::new());
+        }
+        // 只需要查询镜像路径，用最小权限打开。
+        let Some(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok() else {
+            return (None, None, String::new());
+        };
+        let mut buffer = [0u16; 512];
+        let mut size = buffer.len() as u32;
+        let result = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut size,
+        );
+        let _ = CloseHandle(process);
+        if result.is_err() {
+            return (None, None, String::new());
+        }
+        let path = String::from_utf16_lossy(&buffer[..size as usize]);
+        let exe = std::path::Path::new(&path);
+        let Some(stem) = exe.file_stem().map(|s| s.to_string_lossy().to_string()) else {
+            return (None, None, String::new());
+        };
+        if stem.is_empty() {
+            return (None, None, String::new());
+        }
+        match source_icon_png(exe, &stem) {
+            Some((path, uid)) => (Some(stem), Some(path), uid),
+            None => (Some(stem), None, String::new()),
+        }
+    }
+}
+
+/// 把来源进程的图标导出成 PNG（同一进程只导一次）；失败返回 None。
+/// 进程 → 图标 (绝对路径, asset.uid) 的缓存：同一程序复制多次不再抽图标。
+static ICON_CACHE: OnceLock<Mutex<std::collections::HashMap<PathBuf, (PathBuf, String)>>> =
+    OnceLock::new();
+
+/// 把来源进程的图标导出成内容寻址 PNG，返回 (绝对路径, asset.uid)。
+///
+/// 图标很小但抽取要解 HICON 再编码 PNG，所以按 exe 路径缓存在内存里；
+/// 落盘文件名是内容指纹，两个程序用同一枚图标时只存一份。
+fn source_icon_png(exe: &std::path::Path, stem: &str) -> Option<(PathBuf, String)> {
+    let cache = ICON_CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    if let Some(hit) = cache.lock().unwrap().get(exe) {
+        return Some(hit.clone());
+    }
+    // 先抽到临时文件拿到字节，再按指纹落进 data/icons。
+    let temp = std::env::temp_dir().join(format!(
+        "clipline-icon-{}-{stem}.png",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&temp);
+    if extract_icon_png(exe, &temp).is_none() {
+        let _ = std::fs::remove_file(&temp);
+        return None;
+    }
+    let bytes = std::fs::read(&temp).ok()?;
+    let _ = std::fs::remove_file(&temp);
+    let root = storage::data_dir();
+    let asset = db::with(|db| {
+        db.store_asset(&root, AssetKind::Icon, "data/icons", &bytes, 0, 0)
+    })
+    .flatten()?;
+    let path = root.join(asset.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+    let value = (path, asset.uid);
+    cache.lock().unwrap().insert(exe.to_path_buf(), value.clone());
+    Some(value)
+}
+
+/// 从 exe 里抽第一个大图标写成 PNG；dest 由调用方决定，便于测试。
+fn extract_icon_png(exe: &std::path::Path, dest: &std::path::Path) -> Option<()> {
+    let wide: Vec<u16> = exe
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let mut icon = HICON::default();
+        let count = ExtractIconExW(PCWSTR(wide.as_ptr()), 0, Some(&mut icon), None, 1);
+        if count == 0 || icon.is_invalid() {
+            return None;
+        }
+        let mut info = ICONINFO::default();
+        if GetIconInfo(icon, &mut info).is_err() {
+            let _ = DestroyIcon(icon);
+            return None;
+        }
+        let mut bm = BITMAP::default();
+        GetObjectW(
+            info.hbmColor.into(),
+            std::mem::size_of::<BITMAP>() as i32,
+            Some(&mut bm as *mut _ as *mut _),
+        );
+        let (w, h) = (bm.bmWidth, bm.bmHeight.abs());
+        let dc = GetDC(None);
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let got = GetDIBits(
+            dc,
+            info.hbmColor,
+            0,
+            h as u32,
+            Some(buf.as_mut_ptr() as *mut _),
+            &mut bmi,
+            DIB_RGB_COLORS,
+        );
+        let _ = ReleaseDC(None, dc);
+        let _ = DeleteObject(info.hbmColor.into());
+        let _ = DeleteObject(info.hbmMask.into());
+        let _ = DestroyIcon(icon);
+        if got == 0 {
+            return None;
+        }
+        for px in buf.chunks_exact_mut(4) {
+            px.swap(0, 2);
+            if px[3] == 0 {
+                px[3] = 255;
+            }
+        }
+        let image = image::RgbaImage::from_raw(w as u32, h as u32, buf)?;
+        image.save(dest).ok()?;
+        Some(())
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+
+    /// 用系统记事本验证图标导出链路（找不到 exe 时跳过）。
+    #[test]
+    fn extracts_notepad_icon() {
+        let exe = std::path::Path::new(r"C:\Windows\System32\notepad.exe");
+        if !exe.exists() {
+            return;
+        }
+        let dest = std::env::temp_dir().join("clipline-test-notepad.png");
+        let _ = std::fs::remove_file(&dest);
+        assert!(extract_icon_png(exe, &dest).is_some(), "应能导出图标");
+        assert!(dest.exists());
+        eprintln!("ICON={}", dest.display());
+    }
+}

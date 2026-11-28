@@ -1,0 +1,198 @@
+# 代码结构与模块职责（app/src）
+
+> 开发规范补充（2026-11-20，用户要求）：性能和内存占用是硬指标；页面设计必须重视交互，该有的 hover / 按下 / 开关 / 弹窗动效与鼠标反馈都要有，不然就只是死跳转。
+
+> 更新时间：2026-11-17 晚（第三次模块重组：目录化 + line 拆分）
+> 适用范围：app/src 下的 Rust 源码组织与新增文件放置。
+> 变更原则：只做结构整理，不改业务逻辑、不改函数/类型签名、不引入依赖；模块路径变化见第 5 节。
+
+## 1. 目录总览
+
+~~~
+app/build.rs            构建脚本：用 SDK 的 rc.exe 把图标与版本信息嵌进 exe（配合 scripts/release.bat）
+app/assets/*.ico        窗口/任务栏图标源文件（默认 icon.ico，其余为各主题色）
+app/src/
+├── main.rs              入口：DPI、单实例、设置加载、窗口创建、各层组装（GUI 子系统，无控制台）
+├── shell/               壳层：跨窗口状态、设置窗、主题、文案、自启动
+│   ├── mod.rs
+│   ├── app_state.rs
+│   ├── theme.rs
+│   ├── i18n.rs
+│   ├── autostart.rs
+│   └── settings/        设置窗（按「壳 / 页面 / 构件」拆）
+│       ├── mod.rs       页面枚举、SettingsView 状态与改键逻辑、open()
+│       ├── window.rs    Render：标题栏（红绿灯）、侧栏、内容区、底栏、打开动效
+│       ├── widgets.rs   行、分段按钮、绳子滑杆、当前调色板
+│       ├── fonts.rs     字体下拉浮层
+│       ├── resize.rs    边框/四角热区拖拽改大小（自绘，跟手循环）
+│       └── pages/
+│           ├── general.rs     常规页
+│           ├── clipboard.rs   剪贴板页
+│           ├── look.rs        外观页
+│           └── invoke/        呼出与快捷键页
+│               ├── mod.rs     页面结构与状态
+│               ├── keycap.rs  键帽 / 木夹 / 键帽组
+│               └── rope.rs    绳段与三种动效
+├── line/                晾衣绳主界面
+│   ├── mod.rs           LineView 状态、筛选/分页/滚动、编辑保存、绳子几何
+│   ├── render.rs        Render 实现：卡片、折叠卡、底部胶囊、动效
+│   ├── cards.rs         卡片外观、失效判定、颜色解析、文件配色、临时拖出文件
+│   ├── clip.rs          卡片夹五款造型、预览卡专属夹 B、回形针路径与配色
+│   ├── fold.rs          时间范围折叠（三日内 / 一周内 / 更早前）
+│   ├── category.rs      分类八色/底栏胶囊/卡片标记/分类管理面板（P3）
+│   ├── note.rs          备注三套常驻展示 + 备注弹窗（P3）
+│   ├── overlays.rs      预览与编辑浮层
+│   └── menu.rs          卡片右键菜单（方案 C：一叠便签 + 卡通回形针）、菜单几何与键盘
+├── clipboard/           剪贴板域
+│   ├── mod.rs           监听、解析、去重/上限/保留期、落库、复制写回
+│   ├── source.rs        来源应用进程名 + 图标导出（内容寻址落盘）
+│   ├── text.rs          全文缓存与按需读取、库内搜索、缩略图回填
+│   └── organize.rs      分类与备注的对外接口（P3）
+├── storage/             数据与时间
+│   ├── mod.rs           设置、便携数据目录（ClipLineData）与子目录
+│   ├── model.rs         数据模型 ClipItem / Kind、去重指纹、列表摘要
+│   ├── db/              SQLite 数据层（schema.sql 建表、单连接、PRAGMA、老库升级）
+│   │   ├── mod.rs       连接、PRAGMA（WAL 降级）、meta、uid、v1→v2 升级
+│   │   ├── item.rs      item / item_file / item_note 读写与淘汰
+│   │   ├── source_app.rs 来源应用维表（每程序一行，图标挂这里）
+│   │   ├── category.rs   分类增删改/排序/颜色 + 备注读写（P3）
+│   │   ├── asset.rs     图片/图标内容寻址落盘 + asset 元数据
+│   │   └── schema.sql   建表脚本（6 张表 8 个索引，无外键）
+│   └── timefmt.rs       本地日期分组与时间文案
+├── migrate/             旧数据迁移
+│   ├── mod.rs           Tauri 旧 schema 映射、三策略、来源汇总
+│   ├── legacy_json.rs   上一代 data.json → SQLite（改名留底）
+│   └── view.rs          迁移提示窗
+└── platform/            Win32 集成层
+    ├── mod.rs
+    ├── win_frame.rs     DPI 对齐、置顶、跟随鼠标定位
+    ├── hotkey.rs        全局快捷键（支持改键）
+    ├── hotkey_capture.rs 改键抓键钩子
+    ├── global_click.rs  点外部收起
+    ├── esc_hook.rs      Esc 收起
+    ├── single_instance.rs
+    ├── drag_out.rs      OLE 拖出
+    ├── ghost.rs         拖拽图像窗口
+    ├── log_file.rs      日志落盘：接管 stdout/stderr 写 %APPDATA%\clipline.chenclub.top\clipline.log
+    └── tray.rs          托盘图标与菜单
+~~~
+
+## 2. 分层与依赖方向
+
+~~~
+main.rs → app / line / clipboard / storage / migrate / platform
+line → clipboard（数据）、storage（时间/设置）、app（主题/文案/状态）、platform（窗口/拖拽）
+clipboard → storage（数据目录）
+migrate → clipboard（ClipItem）、storage（设置）
+platform → 只读 storage（热键位置）与 hotkey 句柄共享，不反向依赖 line/app
+app → platform（窗口置顶/托盘）单向
+~~~
+
+- platform 只跟系统打交道：不持有业务状态，需要的数据通过参数传入。
+- app 是壳层：窗口、设置、主题、文案；不直接操作剪贴板数据。
+- line 是视图层：可以读剪贴板数据，但不负责监听/持久化；写入一律走 clipboard 的公开函数。
+- clipboard / storage / migrate 是数据层：不依赖 UI，也不依赖 Win32 窗口。
+
+## 3. 文件组织标准
+
+1. 一个文件一个职责：如 cards.rs 只放卡片相关（外观/失效/颜色/临时文件），fold.rs 只放时间范围折叠。
+2. 超过 1000 行必须先评估：能按职责拆就拆（line 从 1723 行拆成 5 个文件）；确实强耦合的（一个函数里大量借 self 状态）保留现状，并在本文第 6 节记录理由。
+3. 建议阈值（软约束）：单文件 ≤ 800 行舒适，800–1000 行需要在提交说明/文档里写原因。
+4. 模块目录的入口文件用 mod.rs；子模块按功能命名，不用 utils.rs / helpers.rs / common.rs 这种无信息名字。
+5. 每个 mod.rs 顶部写一行「这个目录管什么」；每个函数保留中文注释（工程既有约定）。
+
+## 4. 按功能拆分原则
+
+- 先按领域分目录（app / line / clipboard / storage / migrate / platform），再按职责分文件（渲染 / 元素构件 / 范围模型 / 浮层）。
+- 判定归属时问一句：「这行代码改的是谁的状态？」
+  - 系统句柄、DPI、钩子、托盘的 Win32 调用 → platform；
+  - 卡片的绘制与点击 → line；
+  - 剪贴板读写与持久化 → clipboard；
+  - 设置/目录/时间格式 → storage；
+  - 旧数据兼容 → migrate；
+  - 跨窗口广播、主题、文案、设置窗 → app。
+- 同一份状态只允许一个归属：例如卡片列表只在 line::LineView 的内存副本与 clipboard::STORE 之间同步，不允许在别的模块再存一份。
+
+## 5. 模块路径变化（本次唯一接口层面的影响）
+
+公开函数名/类型名/参数名均未改，仅模块路径因目录化改变；引用已全量更新（9 个文件）。旧路径 → 新路径：
+
+| 旧 | 新 |
+|---|---|
+| crate::app_state | crate::shell::app_state |
+| crate::settings_view | crate::shell::settings（`open()`） |
+| crate::theme | crate::shell::theme |
+| crate::i18n | crate::shell::i18n |
+| crate::autostart | crate::shell::autostart |
+| crate::timefmt | crate::storage::timefmt |
+| crate::migrate_view | crate::migrate::view |
+| crate::win_frame | crate::platform::win_frame |
+| crate::hotkey / crate::hotkey_capture | crate::platform::hotkey / crate::platform::hotkey_capture |
+| crate::global_click / crate::esc_hook | crate::platform::global_click / crate::platform::esc_hook |
+| crate::single_instance | crate::platform::single_instance |
+| crate::tray | crate::platform::tray |
+| crate::drag_out / crate::ghost | crate::platform::drag_out / crate::platform::ghost |
+
+不变：crate::clipboard、crate::storage、crate::migrate、crate::line（对应文件改为同名目录下的 mod.rs，路径不变）。
+
+main.rs 里用 `use crate::shell::{app_state, settings, theme};` 引进来，业务代码只改模块路径。
+
+更名：`src/app/` → `src/shell/`（2026-11-24）。原因：包目录本来就叫 `app/`，`app/src/app/` 读起来像重复目录；壳层叫 shell 更直白。设置窗同时拆分：`shell/settings/` 下 mod（状态+逻辑）/ window（外壳）/ widgets / fonts / pages/（含 invoke 的 keycap、rope）。
+
+## 6. 本次未拆 / 暂缓与理由
+
+| 文件 | 行数 | 判断 |
+|---|---|---|
+| clipboard/mod.rs | 953 | 单一领域（剪贴板读写），Win32 导入集中在顶部，与 next_id/自我写入抑制标记强耦合。2026-11-26 数据层重构时拆出 source.rs（来源应用/图标），回到 800–1000 的下沿 |
+| clipboard/source.rs | 199 | 取所有者进程名 + 抽图标 + 内容寻址落盘，职责单一 |
+| migrate/mod.rs | 903 | 一次性迁移管线，映射/策略/单测同在一个流程里，拆开主要制造跳转成本，保留；2026-11-26 已把上一代 data.json 的导入拆到 legacy_json.rs |
+| migrate/legacy_json.rs | 185 | 上一代 data.json → SQLite：图片重登记、改名留底、失败回滚 |
+| storage/db/item.rs | 858 | item/item_file/item_note/item_image 四表的读写与淘汰，与上面 7 张表强绑定，保留；P2 后又加了摘要装载/搜索/缩略图，v4 又把图片三列搬进 item_image |
+| clipboard/text.rs | 103 | 全文缓存 + 按需读取 + 搜索 + 缩略图回填，单文件职责「正文按需」 |
+| storage/db/source_app.rs | 168 | 来源应用维表读写（upsert/装载），职责单一 |
+| storage/db/category.rs | 300 | 分类 CRUD/排序/颜色 + 备注读写；界面接线前暂挂 allow(dead_code)，接完删掉 |
+| storage/db/upgrade_tests.rs | 200 | v1 快照 + 升级/幂等单测，只测试用 |
+| storage/db/asset.rs | 242 | 内容寻址落盘 + 引用计数 |
+| storage/mod.rs | 259 | 设置 + 便携目录解析（CLIPLINE_DATA_DIR → exe 同级 → %LOCALAPPDATA%） |
+| line/render.rs | 1940 | 纯渲染实现，已超 1000：「继续拆需要把 render 函数切成多个方法，borrow 关系复杂、回归风险高」这条依然成立，暂缓（已把浮层拆到 overlays.rs、右键菜单拆到 menu.rs）；下次动这里优先抽「卡片网格」与「底栏」两个方法 |
+| line/mod.rs | 1079 | 状态 + 业务方法（菜单、编辑浮层、复制、分页、滚动都在这里）；已超 1000，理由是这些状态共享借用关系，再拆要先抽出独立的交互状态机，本轮不做，记录在此 |
+| line/clip.rs | 718 | 夹子造型库：五款卡片夹 + 预览夹 B + 回形针路径/配色，全是纯绘制函数，只依赖 palette 与尺寸参数；单文件职责单一（夹子），未超 800 |
+| shell/settings/window.rs | 420 | 窗口外壳：标题栏/侧栏/底栏/页面分发，规模合适 |
+| shell/settings/pages/look.rs | 563 | 外观页单页渲染 |
+| shell/settings/mod.rs | 264 | 状态与逻辑 |
+| shell/settings/pages/invoke/ | 275+204+80 | 呼出页按「页 / 键帽 / 绳」拆开 |
+
+## 7. 影响范围说明
+
+- Cargo.toml、包名、二进制名、数据目录、settings.json / data.json 结构：均未改动。
+- 公开函数签名、参数名、行为：未改动（重构只移动定义位置）。
+- 唯一变化是 crate 内部模块路径（见第 5 节），对最终二进制与用户行为无影响；cargo test 10 项通过，实机启动与卡片渲染冒烟通过。
+
+## 8. 新增文件放置规则
+
+1. 先判断领域目录；新建目录必须同时建 mod.rs 并在父 mod.rs 声明。
+2. 文件名用「职责」而不是「层」：overlays.rs、cards.rs 合格；utils.rs 不合格。
+3. 跨模块引用一律写 crate::领域::模块::项，禁止在别的目录里用裸模块名（main.rs 的 use 别名除外）。
+4. 测试跟随被测模块（单元测试放同文件 #[cfg(test)]）；跨模块集成测试再新建 tests/（目前没有）。
+5. 渲染细节只能放 line，Win32 调用只能放 platform；出现跨层调用先改结构。
+
+## 9. 开发检查清单（每次改动照做）
+
+- [ ] 构建前 taskkill /F /IM clipline-gpui.exe，再用 scripts/build.bat build（cmd 执行，先 vcvars64）。
+- [ ] 改完跑 scripts/build.bat test，确认 test result: ok。
+- [ ] UI 改动必须用沙箱数据目录验证：设环境变量 `CLIPLINE_DATA_DIR` 指向临时目录再启动（数据层重构后不再跟 APPDATA 走）；禁止对真实 exe 目录 / 真实 %APPDATA% 跑；验收看沙箱里的 `clipline.sqlite3` 与 `settings.json` 是否符合预期。
+- [ ] 新增文件在正确目录、mod 已声明、无裸模块名引用。
+- [ ] 单文件超过 800 行要写理由；超过 1000 行先评估拆分（第 3 节）。
+- [ ] **性能与内存是硬指标**：新增功能先评估常驻内存与每帧开销；避免在 render/动画循环里做无谓的分配、克隆和大对象遍历；能用事件驱动就不要加轮询。
+- [ ] **参照设计稿要尽量像素级复刻**：尺寸/间距/颜色/圆角/字号按设计稿量着写；无法复刻（GPUI 缺能力、字体/图标资源缺失、功能未实现）要在文档或回复里说明原因，并给出近似方案；截图验收时必须和设计稿对照（同尺寸、同状态），不要只看“能跑”。
+- [ ] **交互必须有反馈**：hover / 按下 / 开关 / 弹窗都要有动效或状态变化，禁止“死跳转”；新增界面必须同时设计 hover、focus、打开/关闭动效（GPUI 里可用 .hover()/.cursor_pointer()/动画状态帧）。
+- [ ] **任何卡片/浮层/胶囊都要考虑自适应**：长文字（来源名、标题、路径、URL）要截断或省略，不能压住右侧图标/按钮；宽度按可用空间算，不写死；设计稿阶段同样要按最长的真实内容自检一遍。
+- [ ] 函数带中文注释；不改无关代码、不做无关格式化、不引入无关依赖。
+- [ ] 同步更新 docs/FEASIBILITY.md 第 16 节（进度/结构表）与本文（若目录规则变了）。
+
+## 10. 待确认 / 假设
+
+- 假设：本次不引入新依赖、不改 Cargo.toml；模块路径重排已在 FEASIBILITY 16.2 与本文记录，如有外部脚本引用旧路径需同步（当前仓库内无外部引用）。
+- 待确认：是否需要把 line 内部项（cards::card 等）提升为 pub(crate) 供未来跨模块复用；当前保持 pub(super) 最小暴露。
+- 已清：main.rs 里的 --spike / --ime / --ime-normal / --bench 测试视图（SpikeView / ImeView / BenchView 约 300 行）随 M0 spike 收工一并删除，入口只留正式流程与 --settings。spike 结论见 docs/SPIKE.md。
+- 暂缓：clipboard 与 line/render 的进一步拆分（理由见第 6 节），等对应功能扩张时再做。

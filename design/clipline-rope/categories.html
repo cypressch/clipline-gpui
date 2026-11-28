@@ -1,0 +1,941 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="desktop windows">
+<title>分类 · P3 方案评审 · ClipLine</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="clips.css">
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 0 0 64px;
+    background: var(--bg-warm); color: var(--ink);
+    font-family: var(--font); font-size: var(--fs-13);
+    -webkit-font-smoothing: antialiased;
+  }
+  h1,h2,h3,h4,p,ul,ol,figure { margin: 0; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  code { font-family: var(--mono); font-size: 11.5px; }
+
+  .top {
+    padding: 28px 40px 22px; background: var(--surface); border-bottom: 1px solid var(--line);
+  }
+  .top h1 { font-size: var(--fs-18); font-weight: 600; letter-spacing: .2px; }
+  .top .lede { margin-top: 8px; max-width: 900px; font-size: var(--fs-12); line-height: 1.85; color: var(--muted); }
+  .top .lede b { color: var(--ink); font-weight: 600; }
+
+  main { max-width: 1320px; margin: 0 auto; padding: 0 20px; }
+  .block {
+    margin-top: 22px; padding: 22px 24px 24px; background: var(--surface);
+    border-radius: var(--r-md); box-shadow: var(--shadow-soft);
+  }
+  .block > h2 { font-size: var(--fs-15); font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .block > h2 .idx { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; background: var(--primary-soft); color: var(--primary-deep); font-size: 11px; font-weight: 700; }
+  .block > .hint { margin-top: 8px; font-size: var(--fs-12); line-height: 1.8; color: var(--muted); max-width: 1040px; }
+  .block > .hint b { color: var(--ink); font-weight: 600; }
+  .badge-rec {
+    display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px;
+    background: var(--primary-soft); color: var(--primary-deep); font-size: 10px; font-weight: 700;
+  }
+  .badge-alt {
+    display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px;
+    background: var(--surface-2); color: var(--muted); font-size: 10px; font-weight: 700;
+  }
+
+  /* ── 舞台：1280 宽，与绳子窗口 1:1 ───────────────────── */
+  .stage {
+    position: relative; width: 1280px; height: 150px; margin-top: 16px;
+    border-radius: 10px; overflow: hidden;
+    background: linear-gradient(180deg, #FCFAF8, #F6F2EE);
+    border: 1px solid var(--line);
+  }
+  .stage-note { margin-top: 6px; font-size: 11px; color: var(--muted); }
+
+  /* 底部胶囊行（照 render.rs：dock h35 · 胶囊 h24 · 字号 11 · gap 4 · 内边距 8） */
+  .dock {
+    position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
+    height: 35px; display: flex; align-items: center; gap: 4px; padding: 0 8px;
+    background: rgba(255,255,255,.94); border-radius: 999px;
+    box-shadow: 0 1px 2px rgba(62,52,46,.06), 0 8px 18px rgba(62,52,46,.10);
+    white-space: nowrap;
+  }
+  .d-ico { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: var(--ink-2); }
+  .d-pill, .d-ghost, .d-add {
+    height: 24px; padding: 0 8px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11px; color: var(--ink-2); white-space: nowrap;
+  }
+  .d-pill:hover, .d-ghost:hover, .d-add:hover { background: var(--surface-2); }
+  .d-pill.on { background: var(--primary); color: #fff; }
+  .d-sep { width: 1px; height: 14px; background: var(--line); margin: 0 4px; }
+  .d-search {
+    height: 24px; padding: 0 9px; border-radius: 999px; display: inline-flex; align-items: center; gap: 5px;
+    background: var(--surface-2); color: var(--muted); font-size: 11px;
+  }
+  .d-stat { font-size: 11px; color: var(--muted); margin-left: 6px; font-variant-numeric: tabular-nums; }
+
+  /* 分类胶囊：色点 + 名字；选中 = 分类色实底 */
+  .cat { height: 24px; padding: 0 9px 0 7px; border-radius: 999px; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--ink-2); }
+  .cat:hover { background: var(--surface-2); }
+  .cat .dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
+  .cat.on { color: #fff; }
+  .cat.on .dot { background: #fff !important; }
+  /* 添加按钮：虚线胶囊，图标+文字 */
+  .d-add {
+    border: 1px dashed var(--line-strong); color: var(--muted); padding: 0 9px 0 7px; gap: 4px;
+  }
+  .d-add:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+  /* 折叠 +N */
+  .d-more { height: 24px; padding: 0 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); background: var(--surface-2); }
+  .d-more .mini { width: 5px; height: 5px; border-radius: 50%; }
+
+  /* 投放态（拖拽时） */
+  .dock.dropping .cat { outline: 1.5px dashed rgba(62,52,46,.28); outline-offset: -1px; }
+  .dock.dropping .cat.hot { height: 28px; padding: 0 12px 0 8px; color: #fff; }
+  .dock.dropping .cat.hot .plus { display: inline-flex; }
+  .cat .plus { display: none; align-items: center; justify-content: center; width: 12px; height: 12px; border-radius: 50%; background: rgba(255,255,255,.9); color: #2E2A2C; font-size: 10px; font-weight: 700; }
+
+  /* ── 卡片（180×204，与实现一致） ───────────────────── */
+  .cards { display: flex; gap: 10px; margin-top: 18px; align-items: flex-start; }
+  .card {
+    position: relative; width: 180px; height: 204px; padding: 14px 12px 30px;
+    background: var(--surface); border-radius: 10px;
+    box-shadow: 0 1px 2px rgba(62,52,46,.06), 0 8px 18px rgba(62,52,46,.10);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .card .peg-slot { position: absolute; left: 50%; top: -15px; width: 17px; height: 34px; margin-left: -8.5px; z-index: 4; }
+  .card .no {
+    position: absolute; top: 8px; right: 8px; min-width: 18px; height: 18px; padding: 0 4px;
+    border-radius: 6px; background: var(--bg-warm); color: var(--primary-deep);
+    font-size: 11px; font-weight: 600; display: grid; place-items: center;
+  }
+  .card .text {
+    font-size: var(--fs-13); line-height: 1.55; color: var(--ink);
+    display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .card .src {
+    position: absolute; left: 10px; bottom: 7px;
+    display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px;
+    border-radius: 999px; background: #FFFDFB; border: 1px dashed rgba(206,194,192,.8);
+    font-size: 11px; color: var(--muted); line-height: 1;
+  }
+
+  /* A：顶部 3px 色带 */
+  .card.style-a .band {
+    position: absolute; left: 0; right: 0; top: 0; height: 3px;
+    border-radius: 10px 10px 0 0;
+  }
+  /* B：左上角牛皮标签（占一行） */
+  .card.style-b { padding-top: 36px; }
+  .card.style-b .text { -webkit-line-clamp: 3; }
+  .card.style-b .tag {
+    position: absolute; left: 10px; top: 10px; height: 18px; padding: 0 7px 0 6px;
+    display: inline-flex; align-items: center; gap: 4px; border-radius: 4px;
+    font-size: 10px; font-weight: 600; letter-spacing: .2px; max-width: 130px;
+    white-space: nowrap; overflow: hidden;
+  }
+  .card.style-b .tag .dot { width: 5px; height: 5px; border-radius: 50%; }
+  /* C：整纸淡染 + 描边（越界方案） */
+  .card.style-c { border: 1px solid; }
+  .card.style-c .band { display: none; }
+
+  /* 2× 局部：只放大卡片顶部（含夹子），裁 96 高 */
+  .zoom { position: relative; width: 180px; height: 96px; overflow: hidden; margin: 0; }
+  .zoom .inner { transform: scale(2); transform-origin: top left; margin-top: 30px; }
+
+  /* 备注便签条（本节只是示意，详见 note.html） */
+  .card .note-strip {
+    position: absolute; left: 12px; right: 12px; bottom: 30px; height: 22px;
+    display: flex; align-items: center; gap: 5px; padding: 0 7px;
+    border-radius: 4px; font-size: 11px; color: var(--ink-2);
+    background: rgba(192,53,43,.07); border-left: 2px solid var(--primary);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  /* ── 管理面板 ──────────────────────────────────────── */
+  /* 面板：居中于绳窗 */
+  .stage-mid {
+    position: relative; height: 470px; margin-top: 16px; border-radius: 10px;
+    border: 1px solid var(--line); background: linear-gradient(180deg, #FCFAF8, #F6F2EE);
+    display: grid; place-items: center;
+  }
+  .stage-mid .dimline { position: absolute; left: 12px; right: 12px; top: 80px; height: 1px; background: var(--line); opacity: .7; }
+  .stage-mid .dimline.b { top: auto; bottom: 80px; }
+  .stage-mid .wlabel { position: absolute; left: 50%; transform: translateX(-50%); bottom: 10px; font-size: 10.5px; color: var(--muted); }
+  .panel.mid { width: 360px; }
+  /* 分类名输入框：不是“标准输入框”，是纸上的一条横线 + 左侧色点 */
+  .nm { display: flex; align-items: center; gap: 8px; }
+  .nm .cd2 { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+  .nm .field {
+    position: relative; flex: 1 1 auto; height: 30px; display: flex; align-items: center;
+    padding: 0 2px; border-bottom: 1px solid rgba(192,53,43,.35);
+  }
+  .nm .field .txt { font-size: 13px; color: var(--ink); }
+  .nm .field .ph { font-size: 13px; color: var(--muted); opacity: .7; }
+  .nm .field .caret2 { width: 1.5px; height: 15px; background: var(--primary); margin-left: 1px; }
+  .nm .field .count2 { margin-left: auto; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .nm .field.focus { border-bottom: 2px solid var(--primary); background: linear-gradient(180deg, rgba(192,53,43,0), rgba(192,53,43,.05)); }
+  .nm .field.err { border-bottom: 1px solid #C0352B; }
+  .nm .field.err .count2 { color: #C0352B; }
+  .nm .errmsg { margin-top: 4px; margin-left: 16px; font-size: 11px; color: #C0352B; }
+
+  /* 列表区滚动（最多 5 行） */
+  .panel .list.scroll { max-height: 120px; overflow-y: auto; }
+  /* 编辑区：输入 + 色板 + 回显 + 按钮 */
+  .editor { border-top: 1px dashed var(--line); padding: 8px 12px 10px; background: #FFFDFB; }
+  .editor .lab { font-size: 10.5px; color: var(--muted); margin-bottom: 6px; }
+  .editor .nm-input { height: 28px; width: 100%; padding: 0 8px; border-radius: 6px; border: 1px solid var(--primary);
+    background: #fff; font-size: 12.5px; color: var(--ink); display: flex; align-items: center; }
+  .editor .nm-input .caret { width: 1px; height: 14px; background: var(--primary); margin-left: 1px; }
+  .editor .sw { display: flex; gap: 10px; margin-top: 8px; }
+  .editor .sw span { width: 22px; height: 22px; border-radius: 50%; position: relative; }
+  .editor .sw span.on { width: 26px; height: 26px; margin: -2px 0; box-shadow: 0 0 0 2px #fff, 0 0 0 4px currentColor; }
+  .editor .sw span.on::after {
+    content: "✓"; position: absolute; right: -4px; bottom: -4px; width: 14px; height: 14px;
+    border-radius: 50%; background: #fff; color: currentColor; font-size: 9px; font-weight: 700;
+    display: grid; place-items: center; box-shadow: 0 1px 2px rgba(0,0,0,.22);
+  }
+  /* 回显：一处展示“选中的颜色 + 输入的字” */
+  .echo { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: var(--surface-2); }
+  .echo .lbl { font-size: 10.5px; color: var(--muted); }
+  .echo .pill { margin-left: auto; height: 24px; padding: 0 10px 0 8px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: #fff; }
+  .echo .pill i { width: 6px; height: 6px; border-radius: 50%; background: #fff; }
+  .echo .big { width: 24px; height: 24px; border-radius: 6px; flex: 0 0 auto; }
+
+  .panel-row { display: flex; gap: 18px; align-items: flex-start; margin-top: 18px; flex-wrap: wrap; }
+  .panel {
+    width: 320px; background: var(--surface); border-radius: 12px;
+    box-shadow: 0 6px 14px rgba(62,52,46,.10), 0 18px 40px rgba(62,52,46,.14);
+    overflow: hidden;
+  }
+  .panel .ph { height: 44px; padding: 0 14px; display: flex; align-items: center; gap: 8px; border-bottom: 1px dashed var(--line); }
+  .panel .ph b { font-size: 13px; font-weight: 600; }
+  .panel .ph .sub { font-size: 11px; color: var(--muted); }
+  .panel .ph .x { margin-left: auto; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; color: var(--muted); }
+  .panel .ph .x:hover { background: #F4F1EF; color: var(--ink); }
+  .panel .list { padding: 6px; }
+  .row {
+    position: relative; height: 40px; padding: 0 6px 0 4px; border-radius: 8px;
+    display: flex; align-items: center; gap: 8px; font-size: 12.5px;
+  }
+  .row:hover { background: var(--surface-2); }
+  .row .grip { width: 12px; height: 16px; display: grid; grid-template-columns: repeat(2, 2px); gap: 2px; align-content: center; justify-content: center; color: var(--line-strong); }
+  .row .grip i { width: 2px; height: 2px; border-radius: 50%; background: currentColor; }
+  .row .cd { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; }
+  .row .nm { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .cnt { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .row .op { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; color: var(--muted); }
+  .row .op:hover { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(62,52,46,.12); }
+  .row.dragging { background: #fff; box-shadow: 0 6px 14px rgba(62,52,46,.16); }
+  .row.dragging .grip { color: var(--ink-2); }
+  .panel .add {
+    height: 36px; margin: 4px 6px 8px; border: 1px dashed var(--line-strong); border-radius: 8px;
+    display: flex; align-items: center; justify-content: center; gap: 5px;
+    font-size: 12px; color: var(--muted);
+  }
+  .panel .add:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+  /* 编辑行（就地展开） */
+  .row.edit { height: 96px; display: block; padding: 8px; background: var(--surface-2); }
+  .row.edit .nm-input {
+    height: 28px; width: 100%; padding: 0 8px; border-radius: 6px; border: 1px solid var(--primary);
+    background: #fff; font-size: 12.5px; color: var(--ink); display: flex; align-items: center;
+  }
+  .row.edit .nm-input .caret { width: 1px; height: 14px; background: var(--primary); margin-left: 1px; }
+  .row.edit .sw { display: flex; gap: 8px; margin-top: 10px; }
+  .row.edit .sw span { width: 18px; height: 18px; border-radius: 50%; }
+  .row.edit .sw span.on { box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px currentColor; }
+  .row.edit .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+  .btn-s { height: 26px; padding: 0 10px; border-radius: 999px; font-size: 11.5px; }
+  .btn-s.ghost { color: var(--ink-2); }
+  .btn-s.ghost:hover { background: #EDE7E2; }
+  .btn-s.primary { background: var(--primary); color: #fff; }
+  /* 删除确认（就地） */
+  .row.confirm { height: 64px; display: block; padding: 8px; background: #FDF3F1; }
+  .row.confirm .q { font-size: 11.5px; color: #8C3128; line-height: 1.5; }
+  .row.confirm .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+  .btn-s.danger { background: #C0352B; color: #fff; }
+
+  /* 数字标注 */
+  .dim { font-size: 11px; color: var(--muted); }
+  .figcap { margin-top: 8px; font-size: var(--fs-12); color: var(--ink-2); line-height: 1.65; }
+  .figcap b { display: block; color: var(--ink); font-weight: 600; }
+
+  table { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+  th { font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  td.n { font-family: var(--mono); font-size: 11px; color: var(--ink-2); }
+  .rules { margin-top: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 22px; }
+  .rule { display: flex; gap: 8px; font-size: 12px; line-height: 1.75; color: var(--ink-2); }
+  .rule i { flex: 0 0 auto; width: 5px; height: 5px; margin-top: 8px; border-radius: 50%; background: var(--primary); }
+  .footnote { margin-top: 18px; font-size: 11px; color: var(--muted); line-height: 1.8; }
+
+  /* 色板 */
+  .swatches { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+  .sw-item { width: 74px; }
+  .sw-dot { width: 34px; height: 34px; border-radius: 10px; }
+  .sw-name { margin-top: 5px; font-size: 10.5px; color: var(--ink-2); }
+  .sw-hex { font-family: var(--mono); font-size: 10px; color: var(--muted); }
+  .on-dark { background: #36373C; border-radius: 10px; padding: 10px; margin-top: 12px; }
+  .on-dark .sw-dot { box-shadow: 0 0 0 1px rgba(255,255,255,.10); }
+  .on-dark .sw-name { color: #D8D4D0; }
+  .on-dark .sw-hex { color: #9A9490; }
+
+  /* ── 自定义取色（第 9 格 + 取色纸片） ───────────────── */
+  /* 色板行 9 格：八色 20 圆 + 第 9 格虚线「＋」；选中不做尺寸跳变，靠双环 + ✓ */
+  .sw9 { display: flex; align-items: center; gap: 6px; }
+  .sw9 .s { position: relative; flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%; }
+  .sw9 .s.on { box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px currentColor; }
+  .sw9 .s.on::after {
+    content: "✓"; position: absolute; right: -4px; bottom: -4px; width: 12px; height: 12px;
+    border-radius: 50%; background: #fff; color: currentColor; font-size: 8px; font-weight: 700;
+    display: grid; place-items: center; box-shadow: 0 1px 2px rgba(0,0,0,.22);
+  }
+  .sw9 .s.hover { box-shadow: 0 0 0 3px rgba(62,52,46,.14); }
+  .sw9 .s.add {
+    background: #fff; border: 1px dashed rgba(62,52,46,.40); color: var(--ink-2);
+    display: grid; place-items: center; font-size: 11px; line-height: 1; box-sizing: border-box;
+  }
+  .sw9 .s.add:hover, .sw9 .s.add.hot { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+  /* 取色纸片：贴在色板行上方 6px，向上开，绝不遮保存/取消 */
+  .pick {
+    width: 248px; padding: 8px; border-radius: 8px; background: var(--surface);
+    border: 1px solid rgba(192,53,43,.24);
+    box-shadow: 0 6px 14px rgba(62,52,46,.12), 0 14px 30px rgba(62,52,46,.16);
+  }
+  .pick .hd { display: flex; align-items: baseline; margin-bottom: 6px; }
+  .pick .hd b { font-size: 11px; font-weight: 600; color: var(--ink); }
+  .pick .hd .hex { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--muted); }
+  .pick .grid { display: grid; grid-template-columns: repeat(12, 15px); gap: 4px; }
+  .pick .grid i { display: block; position: relative; width: 15px; height: 15px; border-radius: 3px; }
+  .pick .grid i.on { box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px #2E2A2C; }
+  .pick .grid i.on::after { content: "✓"; position: absolute; inset: 0; font-size: 8px; color: #fff; display: grid; place-items: center; text-shadow: 0 0 1px rgba(0,0,0,.5); }
+  .pick .grid i.hover { box-shadow: 0 0 0 1.5px rgba(46,42,44,.45); }
+  .pick .row2 { display: flex; align-items: center; gap: 6px; margin-top: 7px; }
+  .pick .inp {
+    flex: 1 1 auto; height: 22px; padding: 0 6px; display: flex; align-items: center;
+    background: #fff; border-bottom: 1px solid rgba(192,53,43,.35); border-radius: 3px 3px 0 0;
+    font-family: var(--mono); font-size: 11px; color: var(--ink);
+  }
+  .pick .inp .hash { color: var(--muted); margin-right: 2px; }
+  .pick .inp .caret3 { width: 1px; height: 12px; background: var(--primary); margin-left: 1px; }
+  .pick .inp.err { border-bottom-color: #C0352B; }
+  .pick .ok { height: 22px; padding: 0 9px; border-radius: 999px; background: var(--primary); color: #fff; font-size: 11px; display: grid; place-items: center; }
+  .pick .ok.off { background: #F4F1EF; color: #A79E99; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1>分类 · P3 方案评审（卡片怎么显出分类 / 胶囊行 / 管理面板 / 拖拽归入）</h1>
+  <p class="lede">
+    全部尺寸按实机 1:1：绳窗宽 <b>1280</b>、底部胶囊行高 <b>35</b>、胶囊 <b>h24 · 字号 11 · gap 4</b>、卡片 <b>180×204 · r10</b>（与 <code>render.rs</code> / <code>cards.rs</code> 一致）。
+    小节 2 的三种卡片着色是<b>三套可并存</b>的方案，小节 3–4 各给一个推荐 + 一个备选；这一页只做评审，不参与 UI 验收。
+  </p>
+</header>
+
+<main>
+
+  <!-- ① 胶囊行 -->
+  <section class="block">
+    <h2><span class="idx">1</span>底部胶囊行 · 分类放在「文件」右边</h2>
+    <p class="hint">
+      顺序：<b>收起 · 全部 文字 链接 颜色 图片 文件 ｜ 分类1 分类2 分类3 [+] ｜ 搜索 截图 按日期 ★ 分享 共 N 条</b>。
+      分类胶囊沿用类型胶囊的尺寸（h24 / 字号 11 / gap 4），靠<b>左侧 6px 色点</b>认分类；<b>选中时整颗胶囊换成该分类色实底 + 白字</b>（不再用 accent），一眼就知道当前筛的是哪个分类。
+      分类胶囊后面是<b>虚线「+ 分类」按钮</b>（图标 + 文字），点它开分类管理。
+    </p>
+
+    <div class="stage">
+      <div class="dock" id="dockNormal">
+        <button class="d-ico" aria-label="收起筛选栏">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M7 12h10M10 17h4"/></svg>
+        </button>
+        <button class="d-pill on">全部</button>
+        <button class="d-pill">文字</button>
+        <button class="d-pill">链接</button>
+        <button class="d-pill">颜色</button>
+        <button class="d-pill">图片</button>
+        <button class="d-pill">文件</button>
+        <span class="d-sep"></span>
+        <button class="cat"><span class="dot" style="background:#C0553B"></span>提示词</button>
+        <button class="cat on" style="background:#C08A2E"><span class="dot"></span>宝藏链接</button>
+        <button class="cat"><span class="dot" style="background:#4A7C59"></span>代码片段<span class="plus" style="display:inline-flex">+</span></button>
+        <button class="d-add">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+          分类
+        </button>
+        <span class="d-sep"></span>
+        <div class="d-search">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+          搜索…
+        </div>
+        <button class="d-ghost">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16"/></svg>
+          按日期
+        </button>
+        <button class="d-ghost" style="color:#C08A2E">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.2 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"/></svg>
+        </button>
+        <span class="d-stat">共 213 条</span>
+      </div>
+    </div>
+    <p class="stage-note">↑ 1:1。第三颗「代码片段」是悬停态示意（右侧出现 + 号只在拖拽时出现，见小节 4）。</p>
+
+    <div class="rules">
+      <div class="rule"><i></i><span><b>颜色是分类的身份，不跟主题变</b>：八色固定值（小节 5），六套主题下都用同一套——否则用户给「提示词」选的砖红，换主题就变了。</span></div>
+      <div class="rule"><i></i><span><b>色点 6px 是唯一的常态色信号</b>：胶囊不加整块底色（会和类型胶囊抢眼），选中才用实底。</span></div>
+      <div class="rule"><i></i><span><b>溢出就折叠</b>：分类最多常态显示 <b>5 个</b>，第 6 个起折进「+N」胶囊（点开是一个下拉，行高 30，色点 + 名字 + 条数）。避免把搜索框挤出窗口。</span></div>
+      <div class="rule"><i></i><span><b>没有分类时不占位</b>：一个分类都没有就只剩「+ 分类」按钮；分隔符只在有分类时出现。</span></div>
+    </div>
+
+    <div class="stage" style="height:96px;margin-top:18px">
+      <div class="dock">
+        <button class="d-ico" aria-label="收起筛选栏">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M7 12h10M10 17h4"/></svg>
+        </button>
+        <button class="d-pill on">全部</button>
+        <button class="d-pill">文字</button>
+        <button class="d-pill">链接</button>
+        <button class="d-pill">颜色</button>
+        <button class="d-pill">图片</button>
+        <button class="d-pill">文件</button>
+        <span class="d-sep"></span>
+        <button class="cat"><span class="dot" style="background:#C0553B"></span>提示词</button>
+        <button class="cat"><span class="dot" style="background:#C08A2E"></span>宝藏链接</button>
+        <button class="cat"><span class="dot" style="background:#4A7C59"></span>代码片段</button>
+        <button class="cat"><span class="dot" style="background:#2B6CB0"></span>灵感</button>
+        <button class="cat"><span class="dot" style="background:#8A5A87"></span>待整理</button>
+        <button class="d-more"><span class="mini" style="background:#2F6F6B"></span><span class="mini" style="background:#D373A0"></span><span class="mini" style="background:#4A4E56"></span>+3</button>
+        <button class="d-add">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+          分类
+        </button>
+        <span class="d-sep"></span>
+        <div class="d-search">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+          搜索…
+        </div>
+        <span class="d-stat">共 213 条</span>
+      </div>
+    </div>
+    <p class="stage-note">↑ 分类超过 5 个：第 6 个起折成「三个小色点 +3」，点开下拉。</p>
+  </section>
+
+  <!-- ② 卡片着色 -->
+  <section class="block">
+    <h2><span class="idx">2</span>卡片怎么显出分类 · 三套方案（可都做，设置里切）</h2>
+    <p class="hint">
+      诉求是「一眼看出这张卡加了分类」，所以三套都保证<b>不遮挡正文、不压右侧控件、图片/颜色卡也成立</b>。
+      A 是默认（最省、最不挑卡型）；B 多给了分类名；C 最强但会把纸染成彩色——<b>跟「纸卡恒白」那条规范冲突</b>，要你点头才动。
+    </p>
+
+    <div class="cards">
+      <div class="card style-a">
+        <span style="position:absolute;left:0;right:0;top:0;height:3px;border-radius:10px 10px 0 0;background:#C0553B"></span>
+        <span class="peg-slot"><span class="clip clip--wood"><span class="seam"></span><span class="spring"></span><span class="groove"></span><span class="hl"></span><span class="split"></span></span></span>
+        <span class="no">1</span>
+        <p class="text">下周迭代计划：先修导入、再补分类管理，最后统一空状态文案</p>
+        <span class="src">记事本</span>
+      </div>
+      <div class="card style-b">
+        <span class="peg-slot"><span class="clip clip--wood"><span class="seam"></span><span class="spring"></span><span class="groove"></span><span class="hl"></span><span class="split"></span></span></span>
+        <span class="no">2</span>
+        <span class="tag" style="background:rgba(192,138,46,.14);color:#8A5F16"><span class="dot" style="background:#C08A2E"></span>宝藏链接</span>
+        <p class="text">GPUI 中文文档 https://gpui.rs/docs</p>
+        <span class="src">浏览器</span>
+      </div>
+      <div class="card style-c" style="background:rgba(74,124,89,.07);border-color:rgba(74,124,89,.30)">
+        <span class="peg-slot"><span class="clip clip--wood"><span class="seam"></span><span class="spring"></span><span class="groove"></span><span class="hl"></span><span class="split"></span></span></span>
+        <span class="no">3</span>
+        <p class="text">塑料弹簧夹：一块塑料，顶上拇指孔，腰上一根钢弹簧</p>
+        <span class="src">取色器</span>
+      </div>
+      <div class="card style-a">
+        <span style="position:absolute;left:0;right:0;top:0;height:3px;border-radius:10px 10px 0 0;background:#2B6CB0"></span>
+        <span class="peg-slot"><span class="clip clip--wood"><span class="seam"></span><span class="spring"></span><span class="groove"></span><span class="hl"></span><span class="split"></span></span></span>
+        <span class="no">4</span>
+        <span class="note-strip"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4.5 19.5l4-1 9-9a2.1 2.1 0 0 0-3-3l-9 9-1 4z"/></svg>这条要发给客户，先别删</span>
+        <p class="text" style="-webkit-line-clamp:3">下周迭代计划：先修导入、再补分类管理</p>
+        <span class="src">记事本</span>
+      </div>
+    </div>
+
+    <div class="cards" style="margin-top:14px">
+      <figure class="zoom"><div class="inner"><div class="card style-a" style="width:180px;height:204px">
+        <span style="position:absolute;left:0;right:0;top:0;height:3px;border-radius:10px 10px 0 0;background:#C0553B"></span>
+        <span class="peg-slot"><span class="clip clip--wood"><span class="seam"></span><span class="spring"></span><span class="groove"></span><span class="hl"></span><span class="split"></span></span></span>
+        <span class="no">1</span><p class="text">下周迭代计划：先修导入、再补分类管理</p></div></div></figure>
+      <figure class="zoom"><div class="inner"><div class="card style-b" style="width:180px;height:204px">
+        <span class="peg-slot"><span class="clip clip--wood"><span class="seam"></span><span class="spring"></span><span class="groove"></span><span class="hl"></span><span class="split"></span></span></span>
+        <span class="no">2</span>
+        <span class="tag" style="background:rgba(192,138,46,.14);color:#8A5F16"><span class="dot" style="background:#C08A2E"></span>宝藏链接</span>
+        <p class="text">GPUI 中文文档</p></div></div></figure>
+      <figure class="zoom"><div class="inner"><div class="card style-c" style="width:180px;height:204px;background:rgba(74,124,89,.07);border-color:rgba(74,124,89,.30)">
+        <span class="peg-slot"><span class="clip clip--wood"><span class="seam"></span><span class="spring"></span><span class="groove"></span><span class="hl"></span><span class="split"></span></span></span>
+        <span class="no">3</span><p class="text">塑料弹簧夹</p></div></div></figure>
+    </div>
+    <p class="stage-note">↑ 上面三个是 2× 局部（纸顶 + 夹子 + 分类标记），给人看细节用；实机一律 1:1。</p>
+
+    <table>
+      <thead><tr><th>方案</th><th>卡片上长什么样</th><th>代价 / 风险</th><th>判断</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><b>A 顶部 3px 色带</b><br><span class="badge-rec">推荐 · 默认</span></td>
+          <td class="n">通栏 3px，贴在卡顶内侧，圆角跟着 r10</td>
+          <td>看不到分类名（只有颜色）；三张同色卡要开筛选才知道是哪个分类</td>
+          <td>最省、最不挑卡型；图片卡/颜色卡上照样成立；<b>明显度够</b></td>
+        </tr>
+        <tr>
+          <td><b>B 左上角牛皮标签</b><br><span class="badge-alt">备选</span></td>
+          <td class="n">18 高圆角小标签：5px 色点 + 10px 分类名，底色 = 分类色 14%</td>
+          <td>正文从 4 行降到 3 行（内容区下移 22）；长分类名要截断（max 130）</td>
+          <td>唯一能直接读到分类名的方案；适合分类不多的用户</td>
+        </tr>
+        <tr>
+          <td><b>C 整纸淡染 + 描边</b><br><span class="badge-alt">越界 · 需你点头</span></td>
+          <td class="n">卡底 = 白混分类色 7%，边 = 分类色 30% 的 1px</td>
+          <td>纸不再是纯白（FEASIBILITY「纸卡恒白」要改）；浅色分类在白底绳上几乎看不出，深色分类又压字</td>
+          <td>区分度最强，但整套视觉会变「彩色便签」；只在你想要最强分类感时选</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="rules">
+      <div class="rule"><i></i><span><b>三套只动「卡片画什么」，不动布局</b>：A 是 3px 覆盖层、B 是内容区 padding 14→36、C 是背景与描边；同一个 <code>peg_element</code>、同一套 hover/拖拽逻辑。</span></div>
+      <div class="rule"><i></i><span><b>A 的色带要跟夹子同层序</b>：色带画在纸面之上、夹子之下（夹子仍压在纸顶），否则夹子会被色带切一半。</span></div>
+      <div class="rule"><i></i><span><b>分类色在 150% DPI 下 3px = 4.5 物理 px</b>，够粗；<b>不要</b>为了醒目加到 4px 以上，会抢夹子的位置。</span></div>
+      <div class="rule"><i></i><span><b>「未分类」不画任何标记</b>：不设灰色带、不设灰标签，避免满屏灰条。</span></div>
+    </div>
+  </section>
+
+  <!-- ③ 管理面板 -->
+  <section class="block">
+    <h2><span class="idx">3</span>分类管理面板 · 绳窗正中间弹出</h2>
+    <p class="hint">
+      入口两个：底部「+ 分类」按钮、右键分类胶囊「管理分类…」。面板改为<b>绳窗正中间</b>（水平/垂直都居中，360×368），不再靠左、不再压卡片；点面板外 / Esc 关闭。
+      结构分两段：<b>上面是列表</b>（行高 40，超过 5 行内部滚动），<b>下面是固定编辑区</b>（名字输入 + 八色板 + <b>回显条</b> + 保存/取消）。新增与编辑都用这同一个编辑区，列表行不再“就地变高”。
+    </p>
+
+    <div class="stage-mid">
+      <span class="dimline"></span><span class="dimline b"></span>
+      <span class="wlabel">绳窗 1280×427 · 面板垂直居中</span>
+
+      <figure class="panel mid" style="margin:0">
+        <div class="ph"><b>分类管理</b><span class="sub">拖动左侧手柄排序</span><span class="x">✕</span></div>
+        <div class="list scroll">
+          <div class="row"><span class="grip"><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="cd" style="background:#C0553B"></span><span class="nm">提示词</span><span class="cnt">42</span><span class="op">✎</span><span class="op">✕</span></div>
+          <div class="row"><span class="grip"><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="cd" style="background:#C08A2E"></span><span class="nm">宝藏链接</span><span class="cnt">18</span><span class="op">✎</span><span class="op">✕</span></div>
+          <div class="row dragging"><span class="grip"><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="cd" style="background:#4A7C59"></span><span class="nm">代码片段</span><span class="cnt">7</span><span class="op">✎</span><span class="op">✕</span></div>
+        </div>
+        <div class="add" style="margin:0 6px 8px">＋ 新建分类</div>
+        <div class="editor">
+          <div class="nm"><span class="cd2" style="background:#4A7C59"></span><div class="field focus"><span class="txt">代码片段</span><span class="caret2"></span><span class="count2">4/8</span></div></div>
+          <div class="sw" style="margin-top:10px">
+            <span style="background:#C0553B;color:#C0553B"></span>
+            <span style="background:#C08A2E;color:#C08A2E"></span>
+            <span class="on" style="background:#4A7C59;color:#4A7C59"></span>
+            <span style="background:#2F6F6B;color:#2F6F6B"></span>
+            <span style="background:#2B6CB0;color:#2B6CB0"></span>
+            <span style="background:#8A5A87;color:#8A5A87"></span>
+            <span style="background:#D373A0;color:#D373A0"></span>
+            <span style="background:#4A4E56;color:#4A4E56"></span>
+          </div>
+          <div class="echo">
+            <span class="lbl">预览</span>
+            <span class="big" style="background:#4A7C59"></span>
+            <span class="pill" style="background:#4A7C59"><i></i>代码片段</span>
+          </div>
+          <div class="acts" style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+            <button class="btn-s ghost">取消</button><button class="btn-s primary">保存</button>
+          </div>
+        </div>
+      </figure>
+    </div>
+
+    <div class="rules" style="margin-top:16px">
+      <div class="rule"><i></i><span><b>为什么居中：</b>原先靠左 320 宽，正好压在左侧第一张卡上，用户分不清“这是面板还是卡片”；居中后两侧留白对称，背后卡片一眼看出是被遮挡的。</span></div>
+      <div class="rule"><i></i><span><b>高度卡在 368：</b>绳窗只有 427 高，面板留上下各 27；列表超过 5 行就内部滚动，<b>面板高度不许长</b>（否则贴到绳子上或出窗）。</span></div>
+      <div class="rule"><i></i><span><b>编辑区固定、列表不抽动：</b>选中行只变底色（accent@8% + 左 2px accent），行高不变，避免点一下面板整体跳动。</span></div>
+      <div class="rule"><i></i><span><b>删除改成行内确认条</b>（高 56、浅红底），仍然不弹窗口；重名在输入框下方 11px 红字，保存置灰。</span></div>
+    </div>
+
+
+    <h3 style="margin-top:22px;font-size:13px;font-weight:600">分类名输入框：纸上写一条，不用系统输入框</h3>
+    <div class="panel-row">
+      <figure class="panel" style="width:360px">
+        <div class="ph"><b>分类名</b><span class="sub">四种状态，1:1</span></div>
+        <div class="editor">
+          <div class="lab">① 默认（有值）</div>
+          <div class="nm"><span class="cd2" style="background:#4A7C59"></span><div class="field"><span class="txt">代码片段</span><span class="count2">4/8</span></div></div>
+          <div class="lab" style="margin-top:14px">② 聚焦（正在输入）</div>
+          <div class="nm"><span class="cd2" style="background:#4A7C59"></span><div class="field focus"><span class="txt">代码片段</span><span class="caret2"></span><span class="count2">4/8</span></div></div>
+          <div class="lab" style="margin-top:14px">③ 空名（占位提示）</div>
+          <div class="nm"><span class="cd2" style="background:#C0553B"></span><div class="field"><span class="ph">分类名，最多 8 字</span><span class="count2">0/8</span></div></div>
+          <div class="lab" style="margin-top:14px">④ 重名（错误）</div>
+          <div class="nm"><span class="cd2" style="background:#C08A2E"></span><div class="field err"><span class="txt">宝藏链接</span><span class="count2">4/8</span></div></div>
+          <div class="errmsg">已有同名分类</div>
+          <div class="acts" style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px">
+            <button class="btn-s ghost">取消</button><button class="btn-s primary" style="opacity:.5">保存</button>
+          </div>
+        </div>
+      </figure>
+      <div style="width:430px">
+        <div class="figcap"><b>只留一条底线，不要四边框</b>：系统输入框的方框 + 灰底在纸感界面里很突兀；改成“纸上一道横线”后，它跟卡片、便签、绳槽是同一套语言。</div>
+        <div class="rules" style="grid-template-columns:1fr">
+          <div class="rule"><i></i><span><b>左侧 8px 色点 = 当前选中的颜色</b>，跟下面的色板实时联动；改色时这一个点立刻变，比看色板双环更直接。</span></div>
+          <div class="rule"><i></i><span><b>底线三态</b>：默认 <code>1px accent@35%</code>；聚焦 <code>2px accent</code> + 底部 6px 的 <code>accent@5%</code> 渐隐（像笔尖压下去）；错误 <code>1px #C0352B</code>。</span></div>
+          <div class="rule"><i></i><span><b>右侧字数 3/8</b>（10px、muted）；满 8 字变 <code>#C0352B</code> 且不再接受输入；重名时字数行也变红，并在下方给 11px「已有同名分类」、保存置灰。</span></div>
+          <div class="rule"><i></i><span><b>占位文字</b>「分类名，最多 8 字」，11.5–13px muted@70%；空名时保存始终置灰（不用弹错框）。</span></div>
+          <div class="rule"><i></i><span><b>高度只给 30</b>：整行（含色点、字数）30 高，不再叠内边距；错误提示出现时面板 +16（仍居中，上下各留 23）。</span></div>
+          <div class="rule"><i></i><span><b>不要的</b>：圆角背景块、四边框、投影、聚焦发光——一个都不要；插入符想要 accent 可另做（真机未验，保留默认也成立）。</span></div>
+        </div>
+        <p class="stage-note" style="margin-top:10px">交接给实现：这一行用一条 30 高的 div + 下边框伪元素即可，输入本身仍用 <code>InputState</code>，只把它的默认背景/边框全部设透明。</p>
+      </div>
+    </div>
+
+    <h3 style="margin-top:22px;font-size:13px;font-weight:600">颜色选中：三重提示，别再“看不出选中哪个”</h3>
+    <div class="panel-row">
+      <figure class="panel" style="width:360px">
+        <div class="ph"><b>色板三种状态</b><span class="sub">未选 / 已选 / 悬停</span></div>
+        <div class="editor">
+          <div class="lab" style="margin-top:2px">未选 22 圆无环 · 已选 26 + 白环 + 色环 + 右下 ✓ · 悬停 22 + 浅色外圈</div>
+          <div class="sw">
+            <span style="background:#C0553B;color:#C0553B"></span>
+            <span class="on" style="background:#C08A2E;color:#C08A2E"></span>
+            <span style="background:#4A7C59;color:#4A7C59;box-shadow:0 0 0 3px rgba(74,124,89,.28)"></span>
+            <span style="background:#2F6F6B;color:#2F6F6B"></span>
+            <span style="background:#2B6CB0;color:#2B6CB0"></span>
+            <span style="background:#8A5A87;color:#8A5A87"></span>
+            <span style="background:#D373A0;color:#D373A0"></span>
+            <span style="background:#4A4E56;color:#4A4E56"></span>
+          </div>
+          <div class="echo">
+            <span class="lbl">预览</span>
+            <span class="big" style="background:#C08A2E"></span>
+            <span class="pill" style="background:#C08A2E"><i></i>宝藏链接</span>
+          </div>
+        </div>
+      </figure>
+      <div style="width:420px">
+        <div class="figcap"><b>三处同时变</b>选色的一瞬间：① 色块双环 + ✓ ② 回显条左边的大色块 ③ 回显条里的真胶囊（色点 + 你打的字）。</div>
+        <div class="rules" style="grid-template-columns:1fr">
+          <div class="rule"><i></i><span><b>回显条就是“提交前先看一眼”</b>：它画的是<b>真实尺寸的胶囊</b>（高 24、色点 6、字号 11），跟底栏上会出现的一模一样；名字还没输入时显示「未命名」（灰字、斜体不做，用 muted 色）。</span></div>
+          <div class="rule"><i></i><span><b>选中的色块加大</b>：22 → <b>26</b>（比未选明显大一圈），加 <code>0 0 0 2px 白 + 0 0 0 4px 该色</code> 双环，右下 14 圆白底 ✓（色勾）。深色（石墨）在深底上也看得出。</span></div>
+          <div class="rule"><i></i><span><b>不要只靠颜色</b>：✓ 与双环是两个不依赖色差的信号（色弱/高分屏缩放都成立）。</span></div>
+          <div class="rule"><i></i><span><b>颜色序列要跟着回显实时变</b>：输入一个字就重画一次回显胶囊，不等到点保存。</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ④ 拖卡归入 -->
+  <section class="block">
+    <h2><span class="idx">4</span>长按右键拖卡 → 落到分类胶囊</h2>
+    <p class="hint">
+      手势要跟「右键菜单」共存，所以分流规则必须写死：<b>右键按下 &lt; 250ms 且没移动 = 菜单；≥250ms 或移动 &gt; 6px = 开始拖拽</b>，拖拽一开始就把菜单关掉。
+      下面三帧是同一块舞台的三个瞬间（1:1 缩略），参数在表里。
+    </p>
+
+    <div class="cards" style="gap:16px">
+      <figure>
+        <div class="stage" style="width:430px;height:290px;margin-top:0">
+          <div class="card" style="position:absolute;left:40px;top:20px;box-shadow:0 2px 6px rgba(62,52,46,.10),0 10px 20px rgba(62,52,46,.10)">
+            <span class="peg-slot"><span class="clip clip--wood"><span class="seam"></span><span class="spring"></span><span class="groove"></span><span class="hl"></span><span class="split"></span></span></span>
+            <p class="text">下周迭代计划：先修导入、再补分类管理</p>
+            <span class="src">记事本</span>
+          </div>
+          <div class="dock" style="left:50%;bottom:12px;transform:translateX(-50%);z-index:1">
+            <button class="d-pill on">全部</button>
+            <button class="d-pill">文字</button>
+            <span class="d-sep"></span>
+            <button class="cat"><span class="dot" style="background:#C0553B"></span>提示词</button>
+            <button class="cat"><span class="dot" style="background:#C08A2E"></span>宝藏链接</button>
+            <button class="cat"><span class="dot" style="background:#4A7C59"></span>代码片段</button>
+          </div>
+        </div>
+        <figcaption class="figcap"><b>① 按下 0–250ms</b>卡片不动，只显示按住反馈（阴影略收）。250ms 到点：卡片抬起。</figcaption>
+      </figure>
+      <figure>
+        <div class="stage" style="width:430px;height:290px;margin-top:0">
+          <div class="card" style="position:absolute;left:196px;top:34px;box-shadow:0 10px 24px rgba(62,52,46,.22);opacity:.96;z-index:1">
+            <span class="peg-slot"><span class="clip clip--wood"><span class="seam"></span><span class="spring"></span><span class="groove"></span><span class="hl"></span><span class="split"></span></span></span>
+            <p class="text">下周迭代计划：先修导入</p>
+          </div>
+          <div class="dock" style="left:50%;bottom:12px;transform:translateX(-50%);z-index:5">
+            <button class="d-pill on">全部</button>
+            <button class="d-pill">文字</button>
+            <span class="d-sep"></span>
+            <button class="cat" style="border:1.5px dashed rgba(62,52,46,.28)"><span class="dot" style="background:#C0553B"></span>提示词</button>
+            <button class="cat hot" style="border:1.5px dashed rgba(62,52,46,.28);background:#C08A2E;color:#fff;height:28px;padding:0 12px 0 8px"><span class="dot" style="background:#fff"></span>宝藏链接<span class="plus" style="display:inline-flex">+</span></button>
+            <button class="cat" style="border:1.5px dashed rgba(62,52,46,.28)"><span class="dot" style="background:#4A7C59"></span>代码片段</button>
+          </div>
+        </div>
+        <figcaption class="figcap"><b>② 拖到胶囊上</b>卡片跟着光标（+6 上浮、阴影放大、不旋转）；所有分类胶囊进虚线可投放态，光标下那颗变高 28、实底、右侧出 +。<br><span style="color:var(--muted)">示意：为了让胶囊高亮看得清，这一帧把胶囊画在卡片之上。</span></figcaption>
+      </figure>
+      <figure>
+        <div class="stage" style="width:430px;height:290px;margin-top:0">
+          <div class="card" style="position:absolute;left:40px;top:20px">
+            <span style="position:absolute;left:0;right:0;top:0;height:3px;border-radius:10px 10px 0 0;background:#C08A2E"></span>
+            <span class="peg-slot"><span class="clip clip--wood"><span class="seam"></span><span class="spring"></span><span class="groove"></span><span class="hl"></span><span class="split"></span></span></span>
+            <p class="text">下周迭代计划：先修导入、再补分类管理</p>
+            <span class="src">记事本</span>
+          </div>
+          <div style="position:absolute;left:40px;top:110px;height:26px;padding:0 10px;border-radius:999px;background:#2E2A2C;color:#fff;font-size:11px;display:flex;align-items:center;gap:6px;box-shadow:0 6px 14px rgba(0,0,0,.25);z-index:6">
+            <span style="width:6px;height:6px;border-radius:50%;background:#C08A2E"></span>已加到「宝藏链接」
+          </div>
+        </div>
+        <figcaption class="figcap"><b>③ 落下</b>卡片 180ms 落回原槽、色带从 0 展开到 100%（120ms）；胶囊弹回 24；顶部浮一条 1.2s 的 toast。</figcaption>
+      </figure>
+    </div>
+
+    <table>
+      <thead><tr><th>阶段</th><th>动效</th><th>数值</th><th>GPUI 落地</th></tr></thead>
+      <tbody>
+        <tr><td>判定</td><td>长按 → 抬</td><td class="n">右键按下先<b>不弹菜单</b>，挂 250ms；250ms 内未移动 = 弹菜单；期间位移 &gt;6px = 起拖</td><td>菜单由计时器回调弹，<b>不能写在 on_mouse_down 里直接弹</b>；起拖时菜单已开则 90ms 淡出</td></tr>
+        <tr><td>抬起</td><td>阴影放大 + 微上浮</td><td class="n">shadow_float；top −6；opacity 0.96</td><td>绝对定位的浮层卡片跟 <code>cursor_pos</code>，原槽留 24% 白虚线占位</td></tr>
+        <tr><td>可投放</td><td>胶囊出虚线框</td><td class="n">1.5px dashed 墨 28%；120ms 淡入</td><td>不能画 outline → 用 1.5px 边框 + <code>rounded 999</code></td></tr>
+        <tr><td>悬停目标</td><td>胶囊变高 + 实底 + 出 +</td><td class="n">h 24→28；底色 = 分类色；色点 6→8；+ 90ms 淡入</td><td>用 <code>h</code>/<code>padding</code> 改尺寸（无 transform）</td></tr>
+        <tr><td>成功</td><td>胶囊弹回 + 卡片落位 + 色带展开 + toast</td><td class="n">160ms ease-out / 180ms / 120ms / 1.2s</td><td>色带 = 宽度 0→100% 的 div，别用 scale</td></tr>
+        <tr><td>命中</td><td>要落在哪颗胶囊</td><td class="n">取<b>光标坐标</b>（不取卡片矩形）；胶囊矩形外扩 8px 磁吸；分隔符/搜索框/类型胶囊不算</td><td>命中集合里必须有分类胶囊 hitbox；被下层 <code>on_mouse_down</code> 吞掉时集合为空（拖了没反应就是这里）</td></tr>
+        <tr><td>落库</td><td>松手立即写</td><td class="n">写 <code>item.category_id</code> → 当帧重画卡片标记 + toast；失败回滚</td><td>先改界面也要能退回去（先算旧值）</td></tr>
+        <tr><td>取消</td><td>Esc 或松手在空白</td><td class="n">全部 180ms 回位，无 toast</td><td>清 <code>drag_origin</code> + 目标胶囊态</td></tr>
+      </tbody>
+    </table>
+
+    <div class="rules">
+      <div class="rule"><i></i><span><b>拖出窗口不做事</b>：松手在窗口外 = 取消（分类不是拖出去的目标），别误判成 P-03 的拖文件出去。</span></div>
+      <div class="rule"><i></i><span><b>一个卡只能有一个分类</b>（库是单选）：拖到第二个分类 = 改成那个分类，不是叠加；toast 文案要写「已改成…」还是「已加到…」，按原来有没有分类区分。</span></div>
+      <div class="rule"><i></i><span><b>手风琴式：</b>拖动开始就把风动/滚动停掉（滚动中拖卡会跟绳子一起飘，命中会飘）。</span></div>
+      <div class="rule"><i></i><span><b>右键菜单不能残影</b>：菜单若已在屏幕，开始拖拽时 90ms 淡出，不要「菜单还在 + 卡片在飞」。</span></div>
+    </div>
+
+    <h3 style="margin-top:22px;font-size:13px;font-weight:600">实机反馈的两个问题（这两个属实现 bug，不是设计）</h3>
+    <table>
+      <thead><tr><th>现象</th><th>根因检查顺序</th><th>修好算过的标准</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><b>长按右键直接弹菜单</b><br><span class="dim">没给拖拽留时间窗</span></td>
+          <td class="n">① 菜单是否在 on_mouse_down 里同步弹（应先挂 250ms 计时器）<br>② 计时器回调里有没有再判一次「已移动/已起拖」<br>③ 起拖时有没有把待弹的计时器取消</td>
+          <td>按住 250ms 不动 → 弹菜单；按住 ≥250ms 再移 → <b>卡片起拖、菜单不出现</b>；先弹菜单再拖 → 菜单 90ms 内消失</td>
+        </tr>
+        <tr>
+          <td><b>拖到分类没加上</b><br><span class="dim">落点没命中或没写库</span></td>
+          <td class="n">① 拖拽态有没有把光标位置的分类 target 存下来<br>② 松手时读的是 target 还是卡片矩形<br>③ 分类胶囊的 hitbox 是否被下层 on_mouse_down / swallow_blank 吃掉<br>④ 写库调用是否真的走到（看 toast 有没有出现）</td>
+          <td>松手那一瞬：卡片出现对应色带 + 底栏那颗胶囊 +1 + toast；重启后分类还在</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ⑤ 色板 -->
+  <section class="block">
+    <h2><span class="idx">5</span>预设八色（契合纸感与绳色，六套主题共用）</h2>
+    <p class="hint">
+      全部是<b>低饱和的灰调暖色</b>，跟绳子、木头、纸的关系一致；同时彼此的明度/色相差足够，3px 色带并排也分得开。
+      分类色是<b>用户数据</b>，不跟主题变（换了粉主题，「提示词」还是那个砖红）。
+    </p>
+    <div class="swatches">
+      <div class="sw-item"><div class="sw-dot" style="background:#C0553B"></div><div class="sw-name">砖红</div><div class="sw-hex">#C0553B</div></div>
+      <div class="sw-item"><div class="sw-dot" style="background:#C08A2E"></div><div class="sw-name">赭黄</div><div class="sw-hex">#C08A2E</div></div>
+      <div class="sw-item"><div class="sw-dot" style="background:#4A7C59"></div><div class="sw-name">苔绿</div><div class="sw-hex">#4A7C59</div></div>
+      <div class="sw-item"><div class="sw-dot" style="background:#2F6F6B"></div><div class="sw-name">松青</div><div class="sw-hex">#2F6F6B</div></div>
+      <div class="sw-item"><div class="sw-dot" style="background:#2B6CB0"></div><div class="sw-name">晴蓝</div><div class="sw-hex">#2B6CB0</div></div>
+      <div class="sw-item"><div class="sw-dot" style="background:#8A5A87"></div><div class="sw-name">藕紫</div><div class="sw-hex">#8A5A87</div></div>
+      <div class="sw-item"><div class="sw-dot" style="background:#D373A0"></div><div class="sw-name">玫瑰</div><div class="sw-hex">#D373A0</div></div>
+      <div class="sw-item"><div class="sw-dot" style="background:#4A4E56"></div><div class="sw-name">石墨</div><div class="sw-hex">#4A4E56</div></div>
+    </div>
+    <div class="on-dark">
+      <div class="swatches" style="margin-top:0">
+        <div class="sw-item"><div class="sw-dot" style="background:#C0553B"></div><div class="sw-name">砖红</div><div class="sw-hex">#C0553B</div></div>
+        <div class="sw-item"><div class="sw-dot" style="background:#C08A2E"></div><div class="sw-name">赭黄</div><div class="sw-hex">#C08A2E</div></div>
+        <div class="sw-item"><div class="sw-dot" style="background:#4A7C59"></div><div class="sw-name">苔绿</div><div class="sw-hex">#4A7C59</div></div>
+        <div class="sw-item"><div class="sw-dot" style="background:#2F6F6B"></div><div class="sw-name">松青</div><div class="sw-hex">#2F6F6B</div></div>
+        <div class="sw-item"><div class="sw-dot" style="background:#2B6CB0"></div><div class="sw-name">晴蓝</div><div class="sw-hex">#2B6CB0</div></div>
+        <div class="sw-item"><div class="sw-dot" style="background:#8A5A87"></div><div class="sw-name">藕紫</div><div class="sw-hex">#8A5A87</div></div>
+        <div class="sw-item"><div class="sw-dot" style="background:#D373A0"></div><div class="sw-name">玫瑰</div><div class="sw-hex">#D373A0</div></div>
+        <div class="sw-item"><div class="sw-dot" style="background:#4A4E56"></div><div class="sw-name">石墨</div><div class="sw-hex">#4A4E56</div></div>
+      </div>
+    </div>
+    <p class="stage-note">↑ 同一组色放在石墨主题的深色绳底上（#36373C）：八色的相对关系还在，但<b>石墨 #4A4E56 在深底上几乎平掉</b>——所以色点/色带在深色主题下统一加 1px 白 18% 描边（可选，见交接表）。</p>
+  </section>
+
+  <!-- ⑤b 自定义取色 -->
+  <h3 style="margin-top:26px;font-size:13px;font-weight:600">第 9 格：自定义取色（八色之后加一格「＋」）</h3>
+  <p class="hint">
+    色板从 8 格变 <b>9 格</b>：前八色不动，第 9 格是白底 + 1px 虚线 + 「＋」。点它<b>向上</b>弹一片 <b>248×132</b> 的小纸片，里面是 <b>12 色相 × 4 明度 = 48 个实色格</b>（全是纯色填充，<b>没有渐变</b>，GPUI 画得出来）+ 底部一行手输 <code>#RRGGBB</code>。
+    选中格、第 9 格、回显条三处同时换色。<b>Esc 先关这片纸片，不关面板</b>。
+  </p>
+
+  <div class="panel-row">
+    <figure class="panel" style="width:360px">
+      <div class="ph"><b>色板行</b><span class="sub">9 格 · 三态 1:1</span></div>
+      <div class="editor">
+        <div class="lab">① 默认：八色 20 圆 + 第 9 格虚线「＋」</div>
+        <div class="sw9">
+          <span class="s" style="background:#C0553B;color:#C0553B"></span>
+          <span class="s" style="background:#C08A2E;color:#C08A2E"></span>
+          <span class="s on" style="background:#4A7C59;color:#4A7C59"></span>
+          <span class="s" style="background:#2F6F6B;color:#2F6F6B"></span>
+          <span class="s" style="background:#2B6CB0;color:#2B6CB0"></span>
+          <span class="s" style="background:#8A5A87;color:#8A5A87"></span>
+          <span class="s" style="background:#D373A0;color:#D373A0"></span>
+          <span class="s" style="background:#4A4E56;color:#4A4E56"></span>
+          <span class="s add">＋</span>
+        </div>
+        <div class="lab" style="margin-top:14px">② 已选自定义色（示例 <code>#705BC2</code>）：填色 + 白环 + 外色环 + ✓，八色同时回到未选</div>
+        <div class="sw9">
+          <span class="s" style="background:#C0553B;color:#C0553B"></span>
+          <span class="s" style="background:#C08A2E;color:#C08A2E"></span>
+          <span class="s" style="background:#4A7C59;color:#4A7C59"></span>
+          <span class="s" style="background:#2F6F6B;color:#2F6F6B"></span>
+          <span class="s" style="background:#2B6CB0;color:#2B6CB0"></span>
+          <span class="s" style="background:#8A5A87;color:#8A5A87"></span>
+          <span class="s" style="background:#D373A0;color:#D373A0"></span>
+          <span class="s" style="background:#4A4E56;color:#4A4E56"></span>
+          <span class="s on" style="background:#705BC2;color:#705BC2"></span>
+        </div>
+        <div class="lab" style="margin-top:14px">③ 悬停第 9 格：虚线转 accent，浅底；点开时纸片就贴在它正上方 6px</div>
+        <div class="sw9">
+          <span class="s" style="background:#C0553B;color:#C0553B"></span>
+          <span class="s" style="background:#C08A2E;color:#C08A2E"></span>
+          <span class="s" style="background:#4A7C59;color:#4A7C59"></span>
+          <span class="s" style="background:#2F6F6B;color:#2F6F6B"></span>
+          <span class="s" style="background:#2B6CB0;color:#2B6CB0"></span>
+          <span class="s" style="background:#8A5A87;color:#8A5A87"></span>
+          <span class="s" style="background:#D373A0;color:#D373A0"></span>
+          <span class="s" style="background:#4A4E56;color:#4A4E56"></span>
+          <span class="s add hot">＋</span>
+        </div>
+        <div class="echo" style="margin-top:12px">
+          <span class="lbl">预览</span>
+          <span class="big" style="background:#705BC2"></span>
+          <span class="pill" style="background:#705BC2"><i></i>自定义色</span>
+        </div>
+        <div class="acts" style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+          <button class="btn-s ghost">取消</button><button class="btn-s primary">保存</button>
+        </div>
+      </div>
+    </figure>
+
+    <figure class="panel" style="width:360px">
+      <div class="ph"><b>取色纸片</b><span class="sub">点＋ 后向上弹 · 1:1</span></div>
+      <div class="editor" style="padding-top:14px">
+        <div class="lab">48 格 = 12 色相（H 12°/42°…342°，S 46%）× 4 明度（L 32/44/56/68）</div>
+        <div class="pick">
+          <div class="hd"><b>自定义颜色</b><span class="hex">#705BC2</span></div>
+          <div class="grid" id="pickGrid"></div>
+          <div class="row2">
+            <div class="inp"><span class="hash">#</span>705BC2<span class="caret3"></span></div>
+            <div class="ok">用这色</div>
+          </div>
+        </div>
+        <div class="lab" style="margin-top:14px">非法手输（少于 6 位 / 非 0-9A-F）：底线转红 + 按钮置灰</div>
+        <div class="pick" style="box-shadow:none;border-color:rgba(62,52,46,.14)">
+          <div class="hd"><b>自定义颜色</b><span class="hex" style="color:#C0352B">#705B</span></div>
+          <div class="grid"><i style="background:hsl(252 46% 56%)"></i><i style="background:hsl(252 46% 46%)"></i><i style="background:hsl(252 46% 32%)"></i><i style="background:hsl(252 46% 68%)"></i></div>
+          <div class="row2">
+            <div class="inp err"><span class="hash">#</span>705B<span class="caret3"></span></div>
+            <div class="ok off">用这色</div>
+          </div>
+        </div>
+      </div>
+    </figure>
+  </div>
+
+  <div class="rules" style="margin-top:16px;border-top:1px dashed var(--line);padding-top:14px">
+    <div class="rule"><i></i><span><b>实机偏差修正 ①：第 9 格必须能重选。</b>判定里混进了「当前色是不是自定义色」，选完一次之后取反就恒为「关」——<b>点击只翻真正的开关</b>（<code>cat_picker = !cat_picker</code>），当前色是不是自定义色只影响这一格<b>长什么样</b>，不影响能不能点开。</span></div>
+    <div class="rule"><i></i><span><b>实机偏差修正 ②：九格尺寸必须一致。</b>实装是「未选 18 / 已选 22」，第 9 格一选中就变 22，于是它永远比旁边八色大一号 → 用户读成「最后一颗颜色变大了」。<b>九格一律 20</b>（含第 9 格、含选中态、含悬停），选中只加 <code>2px 白环 + 1px 外色环 + ✓ 12</code>，谁也不许放大。</span></div>
+    <div class="rule"><i></i><span><b>第 9 格的三种长相</b>：① 没选过自定义色 → 白底 + 1px dashed ink@40 + 「＋」11；② 已选自定义色 → 填该色 + 右下 8px 「＋」角标（提示还能改）；③ 纸片打开中 → 1.5px accent 环。三种都是 20 圆。</span></div>
+  </div>
+
+  <div class="rules" style="margin-top:16px">
+    <div class="rule"><i></i><span><b>为什么是网格不是色轮：</b>色轮 / HSV 方块必须画<b>渐变</b>，GPUI 这套里没有；48 个纯色格 + 手输色值能覆盖同样的意图，还能一帧画完、可键盘走。</span></div>
+    <div class="rule"><i></i><span><b>不要尺寸跳变</b>：原来「未选 22 / 已选 26」一选就让整行抖 4px，改成<b>一律 20</b>，选中靠 <code>2px 白环 + 1px 外色环 + ✓</code> 两个不依赖色差的信号。</span></div>
+    <div class="rule"><i></i><span><b>向上开，不遮按钮</b>：纸片 248×132，底边贴在色板行上沿 −6；它只会盖住上方的输入/回显（那两块此刻不编辑），绝不压到保存/取消。</span></div>
+    <div class="rule"><i></i><span><b>值怎么存：</b><code>category.color</code> 本来就是 <code>#RRGGBB</code>（<code>color_of</code> 已经接受任意 <code>0xFF &lt; v ≤ 0xFFFFFF</code>），自定义色直接写进去，<b>不加字段、不迁移</b>；只把 <code>≤ 0x0000FF</code> 的输入（近黑）抬到 <code>#010101</code>，否则会被当成无效回落砖红。</span></div>
+  </div>
+
+  <table>
+    <thead><tr><th>位置</th><th>元素</th><th>数值</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>色板行</td><td>9 格</td><td class="n">20 圆 · gap 6 · 9×20+8×6 = 228 ≤ 336</td><td>第 9 格 1px dashed ink@40 + 「＋」11</td></tr>
+      <tr><td></td><td>自定义已选</td><td class="n">填该色 · 2px 白环 · 1px 外色环 · ✓ 12</td><td>与八色同一套三重信号</td></tr>
+      <tr><td>取色纸片</td><td>尺寸 / 位置</td><td class="n">248×132 · r8 · pad 8 · 边框 1px accent@24 · shadow 双层</td><td>底边 = 色板行上沿 −6，向上开</td></tr>
+      <tr><td></td><td>色格</td><td class="n">15×15 · r3 · gap 4 · 12 列 × 4 行</td><td>H = 12+30k · S 46% · L 32/44/56/68（代码算，不存 48 个常量）</td></tr>
+      <tr><td></td><td>色格选中 / 悬停</td><td class="n">选中 1.5px 白 + 1px 墨环 + ✓8；悬停 1.5px 墨 45%</td><td>—</td></tr>
+      <tr><td></td><td>手输色值</td><td class="n">h22 · 等宽 11 · 只吃 0-9A-Fa-f 共 6 位 · 非法底线 #C0352B + 按钮置灰</td><td>回车 = 用这色</td></tr>
+      <tr><td></td><td>关闭</td><td class="n">Esc 先关纸片 → 再关面板；点纸片外关闭</td><td>进 Esc 分层：分类名输入框之后、面板之前</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ⑥ 交接 -->
+  <section class="block">
+    <h2><span class="idx">6</span>交接数值与设置项</h2>
+    <table>
+      <thead><tr><th>位置</th><th>元素</th><th>数值</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>底部胶囊行</td><td>分类胶囊 <code>.cat</code></td><td class="n">h24 · px 7/9 · gap 5 · 字号 11 · 色点 6 · r999</td><td>与类型胶囊同高，只在左侧多一个色点</td></tr>
+        <tr><td></td><td>选中态</td><td class="n">底 = 分类色 · 字白 · 色点 → 白</td><td>不用 accent；仍是单选</td></tr>
+        <tr><td></td><td>添加按钮</td><td class="n">h24 · 1px dashed line-strong · 图标 12 + gap 4 + 「分类」11</td><td>hover 变 primary 实线 + 浅底</td></tr>
+        <tr><td></td><td>折叠 <code>+N</code></td><td class="n">h24 · 三个 5px 小色点 + 文字 · 底 surface-2</td><td>超过 5 个才出现；下拉行高 30</td></tr>
+        <tr><td>卡片</td><td>A 色带</td><td class="n">top 0 / h3 / 通栏 / r 10 10 0 0 · 分类色</td><td>画在纸面之上、夹子之下</td></tr>
+        <tr><td></td><td>B 标签</td><td class="n">left 10 / top 10 / h18 / r4 / px 7 · 底 = 色 14% · 字 10 加粗 · 色点 5</td><td>卡片 <code>padding-top 14→36</code>，正文 3 行</td></tr>
+        <tr><td></td><td>C 淡染</td><td class="n">底 = 白混色 7% · 边 1px 色 30%</td><td>需改「纸卡恒白」规范</td></tr>
+        <tr><td>管理面板</td><td>面板</td><td class="n">320 宽 · r12 · 头 44 · 行 40 · 列表 p6 · 新行 36</td><td>浮层居中偏上，点外/Esc 关</td></tr>
+        <tr><td></td><td>编辑行</td><td class="n">h96 · 输入 28 · 色板 9×20 gap 6 · 按钮 26</td><td>重名禁存</td></tr>
+        <tr><td></td><td>删除确认</td><td class="n">h64 · 底 #FDF3F1 · 文案说清「卡变未分类」</td><td>行内，不弹窗</td></tr>
+        <tr><td>拖拽</td><td>阈值 / 时长</td><td class="n">250ms 或 6px；抬起 120ms；落下 180/160/120ms</td><td>见小节 4 表</td></tr>
+      </tbody>
+    </table>
+
+    <h3 style="margin-top:22px;font-size:13px;font-weight:600">设置 → 外观 → 新增一段「分类」</h3>
+    <div class="rules">
+      <div class="rule"><i></i><span><b>分类在卡片上的样子</b>：色带（默认）/ 牛皮标签 / 整纸淡染 —— 三段选择，即时生效。</span></div>
+      <div class="rule"><i></i><span><b>分类胶囊最多显示</b>：3 / <b>5（默认）</b>/ 8 —— 超出折进 +N。窗口 1280 下 8 个会把搜索挤窄，所以默认 5。</span></div>
+      <div class="rule"><i></i><span>字段：<code>category_card_style: "band"|"tag"|"tint"</code>、<code>category_pill_limit: u8</code>，都带 <code>#[serde(default)]</code>。</span></div>
+      <div class="rule"><i></i><span>数据侧不需要新字段：<code>category(id, uid, name, color, sort, …)</code> 的 <code>color</code> 存 <code>#RRGGBB</code>；八色预设与自定义取色走同一个值域，<b>不加字段、不做迁移</b>。</span></div>
+    </div>
+
+    <p class="footnote">
+      本页只用于方案评审：没有联网、没有外部资源；卡片/胶囊尺寸取自实现常量，1:1 部分可直接量。
+      「越界」标的是跟现有规范（纸卡恒白）冲突、需要你点头的方案。夹子用的是 <code>clips.css</code> 里的木夹，跟本次改动无关。
+    </p>
+  </section>
+
+</main>
+
+<script>
+  // 取色纸片：12 色相 × 4 明度 = 48 个实色格（纯色填充，无渐变），选中示例 #705BC2 落在一格上。
+  (function () {
+    const grid = document.getElementById('pickGrid');
+    if (!grid) return;
+    const hues = Array.from({ length: 12 }, (_, k) => 12 + 30 * k);
+    const lights = [32, 44, 56, 68];
+    
+    lights.forEach((l) => {
+      hues.forEach((h) => {
+        const i = document.createElement('i');
+        const c = `hsl(${h} 46% ${l}%)`;
+        i.style.background = c;
+        if (h === 252 && l === 56) i.className = 'on';
+        grid.appendChild(i);
+      });
+    });
+  })();
+
+  // 只做两件事：切三套卡片样式、切胶囊行常态/投放态，方便近看。
+  document.querySelectorAll('[data-style-pick]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const style = b.dataset.stylePick;
+      document.querySelectorAll('.cards > .card').forEach((c) => {
+        c.classList.remove('style-a', 'style-b', 'style-c');
+        c.classList.add('style-' + style);
+        const band = c.querySelector('.band');
+        if (band) band.style.display = style === 'a' ? '' : 'none';
+      });
+    })
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,572 @@
+//! 窗口与显示器对齐的 Win32 辅助函数。
+//!
+//! GPUI 创建窗口时按「窗口矩形」（含不可见边框）落位，实测客户区会比目标位置
+//! 高 3px、宽度少 1px。这里在窗口创建后用 Win32 把客户区精确对齐到显示器左上角。
+
+use gpui_kit::Window;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+};
+use windows::Win32::UI::HiDpi::{
+    GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetCursorPos, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow,
+    SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, HWND_NOTOPMOST, HWND_TOPMOST,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
+};
+
+/// 把当前进程设为 Per-Monitor V2 DPI 感知，避免 Windows 对窗口做位图缩放（会导致画面发虚）。
+/// 必须在创建任何窗口之前调用；若清单已声明 DPI 感知，这次调用失败可忽略。
+pub fn enable_per_monitor_dpi() {
+    unsafe {
+        // 返回错误通常表示清单已经设置过，保持现状即可。
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+/// 从 GPUI 的 Window 取原生 HWND；失败时返回可读的错误字符串。
+pub fn hwnd_of(window: &Window) -> Result<HWND, String> {
+    // GPUI 的 Window 实现了 raw-window-handle 的 HasWindowHandle，需用 UFCS 调用，
+    // 否则会命中同名但返回 AnyWindowHandle 的固有方法。
+    let handle = HasWindowHandle::window_handle(window)
+        .map_err(|e| format!("取窗口句柄失败：{e}"))?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(raw) => Ok(HWND(raw.hwnd.get() as *mut core::ffi::c_void)),
+        _ => Err("当前平台不是 Win32，无法做窗口对齐".to_string()),
+    }
+}
+
+/// 把窗口客户区对齐到所在显示器左上角，并把客户区尺寸设为「整屏宽 × 指定逻辑高度」。
+/// 返回 Ok 表示已按物理像素完成对齐。
+pub fn fit_client_to_monitor(window: &Window, client_height: f32) -> Result<(), String> {
+    let hwnd = hwnd_of(window)?;
+    unsafe {
+        // 找到窗口当前所在的显示器。
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        fit_hwnd_to_monitor(hwnd, monitor, client_height)
+    }
+}
+
+/// 把绳子窗口挪到鼠标所在显示器的顶部（「晾衣绳出现在：跟随鼠标」）。
+pub fn place_on_cursor_monitor(hwnd: HWND, client_height: f32) -> Result<(), String> {
+    unsafe {
+        let mut cursor = POINT::default();
+        GetCursorPos(&mut cursor).map_err(|err| format!("读取鼠标位置失败：{err}"))?;
+        let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+        fit_hwnd_to_monitor(hwnd, monitor, client_height)
+    }
+}
+
+/// 把窗口客户区对齐到指定显示器左上角（fit_client_to_monitor 的内部实现）。
+fn fit_hwnd_to_monitor(hwnd: HWND, monitor: HMONITOR, client_height: f32) -> Result<(), String> {
+    unsafe {
+        if monitor.is_invalid() {
+            return Err("找不到窗口所在的显示器".to_string());
+        }
+        // 读取显示器边界（物理像素）。
+        let mut info = MONITORINFO::default();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return Err("读取显示器信息失败".to_string());
+        }
+
+        // 量出窗口边框相对客户区的偏移与厚度（Windows 的不可见边框）。
+        let mut wr = RECT::default();
+        GetWindowRect(hwnd, &mut wr).map_err(|e| format!("读取窗口矩形失败：{e}"))?;
+        let mut cr = RECT::default();
+        GetClientRect(hwnd, &mut cr).map_err(|e| format!("读取客户区矩形失败：{e}"))?;
+        let mut origin = POINT::default();
+        let _ = ClientToScreen(hwnd, &mut origin);
+        let frame_dx = origin.x - wr.left;
+        let frame_dy = origin.y - wr.top;
+        let frame_w = (wr.right - wr.left) - (cr.right - cr.left);
+        let frame_h = (wr.bottom - wr.top) - (cr.bottom - cr.top);
+
+        // 逻辑像素按当前 DPI 换算成物理像素，保证不同缩放下高度一致。
+        let dpi = GetDpiForWindow(hwnd).max(96) as f32;
+        let client_h = (client_height * dpi / 96.0).round() as i32;
+        let monitor_w = info.rcMonitor.right - info.rcMonitor.left;
+
+        // 目标：客户区原点 = 显示器左上角，客户区宽度 = 整屏宽。
+        let x = info.rcMonitor.left - frame_dx;
+        // 用工作区顶部：顶部任务栏的系统环境里，窗口不会被任务栏盖住。
+        let y = info.rcWork.top - frame_dy;
+        let w = monitor_w + frame_w;
+        let h = client_h + frame_h;
+        SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE)
+            .map_err(|e| format!("设置窗口位置失败：{e}"))?;
+    }
+    Ok(())
+}
+/// 把窗口隐藏起来（不销毁），之后可以用快捷键重新显示。
+pub fn hide_window(window: &Window) -> Result<(), String> {
+    let hwnd = hwnd_of(window)?;
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+    Ok(())
+}
+
+/// 窗口的物理像素矩形：外框位置尺寸 + 客户区尺寸。
+///
+/// 自绘边框拖拽要同时改位置和尺寸（拖左/上边缘时对边钉住不动），
+/// 而客户区与外框之间还有一圈不可见边框（`WS_POPUP` 窗口也有），
+/// 所以位置、外框、客户区三样一起量，换算交给调用方。
+#[derive(Clone, Copy, Debug)]
+pub struct WindowFrame {
+    /// 外框左上角 X（屏幕物理像素）。
+    pub x: i32,
+    /// 外框左上角 Y（屏幕物理像素）。
+    pub y: i32,
+    /// 外框宽（含不可见边框）。
+    pub width: i32,
+    /// 外框高（含不可见边框）。
+    pub height: i32,
+    /// 客户区宽。
+    pub client_width: i32,
+    /// 客户区高。
+    pub client_height: i32,
+}
+
+impl WindowFrame {
+    /// 左右两条边框的厚度之和（外框宽减客户区宽）。
+    pub fn frame_width(self) -> i32 {
+        self.width - self.client_width
+    }
+
+    /// 上下两条边框的厚度之和（外框高减客户区高）。
+    pub fn frame_height(self) -> i32 {
+        self.height - self.client_height
+    }
+}
+
+/// 读取窗口当前的外框与客户区尺寸（物理像素）。
+pub fn window_frame(window: &Window) -> Result<WindowFrame, String> {
+    let hwnd = hwnd_of(window)?;
+    measure_frame(hwnd)
+}
+
+/// 量一扇窗口的外框与客户区（物理像素）。
+fn measure_frame(hwnd: HWND) -> Result<WindowFrame, String> {
+    unsafe {
+        let mut wr = RECT::default();
+        GetWindowRect(hwnd, &mut wr).map_err(|err| format!("读取窗口矩形失败：{err}"))?;
+        let mut cr = RECT::default();
+        GetClientRect(hwnd, &mut cr).map_err(|err| format!("读取客户区矩形失败：{err}"))?;
+        Ok(WindowFrame {
+            x: wr.left,
+            y: wr.top,
+            width: wr.right - wr.left,
+            height: wr.bottom - wr.top,
+            client_width: cr.right - cr.left,
+            client_height: cr.bottom - cr.top,
+        })
+    }
+}
+
+/// 按物理像素一次性设置外框位置与尺寸（自绘边框拖拽用）。
+///
+/// 走 `SetWindowPos` 而不是 `Window::resize`：拖左/上边缘要同时改位置，
+/// 而 `resize` 只改客户区尺寸、左上角钉死。系统随后会发 `WM_SIZE`，
+/// gpui 自己重排布局。
+pub fn apply_window_frame_raw(raw: isize, frame: WindowFrame) -> Result<(), String> {
+    if !is_own_window_alive(raw) {
+        return Err("窗口已经不在了".to_string());
+    }
+    apply_frame(HWND(raw as *mut core::ffi::c_void), frame)
+}
+
+/// 设一扇窗口的外框位置与尺寸（物理像素）。
+fn apply_frame(hwnd: HWND, frame: WindowFrame) -> Result<(), String> {
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            frame.x,
+            frame.y,
+            frame.width.max(1),
+            frame.height.max(1),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        .map_err(|err| format!("调整窗口大小失败：{err}"))?;
+    }
+    Ok(())
+}
+
+/// 鼠标当前的屏幕坐标（物理像素）。
+///
+/// 拖边框改大小时窗口本身在动，用客户区相对坐标算位移会自己绕自己，
+/// 所以位移一律拿屏幕坐标相减。
+pub fn cursor_screen_pos() -> Result<(i32, i32), String> {
+    unsafe {
+        let mut cursor = POINT::default();
+        GetCursorPos(&mut cursor).map_err(|err| format!("读取鼠标位置失败：{err}"))?;
+        Ok((cursor.x, cursor.y))
+    }
+}
+
+/// 左键当前是否按着。
+///
+/// 拖边框时窗口跟着动、光标常常跑出客户区，gpui 的 hover 派发就断了；
+/// 所以拖拽循环靠这个直接问系统“还按着吗”，不看 gpui 事件。
+pub fn left_button_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 }
+}
+
+/// 去掉系统给窗口画的那圈「边缘阴影」：关掉 DWM 的非客户区渲染，
+/// 顺带在 Win11 上禁用圆角与 1px 边框，透明窗口看起来才真的是一整片透明。
+///
+/// 不改窗口样式（我们本来就是无边框 popup），只是让 DWM 不要再替它加装饰。
+pub fn disable_window_edge_shadow(window: &Window) -> Result<(), String> {
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
+    };
+    let hwnd = hwnd_of(window)?;
+    unsafe {
+        // ① DWMNCRP_DISABLED = 1：不让 DWM 画非客户区（窗口阴影就是这一层）。
+        let policy: i32 = 1;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_POLICY,
+            &policy as *const i32 as *const core::ffi::c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+        // ② 圆角关掉（DWMWCP_DONOTROUND = 1），否则透明窗四角会被系统裁圆。
+        let corner = DWMWCP_DONOTROUND.0;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const i32 as *const core::ffi::c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+        // ③ 1px 边框也去掉（DWMWA_COLOR_NONE）。
+        let none = DWMWA_COLOR_NONE;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &none as *const u32 as *const core::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+    Ok(())
+}
+
+/// 把窗口提升到置顶层级，用于让设置窗口不被置顶的绳子压住。
+pub fn set_topmost(window: &Window) -> Result<(), String> {
+    let hwnd = hwnd_of(window)?;
+    unsafe {
+        SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            .map_err(|err| format!("设置置顶失败：{err}"))?;
+    }
+    Ok(())
+}
+
+/// 当前客户区的逻辑尺寸（拖出来的尺寸要记住，绿灯最大值还原时用）。
+pub fn client_logical_size(window: &Window) -> Result<(f32, f32), String> {
+    let hwnd = hwnd_of(window)?;
+    unsafe {
+        let mut cr = RECT::default();
+        GetClientRect(hwnd, &mut cr).map_err(|err| format!("读取客户区矩形失败：{err}"))?;
+        let dpi = GetDpiForWindow(hwnd).max(96) as f32;
+        Ok((
+            (cr.right - cr.left) as f32 * 96.0 / dpi,
+            (cr.bottom - cr.top) as f32 * 96.0 / dpi,
+        ))
+    }
+}
+
+/// 把窗口客户区按「逻辑尺寸」居中放到所在显示器的工作区里（设置窗用）。
+pub fn center_on_monitor(window: &Window, client_width: f32, client_height: f32) -> Result<(), String> {
+    let hwnd = hwnd_of(window)?;
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if monitor.is_invalid() {
+            return Err("找不到窗口所在的显示器".to_string());
+        }
+        let mut info = MONITORINFO::default();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return Err("读取显示器信息失败".to_string());
+        }
+        let mut wr = RECT::default();
+        GetWindowRect(hwnd, &mut wr).map_err(|e| format!("读取窗口矩形失败：{e}"))?;
+        let mut cr = RECT::default();
+        GetClientRect(hwnd, &mut cr).map_err(|e| format!("读取客户区矩形失败：{e}"))?;
+        let mut origin = POINT::default();
+        let _ = ClientToScreen(hwnd, &mut origin);
+        let frame_dx = origin.x - wr.left;
+        let frame_dy = origin.y - wr.top;
+        let frame_w = (wr.right - wr.left) - (cr.right - cr.left);
+        let frame_h = (wr.bottom - wr.top) - (cr.bottom - cr.top);
+
+        let dpi = GetDpiForWindow(hwnd).max(96) as f32;
+        let client_w = (client_width * dpi / 96.0).round() as i32;
+        let client_h = (client_height * dpi / 96.0).round() as i32;
+        let work_w = info.rcWork.right - info.rcWork.left;
+        let work_h = info.rcWork.bottom - info.rcWork.top;
+        let x = info.rcWork.left + (work_w - client_w) / 2 - frame_dx;
+        let y = info.rcWork.top + (work_h - client_h) / 2 - frame_dy;
+        SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            x,
+            y,
+            client_w + frame_w,
+            client_h + frame_h,
+            SWP_NOACTIVATE,
+        )
+        .map_err(|e| format!("设置窗口位置失败：{e}"))?;
+    }
+    Ok(())
+}
+
+
+/// 主显示器工作区（物理像素）与系统 DPI，用于在窗口创建前算居中位置。
+fn primary_work_area() -> Result<(RECT, f32), String> {
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        if monitor.is_invalid() {
+            return Err("找不到主显示器".to_string());
+        }
+        let mut info = MONITORINFO::default();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return Err("读取主显示器信息失败".to_string());
+        }
+        let dpi = GetDpiForSystem().max(96) as f32;
+        Ok((info.rcWork, dpi))
+    }
+}
+
+/// 在窗口创建前算出居中原点（逻辑像素），避免先出现在左上角再跳过去。
+pub fn centered_origin(client_width: f32, client_height: f32) -> (f32, f32) {
+    match primary_work_area() {
+        Ok((work, dpi)) => {
+            let cw = client_width * dpi / 96.0;
+            let ch = client_height * dpi / 96.0;
+            let wx = (work.right - work.left) as f32;
+            let wy = (work.bottom - work.top) as f32;
+            let x = work.left as f32 + (wx - cw) / 2.0;
+            let y = work.top as f32 + (wy - ch) / 2.0;
+            (x * 96.0 / dpi, y * 96.0 / dpi)
+        }
+        Err(_) => (360.0, 200.0),
+    }
+}
+
+/// 显示窗口（配合 show:false 使用，避免创建时的黑框闪一下）。
+/// 取消最大化并回到指定客户区尺寸（设置窗绿灯「还原」用）。
+pub fn restore_windowed(window: &mut Window, client_width: f32, client_height: f32) -> Result<(), String> {
+    let hwnd = hwnd_of(window)?;
+    unsafe {
+        let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+    }
+    window.resize(gpui_kit::size(gpui_kit::px(client_width), gpui_kit::px(client_height)));
+    center_on_monitor(window, client_width, client_height)
+}
+
+pub fn show_window(window: &Window) -> Result<(), String> {
+    let hwnd = hwnd_of(window)?;
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+    }
+    Ok(())
+}
+
+
+/// 开始拖动无边框窗口：Windows 后端没有实现 start_window_move（默认空实现），
+/// 这里用标准做法给窗口发 WM_NCLBUTTONDOWN(HTCAPTION)，让系统进入原生移动循环。
+pub fn begin_window_drag(window: &Window) -> Result<(), String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        PostMessageW, HTCAPTION, WM_NCLBUTTONDOWN,
+    };
+    let hwnd = hwnd_of(window)?;
+    unsafe {
+        // 让系统进入原生拖拽循环；PostMessage 不在 GPUI 的回调栈里重入窗口过程。
+        let _ = ReleaseCapture();
+        PostMessageW(
+            Some(hwnd),
+            WM_NCLBUTTONDOWN,
+            WPARAM(HTCAPTION as usize),
+            LPARAM(0),
+        )
+        .map_err(|e| format!("开始拖动窗口失败：{e}"))?;
+    }
+    Ok(())
+}
+
+
+/// 把设置窗设为进程内主窗（晾衣绳）的「从属窗口」：Windows 会把 owned 窗口
+/// 始终显示在 owner 之上，避免两个窗口都置顶时设置窗被绳子窗口盖住。
+pub fn own_by_main_window(window: &Window) -> Result<(), String> {
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, SetWindowLongPtrW, GWLP_HWNDPARENT,
+    };
+
+    struct Search {
+        pid: u32,
+        skip: HWND,
+        best: HWND,
+        best_area: i64,
+    }
+
+    extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
+        unsafe {
+            let state = &mut *(lparam.0 as *mut Search);
+            if hwnd == state.skip || !IsWindowVisible(hwnd).as_bool() {
+                return windows::core::BOOL(1);
+            }
+            let mut pid = 0u32;
+            let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid != state.pid {
+                return windows::core::BOOL(1);
+            }
+            let mut rc = RECT::default();
+            if GetClientRect(hwnd, &mut rc).is_ok() {
+                let area = (rc.right - rc.left) as i64 * (rc.bottom - rc.top) as i64;
+                if area > state.best_area {
+                    state.best_area = area;
+                    state.best = hwnd;
+                }
+            }
+            windows::core::BOOL(1)
+        }
+    }
+
+    let hwnd = hwnd_of(window)?;
+    let mut state = Search {
+        pid: unsafe { GetCurrentProcessId() },
+        skip: hwnd,
+        best: HWND::default(),
+        best_area: 0,
+    };
+    unsafe {
+        let _ = EnumWindows(
+            Some(visit),
+            LPARAM(&mut state as *mut Search as isize),
+        );
+        if state.best.is_invalid() {
+            return Err("找不到主窗口".to_string());
+        }
+        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, state.best.0 as isize);
+    }
+    Ok(())
+}
+
+
+/// 找到进程内除 skip 之外面积最大的顶层窗口（晾衣绳主窗）。
+fn find_main_window(skip: HWND) -> Option<HWND> {
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
+    };
+
+    struct Search {
+        pid: u32,
+        skip: HWND,
+        best: HWND,
+        best_area: i64,
+    }
+    extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
+        unsafe {
+            let state = &mut *(lparam.0 as *mut Search);
+            if hwnd == state.skip || !IsWindowVisible(hwnd).as_bool() {
+                return windows::core::BOOL(1);
+            }
+            let mut pid = 0u32;
+            let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid != state.pid {
+                return windows::core::BOOL(1);
+            }
+            let mut rc = RECT::default();
+            if GetClientRect(hwnd, &mut rc).is_ok() {
+                let area = (rc.right - rc.left) as i64 * (rc.bottom - rc.top) as i64;
+                if area > state.best_area {
+                    state.best_area = area;
+                    state.best = hwnd;
+                }
+            }
+            windows::core::BOOL(1)
+        }
+    }
+
+    let mut state = Search {
+        pid: unsafe { GetCurrentProcessId() },
+        skip,
+        best: HWND::default(),
+        best_area: 0,
+    };
+    unsafe {
+        let _ = EnumWindows(Some(visit), LPARAM(&mut state as *mut Search as isize));
+    }
+    if state.best.is_invalid() { None } else { Some(state.best) }
+}
+
+/// 打开设置窗时把主窗降为普通层级，保证设置窗（置顶）一定盖在绳子之上。
+pub fn demote_main_window() {
+    if let Some(main) = find_main_window(HWND::default()) {
+        unsafe {
+            let _ = SetWindowPos(main, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+}
+
+/// 设置窗关闭后把主窗恢复置顶。
+pub fn restore_main_window() {
+    if let Some(main) = find_main_window(HWND::default()) {
+        unsafe {
+            let _ = SetWindowPos(main, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+}
+
+
+/// 判断这个原生句柄是否仍指向「本进程」的活窗口。
+///
+/// 设置窗关掉后句柄会被系统回收，单看 `IsWindow` 不够——同一个数值可能被复用给
+/// 别的窗口，所以要再比一次进程 ID，避免还原到别人的窗口上。
+pub fn is_own_window_alive(raw: isize) -> bool {
+    if raw == 0 {
+        return false;
+    }
+    let hwnd = HWND(raw as *mut core::ffi::c_void);
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        pid == GetCurrentProcessId()
+    }
+}
+
+/// 把窗口从最小化 / 隐藏状态还原并置前；句柄已失效时返回错误，由调用方决定重新创建。
+///
+/// 设置窗是 `WindowKind::PopUp`（`WS_EX_TOOLWINDOW`），没有任务栏按钮也不进 Alt+Tab，
+/// 被最小化后只能靠托盘「设置…」或绳子上的齿轮按钮回来——这两条路都走这里。
+pub fn restore_window(raw: isize) -> Result<(), String> {
+    if !is_own_window_alive(raw) {
+        return Err("窗口已经不在了".to_string());
+    }
+    let hwnd = HWND(raw as *mut core::ffi::c_void);
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
+    Ok(())
+}

@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ClipLine · 晾衣绳卡片风动效果（方案稿）</title>
+<style>
+  /* 变量取自 tokens.css（这里内联一份，方案页要能单独双击打开） */
+  :root {
+    --bg: #FAFAFA;
+    --bg-warm: #F6F3F1;
+    --surface: #FFFFFF;
+    --surface-2: #F3F0EE;
+    --line: #E5E1DE;
+    --line-strong: #D9D4D0;
+    --ink: #2A2826;
+    --ink-2: #4C4844;
+    --muted: #6B6763;
+    --rope: #AC9E9D;
+    --rope-shadow: #CEC2C0;
+    --primary: #C0352B;
+    --primary-soft: #FBE9E6;
+    --green: #4A7C59;
+    --amber: #C08A2E;
+    --shadow-soft: 0 1px 2px rgba(62, 52, 46, .05), 0 2px 6px rgba(62, 52, 46, .06);
+    --shadow-card: 0 1px 2px rgba(62, 52, 46, .06), 0 8px 18px rgba(62, 52, 46, .10);
+    --shadow-float: 0 6px 14px rgba(62, 52, 46, .10), 0 18px 40px rgba(62, 52, 46, .14);
+    --r-sm: 10px;
+    --r-md: 14px;
+    --r-pill: 999px;
+    --font: "Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg-warm);
+    color: var(--ink);
+    font: 13px/1.6 var(--font);
+    -webkit-font-smoothing: antialiased;
+    padding: 32px 0 64px;
+  }
+  .page { width: 1040px; margin: 0 auto; }
+
+  /* ── 抬头 ───────────────────────────── */
+  header { margin-bottom: 22px; }
+  .kicker {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 10px;
+  }
+  .kicker b { color: var(--primary); font-weight: 600; }
+  h1 { font-size: 26px; line-height: 1.3; margin: 0 0 8px; font-weight: 650; letter-spacing: -.01em; }
+  .lede { margin: 0; color: var(--ink-2); font-size: 13px; max-width: 760px; }
+  .lede code { font-family: var(--mono); font-size: 11.5px; background: var(--surface); padding: 1px 5px; border-radius: 5px; border: 1px solid var(--line); }
+
+  /* ── 控制条 ─────────────────────────── */
+  .console {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+    margin: 18px 0 26px; padding: 12px 16px;
+    background: rgba(255, 255, 255, .88);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--line); border-radius: var(--r-md);
+    box-shadow: var(--shadow-soft);
+  }
+  .console .lab { font-size: 11px; color: var(--muted); letter-spacing: .04em; }
+  .ctrl { display: flex; align-items: center; gap: 8px; }
+  .ctrl input[type=range] { width: 96px; accent-color: var(--primary); }
+  .ctrl output { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); min-width: 44px; }
+  .console button {
+    font: inherit; font-size: 12px; padding: 5px 12px; cursor: pointer;
+    border-radius: var(--r-pill); border: 1px solid var(--line-strong);
+    background: var(--surface); color: var(--ink-2);
+    transition: background .12s, border-color .12s, box-shadow .12s;
+  }
+  .console button:hover { background: var(--surface-2); box-shadow: var(--shadow-soft); }
+  .console button.on { background: var(--primary-soft); border-color: rgba(192, 53, 43, .35); color: var(--primary); }
+  .console .switch { display: flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; }
+  .console .switch input { accent-color: var(--primary); }
+
+  /* ── 方案卡 ─────────────────────────── */
+  .plan {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--r-md); box-shadow: var(--shadow-card);
+    margin-bottom: 26px; overflow: hidden;
+  }
+  .plan-head {
+    display: flex; align-items: flex-start; gap: 12px;
+    padding: 18px 22px 14px; border-bottom: 1px solid var(--line);
+  }
+  .tag {
+    flex: none; width: 30px; height: 30px; border-radius: 9px;
+    display: grid; place-items: center;
+    font-weight: 650; font-size: 13px; color: #fff; background: var(--ink);
+  }
+  .plan h2 { margin: 0 0 3px; font-size: 16px; font-weight: 620; letter-spacing: -.01em; }
+  .plan h2 span { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
+  .plan-desc { margin: 0; color: var(--ink-2); font-size: 12.5px; }
+
+  .badges { margin-left: auto; display: flex; gap: 6px; flex: none; }
+  .badge {
+    font-size: 10.5px; padding: 3px 8px; border-radius: var(--r-pill);
+    border: 1px solid var(--line-strong); color: var(--muted); white-space: nowrap;
+  }
+  .badge.ok { color: var(--green); border-color: rgba(74, 124, 89, .35); background: rgba(74, 124, 89, .07); }
+  .badge.warn { color: var(--amber); border-color: rgba(192, 138, 46, .35); background: rgba(192, 138, 46, .08); }
+
+  /* ── 舞台（绳子 + 卡片） ────────────── */
+  .stage {
+    position: relative; height: 300px; overflow: hidden;
+    background:
+      radial-gradient(120% 80% at 50% 0%, #FDFBF9 0%, #F6F3F1 70%);
+    border-bottom: 1px solid var(--line);
+  }
+  .stage .skyline { position: absolute; inset: 0; pointer-events: none; }
+  .rope-svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+
+  .cards { position: absolute; left: 0; top: 0; height: 100%; will-change: transform; }
+  .slot { position: absolute; top: 46px; width: 180px; }
+
+  .card {
+    position: relative; width: 180px; height: 204px;
+    background: var(--surface); border-radius: var(--r-sm);
+    box-shadow: var(--shadow-card);
+    padding: 13px 12px 26px;
+    display: flex; flex-direction: column; gap: 8px;
+    transform-origin: 50% 0;
+    will-change: transform, box-shadow;
+  }
+  .peg {
+    position: absolute; top: -15px; left: 50%; width: 17px; height: 34px;
+    margin-left: -8.5px; border-radius: 8px 8px 5px 5px;
+    background:
+      radial-gradient(circle at 50% 44%, rgba(255, 255, 255, .55) 0 1.1px, transparent 2px),
+      linear-gradient(180deg, transparent 0 39%, rgba(168, 160, 152, .95) 39% 41%, rgba(72, 66, 61, .95) 41% 42.6%, transparent 42.6% 100%),
+      linear-gradient(90deg, rgba(255, 255, 255, .22) 0 2px, rgba(0, 0, 0, .06) 2px 100%),
+      linear-gradient(180deg, #C86B5A, #A95441 60%, #8E4436);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 1px 2px rgba(62, 52, 46, .18);
+  }
+  .card .type {
+    align-self: flex-start; font-size: 10.5px; color: var(--primary);
+    background: var(--primary-soft); padding: 2px 8px; border-radius: var(--r-pill);
+  }
+  .card .body { font-size: 11.5px; line-height: 1.55; color: var(--ink-2); overflow: hidden; }
+  .card .body.mono { font-family: var(--mono); font-size: 10.5px; }
+  .card .foot { margin-top: auto; display: flex; align-items: center; gap: 6px; }
+  .card .src {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 10px; color: var(--muted);
+    background: var(--surface-2); border-radius: var(--r-pill); padding: 2px 7px;
+  }
+  .card .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--rope); }
+
+  /* ── 方案说明与参数 ─────────────────── */
+  .plan-foot { display: grid; grid-template-columns: 1.15fr 1fr; gap: 0; }
+  .notes { padding: 16px 22px 18px; border-right: 1px solid var(--line); }
+  .notes h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .notes ul { margin: 0; padding-left: 16px; color: var(--ink-2); font-size: 12.5px; }
+  .notes li { margin: 3px 0; }
+  .notes li b { color: var(--ink); font-weight: 600; }
+  .params { padding: 16px 22px 18px; }
+  .params table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .params th {
+    text-align: left; font-weight: 500; color: var(--muted);
+    padding: 2px 0 6px; border-bottom: 1px solid var(--line); font-size: 11px;
+  }
+  .params td { padding: 5px 0; border-bottom: 1px dashed var(--line); color: var(--ink-2); }
+  .params td:last-child { text-align: right; font-family: var(--mono); font-size: 11.5px; color: var(--ink); }
+  .params tr:last-child td { border-bottom: 0; }
+
+  /* ── 总表 ───────────────────────────── */
+  .matrix { margin-top: 34px; }
+  .matrix h2 { font-size: 16px; margin: 0 0 4px; font-weight: 620; }
+  .matrix p.sub { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+  table.grid {
+    width: 100%; border-collapse: separate; border-spacing: 0;
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow-soft);
+    font-size: 12.5px;
+  }
+  table.grid th, table.grid td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); }
+  table.grid thead th { font-size: 11px; letter-spacing: .04em; color: var(--muted); font-weight: 600; background: var(--surface-2); }
+  table.grid tbody tr:last-child td { border-bottom: 0; }
+  table.grid td.yes { color: var(--green); }
+  table.grid td.no { color: var(--amber); }
+  table.grid td.num { font-family: var(--mono); font-size: 11.5px; }
+
+  /* ── 结论与落地 ─────────────────────── */
+  .verdict {
+    margin-top: 30px; padding: 20px 22px;
+    background: var(--surface); border: 1px solid var(--line);
+    border-left: 3px solid var(--primary);
+    border-radius: var(--r-md); box-shadow: var(--shadow-soft);
+  }
+  .verdict h2 { margin: 0 0 10px; font-size: 16px; font-weight: 620; }
+  .verdict ol { margin: 0 0 0 18px; padding: 0; color: var(--ink-2); }
+  .verdict li { margin: 6px 0; }
+  .verdict code { font-family: var(--mono); font-size: 11.5px; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
+  .verdict .fine { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
+  .stamp { margin-top: 26px; text-align: center; font-size: 11px; color: var(--muted); letter-spacing: .04em; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <div class="kicker"><b>方案稿</b> · 晾衣绳动效 · 不参与 UI 验收</div>
+    <h1>平滑滚动时，卡片被风吹一下</h1>
+    <p class="lede">
+      四个候选：<b>A 顺风相位波</b> / <b>B 惯性拖尾 + 回弹</b> / <b>C 偶发阵风</b> / <b>D 纸张呼吸</b>。
+      每块都能实时看（自动循环翻一页）。参数滑杆对全部方案生效，「倾角示意」关掉就是能落地的版本——
+      当前 GPUI 的元素样式<b>没有旋转/缩放字段</b>（只有 svg 图标能转），所以倾角只能靠整卡位移 + 绳子曲率 + 阴影滞后近似。
+    </p>
+  </header>
+
+  <div class="console">
+    <span class="lab">风速</span>
+    <div class="ctrl"><input id="wind" type="range" min="0.2" max="1.8" step="0.05" value="1"><output id="windOut">1.00×</output></div>
+    <span class="lab">振幅</span>
+    <div class="ctrl"><input id="amp" type="range" min="0" max="16" step="0.5" value="8"><output id="ampOut">8.0px</output></div>
+    <span class="lab">相位延迟</span>
+    <div class="ctrl"><input id="phase" type="range" min="0" max="1.2" step="0.02" value="0.5"><output id="phaseOut">0.50rad</output></div>
+    <label class="switch"><input id="tilt" type="checkbox" checked>倾角示意</label>
+    <button id="replay">重放一次</button>
+    <button id="auto" class="on">自动循环</button>
+  </div>
+
+  <!-- ══════════ 方案 A ══════════ -->
+  <section class="plan" data-plan="a">
+    <div class="plan-head">
+      <div class="tag">A</div>
+      <div>
+        <h2>顺风相位波<span>Wave</span></h2>
+        <p class="plan-desc">一阵风从左往右掠过：每张卡按位置错开相位，像草被压过去又弹回来。</p>
+      </div>
+      <div class="badges">
+        <span class="badge ok">可落地</span>
+        <span class="badge">成本 低</span>
+      </div>
+    </div>
+    <div class="stage" id="stage-a"></div>
+    <div class="plan-foot">
+      <div class="notes">
+        <h3>观感</h3>
+        <ul>
+          <li><b>有方向</b>：风从一端扫到另一端，跟着滚动方向走，不是全屏乱抖。</li>
+          <li><b>克制</b>：整段动画只有 0.24s，停手就静，符合「事件驱动、静止零重绘」。</li>
+          <li><b>风险</b>：相位差太大像波浪舞，建议 ≤0.5rad；振幅超 10px 会让人想读完的字跟着晃。</li>
+        </ul>
+      </div>
+      <div class="params">
+        <table>
+          <tr><th>参数</th><th>值</th></tr>
+          <tr><td>位移振幅 A</td><td id="p-a-amp">8px</td></tr>
+          <tr><td>波动周期 T</td><td>0.28s</td></tr>
+          <tr><td>相位延迟 k</td><td>0.50 rad / 卡</td></tr>
+          <tr><td>衰减</td><td>ease-out²，结束即 0</td></tr>
+          <tr><td>倾角（示意）</td><td>±2.2°</td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════ 方案 B ══════════ -->
+  <section class="plan" data-plan="b">
+    <div class="plan-head">
+      <div class="tag">B</div>
+      <div>
+        <h2>惯性拖尾 + 回弹<span>Inertia</span></h2>
+        <p class="plan-desc">卡片被绳子拖着走，落后一点点；停下时弹簧回正，多一丝重量感。</p>
+      </div>
+      <div class="badges">
+        <span class="badge ok">可落地</span>
+        <span class="badge">成本 低</span>
+      </div>
+    </div>
+    <div class="stage" id="stage-b"></div>
+    <div class="plan-foot">
+      <div class="notes">
+        <h3>观感</h3>
+        <ul>
+          <li><b>有重量</b>：起手慢半拍、停下带 1 次回弹，最像「纸挂在绳上」的物理直觉。</li>
+          <li><b>不干扰阅读</b>：位移永远指向运动方向，停下来就归零，不会横晃。</li>
+          <li><b>风险</b>：阻尼调小会晃两下以上；建议 ζ=0.62（略欠阻尼）只回一次。</li>
+        </ul>
+      </div>
+      <div class="params">
+        <table>
+          <tr><th>参数</th><th>值</th></tr>
+          <tr><td>位移上限</td><td id="p-b-amp">8px</td></tr>
+          <tr><td>跟随时间常数 τ</td><td>0.075s</td></tr>
+          <tr><td>弹簧刚度 ω</td><td>18 rad/s</td></tr>
+          <tr><td>阻尼比 ζ</td><td>0.62</td></tr>
+          <tr><td>倾角（示意）</td><td>±1.8°，带 24ms 滞后</td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════ 方案 C ══════════ -->
+  <section class="plan" data-plan="c">
+    <div class="plan-head">
+      <div class="tag">C</div>
+      <div>
+        <h2>偶发阵风<span>Gust</span></h2>
+        <p class="plan-desc">平时不动；滚动时偶尔来一阵，幅度更大、落点更随机，像真的窗外有风。</p>
+      </div>
+      <div class="badges">
+        <span class="badge ok">可落地</span>
+        <span class="badge">成本 中</span>
+      </div>
+    </div>
+    <div class="stage" id="stage-c"></div>
+    <div class="plan-foot">
+      <div class="notes">
+        <h3>观感</h3>
+        <ul>
+          <li><b>有性格</b>：不是每次滚动都一样，隔几次来一下大的，久了不腻。</li>
+          <li><b>需要节奏控制</b>：随机数要按「翻页次数」播种，不能每帧取随机，否则像抖动噪声。</li>
+          <li><b>风险</b>：偶发 + 大振幅容易在用户正读字时抽一下，建议只在滚动开始的 120ms 内触发。</li>
+        </ul>
+      </div>
+      <div class="params">
+        <table>
+          <tr><th>参数</th><th>值</th></tr>
+          <tr><td>阵风振幅</td><td id="p-c-amp">12px</td></tr>
+          <tr><td>阵风包络</td><td>高斯 σ=0.09s</td></tr>
+          <tr><td>触发概率</td><td>每次翻页 55%</td></tr>
+          <tr><td>附加上跳</td><td>2px（卡片抬起）</td></tr>
+          <tr><td>倾角（示意）</td><td>±3.0°</td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════ 方案 D ══════════ -->
+  <section class="plan" data-plan="d">
+    <div class="plan-head">
+      <div class="tag">D</div>
+      <div>
+        <h2>纸张呼吸<span>Breath</span></h2>
+        <p class="plan-desc">只抬起 2px、阴影跟着散一点；不横晃不倾斜，最安静的一版。</p>
+      </div>
+      <div class="badges">
+        <span class="badge ok">完全可落地</span>
+        <span class="badge">成本 最低</span>
+      </div>
+    </div>
+    <div class="stage" id="stage-d"></div>
+    <div class="plan-foot">
+      <div class="notes">
+        <h3>观感</h3>
+        <ul>
+          <li><b>零风险</b>：没有横向位移，长文本、数字、代码都稳，动效敏感的人也不难受。</li>
+          <li><b>弱</b>：离远了几乎看不出来，只像「卡片被碰了一下」。</li>
+          <li><b>用途</b>：可作为开关项，或者给「减少动效」偏好的默认值。</li>
+        </ul>
+      </div>
+      <div class="params">
+        <table>
+          <tr><th>参数</th><th>值</th></tr>
+          <tr><td>上跳幅度</td><td id="p-d-amp">2px</td></tr>
+          <tr><td>周期</td><td>0.36s（半波）</td></tr>
+          <tr><td>阴影变化</td><td>blur 18→26px</td></tr>
+          <tr><td>横向位移</td><td>无</td></tr>
+          <tr><td>倾角</td><td>无</td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════ 总表 ══════════ -->
+  <section class="matrix">
+    <h2>横向比一遍</h2>
+    <p class="sub">成本指实现与调试成本；性能指每帧额外计算（这四样都远低于 1ms，帧预算不会因此变紧）。</p>
+    <table class="grid">
+      <thead>
+        <tr>
+          <th>方案</th><th>一句话</th><th>实现成本</th><th>每帧开销</th><th>可落地</th><th>干扰阅读</th><th>推荐度</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>A 相位波</b></td><td>风从左扫到右</td><td>低（2 次 sin/卡）</td><td class="num">&lt;0.01ms</td>
+          <td class="yes">✓ 位移即可</td><td>低</td><td>★★★★☆</td>
+        </tr>
+        <tr>
+          <td><b>B 惯性拖尾</b></td><td>被拖着走、停下回弹</td><td>低（每卡 1 个弹簧状态）</td><td class="num">&lt;0.01ms</td>
+          <td class="yes">✓ 位移即可</td><td>很低</td><td>★★★★★</td>
+        </tr>
+        <tr>
+          <td><b>C 偶发阵风</b></td><td>偶尔来一阵大的</td><td>中（包络 + 播种随机）</td><td class="num">&lt;0.01ms</td>
+          <td class="yes">✓ 位移即可</td><td>中（可调）</td><td>★★★☆☆</td>
+        </tr>
+        <tr>
+          <td><b>D 纸张呼吸</b></td><td>抬 2px、阴影散一点</td><td>最低</td><td class="num">≈0</td>
+          <td class="yes">✓ 位移 + 阴影</td><td>几乎无</td><td>★★★☆☆（兜底）</td>
+        </tr>
+        <tr>
+          <td><b>理想版（带倾角）</b></td><td>A/B 叠加 ±2° 真实旋转</td><td class="no">高（要自绘旋转图层）</td><td class="num">0.6–1.2ms</td>
+          <td class="no">✗ 当前 GPUI 无元素旋转</td><td>低</td><td>暂不做</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- ══════════ 结论 ══════════ -->
+  <section class="verdict">
+    <h2>我的建议：B 打底 + A 收尾，C 做成开关，D 留给「减少动效」</h2>
+    <ol>
+      <li><b>滚动过程中用 B</b>：位移 = 速度 × τ，位移方向永远跟手，停下靠 0.62 阻尼只回一次。用户感知是「纸有重量」，不是「画面在抖」。</li>
+      <li><b>动画收尾叠 0.12s 的 A</b>：最后一张卡到位后，余波按 0.5rad 相位差扫一遍，把「停下」这件事说得优雅一点。</li>
+      <li><b>C 不做默认行为</b>，等有人明确要「更活」再放进设置（默认关）。</li>
+      <li><b>D 就是无动效偏好下的替代值</b>：将来做「减少动效 / 省电」开关时，B→D 一行判定就够。</li>
+      <li><b>倾角别硬上</b>：要真旋转得把卡片内容画进自绘图层，成本比整个动效高一个量级，而且会牵动命中测试与文本渲染——不值得，位移 + 绳曲线 + 阴影滞后已经把「风」说清楚了。</li>
+    </ol>
+    <p class="fine">
+      落地位置：状态在 <code>line/mod.rs</code> 的 <code>advance_scroll</code> 旁边加一份每卡偏移，渲染在 <code>line/render.rs</code> 里 <code>x = 190.0 * index - offset</code> 处叠 dx/dy，
+      绳子把 <code>rope_element</code> 的控制点按同一相位抬一点。动画只在 <code>scroll_animating</code> 期间跑 <code>on_next_frame</code>，静止必须关机（空闲 CPU &lt;1%）。
+      参数默认值：A=8px / k=0.5rad / ±2.2°示意，B=τ0.075s / ω18 / ζ0.62，单次动画 ≤0.34s。
+    </p>
+    <p class="fine">
+      顺带一个跟这套动效强相关的旧账：<code>turn_page</code> 里 <code>scroll_target</code> 用的是 <code>180.0</code>，而渲染用 <code>190.0</code> 当 pitch，动画结束后会被下一次渲染纠正——
+      现在只差 10px 不易察觉，但一加风动就会在「停下那一下」露出一个小跳，建议先把这个口径统一再上动效。
+    </p>
+  </section>
+
+  <p class="stamp">ClipLine-GPUI · 方案稿 v1 · 纯静态演示，无联网、无外部资源</p>
+</div>
+
+<script>
+/* ══════════════════════════════════════════════════════════
+   一个极简「晾衣绳实验室」：四个方案共用同一套舞台与循环，
+   区别只在每帧给每张卡算多少 dx / dy / 倾角。
+   ══════════════════════════════════════════════════════════ */
+(function () {
+  'use strict';
+
+  const PITCH = 190;        // 卡片节距（与实现一致）
+  const CARD_W = 180;
+  const CARD_H = 204;
+  const SLOT_TOP = 24;      // 第一列卡片顶边的基准 y
+  const SAG = [11, 24, 32, 35, 32, 24, 11];  // 每列相对垂度（照设计稿）
+  const ROWS = 2;           // 铺两排，滚一页后不会跑空
+  const SCROLL_MS = 240;    // 一次翻页动画时长（实现里是 0.22s，这里取 0.24s 更稳）
+  const CYCLE_MS = 2600;    // 自动循环节拍
+
+  const SAMPLES = [
+    { type: '链接', body: 'github.com/zed-industries/zed', mono: true, src: 'chrome' },
+    { type: '文字', body: 'fn main() { let app = Application::new(); app.run(|cx| init(cx)); }', mono: true, src: 'Code' },
+    { type: '长文本', body: '这是一段真实长度的中文，用来观察风动时文字是否还读得下去：卡片在绳上被吹动，但内容不应该跟着抖。', mono: false, src: 'WeChat' },
+    { type: '颜色', body: '#FF6B9D', mono: true, src: 'Figma', color: true },
+    { type: '文字', body: 'SELECT id, kind, ts FROM clips ORDER BY ts DESC LIMIT 200;', mono: true, src: 'DataGrip' },
+    { type: '文件', body: 'SPIKE.md', mono: false, src: 'explorer' }
+  ];
+
+  /* 评审用：?freeze=0.5 把动画钉在指定相位，方便截一张「风最大的那一下」 */
+  const FREEZE = (function () {
+    const v = new URLSearchParams(location.search).get('freeze');
+    return v === null ? null : Math.max(0, Math.min(1, parseFloat(v) || 0));
+  })();
+
+  const state = {
+    wind: 1,
+    amp: 8,
+    phase: 0.5,
+    tilt: true,
+    auto: FREEZE === null,
+    t0: performance.now(),
+    lastPage: -1
+  };
+
+  /* 通用缓动：ease-out cubic，和实现里 turn_page 的曲线一致 */
+  function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
+
+  /* 构造一个方案舞台：绳子 svg + 卡片层 */
+  function buildStage(root, planKey) {
+    root.innerHTML = '';
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'rope-svg');
+    svg.setAttribute('viewBox', '0 0 1040 300');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    const ropeShadow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    ropeShadow.setAttribute('fill', 'none');
+    ropeShadow.setAttribute('stroke', 'var(--rope-shadow)');
+    ropeShadow.setAttribute('stroke-width', '4');
+    ropeShadow.setAttribute('stroke-linecap', 'round');
+    ropeShadow.setAttribute('opacity', '.55');
+    const rope = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    rope.setAttribute('fill', 'none');
+    rope.setAttribute('stroke', 'var(--rope)');
+    rope.setAttribute('stroke-width', '2');
+    rope.setAttribute('stroke-linecap', 'round');
+    svg.appendChild(ropeShadow);
+    svg.appendChild(rope);
+    root.appendChild(svg);
+
+    const cardsLayer = document.createElement('div');
+    cardsLayer.className = 'cards';
+    root.appendChild(cardsLayer);
+
+    const cards = [];
+    for (let i = 0; i < SAMPLES.length * ROWS; i++) {
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      slot.style.left = (24 + PITCH * i) + 'px';
+
+      const card = document.createElement('div');
+      card.className = 'card';
+      const peg = document.createElement('div');
+      peg.className = 'peg';
+      card.appendChild(peg);
+
+      const sample = SAMPLES[i % SAMPLES.length];
+      const type = document.createElement('div');
+      type.className = 'type';
+      type.textContent = sample.type;
+      card.appendChild(type);
+
+      const body = document.createElement('div');
+      body.className = 'body' + (sample.mono ? ' mono' : '');
+      body.textContent = sample.body;
+      if (sample.color) {
+        body.style.color = '#fff';
+        body.style.background = sample.body;
+        body.style.borderRadius = '7px';
+        body.style.padding = '6px 8px';
+        body.style.textAlign = 'center';
+        body.style.fontFamily = 'var(--mono)';
+      }
+      card.appendChild(body);
+
+      const foot = document.createElement('div');
+      foot.className = 'foot';
+      const src = document.createElement('span');
+      src.className = 'src';
+      const dot = document.createElement('i');
+      dot.className = 'dot';
+      src.appendChild(dot);
+      src.appendChild(document.createTextNode(sample.src));
+      foot.appendChild(src);
+      card.appendChild(foot);
+
+      slot.appendChild(card);
+      cardsLayer.appendChild(slot);
+      cards.push({ slot: slot, card: card, top: SLOT_TOP + SAG[i % SAG.length] });
+    }
+    return { root: root, svg: svg, rope: rope, ropeShadow: ropeShadow, layer: cardsLayer, cards: cards, plan: planKey };
+  }
+
+  const stages = ['a', 'b', 'c', 'd'].map(function (key) {
+    const root = document.getElementById('stage-' + key);
+    if (!root) return null;
+    const s = buildStage(root, key);
+    s.spring = s.cards.map(function () { return { x: 0, v: 0 }; });
+    return s;
+  }).filter(Boolean);
+
+  /* 计算当前处于「翻页中」的第几段进度：返回 { active, p, dir, page }
+     逻辑：每个周期 CYCLE_MS 翻一页，翻页动画占前 SCROLL_MS 毫秒。 */
+  function timeline(now) {
+    if (FREEZE !== null) {
+      return { active: true, p: FREEZE, page: 0, local: FREEZE * SCROLL_MS };
+    }
+    const since = now - state.t0;
+    const cycle = state.auto ? CYCLE_MS : CYCLE_MS * 1000;
+    const pageF = since / cycle;
+    const page = Math.floor(pageF);
+    const inCycle = since - page * cycle;
+    const active = inCycle < SCROLL_MS;
+    const p = active ? Math.min(1, inCycle / SCROLL_MS) : 1;
+    return { active: active, p: p, page: page, local: inCycle };
+  }
+
+  /* 每帧：按方案算位移，写回卡片；同时更新绳子与阴影 */
+  function frame(now) {
+    const tl = timeline(now);
+    const wind = state.wind;
+    const amp = state.amp;
+    const eased = easeOut(tl.p);
+    /* 滚动位移：铺了两排，滚完一排就绕回去，视觉上没有尽头也不会跑空 */
+    const scrollX = (tl.page % SAMPLES.length) * PITCH + eased * PITCH;
+
+    stages.forEach(function (s) {
+      s.layer.style.transform = 'translate(' + (-scrollX) + 'px, 0)';
+
+      s.cards.forEach(function (c, i) {
+        let dx = 0, dy = 0, deg = 0, lift = 0;
+        const tSec = now / 1000;
+
+        if (s.plan === 'a') {
+          /* A：相位波——整段动画里按卡号错开相位，结束时衰减到 0 */
+          const env = tl.active ? Math.sin(Math.PI * tl.p) : 0;
+          const w = Math.sin(2 * Math.PI * (tSec / 0.28) - i * state.phase);
+          dx = amp * env * w * wind;
+          deg = state.tilt ? 2.2 * env * Math.sin(2 * Math.PI * (tSec / 0.28) - i * state.phase - 0.5) : 0;
+          dy = -0.8 * Math.abs(env * w);
+        } else if (s.plan === 'b') {
+          /* B：惯性——目标位移正比于滚动速度，弹簧回正 */
+          const dt = 1 / 60;
+          const target = -amp * wind * 0.9 * (tl.active ? Math.sin(Math.PI * tl.p) : 0);
+          const st = s.spring[i];
+          const omega = 18, zeta = 0.62;
+          const acc = -omega * omega * (st.x - target) - 2 * zeta * omega * st.v;
+          st.v += acc * dt;
+          st.x += st.v * dt;
+          dx = st.x;
+          deg = state.tilt ? st.x * 0.22 : 0;      /* 位移带动一点点倾角，带滞后 */
+          dy = -Math.abs(st.x) * 0.12;
+          lift = Math.abs(st.x) * 0.5;
+        } else if (s.plan === 'c') {
+          /* C：偶发阵风——按页播种，只在滚动前半段起风 */
+          const seed = (tl.page * 7919 + i * 104729) % 100;
+          const gust = (seed / 100) < 0.55;
+          if (gust && tl.active) {
+            const g = Math.exp(-Math.pow((tl.p - 0.35) / 0.28, 2));
+            dx = (amp * 1.5) * g * wind * Math.sin(i * 1.1 + tl.page);
+            deg = state.tilt ? 3.0 * g * Math.sin(i * 1.1 + tl.page) : 0;
+            dy = -2 * g;
+            lift = 6 * g;
+          }
+        } else {
+          /* D：纸张呼吸——只抬 2px，阴影散开 */
+          const breathe = tl.active ? Math.sin(Math.PI * tl.p) : 0;
+          dy = -(amp / 4) * breathe;
+          lift = 8 * breathe;
+          deg = 0;
+        }
+
+        const ty = dy;
+        const transform = 'translate3d(' + dx.toFixed(2) + 'px,' + ty.toFixed(2) + 'px,0)' +
+          (state.tilt && deg ? ' rotate(' + deg.toFixed(2) + 'deg)' : '');
+        c.card.style.transform = transform;
+        c.card.style.boxShadow = lift > 0.2
+          ? '0 1px 2px rgba(62,52,46,.06), 0 ' + (8 + lift).toFixed(1) + 'px ' + (18 + lift * 2).toFixed(1) + 'px rgba(62,52,46,.10)'
+          : '';
+
+        /* 卡片跟着绳子垂度下沉（列顶 = 基准 + 该列垂度） */
+        c.slot.style.top = c.top + 'px';
+      });
+
+      /* 绳子：按同一相位把控制点抬一点，看得出「风压过去」 */
+      const pts = s.cards.map(function (c, i) {
+        const x = 24 + PITCH * i + CARD_W / 2;
+        let y = c.top - 2;
+        if (s.plan === 'a' && tl.active) {
+          const w = Math.sin(2 * Math.PI * ((now / 1000) / 0.28) - i * state.phase);
+          y += 6 * Math.sin(Math.PI * tl.p) * w * wind;
+        } else if (s.plan === 'b') {
+          y += Math.max(-5, Math.min(5, s.spring[i].x * 0.35));
+        } else if (s.plan === 'c' && tl.active) {
+          const seed = (tl.page * 7919 + i * 104729) % 100;
+          if ((seed / 100) < 0.55) {
+            const g = Math.exp(-Math.pow((tl.p - 0.35) / 0.28, 2));
+            y += 7 * g * Math.sin(i * 1.1 + tl.page);
+          }
+        }
+        return { x: x, y: y };
+      });
+      const d = pts.map(function (pt, i) {
+        return (i === 0 ? 'M' : 'L') + pt.x.toFixed(1) + ' ' + pt.y.toFixed(1);
+      }).join(' ');
+      s.rope.setAttribute('d', d);
+      s.ropeShadow.setAttribute('d', d);
+    });
+
+    requestAnimationFrame(frame);
+  }
+
+  /* ── 控件绑定 ───────────────────────── */
+  const windEl = document.getElementById('wind');
+  const ampEl = document.getElementById('amp');
+  const phaseEl = document.getElementById('phase');
+  const tiltEl = document.getElementById('tilt');
+  const autoBtn = document.getElementById('auto');
+
+  function syncLabels() {
+    document.getElementById('windOut').textContent = state.wind.toFixed(2) + '×';
+    document.getElementById('ampOut').textContent = state.amp.toFixed(1) + 'px';
+    document.getElementById('phaseOut').textContent = state.phase.toFixed(2) + 'rad';
+    const a = document.getElementById('p-a-amp');
+    const b = document.getElementById('p-b-amp');
+    const c = document.getElementById('p-c-amp');
+    const d = document.getElementById('p-d-amp');
+    if (a) a.textContent = state.amp.toFixed(0) + 'px';
+    if (b) b.textContent = state.amp.toFixed(0) + 'px';
+    if (c) c.textContent = (state.amp * 1.5).toFixed(0) + 'px';
+    if (d) d.textContent = (state.amp / 4).toFixed(1) + 'px';
+  }
+
+  windEl.addEventListener('input', function () { state.wind = +windEl.value; syncLabels(); });
+  ampEl.addEventListener('input', function () { state.amp = +ampEl.value; syncLabels(); });
+  phaseEl.addEventListener('input', function () { state.phase = +phaseEl.value; syncLabels(); });
+  tiltEl.addEventListener('change', function () { state.tilt = tiltEl.checked; });
+  document.getElementById('replay').addEventListener('click', function () {
+    state.t0 = performance.now();
+    stages.forEach(function (s) { s.spring.forEach(function (st) { st.x = 0; st.v = 0; }); });
+  });
+  if (FREEZE !== null) {
+    autoBtn.classList.remove('on');
+    autoBtn.textContent = '已冻结';
+  }
+
+  autoBtn.addEventListener('click', function () {
+    state.auto = !state.auto;
+    autoBtn.classList.toggle('on', state.auto);
+    autoBtn.textContent = state.auto ? '自动循环' : '已暂停';
+    state.t0 = performance.now();
+  });
+
+  syncLabels();
+  requestAnimationFrame(frame);
+
+})();
+</script>
+</body>
+</html>

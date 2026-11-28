@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="desktop windows">
+<title>ClipLine 图标方案</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    font-family: var(--font);
+    color: var(--ink);
+    background:
+      radial-gradient(1200px 600px at 12% -10%, #FFF8F1 0%, transparent 60%),
+      radial-gradient(900px 500px at 100% 0%, #FBEFE8 0%, transparent 55%),
+      #F3EFEA;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 44px 32px 56px; }
+  h1 { margin: 0; font-size: 26px; letter-spacing: -.01em; }
+  .sub { margin-top: 8px; font-size: 13px; color: var(--muted); line-height: 1.7; }
+  .grid { margin-top: 30px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .tile {
+    background: #FFFDFB; border: 1px solid #E9E1D9; border-radius: 14px;
+    padding: 18px 18px 16px; box-shadow: 0 10px 26px rgba(62,52,46,.06);
+  }
+  .tile.chosen { border-color: #C0352B; box-shadow: 0 12px 30px rgba(192,53,43,.16); }
+  .chosen-badge {
+    display: inline-block; margin-left: 8px; padding: 1px 7px;
+    border-radius: 999px; background: #FBE9E6; color: #A32A22; font-size: 11px;
+  }
+  .tile-head { display: flex; align-items: center; gap: 12px; }
+  .big { width: 92px; height: 92px; flex: 0 0 auto; border-radius: 22px; box-shadow: 0 10px 24px rgba(62,52,46,.18); }
+  .meta { min-width: 0; }
+  .name { font-size: 15px; font-weight: 600; }
+  .tag { margin-top: 4px; font-size: 11px; color: var(--muted); }
+  .why { margin-top: 10px; font-size: 12px; line-height: 1.7; color: var(--ink-2); min-height: 40px; }
+  .sizes { margin-top: 12px; display: flex; align-items: end; gap: 14px; padding-top: 12px; border-top: 1px dashed #E7DED5; }
+  .sizes figure { margin: 0; display: grid; justify-items: center; gap: 4px; }
+  .sizes figcaption { font-size: 11px; color: var(--muted); }
+  .darkrow { margin-top: 12px; display: flex; align-items: center; gap: 10px; }
+  .darkchip { width: 30px; height: 30px; border-radius: 8px; background: #2A2622; display: grid; place-items: center; }
+  .darkchip svg { width: 22px; height: 22px; }
+  .lightchip { width: 30px; height: 30px; border-radius: 8px; background: #F1ECE6; display: grid; place-items: center; border: 1px solid #E6DDD4; }
+  .lightchip svg { width: 22px; height: 22px; }
+  .hint { font-size: 11px; color: var(--muted); }
+  footer { margin-top: 26px; font-size: 12px; color: var(--muted); line-height: 1.8; }
+  .swatches { display: inline-flex; gap: 6px; vertical-align: middle; margin: 0 4px; }
+  .sw { width: 12px; height: 12px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-a" viewBox="0 0 64 64">
+      <rect width="64" height="64" rx="14" fill="#F8F1E9"/>
+      <path d="M2 27c15-5 45 7 60 0" stroke="#CBB6A5" stroke-width="1.6" fill="none"/>
+      <rect x="13" y="24" width="38" height="32" rx="5" fill="#FFFDFB" stroke="#E8DED4"/>
+      <rect x="27" y="7" width="10" height="19" rx="4" fill="#BE5740"/>
+      <path d="M32 9.5v14" stroke="#7E3323" stroke-width="1.4"/>
+      <path d="M21 37h22M21 42h16" stroke="#EFE5DB" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-b" viewBox="0 0 64 64">
+      <rect width="64" height="64" rx="14" fill="#FBF8F4"/>
+      <path d="M2 25c14-6 46 4 60-1" stroke="#CBB6A5" stroke-width="1.4" fill="none"/>
+      <rect x="8" y="25" width="20" height="23" rx="4" fill="#FFFDFB" stroke="#E8DED4"/>
+      <rect x="36" y="21" width="20" height="27" rx="4" fill="#FFFDFB" stroke="#E8DED4"/>
+      <rect x="15" y="15" width="6" height="12" rx="2.6" fill="#BE5740"/>
+      <rect x="43" y="11" width="6" height="12" rx="2.6" fill="#BE5740"/>
+    </symbol>
+    <symbol id="i-c" viewBox="0 0 64 64">
+      <rect width="64" height="64" rx="14" fill="#C0352B"/>
+      <rect x="15" y="20" width="34" height="32" rx="6" fill="#FFF9F2"/>
+      <rect x="27" y="8" width="10" height="18" rx="4" fill="#F2CDBB"/>
+      <path d="M32 10v13" stroke="#B85A3E" stroke-width="1.4"/>
+      <path d="M22 36h20M22 42h14" stroke="#EFE0D4" stroke-width="2.4" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-d" viewBox="0 0 64 64">
+      <rect width="64" height="64" rx="14" fill="#F8F1E9"/>
+      <path d="M45 17a19 19 0 1 0 0 30" stroke="#BE5740" stroke-width="5.5" fill="none" stroke-linecap="round"/>
+      <rect x="41" y="10" width="9" height="17" rx="4" fill="#A84833"/>
+      <path d="M45.5 12v13" stroke="#6E2B1D" stroke-width="1.3"/>
+      <circle cx="45.5" cy="47" r="2.4" fill="#CBB6A5"/>
+    </symbol>
+    <symbol id="i-e" viewBox="0 0 64 64">
+      <rect width="64" height="64" rx="14" fill="#F5EFE8"/>
+      <path d="M3 31c16-3 42 4 58 0" stroke="#CBB6A5" stroke-width="1.6" fill="none"/>
+      <rect x="23" y="8" width="18" height="46" rx="8" fill="#BE5740"/>
+      <path d="M32 11v40" stroke="#7E3323" stroke-width="1.8"/>
+      <path d="M24 33h16" stroke="#A89B8F" stroke-width="2.6" stroke-linecap="round"/>
+      <rect x="27" y="7" width="10" height="6" rx="3" fill="#8E3A28"/>
+    </symbol>
+    <symbol id="i-f" viewBox="0 0 64 64">
+      <rect width="64" height="64" rx="14" fill="#2A2622"/>
+      <path d="M2 27c15-5 45 7 60 0" stroke="#6E5C4F" stroke-width="1.6" fill="none"/>
+      <rect x="14" y="23" width="36" height="32" rx="5" fill="#FFF9F2"/>
+      <rect x="27" y="7" width="10" height="19" rx="4" fill="#E0684A"/>
+      <path d="M32 9.5v14" stroke="#8E3A28" stroke-width="1.4"/>
+      <path d="M22 37h20M22 42h14" stroke="#F0E2D6" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+  </defs>
+</svg>
+
+<div class="wrap">
+  <h1>ClipLine 图标方案</h1>
+  <p class="sub">六个方向都围绕「晾衣绳 + 木夹 + 卡片」。左边是大尺寸观感，下面一行是 48 / 32 / 24 / 16 px 实际大小，右下是深色底上的样子。选中后我再把它做成 .ico / PNG 全套。</p>
+
+  <div class="grid">
+    <article class="tile">
+      <div class="tile-head">
+        <svg class="big" aria-hidden="true"><use href="#i-a"/></svg>
+        <div class="meta"><div class="name">A · 夹住卡片</div><div class="tag">最直白：一张卡 + 木夹</div></div>
+      </div>
+      <p class="why">一眼看懂「剪贴板被夹在绳上」，留白多，小尺寸最稳；和主界面卡片的视觉语言完全一致。</p>
+      <div class="sizes">
+        <figure><svg width="48" height="48"><use href="#i-a"/></svg><figcaption>48</figcaption></figure>
+        <figure><svg width="32" height="32"><use href="#i-a"/></svg><figcaption>32</figcaption></figure>
+        <figure><svg width="24" height="24"><use href="#i-a"/></svg><figcaption>24</figcaption></figure>
+        <figure><svg width="16" height="16"><use href="#i-a"/></svg><figcaption>16</figcaption></figure>
+      </div>
+      <div class="darkrow"><span class="lightchip"><svg><use href="#i-a"/></svg></span><span class="darkchip"><svg><use href="#i-a"/></svg></span><span class="hint">浅底 / 深底</span></div>
+    </article>
+
+    <article class="tile">
+      <div class="tile-head">
+        <svg class="big" aria-hidden="true"><use href="#i-b"/></svg>
+        <div class="meta"><div class="name">B · 绳上双卡</div><div class="tag">更有场景感</div></div>
+      </div>
+      <p class="why">直接画出「晾衣绳上挂着两张卡」的画面，主题叙事最强；但元素多，16px 会略糊。</p>
+      <div class="sizes">
+        <figure><svg width="48" height="48"><use href="#i-b"/></svg><figcaption>48</figcaption></figure>
+        <figure><svg width="32" height="32"><use href="#i-b"/></svg><figcaption>32</figcaption></figure>
+        <figure><svg width="24" height="24"><use href="#i-b"/></svg><figcaption>24</figcaption></figure>
+        <figure><svg width="16" height="16"><use href="#i-b"/></svg><figcaption>16</figcaption></figure>
+      </div>
+      <div class="darkrow"><span class="lightchip"><svg><use href="#i-b"/></svg></span><span class="darkchip"><svg><use href="#i-b"/></svg></span><span class="hint">浅底 / 深底</span></div>
+    </article>
+
+    <article class="tile chosen">
+      <div class="tile-head">
+        <svg class="big" aria-hidden="true"><use href="#i-c"/></svg>
+        <div class="meta"><div class="name">C · 红底卡片<span class="chosen-badge">已选定</span></div><div class="tag">品牌色最重，货架/任务栏显眼</div></div>
+      </div>
+      <p class="why">用主色红做底，白色卡片 + 木夹；远看像一枚印章，缩到任务栏很跳，适合做主打图标。</p>
+      <div class="sizes">
+        <figure><svg width="48" height="48"><use href="#i-c"/></svg><figcaption>48</figcaption></figure>
+        <figure><svg width="32" height="32"><use href="#i-c"/></svg><figcaption>32</figcaption></figure>
+        <figure><svg width="24" height="24"><use href="#i-c"/></svg><figcaption>24</figcaption></figure>
+        <figure><svg width="16" height="16"><use href="#i-c"/></svg><figcaption>16</figcaption></figure>
+      </div>
+      <div class="darkrow"><span class="lightchip"><svg><use href="#i-c"/></svg></span><span class="darkchip"><svg><use href="#i-c"/></svg></span><span class="hint">浅底 / 深底</span></div>
+    </article>
+
+    <article class="tile">
+      <div class="tile-head">
+        <svg class="big" aria-hidden="true"><use href="#i-d"/></svg>
+        <div class="meta"><div class="name">D · 绳环 C</div><div class="tag">字母 C + 晾衣绳</div></div>
+      </div>
+      <p class="why">用绳子弯成 C，配一个小夹子收尾；品牌感强、形状独特，但主题要稍微想一下才懂。</p>
+      <div class="sizes">
+        <figure><svg width="48" height="48"><use href="#i-d"/></svg><figcaption>48</figcaption></figure>
+        <figure><svg width="32" height="32"><use href="#i-d"/></svg><figcaption>32</figcaption></figure>
+        <figure><svg width="24" height="24"><use href="#i-d"/></svg><figcaption>24</figcaption></figure>
+        <figure><svg width="16" height="16"><use href="#i-d"/></svg><figcaption>16</figcaption></figure>
+      </div>
+      <div class="darkrow"><span class="lightchip"><svg><use href="#i-d"/></svg></span><span class="darkchip"><svg><use href="#i-d"/></svg></span><span class="hint">浅底 / 深底</span></div>
+    </article>
+
+    <article class="tile">
+      <div class="tile-head">
+        <svg class="big" aria-hidden="true"><use href="#i-e"/></svg>
+        <div class="meta"><div class="name">E · 单只木夹</div><div class="tag">极简、最耐看</div></div>
+      </div>
+      <p class="why">只留一只木夹 + 一根绳，几乎是最小可识别符号；缩到 16px 依旧清楚，缺点是卡片信息弱。</p>
+      <div class="sizes">
+        <figure><svg width="48" height="48"><use href="#i-e"/></svg><figcaption>48</figcaption></figure>
+        <figure><svg width="32" height="32"><use href="#i-e"/></svg><figcaption>32</figcaption></figure>
+        <figure><svg width="24" height="24"><use href="#i-e"/></svg><figcaption>24</figcaption></figure>
+        <figure><svg width="16" height="16"><use href="#i-e"/></svg><figcaption>16</figcaption></figure>
+      </div>
+      <div class="darkrow"><span class="lightchip"><svg><use href="#i-e"/></svg></span><span class="darkchip"><svg><use href="#i-e"/></svg></span><span class="hint">浅底 / 深底</span></div>
+    </article>
+
+    <article class="tile">
+      <div class="tile-head">
+        <svg class="big" aria-hidden="true"><use href="#i-f"/></svg>
+        <div class="meta"><div class="name">F · 深色版</div><div class="tag">与深色任务栏更搭</div></div>
+      </div>
+      <p class="why">A 的深色底版本：石墨背景 + 暖白卡片 + 珊瑚色夹子；夜间/深色任务栏更稳，但浅色环境略沉。</p>
+      <div class="sizes">
+        <figure><svg width="48" height="48"><use href="#i-f"/></svg><figcaption>48</figcaption></figure>
+        <figure><svg width="32" height="32"><use href="#i-f"/></svg><figcaption>32</figcaption></figure>
+        <figure><svg width="24" height="24"><use href="#i-f"/></svg><figcaption>24</figcaption></figure>
+        <figure><svg width="16" height="16"><use href="#i-f"/></svg><figcaption>16</figcaption></figure>
+      </div>
+      <div class="darkrow"><span class="lightchip"><svg><use href="#i-f"/></svg></span><span class="darkchip"><svg><use href="#i-f"/></svg></span><span class="hint">浅底 / 深底</span></div>
+    </article>
+  </div>
+
+  <footer>
+    配色取自现有 tokens：暖白纸面 <span class="swatches"><span class="sw" style="background:#FFFDFB"></span></span>、
+    木夹陶土 <span class="swatches"><span class="sw" style="background:#BE5740"></span><span class="sw" style="background:#C0553B"></span></span>、
+    主色红 <span class="swatches"><span class="sw" style="background:#C0352B"></span></span>、
+    石墨 <span class="swatches"><span class="sw" style="background:#2A2622"></span></span>。
+    选定后我会补 16/24/32/48/64/128/256 的 PNG 与 Windows .ico，并替换托盘/窗口/安装包三处。
+  </footer>
+</div>
+</body>
+</html>

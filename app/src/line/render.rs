@@ -1,0 +1,2000 @@
+//! 晾衣绳的渲染实现：卡片、折叠卡、底部胶囊、预览/编辑浮层与动效。
+//!
+//! 拆出来是为了让 mod.rs 只保留状态与业务方法；渲染细节集中在这里。
+
+
+use super::wind::{slot_of, PITCH};
+use super::*;
+use crate::shell::theme;
+use crate::shell::theme::with_alpha;
+use gpui_kit::component::Sizable;
+/// 一颗分类胶囊的宽度估算（逻辑 px）：左 padding 8 + 色点 6 + 间距 4 + 名字 +
+/// 计数 + 右 padding 8。名字按 CJK ≈ 字号（11px）、ASCII ≈ 6px 估。
+///
+/// 为什么要估：胶囊条溢出时被裁掉的胶囊不参与绘制，prepaint 拿不到它们的 bounds，
+/// 运行时量不出真实内容宽（三种口径试下来都得到「装得下」）。估计值只用来决定箭头
+/// 出不出现、翻页边界在哪，误差最多是末尾多一点空白。
+fn pill_width_est(name: &str) -> f32 {
+    // 稿子（home.html）：26 + 11 × 中文字数，名字最多 8 字 → 最宽 114。
+    // ASCII 按半宽算，避免英文分类名被估得过宽。
+    let text: f32 = name
+        .chars()
+        .map(|c| if c.is_ascii() { 6. } else { 11. })
+        .sum();
+    26. + text
+}
+
+/// 整条胶囊行的估算宽度（含胶囊之间的 4px 间距）。
+fn pill_row_width(categories: &[crate::storage::model::Category]) -> f32 {
+    if categories.is_empty() {
+        return 0.;
+    }
+    let sum: f32 = categories
+        .iter()
+        .map(|category| pill_width_est(&category.name))
+        .sum();
+    sum + (categories.len() - 1) as f32 * 8.
+}
+
+impl Render for LineView {
+    /// 渲染绳子与示例卡片。
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 文字/圆角整体缩放系数（设置页控制，保持原有相对大小）。
+        let prefs = app_state::read(cx).settings.clone();
+        super::set_scales(prefs.font_scale, prefs.radius_scale);
+        // 胶囊/设置按钮的透明度由设置页控制（60–100%）。
+        let dock_alpha = ((app_state::read(cx).settings.dock_opacity.clamp(60, 100) as u32) * 255 / 100) as u32;
+        let dock_bg = crate::shell::theme::with_alpha(self.palette.card, dock_alpha as u8);
+        // 滚动动画按帧推进：每渲染一帧就预约下一帧，与合成器刷新对齐。
+        if self.scroll_animating {
+            let weak = cx.weak_entity();
+            window.on_next_frame(move |_window, app| {
+                let _ = weak.update(app, |view, cx| view.advance_scroll(cx));
+            });
+        }
+        // 预览开合同样按帧推进：定时器会在帧中间触发，看着就卡；
+        // 这里跟滚动一样用 on_next_frame，与合成器刷新对齐。
+        if self.preview_at.is_some() || self.preview_closing.is_some() {
+            let weak = cx.weak_entity();
+            window.on_next_frame(move |_window, app| {
+                let _ = weak.update(app, |view, cx| {
+                    view.settle_preview_anim();
+                    cx.notify();
+                });
+            });
+        }
+        // 备注输入条（120ms 出现 / 140ms 收起）：同样逐帧预约，状态清完就停帧。
+        if self.note_at.is_some() || self.note_closing.is_some() {
+            let weak = cx.weak_entity();
+            window.on_next_frame(move |_window, app| {
+                let _ = weak.update(app, |view, cx| {
+                    view.settle_note_anim();
+                    cx.notify();
+                });
+            });
+        }
+        // 右键菜单开合（120ms 出现 / 90ms 收起）也走逐帧预约，走完自动停帧。
+        if let Some(menu) = self.menu {
+            if menu.closing.is_some() || menu.opened.elapsed().as_secs_f32() < 0.12 {
+                let weak = cx.weak_entity();
+                window.on_next_frame(move |_window, app| {
+                    let _ = weak.update(app, |view, cx| {
+                        view.settle_menu_anim();
+                        cx.notify();
+                    });
+                });
+            }
+        }
+        // 编辑浮层（稿纸卡）：出现 / 关闭 / 保存回弹都按帧推进，超过 120ms 就停帧。
+        // 「已保存 ✓」会驻留 600ms，但回弹动画只有 60ms，不能为它一直刷。
+        let bounce_active = self
+            .editor_saved
+            .map(|start| start.elapsed().as_secs_f32() < 0.12)
+            .unwrap_or(false);
+        if self.editor_at.is_some() || self.editor_closing.is_some() || bounce_active {
+            let weak = cx.weak_entity();
+            window.on_next_frame(move |_window, app| {
+                let _ = weak.update(app, |view, cx| {
+                    view.settle_editor_anim();
+                    cx.notify();
+                });
+            });
+        }
+        // 启动后清一次焦点：搜索框默认不聚焦，空格才用来预览。
+        if !self.blurred_once {
+            window.blur(cx);
+            self.blurred_once = true;
+        }
+        // 右键菜单的键盘操作：钩子只负责拦键，真正执行放这里（动作要用 window）。
+        crate::platform::esc_hook::set_menu_open(self.menu.is_some());
+        if let Some(vk) = crate::platform::esc_hook::take_menu_key() {
+            self.handle_menu_key(vk, window, cx);
+        }
+        let width = window.viewport_size().width;
+        let palette = self.palette;
+        // 夹子款式：设置页切了即时生效（全局状态一变绳子窗口就重绘）。
+        let clip_style = crate::line::clip::ClipStyle::from_key(&app_state::read(cx).settings.clip_style);
+        // 界面语言（设置页可切换，切换后订阅会触发重绘）。
+        let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
+        // 各范围的实际条数：某个范围没卡片就不显示对应折叠卡。
+        let mut range_counts = [0usize; 3];
+        for item in &self.items {
+            let index = match range_of(item.ts) {
+                Range::Recent => 0,
+                Range::Week => 1,
+                Range::Older => 2,
+            };
+            range_counts[index] += 1;
+        }
+        // 右侧常驻折叠卡：只保留有卡片的范围，按日期开关控制显隐。
+        let fold_ranges: Vec<(Range, usize)> = if self.date_fold {
+            Range::all()
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, range)| {
+                    let count = range_counts[index];
+                    (count > 0).then_some((range, count))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // 卡片 150 宽 + 14 间距；按窗口宽度自适应能放几张，右侧给折叠卡留位。
+        let right_reserve = fold_ranges.len() as f32 * 190.0;
+        let max_cards = (((width.as_f32() - 48.0 - right_reserve) / 190.0).floor() as usize)
+            .max(1)
+            .min(14);
+        let filter = self.filter;
+        let favorites_only = self.favorites_only;
+        let category_filter = self.category_filter;
+        let filtered: Vec<&clipboard::ClipItem> = self
+            .items
+            .iter()
+            .filter(|item| {
+                matches_filter(item, filter, favorites_only)
+                    && self.query_matches(item)
+                    // 分类筛选：只看挂了这个分类的卡片。
+                    && category_filter
+                        .map(|id| item.category_id == Some(id))
+                        .unwrap_or(true)
+            })
+            .collect();
+        let visible_count = filtered.len();
+
+        // 折叠范围：点了右侧「三日内 / 一周内 / 更早前」就把对应范围的卡片藏起来。
+        let visible_items: Vec<&clipboard::ClipItem> = filtered
+            .iter()
+            .copied()
+            .filter(|item| !self.collapsed_ranges.contains(&range_of(item.ts)))
+            .collect();
+        self.rows_total = visible_items.len();
+
+        let mut layer = div().size_full()
+            // 点击绳子以外的空白处收起绳子；点在卡片/按钮上时由它们先吞掉按下事件。
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    // 底栏胶囊 / 管理面板的行：按在它们身上就开始拖排序。
+                    // 这里不用元素自己的 on_mouse_down（实测那条路径在面板/胶囊上不生效），
+                    // 而是靠渲染时记下的命中矩形在根层统一判定。
+                    let px_now = event.position.x.as_f32();
+                    let py_now = event.position.y.as_f32();
+                    // 管理面板里按在行上：行区用算术定位（面板顶 + 12 + 20 + 6，行高 34）。
+                    if this.cat_manager {
+                        let hit = this.cat_manager_bounds.and_then(|bounds| {
+                            let top = bounds.origin.y.as_f32() + 38.0;
+                            let height =
+                                this.categories.len() as f32 * (crate::line::category::MANAGER_ROW_H + crate::line::category::MANAGER_ROW_GAP);
+                            if py_now < top || py_now > top + height || this.categories.is_empty() {
+                                return None;
+                            }
+                            let index =
+                                ((py_now - top) / (crate::line::category::MANAGER_ROW_H + crate::line::category::MANAGER_ROW_GAP)) as usize;
+                            this.categories.get(index.min(this.categories.len() - 1)).map(|c| c.id)
+                        });
+                        if let Some(id) = hit {
+                            this.cat_row_drag_start(id, py_now, cx);
+                            return;
+                        }
+                    }
+                    // 胶囊的按下靠「悬停到哪颗」判定（悬停在胶囊上时会记 hovered_pill），不靠算坐标。
+                    if this.pill_drag.is_none() {
+                        if let Some(id) = this.hovered_pill {
+                            this.pill_drag_start(id, px_now, cx);
+                            return;
+                        }
+                    }
+                    let _ = py_now;
+                    // 点搜索框以外的地方：清掉搜索框焦点，空格才能回到「预览」。
+                    let inside_search = {
+                        let b = SEARCH_BOUNDS.lock().unwrap();
+                        b.map(|(x, y, w, h)| {
+                            let px = event.position.x.as_f32();
+                            let py = event.position.y.as_f32();
+                            px >= x && px <= x + w && py >= y && py <= y + h
+                        })
+                        .unwrap_or(false)
+                    };
+                    if !inside_search && this.search_focused {
+                        this.search_focused = false;
+                        crate::platform::esc_hook::set_search_focused(false);
+                        window.blur(cx);
+                    }
+                    // 右键菜单打开时：点菜单里交给行自己，点外面收起菜单，
+                    // 这一下不再传给卡片（否则会顺手复制/开预览）。
+                    if this.menu.is_some() {
+                        let inside = this
+                            .menu_bounds
+                            .map(|bounds| bounds.contains(&event.position))
+                            .unwrap_or(false);
+                        this.swallow_blank = false;
+                        if !inside {
+                            this.close_menu(cx);
+                        }
+                        return;
+                    }
+                    // 编辑浮层打开时：点外面关闭（不保存），点里面保持。
+                    if this.editing.is_some() {
+                        // 范围还没算出来（刚在同一帧打开）时视为在内部，避免这次点击顺手把编辑关掉。
+                        let inside = this
+                            .editor_bounds
+                            .map(|bounds| bounds.contains(&event.position))
+                            .unwrap_or(true);
+                        this.swallow_blank = false;
+                        if !inside {
+                            this.close_editor(cx);
+                        }
+                        return;
+                    }
+                    // 预览打开时：只按「点击位置是否在预览卡片范围内」判断。
+                    // 这样卡片、按钮等会先设置 swallow_blank 的目标也不会挡住关闭；
+                    // 点在预览卡片内部则保持预览与原有交互。
+                    if this.preview.is_some() {
+                        let inside = this
+                            .preview_bounds
+                            .map(|bounds| bounds.contains(&event.position))
+                            .unwrap_or(false);
+                        // 清掉子元素在按下阶段留下的标记，避免影响下一次点击。
+                        this.swallow_blank = false;
+                        if !inside {
+                            this.close_preview(cx);
+                        }
+                        return;
+                    }
+                    // 备注条开着：点外面只收条（不关绳子），点里面照旧。
+                    if this.note_target.is_some() {
+                        let inside = this
+                            .note_bounds
+                            .map(|bounds| bounds.contains(&event.position))
+                            .unwrap_or(false);
+                        let blank = this.swallow_blank;
+                        this.swallow_blank = false;
+                        if !inside && !blank {
+                            this.close_note(cx);
+                        }
+                        return;
+                    }
+                    if this.swallow_blank {
+                        this.swallow_blank = false;
+                        return;
+                    }
+                    if let Err(err) = crate::platform::win_frame::hide_window(window) {
+                        eprintln!("收起绳子失败：{err}");
+                    }
+                }),
+            )
+            // 右键：卡片自己先开菜单（会置 swallow_blank）；其余位置右键只收起菜单，
+            // 预览/编辑开着时不动它们。
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
+                    if this.swallow_blank {
+                        this.swallow_blank = false;
+                        return;
+                    }
+                    if this.preview.is_some() || this.editing.is_some() {
+                        return;
+                    }
+                    if this.menu.is_some() {
+                        this.close_menu(cx);
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|this, _event: &MouseUpEvent, _window, cx| {
+                    // 右键松手：拖拽中就收尾归类（不弹菜单）；点按（没进入拖拽）才弹菜单。
+                    // 用户 2026-11-26：以前长按不动弹菜单、拖拽被顶掉，现在长按就是拖拽。
+                    let Some((id, _, at, _, moved)) = this.cat_drag_card else {
+                        return;
+                    };
+                    if crate::line::category::right_up_action(moved)
+                        == crate::line::category::RightUp::FinishDrag
+                    {
+                        this.finish_cat_drag(cx);
+                    } else {
+                        // 按下不到 250ms 且没动就松手：这算右键点击。
+                        this.cat_drag_card = None;
+                        this.drag_anim = None;
+                        this.open_menu(id, at, cx);
+                    }
+                    this.swallow_blank = true;
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _event: &MouseUpEvent, _window, cx| {
+                    // 底栏胶囊 / 管理面板的行拖完松手：真拖过就重排落库，没拖就交给各自的 on_click。
+                    if this.pill_drag.is_some() {
+                        this.finish_pill_drag(cx);
+                        return;
+                    }
+                    if this.cat_row_drag.is_some() {
+                        this.finish_cat_row_drag(cx);
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                // 底栏胶囊拖拽排序：按住了就整段 mouse_move 都归它。
+                if this.pill_drag.is_some() {
+                    this.update_pill_drag(event.position.x.as_f32(), cx);
+                    return;
+                }
+                // 分类管理面板里的行拖拽：同理。
+                if this.cat_row_drag.is_some() {
+                    this.update_cat_row_drag(event.position.y.as_f32(), cx);
+                    return;
+                }
+                // 右键按在卡上（还没到长按阈值也算）：整段 mouse_move 都归它，
+                // 免得落到下面的左键拖出逻辑里去。
+                if this.cat_drag_card.is_some() {
+                    this.update_cat_drag(event.position, cx);
+                    return;
+                }
+                // 浮层开着时这一层根本不做拖出：打开浮层的那一下就武装过 drag_origin，
+                // 在稿纸里框选文字时鼠标一动就会被当成拖文件，启动 OLE 模态循环 → 卡死。
+                if this.editing.is_some()
+                    || this.preview.is_some()
+                    || this.menu.is_some()
+                {
+                    this.drag_origin = None;
+                    return;
+                }
+                let Some((id, start)) = this.drag_origin else {
+                    return;
+                };
+                // 左键已松开：这次按下不算拖出。
+                if event.pressed_button != Some(MouseButton::Left) {
+                    this.drag_origin = None;
+                    return;
+                }
+                let dx = (event.position.x - start.x).as_f32().abs();
+                let dy = (event.position.y - start.y).as_f32().abs();
+                if dx.max(dy) < 6.0 {
+                    return;
+                }
+                this.drag_origin = None;
+                let paths: Vec<std::path::PathBuf> = this
+                    .items
+                    .iter()
+                    .find(|item| item.id == id)
+                    .map(|item| match item.kind {
+                        clipboard::Kind::File => item.files.clone(),
+                        clipboard::Kind::Image => item.image_path.iter().cloned().collect(),
+                        // 文字 / 链接 / 颜色卡拖出时先写一个临时文件，再走系统拖拽。
+                        _ => temp_text_file(item).into_iter().collect(),
+                    })
+                    .unwrap_or_default();
+                if paths.is_empty() {
+                    return;
+                }
+                // OLE 拖拽是模态循环，不能在事件派发中途直接进入，交给 defer 在本次派发结束后启动。
+                this.dragged = true;
+                // 开始拖出：这次点击不算单击复制。
+                this.pending_copy = None;
+                cx.defer_in(window, move |_this, window, cx| {
+                    match crate::platform::drag_out::begin_file_drag(window, &paths) {
+                        Ok(dropped) => eprintln!("DRAG out id={id} dropped={dropped}"),
+                        Err(err) => eprintln!("拖出失败：{err}"),
+                    }
+                    cx.notify();
+                });
+            }))
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                // 预览打开时滚轮只作用于预览正文（正文区自己吃掉滚动），不翻页；
+                // 编辑浮层同理。淡出阶段也不翻页，避免收尾时页码乱跳。
+                if this.preview.is_some()
+                    || this.preview_closing.is_some()
+                    || this.editing.is_some()
+                    || this.menu.is_some()
+                {
+                    return;
+                }
+                let delta = match event.delta {
+                    ScrollDelta::Lines(point) => point.y,
+                    ScrollDelta::Pixels(point) => point.y.as_f32() / 40.0,
+                };
+                this.scroll_accum += delta;
+                if this.scroll_accum.abs() < 1.0 {
+                    return;
+                }
+                // 滚轮向下（负值）翻到下一页，向上回上一页。
+                let step = if this.scroll_accum > 0.0 { -1 } else { 1 };
+                this.scroll_accum = 0.0;
+                let smooth = app_state::read(cx).settings.scroll_mode == "smooth";
+                this.turn_page(step, smooth, cx);
+            }))
+            .child(rope_element(rgb(0xAC9E9D)))
+            // 从资源管理器拖文件进来：直接上绳成文件卡（P1 拖入）。
+            .can_drop(|value, _window, _cx| value.downcast_ref::<ExternalPaths>().is_some())
+            .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
+                let files = paths.paths().to_vec();
+                if clipboard::add_files(&files) {
+                    this.items = clipboard::store().lock().unwrap().clone();
+                    this.front_id = this.items.first().map(|item| item.id);
+                    this.drop_in = this
+                        .front_id
+                        .map(|id| (id, std::time::Instant::now()));
+                    cx.notify();
+                }
+            }));
+        // 分页 + 平滑滚动：按当前位移算首张可见卡，只渲染窗口附近的卡。
+        let pages = ((visible_items.len() + max_cards - 1) / max_cards).max(1);
+        let page = self.page.min(pages - 1);
+        if page != self.page {
+            self.page = page;
+        }
+        self.page_size = max_cards;
+        // 动画结束后把位移对齐到当前页，避免筛选变化后残留越界。
+        if !self.scroll_animating {
+            self.scroll_target = (page * max_cards) as f32 * 190.0;
+            self.scroll_offset = self.scroll_target;
+        }
+        let offset = self.scroll_offset;
+        let first = ((offset / 190.0).floor().max(0.0) as usize).saturating_sub(1);
+        // 新卡片落绳动画进度：0.22 秒内从上方滑入。
+        let drop_in = self.drop_in.and_then(|(id, start)| {
+            let progress = (start.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0);
+            if progress >= 1.0 {
+                None
+            } else {
+                Some((id, 1.0 - (1.0 - progress).powi(3)))
+            }
+        });
+        if self.drop_in.is_some() && drop_in.is_none() {
+            self.drop_in = None;
+        }
+        let mut card_centers: HashMap<u64, Point<Pixels>> = HashMap::new();
+        // 整行按可视卡片数居中；只渲染当前页 + 两张滚动缓冲，并裁在本页范围内。
+        let row_w = max_cards as f32 * 190.0 - 10.0;
+        // 左右留同样的 24px 边距，卡片消失边界与右侧对称。
+        let row_start = ((width.as_f32() - right_reserve - row_w) / 2.0).max(24.0);
+        let page_w = row_w.max(1.0);
+        // 正在被拖拽归类的卡片 id：本体不跟手（重绘整棵树太贵），只抬起 + 强调色环。
+        let drag_id = self
+            .cat_drag_card
+            .filter(|(_, _, _, _, moved)| *moved)
+            .map(|(id, _, _, _, _)| id);
+        let mut cards_surface = div()
+            .absolute()
+            .left(px(row_start))
+            .top(px(0.))
+            .w(px(page_w))
+            .h_full()
+            .overflow_hidden();
+        for (index, item) in visible_items.iter().enumerate().skip(first).take(max_cards + 2) {
+            let item = *item;
+            // x 相对裁剪容器；绳子下垂按窗口绝对位置算。
+            // 风动位移叠在格位上：静止时恒为 0，平滑滚动期间才有值。
+            // 槽位按「本页锚点」算：绝对序号从第二页起会超出槽位容量，取到的就是 0（只有第一页有风）。
+            let wind_slot = slot_of(index, self.wind_anchor);
+            let wind_dx = self.wind.dx(wind_slot);
+            let x = px(PITCH * index as f32) - px(offset) + px(wind_dx);
+            let center = px(row_start) + x + px(90.0);
+            let row_y = px(rope_y(center.as_f32(), width.as_f32())) - px(2.0);
+            // 悬停上浮 + 新卡片落绳位移 + 风动上下飘（dy 为负 = 被吹起来）。
+            let mut y = row_y + px(self.wind.dy(wind_slot));
+            if self.hovered == Some(item.id) {
+                y = y - px(6.);
+            }
+            // 右键菜单的目标：抬起 2px，配合同一帧传给 card 的强调色阴影环。
+            let menu_target = self.menu.map(|menu| menu.id) == Some(item.id);
+            if menu_target {
+                y = y - px(2.);
+            }
+            // 拖拽中的卡：比悬停再抬一点 + 强调色环 + 光环扩散（行外那圈在拖拽层画）。
+            let drag_target = drag_id == Some(item.id);
+            if drag_target {
+                y = y - px(crate::line::category::DRAG_LIFT);
+            }
+            if let Some((drop_id, progress)) = drop_in {
+                if drop_id == item.id {
+                    y = y - px(36.) * (1.0 - progress);
+                }
+            }
+            // 记下这张卡在窗口里的位置：备注弹窗要贴着它下方弹。
+            self.card_bounds.insert(
+                item.id,
+                Bounds {
+                    origin: point(px(row_start) + x, y),
+                    size: size(px(180.), px(204.)),
+                },
+            );
+            let press_item = (*item).clone();
+            let on_press = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.swallow_blank = true;
+                // 浮层（稿纸/预览/菜单）盖在卡片上时，卡片自己不接鼠标：occlude 理论上
+                // 已经拦住了，这里再兜一层，绝不在浮层后面武装拖出或开编辑。
+                if this.editing.is_some() || this.preview.is_some() || this.menu.is_some() {
+                    return;
+                }
+                // Ctrl / Shift + 点击 = 多选，不复制也不拖出。
+                if event.modifiers.control || event.modifiers.shift {
+                    this.skip_card_click = true;
+                    if !this.selected.remove(&press_item.id) {
+                        this.selected.insert(press_item.id);
+                    }
+                    cx.notify();
+                    return;
+                }
+                // 所有类型都支持拖出：文件/图片用真实路径，文字卡生成临时文件。
+                // 失效文件卡不拖（源文件已经不在了）。
+                this.drag_origin = if item_missing(&press_item) {
+                    None
+                } else {
+                    Some((press_item.id, event.position))
+                };
+                // 双击文字类卡片进入编辑。
+                if event.click_count == 2
+                    && matches!(
+                        press_item.kind,
+                        clipboard::Kind::Text | clipboard::Kind::Link | clipboard::Kind::Color
+                    )
+                {
+                    this.begin_edit_full(press_item.id, window, cx);
+                    cx.notify();
+                }
+            });
+            let hover_id = item.id;
+            // 右键：开这张卡的菜单；同一张卡再右键一次收起（右键是开关）。
+            let menu_id = item.id;
+            let on_right = cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                if this.menu.map(|menu| menu.id) == Some(menu_id) {
+                    this.close_menu(cx);
+                    this.swallow_blank = true;
+                    return;
+                }
+                // 右键按下先什么都不做，只记一笔：松手时按「按了多久 / 动了多远」分流——
+                // 点按（<250ms 且没动）弹菜单，长按（满 250ms）或移动 >6px 进拖拽归类。
+                // 用户 2026-11-26：以前按住不动满 250ms 就弹菜单，长按拖拽根本用不上。
+                this.cat_drag_card = Some((
+                    menu_id,
+                    std::time::Instant::now(),
+                    event.position,
+                    event.position,
+                    false,
+                ));
+                // 满 250ms 还按着且没动：直接算拖拽，并播「拎起来」动效（卡片抬起 + 强调色环）。
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(
+                            crate::line::category::RIGHT_HOLD_MS as u64,
+                        ))
+                        .await;
+                    let _ = this.update(cx, |view, cx| {
+                        let armed = view
+                            .cat_drag_card
+                            .map(|(id, _, _, _, moved)| id == menu_id && !moved)
+                            .unwrap_or(false);
+                        if armed {
+                            view.arm_cat_drag(cx);
+                        }
+                    });
+                })
+                .detach();
+                // 真的开了菜单才报“这一下归我”，否则让根层去处理（比如预览开着时右键无效）。
+                this.swallow_blank = this.menu.is_some();
+            });
+            let on_hover = cx.listener(move |this, hovered: &bool, _window, cx| {
+                // 悬停状态做成「粘住」的：移到卡片内的按钮上时父卡片的 hover 会失效，
+                // 若此时清空 hovered，按钮会在按下与松开之间被卸载，点击就丢了。
+                if *hovered && this.hovered != Some(hover_id) {
+                    this.hovered = Some(hover_id);
+                    cx.notify();
+                }
+            });
+            // 悬停操作：只在四角显示图标（预览左上 / 删除右上 / 收藏右下），没有按钮底。
+            let actions = if self.hovered == Some(item.id) && !drag_target {
+                let preview_id = item.id;
+                let remove_id = item.id;
+                let pin_id = item.id;
+                let pinned = item.pinned;
+                // 左下角 ✎ 只给文字/链接/颜色卡（图片、文件没有正文可改）。
+                // 正文不在这里取：卡上只有 preview 摘要，全文要到点下去的那一刻再问数据层
+                // （begin_edit_full），否则每次悬停重绘都会白读一遍库。
+                let edit_id = item.id;
+                let editable = matches!(
+                    item.kind,
+                    clipboard::Kind::Text | clipboard::Kind::Link | clipboard::Kind::Color
+                );
+                // 悬停图标：白色小圆包住图标，带一点投影。
+                let icon = |glyph: &'static str| {
+                    div()
+                        .w(px(24.))
+                        .h(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(rgb(0xFFFFFF))
+                        .rounded_tl(rs(999.))
+                        .rounded_tr(rs(999.))
+                        .rounded_bl(rs(999.))
+                        .rounded_br(rs(999.))
+                        .shadow_sm()
+                        .text_xs()
+                        .text_color(palette.ink_soft)
+                        .hover(|s| s.bg(rgb(0xFBE9E6)).text_color(palette.accent))
+                        .cursor_pointer()
+                        .child(glyph)
+                };
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(
+                        icon("⌕")
+                            .absolute()
+                            .left(px(4.))
+                            .top(px(4.))
+                            .id(ElementId::Name(format!("act-preview-{preview_id}").into()))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _event, _window, _cx| {
+                                    this.skip_card_click = true;
+                                    this.swallow_blank = true;
+                                }),
+                            )
+                            .on_click(cx.listener(move |this, _, _window, cx| {
+                                this.skip_card_click = true;
+                                this.preview_card(preview_id, cx);
+                            })),
+                    )
+                    // 左下角 ✎ 编辑：与双击、右键菜单「编辑内容」同一个入口；
+                    // 图片/文件卡没有正文可改，这一角也就不画。
+                    .child(if editable {
+                        icon("✎")
+                            .absolute()
+                            .left(px(4.))
+                            .bottom(px(4.))
+                            .id(ElementId::Name(format!("act-edit-{edit_id}").into()))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _event, _window, _cx| {
+                                    this.skip_card_click = true;
+                                    this.swallow_blank = true;
+                                }),
+                            )
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.skip_card_click = true;
+                                this.begin_edit_full(edit_id, window, cx);
+                                cx.notify();
+                            }))
+                            .into_any_element()
+                    } else {
+                        div().into_any_element()
+                    })
+                    .child(
+                        icon("✕")
+                            .absolute()
+                            .right(px(4.))
+                            .top(px(4.))
+                            .id(ElementId::Name(format!("act-remove-{remove_id}").into()))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _event, _window, _cx| {
+                                    this.skip_card_click = true;
+                                    this.swallow_blank = true;
+                                }),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.skip_card_click = true;
+                                clipboard::remove_item(remove_id);
+                                this.items.retain(|item| item.id != remove_id);
+                                if this.hovered == Some(remove_id) {
+                                    this.hovered = None;
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        icon(if pinned { "★" } else { "☆" })
+                            .absolute()
+                            .right(px(4.))
+                            .bottom(px(4.))
+                            .bg(if pinned { palette.accent } else { rgb(0xFFFFFF) })
+                            .text_color(if pinned { rgb(0xFFFFFF) } else { palette.ink_soft })
+                            .id(ElementId::Name(format!("act-pin-{pin_id}").into()))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _event, _window, _cx| {
+                                    this.skip_card_click = true;
+                                    this.swallow_blank = true;
+                                }),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.skip_card_click = true;
+                                let new_state = clipboard::toggle_pin(pin_id);
+                                if let Some(item) = this.items.iter_mut().find(|item| item.id == pin_id) {
+                                    item.pinned = new_state;
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
+            } else {
+                div().into_any_element()
+            };
+            // 牛皮标签占 y 8–26：正文原来从 14 起，第一行直接压在标签上（字叠字）。
+            // 标签款把正文下移到 30（标签底 26 + 4 缝）；色带/淡染不占行，保持 14。
+            let body_top = if app_state::read(cx).settings.category_card_style == "label" {
+                30.
+            } else {
+                14.
+            };
+            let body = match item.kind {
+                // 文字卡：按设计稿留 14/12 的内边距，超出卡片直接裁掉。
+                clipboard::Kind::Text => {
+                    let text_body = div()
+                        .pt(px(body_top))
+                        .px(px(12.))
+                        .size_full()
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.ink)
+                                .overflow_hidden()
+                                .child(item.text.clone()),
+                        );
+                    text_body.into_any_element()
+                }
+                // 链接卡：favicon 块 + 站点名 + 原始 URL。
+                clipboard::Kind::Link => {
+                    let host = truncate_chars(&link_host(&item.text), 24);
+                    div()
+                        .pt(px(body_top))
+                        .px(px(12.))
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .w(px(22.))
+                                .h(px(22.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(rgb(0xFBE9E6))
+                                .rounded_tl(rs(7.))
+                                .rounded_tr(rs(7.))
+                                .rounded_bl(rs(7.))
+                                .rounded_br(rs(7.))
+                                .text_xs()
+                                .text_color(palette.accent)
+                                .child("↗"),
+                        )
+                        .child(div().h(px(8.)))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(palette.ink)
+                                .overflow_hidden()
+                                .child(host),
+                        )
+                        .child(div().h(px(6.)))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(0x2B6CB0))
+                                .overflow_hidden()
+                                .child(truncate_chars(&item.text, 19)),
+                        )
+                        .into_any_element()
+                }
+                // 颜色卡：色块铺满卡面，底部留 34px 给来源；色值用深底白字压在色块上。
+                clipboard::Kind::Color => {
+                    let mut color_body = div().absolute().inset_0().overflow_hidden();
+                    if let Some(color) = parse_hex_color(&item.text) {
+                        color_body = color_body.child(
+                            div()
+                                .absolute()
+                                .left(px(0.))
+                                .right(px(0.))
+                                .top(px(0.))
+                                .bottom(px(34.))
+                                .bg(color)
+                                .rounded_tl(rs(10.))
+                                .rounded_tr(rs(10.)),
+                        );
+                    }
+                    color_body
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(12.))
+                                .bottom(px(42.))
+                                .px(px(7.))
+                                .py(px(2.))
+                                .bg(rgba(0x141210D6))
+                                .rounded_tl(rs(5.))
+                                .rounded_tr(rs(5.))
+                                .rounded_bl(rs(5.))
+                                .rounded_br(rs(5.))
+                                .text_xs()
+                                .text_color(rgb(0xFFFFFF))
+                                .child(item.text.clone()),
+                        )
+                        .into_any_element()
+                }
+                clipboard::Kind::Image => {
+                    // 图片卡实测文件不在了：置灰提示，不再画图。
+                    if item_invalid(item) {
+                        div()
+                            .p_3()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .text_sm()
+                            .text_color(palette.ink_soft)
+                            .child(crate::shell::i18n::t(lang, "image_missing"))
+                            .into_any_element()
+                    } else {
+                        // 图片卡：缩略图铺满整张卡片，来源/收藏/编号浮在图片之上。
+                        match item.thumb_path.clone().or_else(|| item.image_path.clone()) {
+                            Some(path) => div()
+                                .absolute()
+                                .inset_0()
+                                .overflow_hidden()
+                                .rounded_tl(rs(10.))
+                                .rounded_tr(rs(10.))
+                                .rounded_bl(rs(10.))
+                                .rounded_br(rs(10.))
+                                .child(
+                                    img(path)
+                                        .w_full()
+                                        .h_full()
+                                        .object_fit(ObjectFit::Cover),
+                                )
+                                .into_any_element(),
+                            None => div().into_any_element(),
+                        }
+                    }
+                }
+                clipboard::Kind::File => {
+                    // 文件卡：显示第一个文件名，多文件再补一个数量；源文件不在了就置灰并标注。
+                    let missing = item_missing(item);
+                    let ink = if missing { palette.ink_soft } else { palette.ink };
+                    let first = item
+                        .files
+                        .first()
+                        .and_then(|path| path.file_name())
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "文件".to_string());
+                    let mut detail = item
+                        .files
+                        .first()
+                        .and_then(|path| path.extension())
+                        .map(|ext| ext.to_string_lossy().to_uppercase())
+                        .unwrap_or_default();
+                    if item.files.len() > 1 {
+                        detail = format!("+{} 个文件", item.files.len() - 1);
+                    }
+                    let ext_label = if item.files.len() > 1 {
+                        format!("+{}", item.files.len() - 1)
+                    } else {
+                        detail.clone()
+                    };
+                    let mut file_body = div()
+                        .pt(px(body_top))
+                        .px(px(12.))
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .w(px(54.))
+                                .h(px(66.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(rgb(0xF6F3F1))
+                                .rounded_tl(rs(8.))
+                                .rounded_tr(rs(8.))
+                                .rounded_bl(rs(8.))
+                                .rounded_br(rs(8.))
+                                .child(
+                                    div()
+                                        .px_1()
+                                        .bg(rgb(0x4C4844))
+                                        .rounded_tl(rs(4.))
+                                        .rounded_tr(rs(4.))
+                                        .rounded_bl(rs(4.))
+                                        .rounded_br(rs(4.))
+                                        .text_xs()
+                                        .text_color(rgb(0xEFE9E4))
+                                        .child(ext_label),
+                                ),
+                        )
+                        .child(div().h(px(10.)))
+                        .child(
+                            div()
+                                .w_full()
+                                .text_xs()
+                                .text_color(ink)
+                                .overflow_hidden()
+                                .child(first),
+                        );
+                    if missing {
+                        file_body = file_body.child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.accent)
+                                .child(crate::shell::i18n::t(lang, "missing")),
+                        );
+                    }
+                    file_body.into_any_element()
+                }
+            };
+            // 点击卡片把内容写回剪贴板，并短暂显示「已复制」。
+            let click_item = (*item).clone();
+            let on_click = cx.listener(move |this, event: &ClickEvent, _window, cx| {
+                // 刚完成一次拖出：这次松手不算点击复制。
+                if this.dragged {
+                    this.dragged = false;
+                    return;
+                }
+                // 双击交给编辑处理，不触发复制。
+                if event.click_count() > 1 {
+                    return;
+                }
+                // 点的是四角按钮时，不执行复制。
+                if this.skip_card_click {
+                    this.skip_card_click = false;
+                    return;
+                }
+                // 复制要等一个双击间隔再落（queue_copy）：双击的第一下也算单击，
+                // 当场复制就成了「想进编辑却把内容复制走」。
+                this.queue_copy(&click_item, event.position(), cx);
+            });
+            card_centers.insert(item.id, point(center, y + px(75.)));
+            // 分类标记（三套里选一）与备注常驻展示（三套里选一）。
+            let note_style = crate::line::category::NoteStyle::from_key(
+                &app_state::read(cx).settings.note_card_style,
+            );
+            let card_style = crate::line::category::CardStyle::from_key(
+                &app_state::read(cx).settings.category_card_style,
+            );
+            let category_mark = item
+                .category_id
+                .and_then(|cid| self.categories.iter().find(|cat| cat.id == cid))
+                .map(|cat| {
+                    // 修订 4 之后三款备注都不在卡片左上角（竖票在纸外、票根在纸下、便签在纸底），
+                    // 牛皮标签不再需要给书签让位，恒按 left 8 画。
+                    crate::line::category::card_mark(card_style, cat, palette, false)
+                });
+            let note_id = item.id;
+            let note_mark = item
+                .note
+                .as_deref()
+                .filter(|body| !body.trim().is_empty())
+                .and_then(|body| {
+                    // 票顶要落在 y − 46，所以把卡片顶部的实际 y 传进去（不够就让便签兜底）。
+                    let space_above = y.as_f32();
+                    crate::line::note::card_note(note_style, body, palette, space_above)
+                })
+                .map(|mark| {
+                    // 点书签 / 便签条直接打开备注弹窗（右上角是 ✕ 删除，所以书签挪到了左上）。
+                    mark.id(ElementId::Name(format!("note-mark-{note_id}").into()))
+                        .cursor_pointer()
+                        // 按下阶段就得报「这一下归我」：票/票根画在卡片外面，
+                        // 根层会把没主儿的按下当成空白点击，直接把绳子收起来。
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _event, _window, _cx| {
+                                this.skip_card_click = true;
+                                this.swallow_blank = true;
+                            }),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.skip_card_click = true;
+                            this.swallow_blank = true;
+                            this.open_note(note_id, window, cx);
+                        }))
+                        .into_any_element()
+                });
+            // 层级：gpui 没有 z-index，只能靠绘制顺序。
+            // · 竖票 / 票根 → 卡片之前画的兄弟节点：后画的卡片压住票根上缘，卡片里的夹子
+            //   压住竖票下缘（当子元素时顺序是反的：票盖住夹子、票根盖住卡片）。
+            // · 纸底便签 → 卡片自己的子层：它贴在纸面上，必须盖住正文。
+            let note_on_paper = matches!(
+                note_style,
+                crate::line::category::NoteStyle::Strip
+            );
+            // AnyElement 不能 clone，所以直接按款式分家：便签归卡片子层，其余归兄弟层。
+            let (mut note_mark_for_card, note_mark_behind) = if note_on_paper {
+                (note_mark, None)
+            } else {
+                (None, note_mark)
+            };
+            if let Some(mark) = note_mark_behind {
+                cards_surface = cards_surface.child(
+                    // 这层必须跟卡片同尺寸：票根和便签用的是 left/right 对边定位，
+                    // 零尺寸的容器会把它们算成 0 宽（票根直接看不见）。
+                    div()
+                        .absolute()
+                        .left(x)
+                        .top(y)
+                        .w(px(180.))
+                        .h(px(204.))
+                        .child(mark),
+                );
+            }
+            cards_surface = cards_surface.child(card(
+                palette,
+                clip_style,
+                item.id,
+                index + 1,
+                x,
+                y,
+                body,
+                actions,
+                // 关掉「显示来源信息」时卡片不画来源（采集侧也不再记录）。
+                if prefs.show_source {
+                    item.source.clone()
+                } else {
+                    None
+                },
+                if prefs.show_source {
+                    item.source_icon.clone()
+                } else {
+                    None
+                },
+                self.copied == Some(item.id),
+                crate::shell::i18n::t(lang, "copied"),
+                palette.accent,
+                self.selected.contains(&item.id),
+                self.hovered == Some(item.id),
+                item.pinned,
+                item_invalid(item),
+                on_press,
+                on_right,
+                on_click,
+                on_hover,
+                // 风动抬起量：阴影跟着散开，卡片才像被吹离绳面。
+                (-self.wind.dy(index)).max(0.0),
+                menu_target || drag_target,
+                category_mark,
+                // 便签条（Strip）走卡片子层；竖票 / 票根已经作为兄弟节点在上面画过了。
+                note_on_paper.then(|| note_mark_for_card.take()).flatten(),
+            ));
+        }
+        layer = layer.child(cards_surface);
+        self.card_centers = card_centers;
+        // 右侧常驻折叠卡：跟普通卡片一样挂在绳子上，位置固定在最右侧几格。
+        let fold_total = fold_ranges.len();
+        for (index, (range, count)) in fold_ranges.iter().enumerate() {
+            let range = *range;
+            let count = *count;
+            // 从右往左排：最后一格贴着右边距。
+            let slot = index as f32 - fold_total as f32;
+            let x = width - px(24.) + px(190.0 * slot);
+            let center = x + px(90.0);
+            let y = px(rope_y(center.as_f32(), width.as_f32())) - px(2.0);
+            layer = layer.child(
+                div()
+                    .absolute()
+                    .id(ElementId::Name(format!("fold-{index}").into()))
+                    .left(x)
+                    .top(y)
+                    .w(px(180.))
+                    .h(px(204.))
+                    .pt(px(14.))
+                    .px(px(12.))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .bg(palette.card)
+                    .rounded_tl(rs(10.))
+                    .rounded_tr(rs(10.))
+                    .rounded_bl(rs(10.))
+                    .rounded_br(rs(10.))
+                    .shadow_md()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _event, _window, _cx| {
+                            // 点折叠卡不算点空白，别把绳子收起来。
+                            this.swallow_blank = true;
+                        }),
+                    )
+                    .child(peg(palette, clip_style))
+                    .child(div().text_sm().text_color(palette.ink).child(range.label(lang)))
+                    .child(div().text_xs().text_color(palette.ink_soft).child(format!(
+                        "{count} · {}",
+                        crate::shell::i18n::t(lang, "folded")
+                    ))),
+            );
+        }
+        // 复制飞回：一个小色块从卡片飞向鼠标位置，再淡出。
+        if let Some(fly) = self.fly {
+            let progress = (fly.start.elapsed().as_secs_f32() / 0.32).clamp(0.0, 1.0);
+            if progress >= 1.0 {
+                self.fly = None;
+            } else {
+                let eased = 1.0 - (1.0 - progress).powi(3);
+                let fx = fly.from.x + (fly.to.x - fly.from.x) * eased;
+                let fy = fly.from.y + (fly.to.y - fly.from.y) * eased;
+                layer = layer.child(
+                    div()
+                        .absolute()
+                        .left(fx - px(10.))
+                        .top(fy - px(10.))
+                        .w(px(20.))
+                        .h(px(20.))
+                        .bg(palette.accent)
+                        .rounded_tl(rs(6.))
+                        .rounded_tr(rs(6.))
+                        .rounded_bl(rs(6.))
+                        .rounded_br(rs(6.))
+                        .opacity(1.0 - progress),
+                );
+                let weak = cx.weak_entity();
+                window.on_next_frame(move |_window, app| {
+                    let _ = weak.update(app, |_view, cx| cx.notify());
+                });
+            }
+        }
+        // 没有内容时给一句提示，避免空窗口看起来像坏了。
+        if visible_count == 0 {
+            layer = layer.child(
+                div()
+                    .absolute()
+                    .left(px(80.))
+                    .top(px(90.))
+                    .text_size(fs(11.))
+                    .text_color(palette.ink_soft)
+                    .child(crate::shell::i18n::t(lang, "empty_hint")),
+            );
+        }
+        // 底部胶囊栏：类型筛选 + 只看收藏。
+        let mut bar_buttons = div().flex().items_center().gap_1().min_w(px(0.));
+        for (value, label) in [
+            (None, crate::shell::i18n::t(lang, "all")),
+            (Some(clipboard::Kind::Text), crate::shell::i18n::t(lang, "text")),
+            (Some(clipboard::Kind::Link), crate::shell::i18n::t(lang, "link")),
+            (Some(clipboard::Kind::Color), crate::shell::i18n::t(lang, "color")),
+            (Some(clipboard::Kind::Image), crate::shell::i18n::t(lang, "image")),
+            (Some(clipboard::Kind::File), crate::shell::i18n::t(lang, "file")),
+        ] {
+            let selected = filter == value;
+            bar_buttons = bar_buttons.child(
+                div()
+                    .id(ElementId::Name(format!("filter-{label}").into()))
+                    .h(px(24.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .rounded_tl(rs(999.))
+                    .rounded_tr(rs(999.))
+                    .rounded_bl(rs(999.))
+                    .rounded_br(rs(999.))
+                    .bg(if selected { palette.accent } else { rgba(0xFFFFFF00) })
+                    .text_size(fs(11.))
+                    .text_color(if selected { rgb(0xFFFFFF) } else { palette.ink_soft })
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        if selected {
+                            s.bg(palette.accent).text_color(rgb(0xFFFFFF))
+                        } else {
+                            s.bg(rgb(0xFBE9E6)).text_color(palette.accent)
+                        }
+                    })
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.filter = value;
+                        this.page = 0;
+                        this.scroll_offset = 0.0;
+                        this.scroll_target = 0.0;
+                        cx.notify();
+                    })),
+            );
+        }
+        // 分类栏：挂在「文件」右边，顺序 = sort_order，最后是「＋ 分类」。
+        // 胶囊条不再按「上限」折叠：宽度上限 = 窗口宽（≈ 屏宽）的 80%，装不下就横向滚动。
+        let pill_strip_max = width * 0.8;
+        if !self.categories.is_empty() {
+            bar_buttons = bar_buttons
+                .child(
+                    div()
+                        .w(px(1.))
+                        .h(px(16.))
+                        .ml(px(2.))
+                        .bg(with_alpha(palette.ink_soft, 60)),
+                );
+            // 胶囊拖拽排序：被拖的那颗变淡，落点位置插一条 3px 竖线。
+            let dragged_pill = self.pill_drag.as_ref().filter(|drag| drag.moved).map(|drag| drag.id);
+            let pill_drop = if dragged_pill.is_some() {
+                self.pill_drop_index()
+            } else {
+                None
+            };
+            // flex_shrink_0：不然这一行会被外层压成可视宽，滚动容器就没东西可滚了。
+            // 胶囊间距 8（稿子口径），整行不参与压缩：一压就变成「挤在一起」。
+            let mut pills = div().flex().items_center().gap_2().flex_shrink_0();
+            for (index, category) in self.categories.iter().cloned().enumerate() {
+                let count = *self.category_counts.get(&category.id).unwrap_or(&0);
+                let selected = self.category_filter == Some(category.id);
+                let drop_target = self.cat_drop_target == Some(category.id);
+                let id = category.id;
+                // 落点标记：插在目标胶囊之前（宽 3 的 accent 竖条，占位但不挤到别处）。
+                if pill_drop == Some(index) {
+                    pills = pills.child(
+                        div()
+                            .w(px(3.))
+                            .h(px(18.))
+                            .bg(with_alpha(palette.accent, 220))
+                            .rounded_tl(rs(2.))
+                            .rounded_tr(rs(2.))
+                            .rounded_bl(rs(2.))
+                            .rounded_br(rs(2.)),
+                    );
+                }
+                // 拖拽时鼠标扫到哪颗就记哪颗：比按坐标算 bounds 稳（胶囊宽度随名字变）。
+                // 离开要清：不然在空白处松手也会被归到上一颗扫过的胶囊。
+                let on_hover_pill = cx.listener(move |this, hovered: &bool, _window, cx| {
+                    // 悬停了哪颗：胶囊拖拽的按下判定靠它（不靠算坐标）。
+                    if *hovered {
+                        this.hovered_pill = Some(id);
+                    } else if this.hovered_pill == Some(id) {
+                        this.hovered_pill = None;
+                    }
+                    // 拖拽中（撸卡归类 / 撸胶囊排序）才记投放目标。
+                    let dragging = this
+                        .cat_drag_card
+                        .map(|(_, _, _, _, moved)| moved)
+                        .unwrap_or(false)
+                        || this.pill_drag.as_ref().map(|drag| drag.moved).unwrap_or(false);
+                    if !dragging {
+                        return;
+                    }
+                    if *hovered {
+                        if this.cat_drop_target != Some(id) {
+                            this.cat_drop_target = Some(id);
+                            cx.notify();
+                        }
+                    } else if this.cat_drop_target == Some(id) {
+                        this.cat_drop_target = None;
+                        cx.notify();
+                    }
+                });
+                let mut pill_box = div()
+                    .id(ElementId::Name(format!("cat-wrap-{id}").into()))
+                    .relative()
+                    .on_hover(on_hover_pill)
+                    // 左键按住就能拖排序（两条入口都开着：这里一份，根层再按 hovered_pill 判一份）。
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                            this.pill_drag_start(id, event.position.x.as_f32(), cx);
+                        }),
+                    );
+                if dragged_pill == Some(id) {
+                    pill_box = pill_box.opacity(0.45);
+                }
+                if drop_target {
+                    // 拖到这颗胶囊上：2px 强调色环 + 抬 2px + 更深的影子。
+                    // 全用阴影不占布局，胶囊排不会因为命中而抖。
+                    pill_box = pill_box.mt(px(-2.)).shadow(vec![
+                        BoxShadow::new(px(0.), px(0.), Hsla::from(palette.accent))
+                            .blur_radius(px(0.))
+                            .spread_radius(px(2.)),
+                        BoxShadow::new(px(0.), px(6.), hsla(0., 0., 0., 0.18))
+                            .blur_radius(px(14.))
+                            .spread_radius(px(-1.)),
+                    ]);
+                }
+                pills = pills.child(
+                    pill_box
+                        .child(crate::line::category::pill(
+                            format!("cat-pill-{id}"),
+                            &category,
+                            count,
+                            selected,
+                            palette,
+                            cx.listener(move |this, _, _, cx| {
+                                // 拖完松手那一下不能又被当成「点胶囊切换筛选」。
+                                if this.skip_pill_click {
+                                    this.skip_pill_click = false;
+                                    return;
+                                }
+                                this.toggle_category_filter(id, cx);
+                            }),
+                        )),
+                );
+            }
+            // 胶囊一颗都不藏：整条塞进「窗口宽 80%」的框，超了用两端箭头翻页。
+            // 不用滚轮：绳子窗口是 WS_EX_NOACTIVATE，WM_MOUSEWHEEL 发给焦点窗口而不是鼠标下的
+            // 窗口，实机验过 gpui 自带滚动与本层 on_scroll 都收不到。
+            // 也不用运行时量测：被 overflow 裁掉的胶囊拿不到 prepaint bounds，量出来永远是
+            // 「装得下」。所以宽度按胶囊的构成直接估（padding/色点/名字/计数），宁可多留
+            // 一点空白，也不出现「明明有胶囊却翻不到」。
+            // 稿子口径：Σ(胶囊+间距) ≤ W → 全部显示、不占满不拉伸；放不下 → 该区固定宽 W 横向滚。
+            let content = pill_row_width(&self.categories);
+            let cap = pill_strip_max.as_f32();
+            let overflow = content > cap + 1.;
+            let strip_w = if overflow { cap } else { content };
+            self.pill_max_dx = (content - strip_w).max(0.);
+            let pill_dx = pill_dx_clamped(self.pill_dx, self.pill_max_dx);
+            self.pill_dx = pill_dx;
+            // 一次翻一屏少留 120px 做重叠参考，不至于看丢位置。
+            let page = (strip_w - 120.).max(160.);
+            let nav = |glyph: &str, dir: f32| -> AnyElement {
+                div()
+                    .id(ElementId::Name(format!("pill-nav-{glyph}").into()))
+                    .w(px(18.))
+                    .h(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_tl(rs(999.))
+                    .rounded_tr(rs(999.))
+                    .rounded_bl(rs(999.))
+                    .rounded_br(rs(999.))
+                    .text_size(fs(13.))
+                    .text_color(palette.ink_soft)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(with_alpha(palette.ink_soft, 24)))
+                    .child(glyph.to_string())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let next = pill_dx_clamped(this.pill_dx + dir * page, this.pill_max_dx);
+                        if (next - this.pill_dx).abs() > 0.01 {
+                            this.pill_dx = next;
+                            cx.notify();
+                        }
+                    }))
+                    .into_any_element()
+            };
+            let mut strip_row = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w(px(0.))
+                .flex_shrink_1();
+            if overflow {
+                strip_row = strip_row.child(nav("‹", -1.));
+            }
+            let mut strip_box = div()
+                .max_w(pill_strip_max)
+                .min_w(px(0.))
+                .flex_shrink_1()
+                .overflow_hidden();
+            // 只有放不下时才固定成 W：装得下就按内容宽排，右边不留空、不拉伸。
+            if overflow {
+                strip_box = strip_box.w(px(cap));
+            }
+            strip_row = strip_row.child(strip_box.child(pills.ml(px(-pill_dx))));
+            if overflow {
+                strip_row = strip_row.child(nav("›", 1.));
+            }
+            bar_buttons = bar_buttons.child(strip_row);
+        }
+        // 稿子：胶囊与「＋分类」之间一条 1×16 分隔线；＋分类 钉在胶囊右边、不参与滚动。
+        if !self.categories.is_empty() {
+            bar_buttons = bar_buttons.child(div().w(px(1.)).h(px(16.)).bg(with_alpha(palette.ink_soft, 60)));
+        }
+        bar_buttons = bar_buttons.child(crate::line::category::add_pill(
+            palette,
+            cx.listener(|this, _, window, cx| this.open_cat_manager(window, cx)),
+        ));
+        bar_buttons = bar_buttons
+            .child(div().w(px(1.)).h(px(18.)).bg(palette.panel))
+            .child({
+                let mut search_box = div()
+                    .h(px(24.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .bg(if self.search_focused {
+                        rgb(0xFFFFFF)
+                    } else {
+                        rgb(0xF3F0EE)
+                    })
+                    .rounded_tl(rs(999.))
+                    .rounded_tr(rs(999.))
+                    .rounded_bl(rs(999.))
+                    .rounded_br(rs(999.))
+                    .cursor_text()
+                    .on_children_prepainted(|bounds, _window, _cx| {
+                        if let Some(b) = bounds.last() {
+                            *SEARCH_BOUNDS.lock().unwrap() = Some((
+                                b.origin.x.as_f32(),
+                                b.origin.y.as_f32(),
+                                b.size.width.as_f32(),
+                                b.size.height.as_f32(),
+                            ));
+                        }
+                    });
+                search_box = if self.search_focused {
+                    search_box.shadow_lg()
+                } else {
+                    search_box.shadow_sm()
+                };
+                search_box
+                    .child(
+                        div()
+                            .text_size(fs(11.))
+                            .text_color(palette.ink_soft)
+                            .child("⌕"),
+                    )
+                    .child(
+                        Input::new(&self.search)
+                            .appearance(false)
+                            .bordered(false)
+                            .xsmall()
+                            .w(px(96.)),
+                    )
+            });
+        let date_fold_active = self.date_fold;
+        bar_buttons = bar_buttons.child(
+            div()
+                .id(ElementId::Name("by-date".into()))
+                .h(px(24.))
+                .px_2()
+                .flex()
+                .items_center()
+                .rounded_tl(rs(999.))
+                .rounded_tr(rs(999.))
+                .rounded_bl(rs(999.))
+                .rounded_br(rs(999.))
+                .bg(if self.date_fold { palette.accent } else { rgba(0xFFFFFF00) })
+                .text_size(fs(11.))
+                .text_color(if self.date_fold { rgb(0xFFFFFF) } else { palette.ink_soft })
+                .cursor_pointer()
+                .hover(move |s| {
+                    if date_fold_active {
+                        s.bg(palette.accent).text_color(rgb(0xFFFFFF))
+                    } else {
+                        s.bg(rgb(0xFBE9E6)).text_color(palette.accent)
+                    }
+                })
+                .child(crate::shell::i18n::t(lang, "by_date"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.date_fold = !this.date_fold;
+                    if this.date_fold {
+                        // 打开折叠区：有卡片的范围默认全部折叠（点卡展开的交互待设计）。
+                        for range in Range::all() {
+                            if this.items.iter().any(|item| range_of(item.ts) == range) {
+                                this.collapsed_ranges.insert(range);
+                            }
+                        }
+                    } else {
+                        this.collapsed_ranges.clear();
+                    }
+                    this.page = 0;
+                    this.scroll_offset = 0.0;
+                    this.scroll_target = 0.0;
+                    cx.notify();
+                })),
+        );
+        // 按日期：放在收藏 ★ 后面，控制右侧三张折叠卡的显示/隐藏。
+        bar_buttons = bar_buttons.child(
+            div()
+                .id(ElementId::Name("filter-fav".into()))
+                .h(px(24.))
+                .px_2()
+                .flex()
+                .items_center()
+                .rounded_tl(rs(999.))
+                .rounded_tr(rs(999.))
+                .rounded_bl(rs(999.))
+                .rounded_br(rs(999.))
+                .bg(if favorites_only { palette.accent } else { rgba(0xFFFFFF00) })
+                .text_size(fs(11.))
+                .text_color(if favorites_only { rgb(0xFFFFFF) } else { palette.ink_soft })
+                .cursor_pointer()
+                .hover(move |s| {
+                    if favorites_only {
+                        s.bg(palette.accent).text_color(rgb(0xFFFFFF))
+                    } else {
+                        s.bg(rgb(0xFBE9E6)).text_color(palette.accent)
+                    }
+                })
+                .child("★")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.favorites_only = !this.favorites_only;
+                    this.page = 0;
+                    this.scroll_offset = 0.0;
+                    this.scroll_target = 0.0;
+                    cx.notify();
+                })),
+        );
+        // 整理：只在有失效卡片时出现；点一下把它们删掉，按钮随即消失，弹出几秒的撤销提示。
+        let has_invalid = self.items.iter().any(item_invalid);
+        if has_invalid {
+            bar_buttons = bar_buttons.child(
+                div()
+                    .id(ElementId::Name("tidy".into()))
+                    .h(px(24.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .rounded_tl(rs(999.))
+                    .rounded_tr(rs(999.))
+                    .rounded_bl(rs(999.))
+                    .rounded_br(rs(999.))
+                    .bg(palette.panel)
+                    .text_size(fs(11.))
+                    .text_color(palette.accent)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(0xF3F0EE)))
+                    .child(crate::shell::i18n::t(lang, "tidy"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                    let invalid_ids: Vec<u64> = this
+                        .items
+                        .iter()
+                        .filter(|item| item_invalid(item))
+                        .map(|item| item.id)
+                        .collect();
+                    if !invalid_ids.is_empty() {
+                        let before = this.items.clone();
+                        let removed = invalid_ids.len();
+                        clipboard::remove_items(&invalid_ids);
+                        this.items.retain(|item| !invalid_ids.contains(&item.id));
+                        // 选中的失效卡片一并从选择集里清掉。
+                        this.selected.retain(|id| !invalid_ids.contains(id));
+                        this.undo_toast = Some((before, Instant::now(), removed));
+                        this.page = 0;
+                        this.scroll_offset = 0.0;
+                        this.scroll_target = 0.0;
+                    }
+                    cx.notify();
+                })),
+            );
+        }
+        // 多选工具条：Ctrl / Shift + 点击选卡片。
+        if !self.selected.is_empty() {
+            let count = self.selected.len();
+            bar_buttons = bar_buttons
+                .child(div().w(px(1.)).h(px(18.)).bg(palette.ink_soft))
+                .child(
+                    div()
+                        .text_size(fs(11.))
+                        .text_color(palette.ink)
+                        .child(format!("{} {count}", crate::shell::i18n::t(lang, "selected"))),
+                )
+                .child(Button::new("sel-copy").label(crate::shell::i18n::t(lang, "copy")).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        let ids: Vec<u64> = this.selected.iter().copied().collect();
+                        let mut files: Vec<std::path::PathBuf> = Vec::new();
+                        let mut texts: Vec<String> = Vec::new();
+                        let mut image: Option<std::path::PathBuf> = None;
+                        for item in this.items.iter().filter(|item| ids.contains(&item.id)) {
+                            match item.kind {
+                                clipboard::Kind::File => files.extend(item.files.clone()),
+                                clipboard::Kind::Image => {
+                                    if image.is_none() {
+                                        image = item.image_path.clone();
+                                    }
+                                }
+                                _ => texts.push(
+                                    clipboard::full_text(item.id)
+                                        .unwrap_or_else(|| item.text.clone()),
+                                ),
+                            }
+                        }
+                        let result = if !files.is_empty() {
+                            clipboard::copy_files(&files)
+                        } else if let Some(path) = image {
+                            clipboard::copy_image(&path)
+                        } else if !texts.is_empty() {
+                            clipboard::copy_text(&texts.join("
+"))
+                        } else {
+                            Ok(())
+                        };
+                        match result {
+                            Ok(()) => {
+                                for id in &ids {
+                                    clipboard::bump_paste(*id);
+                                }
+                            }
+                            Err(err) => eprintln!("批量复制失败：{err}"),
+                        }
+                        cx.notify();
+                    },
+                )))
+                .child(Button::new("sel-pin").label(crate::shell::i18n::t(lang, "pin")).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        let ids: Vec<u64> = this.selected.iter().copied().collect();
+                        clipboard::set_pinned_many(&ids, true);
+                        for item in this.items.iter_mut() {
+                            if ids.contains(&item.id) {
+                                item.pinned = true;
+                            }
+                        }
+                        cx.notify();
+                    },
+                )))
+                .child(Button::new("sel-remove").label(crate::shell::i18n::t(lang, "delete")).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        let ids: Vec<u64> = this.selected.iter().copied().collect();
+                        clipboard::remove_items(&ids);
+                        this.items.retain(|item| !ids.contains(&item.id));
+                        this.selected.clear();
+                        this.page = 0;
+                        cx.notify();
+                    },
+                )))
+                .child(Button::new("sel-clear").label(crate::shell::i18n::t(lang, "cancel")).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.selected.clear();
+                        cx.notify();
+                    },
+                )));
+        }
+        // 右端只留总数；设置按钮单独放在窗口右下角。
+        let count_text = match lang {
+            crate::shell::i18n::Lang::Zh => format!("共 {} 条", self.items.len()),
+            crate::shell::i18n::Lang::En => format!("{} items", self.items.len()),
+        };
+        bar_buttons = bar_buttons
+            .child(div().flex_1())
+            .child(div().text_xs().text_color(palette.ink_soft).child(count_text));
+        layer = layer.child(
+            div()
+                .absolute()
+                .left(px(0.))
+                .right(px(0.))
+                .bottom(px(10.))
+                .flex()
+                .justify_center()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, _window, _cx| {
+                        this.swallow_blank = true;
+                    }),
+                )
+                .child(
+                    div()
+                        .h(px(35.))
+                        .max_w(width - px(2. * 55.))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .bg(dock_bg)
+                        .rounded_tl(rs(999.))
+                        .rounded_tr(rs(999.))
+                        .rounded_bl(rs(999.))
+                        .rounded_br(rs(999.))
+                        .shadow_md()
+                        .child(bar_buttons),
+                ),
+        );
+        // 独立设置按钮：右下角圆形，与胶囊隔离。
+        layer = layer.child(
+            div()
+                .absolute()
+                .right(px(19.))
+                .bottom(px(10.))
+                .id(ElementId::Name("open-settings-fab".into()))
+                .w(px(28.))
+                .h(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(dock_bg)
+                .rounded_tl(rs(14.))
+                .rounded_tr(rs(14.))
+                .rounded_bl(rs(14.))
+                .rounded_br(rs(14.))
+                .shadow_lg()
+                .text_color(palette.ink_soft)
+                .hover(|s| {
+                    s.bg(crate::shell::theme::with_alpha(palette.accent, 30))
+                        .text_color(palette.accent)
+                        .shadow_lg()
+                })
+                .cursor_pointer()
+                .text_size(fs(12.))
+                .child("⚙")
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, _window, _cx| {
+                        this.swallow_blank = true;
+                    }),
+                )
+                .on_click(|_, _, cx| {
+                    settings::open(cx);
+                }),
+        );
+        // 整理后的撤销提示：5 秒内可撤回，超时自动消失。
+        if let Some((snapshot, started, removed)) = self.undo_toast.clone() {
+            if started.elapsed().as_secs_f32() >= 5.0 {
+                self.undo_toast = None;
+            } else {
+                let text = match lang {
+                    crate::shell::i18n::Lang::Zh => format!("已清理 {removed} 张失效卡片"),
+                    crate::shell::i18n::Lang::En => format!("Removed {removed} invalid cards"),
+                };
+                let restore = snapshot.clone();
+                layer = layer.child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .right(px(0.))
+                        .bottom(px(53.))
+                        .flex()
+                        .justify_center()
+                        // 提示条自己也吞掉按下事件，别把绳子收起来。
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _event, _window, _cx| {
+                                this.swallow_blank = true;
+                            }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_3()
+                                .py_1()
+                                .bg(palette.panel)
+                                .rounded_tl(rs(999.))
+                                .rounded_tr(rs(999.))
+                                .rounded_bl(rs(999.))
+                                .rounded_br(rs(999.))
+                                .shadow_md()
+                                .child(div().text_sm().text_color(palette.ink).child(text))
+                                .child(Button::new("toast-undo").label(crate::shell::i18n::t(lang, "undo")).on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        clipboard::replace_items(restore.clone());
+                                        this.items = restore.clone();
+                                        this.undo_toast = None;
+                                        this.selected.clear();
+                                        this.page = 0;
+                                        this.scroll_offset = 0.0;
+                                        this.scroll_target = 0.0;
+                                        cx.notify();
+                                    }),
+                                )),
+                        ),
+                );
+                // 记住剩余时间靠持续重绘判断超时。
+                let weak = cx.weak_entity();
+                window.on_next_frame(move |_window, app| {
+                    let _ = weak.update(app, |_view, cx| cx.notify());
+                });
+            }
+        }
+        // 字体族：设置项只做几档预设，跟随系统时不动。
+        if let Some(family) = theme::ui_font_family(&prefs) {
+            layer = layer.font_family(family);
+        }
+        for overlay in self.render_overlays(lang, palette, width, window.viewport_size().height, cx) {
+            layer = layer.child(overlay);
+        }
+        // 右键菜单最后画：压在卡片与底栏之上（预览开着时不会出现，不会互相遮挡）。
+        for element in self.render_menu(lang, palette, width, window.viewport_size().height, cx) {
+            layer = layer.child(element);
+        }
+        // 备注弹窗：压在菜单之上（打开备注时会先收掉菜单）。
+        if let Some(note) = self.render_note(lang, palette, width, window.viewport_size().height, cx) {
+            layer = layer.child(note);
+        }
+        // 分类管理面板：浮在左侧，盖住卡片。
+        if let Some(panel) =
+            self.render_cat_manager(lang, palette, width, window.viewport_size().height, cx)
+        {
+            layer = layer.child(panel);
+        }
+        // 归类提示（1.2s）：挂在底栏正上方，淡入淡出由时间决定。
+        if let Some((text, start)) = self.cat_toast.clone() {
+            let t = start.elapsed().as_secs_f32();
+            let alpha = (t / 0.12).clamp(0.0, 1.0) * (1.0 - ((t - 0.9) / 0.3).clamp(0.0, 1.0));
+            layer = layer.child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .right(px(0.))
+                    .bottom(px(56.))
+                    .flex()
+                    .justify_center()
+                    .opacity(alpha)
+                    .child(
+                        div()
+                            .h(px(26.))
+                            .px_3()
+                            .flex()
+                            .items_center()
+                            .bg(with_alpha(palette.ink, 220))
+                            .rounded_tl(rs(999.))
+                            .rounded_tr(rs(999.))
+                            .rounded_bl(rs(999.))
+                            .rounded_br(rs(999.))
+                            .text_size(fs(11.))
+                            .text_color(rgb(0xFFFFFF))
+                            .child(text),
+                    ),
+            );
+        }
+        // 拖拽归类：拎起来的光环 + 跟着光标走的一张小标签（卡片本体不动，避免每帧搬整棵树）。
+        if let Some((drag_card, _, _, pos, moved)) = self.cat_drag_card {
+            if moved {
+                // ① 光环：从卡片外沿向外扩 12px 同时散掉，240ms 走完。
+                //    「已经进入拖拽」这件事主要靠这一下 + 卡片抬起 5px 说出来。
+                if let (Some(start), Some(bounds)) =
+                    (self.drag_anim, self.card_bounds.get(&drag_card))
+                {
+                    let t = (start.elapsed().as_secs_f32() / crate::line::category::DRAG_ANIM_S)
+                        .clamp(0.0, 1.0);
+                    let grow = 2.0 + 12.0 * t;
+                    let alpha = ((1.0 - t) * 150.0) as u8;
+                    layer = layer.child(
+                        div()
+                            .absolute()
+                            .left(bounds.origin.x - px(grow))
+                            .top(bounds.origin.y - px(grow))
+                            .w(bounds.size.width + px(grow * 2.0))
+                            .h(bounds.size.height + px(grow * 2.0))
+                            .border_2()
+                            .border_color(with_alpha(palette.accent, alpha))
+                            .rounded_tl(rs(12.))
+                            .rounded_tr(rs(12.))
+                            .rounded_bl(rs(12.))
+                            .rounded_br(rs(12.)),
+                    );
+                }
+                // ② 跟随提示：90ms 淡入；扫到胶囊就变成实底强调色 + 分类名。
+                let fade = self
+                    .drag_anim
+                    .map(|start| (start.elapsed().as_secs_f32() / 0.09).clamp(0.0, 1.0))
+                    .unwrap_or(1.0);
+                let target_name = self.cat_drop_target.and_then(|id| {
+                    self.categories
+                        .iter()
+                        .find(|category| category.id == id)
+                        .map(|category| category.name.clone())
+                });
+                let (hint, fg, bg) = match (&target_name, lang) {
+                    (Some(name), crate::shell::i18n::Lang::Zh) => (
+                        format!("松手归入「{name}」"),
+                        rgb(0xFFFFFF),
+                        with_alpha(palette.accent, 240),
+                    ),
+                    (Some(name), crate::shell::i18n::Lang::En) => (
+                        format!("Drop to \"{name}\""),
+                        rgb(0xFFFFFF),
+                        with_alpha(palette.accent, 240),
+                    ),
+                    (None, crate::shell::i18n::Lang::Zh) => (
+                        "拖到分类胶囊上".to_string(),
+                        palette.ink,
+                        with_alpha(palette.card, 240),
+                    ),
+                    (None, crate::shell::i18n::Lang::En) => (
+                        "Drag onto a category".to_string(),
+                        palette.ink,
+                        with_alpha(palette.card, 240),
+                    ),
+                };
+                // 提示里的色点：没扫到胶囊时是强调色（“拖吧”），扫到了变白点（“就它了”）。
+                let dot = if target_name.is_some() {
+                    rgb(0xFFFFFF)
+                } else {
+                    palette.accent
+                };
+                layer = layer.child(
+                    div()
+                        .absolute()
+                        .left(pos.x + px(14.))
+                        .top(pos.y + px(16.))
+                        .opacity(fade)
+                        .child(
+                            div()
+                                .h(px(24.))
+                                .px_2()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .bg(bg)
+                                .rounded_tl(rs(999.))
+                                .rounded_tr(rs(999.))
+                                .rounded_bl(rs(999.))
+                                .rounded_br(rs(999.))
+                                .shadow_md()
+                                .text_size(fs(11.))
+                                .text_color(fg)
+                                .child(
+                                    div()
+                                        .w(px(6.))
+                                        .h(px(6.))
+                                        .rounded_tl(rs(999.))
+                                        .rounded_tr(rs(999.))
+                                        .rounded_bl(rs(999.))
+                                        .rounded_br(rs(999.))
+                                        .bg(dot),
+                                )
+                                .child(hint),
+                        ),
+                );
+            }
+        }
+        layer
+    }
+}
+
+/// 从链接文本里取站点名（去掉 scheme 与路径），取不到就保留原文。
+pub(super) fn link_host(text: &str) -> String {
+    let trimmed = text.trim();
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    if host.is_empty() {
+        trimmed.to_string()
+    } else {
+        host.to_string()
+    }
+}
+
+/// 超长文本按字符截断并补省略号（卡片里不做换行）。
+fn truncate_chars(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        text.to_string()
+    } else {
+        let head: String = text.chars().take(max).collect();
+        format!("{head}…")
+    }
+}
+
+
+#[cfg(test)]
+mod pill_width_tests {
+    // 只测纯函数：胶囊宽度模型（决定箭头出不出现、翻页边界）。
+    use super::{pill_row_width, pill_width_est};
+    use crate::storage::model::Category;
+
+    /// 名字越长越宽；ASCII 比中文窄；空表为 0。
+    #[test]
+    fn pill_width_model_is_sane() {
+        assert_eq!(pill_row_width(&[]), 0.);
+        assert!(pill_width_est("ENV") < pill_width_est("提示词"));
+        assert!(pill_width_est("两个字") < pill_width_est("四个字的分类"));
+        // 稿子口径：26 + 11×字数（「提示词」3 字 = 59）。实机量到的平均宽 ≈ 77（含计数数字），
+        // 模型故意不加计数位的宽度 —— 宁可估窄一点，让「装不下」晚一点触发，也不会白留空白。
+        let typical = pill_width_est("提示词");
+        assert!((40. ..= 130.).contains(&typical), "估算跑偏：{typical}");
+        assert_eq!(typical, 59.);
+    }
+
+    /// 整行宽度单调递增：加一个分类一定更宽，不会出现「加了胶囊反而变窄」。
+    #[test]
+    fn row_width_grows_with_categories() {
+        let make = |name: &str| Category {
+            id: 1,
+            uid: String::new(),
+            name: name.to_string(),
+            color: 0,
+            sort_order: 0,
+        };
+        let one = pill_row_width(&[make("提示词")]);
+        let two = pill_row_width(&[make("提示词"), make("代码快")]);
+        assert!(two > one);
+    }
+}

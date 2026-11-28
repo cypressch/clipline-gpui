@@ -1,0 +1,3 @@
+# 构建产物统一放到 D 盘，避免占用 E 盘空间（E 盘剩余空间较小）。
+[build]
+target-dir = "D:/SDK/cargo-target/clipline-gpui"

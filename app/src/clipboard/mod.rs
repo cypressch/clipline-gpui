@@ -1,0 +1,958 @@
+//! 剪贴板监听：文本 / 图片 / 文件三类。
+//!
+//! 默认用 AddClipboardFormatListener 事件驱动（失败回退 400ms 轮询），优先级为「文件列表 → 图片 → 文本」：
+//! - 文件：CF_HDROP 读路径列表；
+//! - 图片：CF_DIB 解码成 RGBA 后按内容指纹落盘到 ClipLineData/data/images/；
+//! - 文本：CF_UNICODETEXT。
+//!
+//! 落库：每次变化只往 SQLite 写一行（去重靠内容指纹索引），不再全量重写 JSON。
+#![allow(unsafe_op_in_unsafe_fn)]
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use windows::core::{BOOL, PCWSTR};
+use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, DeleteDC, GetDIBits, GetObjectW, SelectObject, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, DIB_RGB_COLORS, HBITMAP, HGDIOBJ,
+};
+use windows::Win32::System::DataExchange::{
+    AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard,
+    SetClipboardData,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Ole::{CF_BITMAP, CF_DIB, CF_HDROP, CF_UNICODETEXT};
+use windows::Win32::UI::Shell::{DragQueryFileW, DROPFILES, HDROP};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW, TranslateMessage,
+    HWND_MESSAGE, MSG, WNDCLASSW,
+};
+use std::os::windows::ffi::OsStrExt;
+
+use crate::storage;
+use crate::storage::db;
+use crate::storage::db::asset::AssetKind;
+
+mod organize;
+mod source;
+mod text;
+use source::clipboard_source;
+// 全文按需读取与搜索放到 text.rs，这里继续对外 re-export，调用方路径不变。
+pub use organize::{
+    assign_category, categories, category_counts, create_category, delete_category, note_of,
+    reorder_categories, set_note, update_category,
+};
+pub use text::{backfill_thumbs, full_text, preview_text, search_ids};
+use text::cache_text;
+
+// 数据模型已下沉到 storage 层；这里继续对外 re-export，其他模块路径不变。
+pub use crate::storage::model::{ClipItem, Kind};
+
+/// 全局内存列表；界面线程读，监听线程写。
+static STORE: OnceLock<Arc<Mutex<Vec<ClipItem>>>> = OnceLock::new();
+/// 生成 id 用的递增序号。
+static SEQ: Mutex<u64> = Mutex::new(0);
+/// 本程序自己写剪贴板时记录的签名，监听线程看到同样的内容会跳过，避免自我循环。
+static SUPPRESSED: Mutex<Option<String>> = Mutex::new(None);
+
+/// 记录一次「自己写的剪贴板」签名。
+fn mark_suppressed(key: String) {
+    *SUPPRESSED.lock().unwrap() = Some(key);
+}
+
+/// 如果给定签名正是自己刚写的，消费掉并返回 true。
+fn consume_suppressed(key: &str) -> bool {
+    let mut guard = SUPPRESSED.lock().unwrap();
+    if guard.as_deref() == Some(key) {
+        *guard = None;
+        true
+    } else {
+        false
+    }
+}
+
+/// 取出全局列表。
+pub fn store() -> &'static Arc<Mutex<Vec<ClipItem>>> {
+    STORE.get_or_init(|| Arc::new(Mutex::new(Vec::new())))
+}
+
+/// 生成一个唯一 id。
+fn next_id() -> u64 {
+    let mut seq = SEQ.lock().unwrap();
+    *seq += 1;
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    millis * 1000 + (*seq % 1000)
+}
+
+/// 把字符串转成以 NUL 结尾的 UTF-16，供 Win32 宽字符接口使用。
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// 剪贴板内容变化的消息号（WM_CLIPBOARDUPDATE）。
+const WM_CLIPBOARDUPDATE: u32 = 0x031D;
+
+/// 监听状态：记录上一次处理过的内容，用于去重。
+struct Watcher {
+    last_text: String,
+    last_files: String,
+    last_image_sig: u64,
+}
+
+impl Watcher {
+    /// 创建空的监听状态。
+    fn new() -> Self {
+        Self {
+            last_text: String::new(),
+            last_files: String::new(),
+            last_image_sig: 0,
+        }
+    }
+
+    /// 读一次剪贴板并按需上绳；事件驱动与轮询兜底都调用它。
+    fn poll_once(&mut self) {
+        if let Some(files) = read_files() {
+                // 文件列表：路径串相同即视为重复。
+                let signature = files
+                    .iter()
+                    .map(|path| path.to_string_lossy().to_string())
+                    .collect::<Vec<_>>()
+                    .join("|");
+                // 自己写进剪贴板的文件列表不重复上绳。
+                if consume_suppressed(&format!("file:{signature}")) {
+                    self.last_files = signature;
+                } else if signature != self.last_files {
+                    self.last_files = signature.clone();
+                    let (source, source_icon, icon_uid) = source_for_item();
+                    let mut item = ClipItem::fresh(
+                        next_id(),
+                        Kind::File,
+                        signature,
+                        None,
+                        files,
+                        now_ms(),
+                        None,
+                        None,
+                    );
+                    attach_source(&mut item, source, source_icon, icon_uid);
+                    push_item(item);
+                }
+            } else if let Some((rgba, width, height, sig)) = read_image().or_else(read_bitmap) {
+                // 图片：用像素哈希去重（连续复制同一张图不重复上绳）。
+                if consume_suppressed(&format!("img:{sig}")) {
+                    self.last_image_sig = sig;
+                } else if sig != self.last_image_sig {
+                    self.last_image_sig = sig;
+                    match save_image(&rgba, width, height) {
+                        Ok((path, image_uid, thumb)) => {
+                            let (source, source_icon, icon_uid) = source_for_item();
+                            let mut item = ClipItem::fresh(
+                                next_id(),
+                                Kind::Image,
+                                String::new(),
+                                Some(path),
+                                Vec::new(),
+                                now_ms(),
+                                None,
+                                None,
+                            );
+                            item.image_uid = image_uid;
+                            if let Some((thumb_uid, thumb_rel)) = thumb {
+                                item.thumb_uid = thumb_uid;
+                                item.thumb_path = Some(
+                                    storage::data_dir()
+                                        .join(thumb_rel.replace('/', std::path::MAIN_SEPARATOR_STR)),
+                                );
+                            }
+                            attach_source(&mut item, source, source_icon, icon_uid);
+                            push_item(item);
+                        }
+                        Err(err) => eprintln!("保存图片失败：{err}"),
+                    }
+                }
+            } else if let Some(text) = read_text() {
+                if !text.trim().is_empty() {
+                    if consume_suppressed(&format!("txt:{text}")) {
+                        self.last_text = text;
+                    } else if text != self.last_text {
+                        self.last_text = text.clone();
+                        let (source, source_icon, icon_uid) = source_for_item();
+                        let mut item = ClipItem::fresh(
+                            next_id(),
+                            classify(&text),
+                            text,
+                            None,
+                            Vec::new(),
+                            now_ms(),
+                            None,
+                            None,
+                        );
+                        attach_source(&mut item, source, source_icon, icon_uid);
+                        push_item(item);
+                    }
+                }
+            }
+        }
+    }
+
+/// 启动监听线程（只启动一次）：优先事件驱动，创建失败时回退 400ms 轮询。
+pub fn start() {
+    // 启动前先把上次持久化的数据读进内存。
+    let loaded = load_items();
+    if !loaded.is_empty() {
+        *store().lock().unwrap() = loaded;
+    }
+    // 老库里的图片还没有缩略图：后台补一批（不挡首帧），补完让界面重取一次列表。
+    std::thread::spawn(|| {
+        let filled = backfill_thumbs(200);
+        if filled > 0 {
+            eprintln!("已补 {filled} 张缩略图");
+            reload_from_disk();
+        }
+    });
+    std::thread::spawn(|| {
+        if run_listener() {
+            return;
+        }
+        eprintln!("剪贴板事件监听不可用，回退 400ms 轮询");
+        let mut watcher = Watcher::new();
+        loop {
+            watcher.poll_once();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        }
+    });
+}
+
+/// 消息窗口过程：只需要默认处理，剪贴板更新由消息循环直接取。
+unsafe extern "system" fn listener_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+/// 创建消息窗口并注册剪贴板监听；成功时在本线程跑消息循环，失败返回 false。
+fn run_listener() -> bool {
+    unsafe {
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return false;
+        };
+        let class_name = wide("ClipLineClipboardListener");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(listener_proc),
+            hInstance: instance.into(),
+            lpszClassName: PCWSTR(class_name.as_ptr()),
+            ..Default::default()
+        };
+        // 类名已存在（例如热重载）时忽略注册错误，继续尝试创建窗口。
+        let _ = RegisterClassW(&wc);
+        let Ok(hwnd) = CreateWindowExW(
+            Default::default(),
+            PCWSTR(class_name.as_ptr()),
+            PCWSTR(wide("").as_ptr()),
+            Default::default(),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(instance.into()),
+            None,
+        ) else {
+            return false;
+        };
+        if AddClipboardFormatListener(hwnd).is_err() {
+            return false;
+        }
+        eprintln!("剪贴板事件监听已启动");
+        // 先读一次当前内容，避免启动后的第一次变化才被感知。
+        let mut watcher = Watcher::new();
+        watcher.poll_once();
+        let mut msg = MSG::default();
+        loop {
+            // 0 表示 WM_QUIT，退出循环。
+            if GetMessageW(&mut msg, None, 0, 0).0 == 0 {
+                break;
+            }
+            if msg.message == WM_CLIPBOARDUPDATE {
+                // 稍等一下再读：写入方往往还没释放剪贴板，太急会互相打架。
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                watcher.poll_once();
+                continue;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    true
+}
+
+/// 打开剪贴板并独占；被其它程序短暂占用时重试几次，避免读取失败。
+fn open_clipboard_retry() -> bool {
+    for _ in 0..10 {
+        if unsafe { OpenClipboard(None) }.is_ok() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    false
+}
+
+
+/// 把一条记录插入列表：同类型同内容去重并置顶，上限按设置。
+fn push_item(mut item: ClipItem) {
+    let mut list = store().lock().unwrap();
+    // 与最前面一条完全相同：什么都不做，避免重启后把同一内容重新插一遍。
+    // 比指纹而不是比摘要：两条长文本可能前 160 字相同。
+    let incoming_hash = crate::storage::model::content_hash(item.kind, &item.text);
+    if let Some(front) = list.first() {
+        if front.kind == item.kind && front.content_hash == incoming_hash {
+            return;
+        }
+    }
+    // 文本类按内容指纹去重（索引查找，不再线性扫）；文件卡按路径串；图片每次是新内容。
+    if item.kind != Kind::Image {
+        if let Some((old_id, pinned)) = db::with(|db| db.find_duplicate(item.kind, &item.text)).flatten() {
+            // 去重时保留原来的收藏状态与粘贴次数。
+            item.pinned = pinned;
+            if let Some(previous) = list.iter().find(|existing| existing.id == old_id) {
+                item.paste_count = previous.paste_count;
+                item.last_pasted_at = previous.last_pasted_at;
+            }
+            db::with(|db| db.delete_ids(&[old_id]));
+            list.retain(|existing| existing.id != old_id);
+        }
+    }
+    // 日志只记录类型与规模，不落剪贴板原文。
+    let size = match item.kind {
+        Kind::Image => "1 张".to_string(),
+        Kind::File => format!("{} 个", item.files.len()),
+        _ => format!("{} 字", item.text.chars().count()),
+    };
+    println!("CLIP+ {:?} {}", item.kind, size);
+    // 先入库（id/uid 以库为准），再更新内存；入库失败就只用内存，别把卡片弄丢。
+    // 全文只进库与缓存，内存列表拿摘要（P2 内存瘦身）。
+    let full_text = item.text.clone();
+    if db::with(|db| db.insert_item(&mut item, &full_text)).is_none() {
+        eprintln!("卡片入库失败，仅保留在内存：{}", item.id);
+    } else {
+        cache_text(item.id, &full_text);
+    }
+    list.insert(0, item);
+    // 保留期清理 + 上限淘汰：库与内存同步减。
+    let settings = storage::load_settings().0;
+    let mut removed = db::with(|db| db.prune(settings.retention_days)).unwrap_or_default();
+    removed.extend(db::with(|db| db.trim(settings.max_items())).unwrap_or_default());
+    if !removed.is_empty() {
+        list.retain(|existing| !removed.contains(&existing.id));
+    }
+}
+
+/// 当前 Unix 毫秒时间戳。
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// 从库里读出全部卡片（新的在前）；库打不开时返回空列表。
+///
+/// 只装索引层（摘要）：1w 条进驻约 3MB，全文留在库里按需取。
+pub fn load_items() -> Vec<ClipItem> {
+    let items = db::with(|db| db.load_items()).unwrap_or_default();
+    eprintln!(
+        "内存列表 {} 条，摘要与字段估算 {} KB",
+        items.len(),
+        items_footprint(&items) / 1024
+    );
+    items
+}
+
+/// 估算列表在内存里的占用（结构体 + 各字段容量），给「内存瘦身」验收用。
+fn items_footprint(items: &[ClipItem]) -> usize {
+    items
+        .iter()
+        .map(|item| {
+            std::mem::size_of::<ClipItem>()
+                + item.text.capacity()
+                + item.uid.capacity()
+                + item.thumb_uid.capacity()
+                + item.image_uid.capacity()
+                + item.source.as_ref().map(String::capacity).unwrap_or(0)
+                + item.note.as_ref().map(String::capacity).unwrap_or(0)
+                + item
+                    .source_icon
+                    .as_ref()
+                    .map(|path| path.as_os_str().len())
+                    .unwrap_or(0)
+                + item
+                    .image_path
+                    .as_ref()
+                    .map(|path| path.as_os_str().len())
+                    .unwrap_or(0)
+                + item
+                    .thumb_path
+                    .as_ref()
+                    .map(|path| path.as_os_str().len())
+                    .unwrap_or(0)
+                + item
+                    .files
+                    .iter()
+                    .map(|path| path.as_os_str().len() + std::mem::size_of::<std::path::PathBuf>())
+                    .sum::<usize>()
+        })
+        .sum()
+}
+
+
+/// 迁移导入 / 外部改动后重新从库装载内存列表；界面线程调用即可。
+pub fn reload_from_disk() {
+    let loaded = load_items();
+    *store().lock().unwrap() = loaded;
+}
+
+/// 旧 data.json 的结构（只用于迁移读取，不再是存储格式）。
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+pub struct LegacyDataFile {
+    #[serde(default)]
+    pub items: Vec<ClipItem>,
+}
+
+/// 读取文件列表（CF_HDROP）；没有文件时返回 None。
+fn read_files() -> Option<Vec<PathBuf>> {
+    if !open_clipboard_retry() {
+        return None;
+    }
+    unsafe {
+        let result = match GetClipboardData(CF_HDROP.0 as u32) {
+            Ok(handle) => {
+                let drop = HDROP(handle.0);
+                // 0xFFFFFFFF 表示查询文件数量。
+                let count = DragQueryFileW(drop, 0xFFFF_FFFF, None);
+                let mut files = Vec::new();
+                for index in 0..count {
+                    let len = DragQueryFileW(drop, index, None) as usize;
+                    if len == 0 {
+                        continue;
+                    }
+                    let mut buffer = vec![0u16; len + 1];
+                    let written = DragQueryFileW(drop, index, Some(&mut buffer));
+                    if written > 0 {
+                        files.push(PathBuf::from(String::from_utf16_lossy(
+                            &buffer[..written as usize],
+                        )));
+                    }
+                }
+                if files.is_empty() { None } else { Some(files) }
+            }
+            Err(_) => None,
+        };
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+/// 读取剪贴板图片（CF_DIB，仅支持 BI_RGB 的 24/32 位），返回 RGBA 像素与尺寸。
+fn read_image() -> Option<(Vec<u8>, u32, u32, u64)> {
+    if !open_clipboard_retry() {
+        return None;
+    }
+    unsafe {
+        let result = match GetClipboardData(CF_DIB.0 as u32) {
+            Ok(handle) => {
+                let hglobal = HGLOBAL(handle.0);
+                let size = GlobalSize(hglobal);
+                let pointer = GlobalLock(hglobal) as *const u8;
+                let parsed = if pointer.is_null() || size < 40 {
+                    None
+                } else {
+                    let bytes = std::slice::from_raw_parts(pointer, size);
+                    decode_dib(bytes)
+                };
+                let _ = GlobalUnlock(hglobal);
+                parsed
+            }
+            Err(_) => None,
+        };
+        let _ = CloseClipboard();
+        result.map(|(rgba, w, h)| {
+            let signature = hash_image(&rgba);
+            (rgba, w, h, signature)
+        })
+    }
+}
+
+/// 读取 CF_BITMAP（不提供 CF_DIB 的程序，例如 .NET 的 Clipboard.SetImage）。
+/// 用 GetDIBits 转成 32 位自上而下的 RGBA。
+fn read_bitmap() -> Option<(Vec<u8>, u32, u32, u64)> {
+    if !open_clipboard_retry() {
+        return None;
+    }
+    unsafe {
+        let result = match GetClipboardData(CF_BITMAP.0 as u32) {
+            Ok(handle) => {
+                let bitmap_handle = HBITMAP(handle.0);
+                let mut bitmap = BITMAP::default();
+                let read = GetObjectW(
+                    HGDIOBJ(bitmap_handle.0),
+                    std::mem::size_of::<BITMAP>() as i32,
+                    Some(&mut bitmap as *mut _ as *mut core::ffi::c_void),
+                );
+                if read == 0 || bitmap.bmWidth <= 0 || bitmap.bmHeight <= 0 {
+                    None
+                } else {
+                    let width = bitmap.bmWidth;
+                    let height = bitmap.bmHeight;
+                    let dc = CreateCompatibleDC(None);
+                    if dc.is_invalid() {
+                        None
+                    } else {
+                        let old = SelectObject(dc, HGDIOBJ(bitmap_handle.0));
+                        // 负高度表示自上而下，直接得到 BGRA 顺序。
+                        let mut info = BITMAPINFO::default();
+                        info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+                        info.bmiHeader.biWidth = width;
+                        info.bmiHeader.biHeight = -height;
+                        info.bmiHeader.biPlanes = 1;
+                        info.bmiHeader.biBitCount = 32;
+                        info.bmiHeader.biCompression = BI_RGB.0;
+                        let mut buffer = vec![0u8; (width * height * 4) as usize];
+                        let lines = GetDIBits(
+                            dc,
+                            bitmap_handle,
+                            0,
+                            height as u32,
+                            Some(buffer.as_mut_ptr() as *mut core::ffi::c_void),
+                            &mut info,
+                            DIB_RGB_COLORS,
+                        );
+                        SelectObject(dc, old);
+                        let _ = DeleteDC(dc);
+                        if lines == 0 {
+                            None
+                        } else {
+                            // BGRA 转 RGBA；位图通常没有 alpha，统一置为不透明。
+                            let mut rgba = vec![0u8; buffer.len()];
+                            for index in (0..buffer.len()).step_by(4) {
+                                rgba[index] = buffer[index + 2];
+                                rgba[index + 1] = buffer[index + 1];
+                                rgba[index + 2] = buffer[index];
+                                rgba[index + 3] = 255;
+                            }
+                            Some((rgba, width as u32, height as u32))
+                        }
+                    }
+                }
+            }
+            Err(_) => None,
+        };
+        let _ = CloseClipboard();
+        result.map(|(rgba, width, height)| {
+            let signature = hash_image(&rgba);
+            (rgba, width, height, signature)
+        })
+    }
+}
+
+/// 对像素做一次简单哈希，用于连续复制同一张图时去重。
+fn hash_image(rgba: &[u8]) -> u64 {
+    let mut hash = 1469598103934665603u64;
+    for byte in rgba.iter().step_by(97) {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(1099511628211);
+    }
+    hash
+}
+
+/// 解析 BITMAPINFOHEADER + 像素，返回 RGBA（只支持 24/32 位 BI_RGB）。
+fn decode_dib(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    let read_u32 = |offset: usize| -> Option<u32> {
+        bytes.get(offset..offset + 4)
+            .map(|slice| u32::from_le_bytes(slice.try_into().unwrap()))
+    };
+    let read_i32 = |offset: usize| -> Option<i32> {
+        bytes.get(offset..offset + 4)
+            .map(|slice| i32::from_le_bytes(slice.try_into().unwrap()))
+    };
+    let read_u16 = |offset: usize| -> Option<u16> {
+        bytes.get(offset..offset + 2)
+            .map(|slice| u16::from_le_bytes(slice.try_into().unwrap()))
+    };
+    let header_size = read_u32(0)? as usize;
+    if header_size < 40 {
+        return None;
+    }
+    let width = read_i32(4)?;
+    let height = read_i32(8)?;
+    let bit_count = read_u16(14)?;
+    let compression = read_u32(16)?;
+    if width <= 0 || height == 0 || (bit_count != 24 && bit_count != 32) || compression != 0 {
+        return None;
+    }
+    let w = width as usize;
+    let h = height.unsigned_abs() as usize;
+    let top_down = height < 0;
+    let stride = ((w * bit_count as usize + 31) / 32) * 4;
+    let offset = header_size;
+    if bytes.len() < offset + stride * h {
+        return None;
+    }
+    let mut rgba = vec![0u8; w * h * 4];
+    for row in 0..h {
+        let src_row = if top_down { row } else { h - 1 - row };
+        let src = &bytes[offset + src_row * stride..offset + src_row * stride + w * (bit_count as usize / 8)];
+        let dst = &mut rgba[row * w * 4..(row + 1) * w * 4];
+        for column in 0..w {
+            let base = column * (bit_count as usize / 8);
+            dst[column * 4] = src[base + 2];
+            dst[column * 4 + 1] = src[base + 1];
+            dst[column * 4 + 2] = src[base];
+            dst[column * 4 + 3] = if bit_count == 32 { src[base + 3] } else { 255 };
+            // 有些程序给的 32 位 DIB 全 0 alpha，这里兜底成不透明。
+            if dst[column * 4 + 3] == 0 {
+                dst[column * 4 + 3] = 255;
+            }
+        }
+    }
+    Some((rgba, width as u32, height.unsigned_abs()))
+}
+
+/// 把 RGBA 图片保存成 PNG，返回落盘路径。
+/// 把 RGBA 编码成 PNG 字节（按内容指纹落盘前先拿到字节）。
+fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let buffer = image::RgbaImage::from_raw(width, height, rgba.to_vec())
+        .ok_or_else(|| "图片尺寸与像素数据不匹配".to_string())?;
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(buffer)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .map_err(|e| format!("编码 PNG 失败：{e}"))?;
+    Ok(bytes.into_inner())
+}
+
+/// 把一张剪贴板图片存成内容寻址文件，返回 (绝对路径, asset.uid)。
+///
+/// 同一张图复制两次落到同一个文件（sha256 命名），表里也只占一条记录。
+fn save_image(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<(PathBuf, String, Option<(String, String)>), String> {
+    let bytes = encode_png(rgba, width, height)?;
+    let root = storage::data_dir();
+    // 原图与缩略图在同一次拿锁里落盘：卡片只读缩略图，4K 截图的纹理内存
+    // 从几十 MB 降到几百 KB。
+    let registered = db::with(|db| {
+        let asset = db.store_asset(&root, AssetKind::Image, "data/images", &bytes, width, height)?;
+        let thumb = crate::storage::db::asset::make_thumbnail(db, &root, &asset.uid);
+        Some((asset, thumb))
+    })
+    .flatten()
+    .ok_or_else(|| "登记图片资源失败".to_string())?;
+    let (asset, thumb) = registered;
+    let path = root.join(asset.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+    Ok((path, asset.uid, thumb))
+}
+
+/// 读取剪贴板文本；没有文本或打不开剪贴板时返回 None。
+fn read_text() -> Option<String> {
+    if !open_clipboard_retry() {
+        return None;
+    }
+    unsafe {
+        let handle = GetClipboardData(CF_UNICODETEXT.0 as u32);
+        let text = match handle {
+            Ok(handle) => {
+                let hglobal = HGLOBAL(handle.0);
+                let pointer = GlobalLock(hglobal) as *const u16;
+                if pointer.is_null() {
+                    None
+                } else {
+                    let mut len = 0usize;
+                    while *pointer.add(len) != 0 && len < 1_000_000 {
+                        len += 1;
+                    }
+                    let slice = std::slice::from_raw_parts(pointer, len);
+                    let value = String::from_utf16_lossy(slice);
+                    let _ = GlobalUnlock(hglobal);
+                    Some(value)
+                }
+            }
+            Err(_) => None,
+        };
+        let _ = CloseClipboard();
+        text
+    }
+}
+
+/// 按内容判断文本卡类型：链接 / 颜色 / 普通文字。
+fn classify(text: &str) -> Kind {
+    let trimmed = text.trim();
+    if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("www.")
+    {
+        Kind::Link
+    } else if is_color(trimmed) {
+        Kind::Color
+    } else {
+        Kind::Text
+    }
+}
+
+/// 判断是否是 #RGB / #RRGGBB / #RRGGBBAA 形式的颜色值。
+fn is_color(text: &str) -> bool {
+    let Some(hex) = text.strip_prefix('#') else {
+        return false;
+    };
+    matches!(hex.len(), 3 | 6 | 8) && hex.chars().all(|ch| ch.is_ascii_hexdigit())
+}
+/// 把文本写回剪贴板（点击文字 / 链接 / 颜色卡）。
+pub fn copy_text(text: &str) -> Result<(), String> {
+    unsafe {
+        OpenClipboard(None).map_err(|err| format!("打开剪贴板失败：{err}"))?;
+        let _ = EmptyClipboard();
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let handle = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)
+            .map_err(|err| format!("分配剪贴板内存失败：{err}"))?;
+        let pointer = GlobalLock(handle) as *mut u16;
+        if pointer.is_null() {
+            let _ = CloseClipboard();
+            return Err("锁定剪贴板内存失败".to_string());
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), pointer, wide.len());
+        let _ = GlobalUnlock(handle);
+        SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(handle.0)))
+            .map_err(|err| format!("写入剪贴板失败：{err}"))?;
+        let _ = CloseClipboard();
+    }
+    // 自己写的内容不让监听线程再挂一张卡。
+    mark_suppressed(format!("txt:{text}"));
+    Ok(())
+}
+
+/// 把文件列表写回剪贴板（点击文件卡），使用 CF_HDROP。
+pub fn copy_files(paths: &[PathBuf]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    // 拼成「路径\0路径\0\0」的宽字符序列。
+    let mut wide: Vec<u16> = Vec::new();
+    for path in paths {
+        wide.extend(path.as_os_str().encode_wide());
+        wide.push(0);
+    }
+    wide.push(0);
+    let header = std::mem::size_of::<DROPFILES>();
+    unsafe {
+        OpenClipboard(None).map_err(|err| format!("打开剪贴板失败：{err}"))?;
+        let _ = EmptyClipboard();
+        let handle = GlobalAlloc(GMEM_MOVEABLE, header + wide.len() * 2)
+            .map_err(|err| format!("分配剪贴板内存失败：{err}"))?;
+        let base = GlobalLock(handle) as *mut u8;
+        if base.is_null() {
+            let _ = CloseClipboard();
+            return Err("锁定剪贴板内存失败".to_string());
+        }
+        let drop = DROPFILES {
+            pFiles: header as u32,
+            pt: POINT::default(),
+            fNC: BOOL(0),
+            fWide: BOOL(1),
+        };
+        std::ptr::write(base as *mut DROPFILES, drop);
+        std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, base.add(header), wide.len() * 2);
+        let _ = GlobalUnlock(handle);
+        SetClipboardData(CF_HDROP.0 as u32, Some(HANDLE(handle.0)))
+            .map_err(|err| format!("写入文件列表失败：{err}"))?;
+        let _ = CloseClipboard();
+    }
+    let signature = paths
+        .iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join("|");
+    mark_suppressed(format!("file:{signature}"));
+    Ok(())
+}
+
+/// 把图片写回剪贴板（点击图片卡）：从落盘 PNG 读回，编码成 CF_DIB。
+pub fn copy_image(path: &std::path::Path) -> Result<(), String> {
+    let image = image::open(path)
+        .map_err(|err| format!("读取图片失败：{err}"))?
+        .to_rgba8();
+    let (width, height) = image.dimensions();
+    if width == 0 || height == 0 {
+        return Err("图片尺寸为 0".to_string());
+    }
+    // 先拼 40 字节的 BITMAPINFOHEADER，再按 BGRA、自下而上排列像素。
+    let mut dib = Vec::with_capacity(40 + (width * height * 4) as usize);
+    dib.extend_from_slice(&40u32.to_le_bytes());
+    dib.extend_from_slice(&(width as i32).to_le_bytes());
+    dib.extend_from_slice(&(height as i32).to_le_bytes());
+    dib.extend_from_slice(&1u16.to_le_bytes());
+    dib.extend_from_slice(&32u16.to_le_bytes());
+    dib.extend_from_slice(&0u32.to_le_bytes());
+    dib.extend_from_slice(&(width * height * 4).to_le_bytes());
+    dib.extend_from_slice(&[0u8; 16]);
+    for y in (0..height).rev() {
+        for x in 0..width {
+            let pixel = image.get_pixel(x, y);
+            dib.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+        }
+    }
+    unsafe {
+        OpenClipboard(None).map_err(|err| format!("打开剪贴板失败：{err}"))?;
+        let _ = EmptyClipboard();
+        let handle = GlobalAlloc(GMEM_MOVEABLE, dib.len())
+            .map_err(|err| format!("分配剪贴板内存失败：{err}"))?;
+        let pointer = GlobalLock(handle) as *mut u8;
+        if pointer.is_null() {
+            let _ = CloseClipboard();
+            return Err("锁定剪贴板内存失败".to_string());
+        }
+        std::ptr::copy_nonoverlapping(dib.as_ptr(), pointer, dib.len());
+        let _ = GlobalUnlock(handle);
+        SetClipboardData(CF_DIB.0 as u32, Some(HANDLE(handle.0)))
+            .map_err(|err| format!("写入图片失败：{err}"))?;
+        let _ = CloseClipboard();
+    }
+    let signature = hash_image(image.as_raw());
+    mark_suppressed(format!("img:{signature}"));
+    Ok(())
+}
+/// 记一次粘贴（卡片被复制回剪贴板）：库里 +1，内存同步。
+pub fn bump_paste(id: u64) {
+    db::with(|db| db.bump_paste(id));
+    let mut list = store().lock().unwrap();
+    if let Some(item) = list.iter_mut().find(|item| item.id == id) {
+        item.paste_count += 1;
+        item.last_pasted_at = Some(db::now_ms());
+    }
+}
+
+/// 来源应用：关掉「显示来源信息」时直接不采集（不取进程、不抽图标、不落盘）。
+///
+/// 打开时把名字 upsert 进 `source_app`，卡片只存代理键。
+fn attach_source(item: &mut ClipItem, source: Option<String>, source_icon: Option<PathBuf>, icon_uid: String) {
+    item.source = source.clone();
+    item.source_icon = source_icon;
+    if let Some(name) = source.as_deref() {
+        if let Some(id) = db::with(|db| db.source_app_upsert(name, &icon_uid)).flatten() {
+            item.source_app_id = id;
+        }
+    }
+}
+
+/// 取剪贴板来源；开关关着时返回空，省掉 Win32 取进程与抽图标。
+fn source_for_item() -> (Option<String>, Option<PathBuf>, String) {
+    if !storage::show_source() {
+        return (None, None, String::new());
+    }
+    clipboard_source()
+}
+
+/// 拖入上绳：把一批已存在的文件直接记成文件卡；没有有效路径时返回 false。
+pub fn add_files(paths: &[PathBuf]) -> bool {
+    let files: Vec<PathBuf> = paths
+        .iter()
+        .filter(|path| path.exists())
+        .cloned()
+        .collect();
+    if files.is_empty() {
+        return false;
+    }
+    let text = files
+        .iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join("
+");
+    push_item(ClipItem::fresh(
+        next_id(),
+        Kind::File,
+        text,
+        None,
+        files,
+        now_ms(),
+        None,
+        None,
+    ));
+    true
+}
+
+/// 批量删除若干条记录并持久化（多选删除）。
+pub fn remove_items(ids: &[u64]) {
+    db::with(|db| db.delete_ids(ids));
+    let mut list = store().lock().unwrap();
+    list.retain(|item| !ids.contains(&item.id));
+}
+
+/// 批量设置收藏状态并落库（多选收藏）。
+pub fn set_pinned_many(ids: &[u64], pinned: bool) {
+    db::with(|db| db.set_pinned(ids, pinned));
+    let mut list = store().lock().unwrap();
+    for item in list.iter_mut() {
+        if ids.contains(&item.id) {
+            item.pinned = pinned;
+        }
+    }
+}
+
+/// 用给定列表整体替换内存列表并落库（整理 / 撤销）。
+pub fn replace_items(items: Vec<ClipItem>) {
+    db::with(|db| db.replace_all(&items));
+    *store().lock().unwrap() = items;
+}
+
+/// 从列表中移除一条记录并落库（悬停 ✕）。
+pub fn remove_item(id: u64) {
+    db::with(|db| db.delete_ids(&[id]));
+    let mut list = store().lock().unwrap();
+    list.retain(|item| item.id != id);
+}
+
+/// 切换某条记录的收藏状态并落库（悬停 ☆），返回切换后的状态。
+pub fn toggle_pin(id: u64) -> bool {
+    let mut pinned = false;
+    {
+        let mut list = store().lock().unwrap();
+        if let Some(item) = list.iter_mut().find(|item| item.id == id) {
+            item.pinned = !item.pinned;
+            pinned = item.pinned;
+        }
+    }
+    db::with(|db| db.set_pinned(&[id], pinned));
+    pinned
+}
+/// 读取剪贴板当前所有者窗口的进程名（去掉扩展名）和它的应用图标。
+/// 双击编辑后更新某条记录的文本内容并落库（摘要与去重指纹一起刷新）。
+///
+/// 库里与缓存里存全文，内存列表只更新摘要（P2：内存不留全文）。
+pub fn update_text(id: u64, text: String) {
+    db::with(|db| db.update_text(id, &text));
+    cache_text(id, &text);
+    let short = preview_text(&text);
+    let hash = crate::storage::model::content_hash(
+        // 类型不变，取列表里的类型算指纹。
+        store()
+            .lock()
+            .ok()
+            .and_then(|list| list.iter().find(|item| item.id == id).map(|item| item.kind))
+            .unwrap_or(Kind::Text),
+        &text,
+    );
+    let mut list = store().lock().unwrap();
+    if let Some(item) = list.iter_mut().find(|item| item.id == id) {
+        item.text = short;
+        item.content_hash = hash;
+    }
+}

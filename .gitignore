@@ -1,0 +1,20 @@
+# 构建产物
+/target
+**/target
+
+# 本机记忆库（不随仓库分发）
+.dsh-meow/
+.dsh-prompt-setting/
+
+# 代理留下的临时补丁脚本
+.patch-*.js
+
+# spike 临时截图与日志
+.spike/
+
+# 编辑器与系统文件
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+dist/

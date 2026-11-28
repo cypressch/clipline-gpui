@@ -1,0 +1,75 @@
+//! 跨窗口共享的应用状态：设置 + 当前主题。
+//!
+//! 设置窗口修改后通过 `cx.set_global` 广播，绳子窗口用 `observe_global` 接收并重绘。
+
+use gpui_kit::{App, Global};
+
+use crate::storage::Settings;
+use crate::shell::theme::ThemeId;
+
+/// 全局状态：设置窗口写，绳子窗口读。
+pub struct AppState {
+    /// 当前设置（与 settings.json 保持一致）。
+    pub settings: Settings,
+    /// 当前主题（由 settings.theme 解析而来）。
+    pub theme: ThemeId,
+}
+
+impl Global for AppState {}
+
+/// 用启动时读到的设置安装全局状态。
+pub fn install(cx: &mut App, settings: Settings) {
+    let theme = ThemeId::from_key(&settings.theme);
+    cx.set_global(AppState { settings, theme });
+}
+
+/// 读取当前全局状态。
+pub fn read(cx: &App) -> &AppState {
+    cx.global::<AppState>()
+}
+
+/// 切换主题：更新全局状态并广播，返回需要持久化的设置副本。
+pub fn set_theme(cx: &mut App, theme: ThemeId) -> Settings {
+    let mut settings = cx.global::<AppState>().settings.clone();
+    settings.theme = theme.key().to_string();
+    // 用 set_global 替换而不是 global_mut，才能触发 observe_global。
+    cx.set_global(AppState {
+        settings: settings.clone(),
+        theme,
+    });
+    settings
+}
+
+/// 通用设置修改：改完立刻广播，返回需要持久化的副本。
+pub fn update(cx: &mut App, change: impl FnOnce(&mut Settings)) -> Settings {
+    let mut settings = cx.global::<AppState>().settings.clone();
+    change(&mut settings);
+    let theme = ThemeId::from_key(&settings.theme);
+    // 主题可能一起被改了，这里统一重算。
+    cx.set_global(AppState {
+        settings: settings.clone(),
+        theme,
+    });
+    settings
+}
+
+/// 修改剪贴板相关设置（保留天数 / 滚动方式），返回需要持久化的副本。
+pub fn set_clip_prefs(
+    cx: &mut App,
+    retention_days: Option<u32>,
+    scroll_mode: Option<String>,
+) -> Settings {
+    let mut settings = cx.global::<AppState>().settings.clone();
+    if let Some(days) = retention_days {
+        settings.retention_days = days;
+    }
+    if let Some(mode) = scroll_mode {
+        settings.scroll_mode = mode;
+    }
+    let theme = cx.global::<AppState>().theme;
+    cx.set_global(AppState {
+        settings: settings.clone(),
+        theme,
+    });
+    settings
+}

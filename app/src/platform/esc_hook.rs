@@ -1,0 +1,162 @@
+#![allow(unsafe_op_in_unsafe_fn)]
+
+//! 全局 Esc 监听：绳子放下时按 Esc 收起。
+//!
+//! 覆盖层永远不获得焦点，窗口内收不到键盘事件，所以用 WH_KEYBOARD_LL 低级键盘钩子。
+//! 只在绳子可见时生效，收起后吞掉这次 Esc，避免同一个按键再去影响前台程序。
+
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VK_DELETE, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_SPACE, VK_UP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, IsWindowVisible, SetWindowsHookExW,
+    ShowWindow, TranslateMessage, WindowFromPoint, KBDLLHOOKSTRUCT, MSG, SW_HIDE, WH_KEYBOARD_LL,
+    WM_KEYDOWN,
+};
+
+use crate::platform::hotkey;
+
+/// 空格预览请求：钩子线程置位，界面线程 300ms 轮询消费。
+static SPACE_PREVIEW: AtomicBool = AtomicBool::new(false);
+/// Esc 请求：钩子线程只置位，由界面线程按图层从最上层开始关闭。
+static ESCAPE_PRESSED: AtomicBool = AtomicBool::new(false);
+/// 搜索框是否处于聚焦状态（由界面线程同步），聚焦时空格正常输入，不触发预览。
+static SEARCH_FOCUSED: AtomicBool = AtomicBool::new(false);
+/// 右键菜单是否打开：打开期间 ↑↓ / ↵ / Del 归菜单，不再传给前台程序。
+static MENU_OPEN: AtomicBool = AtomicBool::new(false);
+/// 菜单按键请求（虚拟键码，0 = 无）：钩子线程写入，界面线程在 render 里取走。
+static MENU_KEY: AtomicI32 = AtomicI32::new(0);
+
+/// 界面线程同步右键菜单开关（钩子线程据此决定要不要拦上下/回车/删除）。
+pub fn set_menu_open(open: bool) {
+    MENU_OPEN.store(open, Ordering::Relaxed);
+}
+
+/// 取走一次菜单按键（虚拟键码）；没有就返回 None。
+pub fn take_menu_key() -> Option<i32> {
+    let key = MENU_KEY.swap(0, Ordering::Relaxed);
+    (key != 0).then_some(key)
+}
+
+/// 是否有菜单按键还没人取（界面线程据此知道要赶紧画一帧，把按键交给 render 处理）。
+pub fn menu_key_pending() -> bool {
+    MENU_KEY.load(Ordering::Relaxed) != 0
+}
+
+/// 界面线程同步搜索框聚焦状态（钩子线程据此判断空格要不要吞掉）。
+pub fn set_search_focused(focused: bool) {
+    SEARCH_FOCUSED.store(focused, Ordering::Relaxed);
+}
+
+/// 取走一次 Esc 请求。
+pub fn take_escape() -> bool {
+    ESCAPE_PRESSED.swap(false, Ordering::Relaxed)
+}
+
+/// 直接收起绳子（Esc 关完所有浮层后由界面线程调用）。
+pub fn hide_rope() {
+    hide_rope_if_visible();
+}
+
+/// 取走一次空格预览请求。
+pub fn take_space_preview() -> bool {
+    SPACE_PREVIEW.swap(false, Ordering::Relaxed)
+}
+
+/// 鼠标是否正压在绳子窗口上（只在悬停绳子时响应空格，避免抢别的程序的空格）。
+fn cursor_over_rope(hwnd: HWND) -> bool {
+    unsafe {
+        let mut cursor = POINT::default();
+        if GetCursorPos(&mut cursor).is_err() {
+            return false;
+        }
+        WindowFromPoint(cursor) == hwnd
+    }
+}
+
+/// 尝试收起绳子；返回是否真的收起了（用来决定要不要吞掉这次按键）。
+fn hide_rope_if_visible() -> bool {
+    let raw = hotkey::line_hwnd();
+    if raw == 0 {
+        return false;
+    }
+    let hwnd = HWND(raw as *mut core::ffi::c_void);
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() {
+            return false;
+        }
+        let _ = ShowWindow(hwnd, SW_HIDE);
+        true
+    }
+}
+
+/// 低级键盘钩子：只处理 Esc 按下，其余放行。
+unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 && wparam.0 as u32 == WM_KEYDOWN {
+        let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+        if info.vkCode == VK_ESCAPE.0 as u32 {
+            // Esc 不再直接收起：交给界面线程按图层逐层关闭（预览 → 编辑 → 选择 → 收起绳子）。
+            let raw = hotkey::line_hwnd();
+            if raw != 0 {
+                let hwnd = HWND(raw as *mut core::ffi::c_void);
+                unsafe {
+                    if IsWindowVisible(hwnd).as_bool() {
+                        ESCAPE_PRESSED.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+        // 空格：鼠标在绳子上且搜索框没聚焦时，请求预览并吞掉这次空格，
+        // 避免空格同时被搜索框吃掉、给搜索词里塞空格。
+        if info.vkCode == VK_SPACE.0 as u32 {
+            let raw = hotkey::line_hwnd();
+            if raw != 0 {
+                let hwnd = HWND(raw as *mut core::ffi::c_void);
+                unsafe {
+                    if IsWindowVisible(hwnd).as_bool()
+                        && cursor_over_rope(hwnd)
+                        && !SEARCH_FOCUSED.load(Ordering::Relaxed)
+                    {
+                        SPACE_PREVIEW.store(true, Ordering::Relaxed);
+                        return LRESULT(1);
+                    }
+                }
+            }
+        }
+    }
+    // 右键菜单打开时：上下选行 / 回车执行 / Del 删除。
+    // 绳子窗口不抢焦点，这几个键只能在这里拦，拦到的这一次也不再传给前台程序。
+    if code >= 0 && wparam.0 as u32 == WM_KEYDOWN && MENU_OPEN.load(Ordering::Relaxed) {
+        let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+        let vk = info.vkCode;
+        if vk == VK_UP.0 as u32
+            || vk == VK_DOWN.0 as u32
+            || vk == VK_RETURN.0 as u32
+            || vk == VK_DELETE.0 as u32
+        {
+            MENU_KEY.store(vk as i32, Ordering::Relaxed);
+            return LRESULT(1);
+        }
+    }
+    CallNextHookEx(None, code, wparam, lparam)
+}
+
+/// 安装全局键盘钩子并跑消息循环；安装失败只打印日志。
+pub fn install() {
+    std::thread::spawn(|| unsafe {
+        match SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), None, 0) {
+            Ok(_hook) => {
+                // 钩子句柄必须活到消息循环结束。
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            Err(err) => eprintln!("安装全局键盘钩子失败：{err}"),
+        }
+    });
+}

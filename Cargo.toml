@@ -1,0 +1,15 @@
+# ClipLine-GPUI 工作区：Rust + GPUI 重构工程。
+# 当前阶段只包含 app 一个包；后续按 FEASIBILITY.md 第 11.2 节拆模块。
+[workspace]
+resolver = "3"
+members = ["app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+# 锁定与 gpui-pre 0.3.12 配套的组件库版本（见 FEASIBILITY.md 6.2 / P-08）
+gpui-kit = "0.9.1"

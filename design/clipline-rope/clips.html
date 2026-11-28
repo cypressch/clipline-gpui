@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="desktop windows">
+<title>夹子款式 · 方案评审 · ClipLine</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="clips.css">
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 0 0 64px;
+    background: var(--bg-warm);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: var(--fs-13);
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3, p, ul, figure { margin: 0; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  code { font-family: var(--mono); font-size: 11.5px; }
+
+  .top {
+    padding: 28px 40px 22px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+    display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap;
+  }
+  .top h1 { font-size: var(--fs-18); font-weight: 600; letter-spacing: .2px; }
+  .top .lede { margin-top: 8px; max-width: 720px; font-size: var(--fs-12); line-height: 1.8; color: var(--muted); }
+  .top .lede b { color: var(--ink); font-weight: 600; }
+  .top-tools { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .top-tools .lbl { font-size: var(--fs-11); color: var(--muted); margin-right: 2px; }
+  .seg { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--surface-2); }
+  .seg button {
+    height: 24px; padding: 0 11px; border-radius: 999px;
+    font-size: var(--fs-11); color: var(--ink-2); white-space: nowrap;
+  }
+  .seg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(62, 52, 46, .12); }
+
+  main { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+  .block {
+    margin-top: 22px; padding: 22px 24px 24px;
+    background: var(--surface);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow-soft);
+  }
+  .block > h2 { font-size: var(--fs-15); font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .block > h2 .idx {
+    width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center;
+    background: var(--primary-soft); color: var(--primary-deep); font-size: 11px; font-weight: 700;
+  }
+  .block > .hint { margin-top: 8px; font-size: var(--fs-12); line-height: 1.75; color: var(--muted); }
+  .block > .hint b { color: var(--ink); font-weight: 600; }
+
+  /* 真实卡片：180×204，1:1；绳子拉直，方便对比夹子 */
+  .line { position: relative; margin-top: 18px; padding: 18px 0 4px; }
+  .line .rope {
+    position: absolute; left: -24px; right: -24px; top: 22px; height: 2px; border-radius: 2px;
+    background: linear-gradient(90deg, rgba(172,158,157,.25), var(--rope) 12% 88%, rgba(172,158,157,.25));
+  }
+  .line .rope::after {
+    content: ""; position: absolute; left: 0; right: 0; top: 2px; height: 3px;
+    background: linear-gradient(180deg, rgba(62,52,46,.10), transparent);
+  }
+  .cards { position: relative; display: flex; justify-content: center; gap: 14px; list-style: none; margin: 0; padding: 0; }
+  .card {
+    position: relative; width: 180px; height: 204px; padding: 14px 12px 30px;
+    background: var(--surface); border-radius: 10px;
+    box-shadow: 0 1px 2px rgba(62,52,46,.06), 0 8px 18px rgba(62,52,46,.10);
+    display: flex; flex-direction: column;
+  }
+  .card .peg-slot { position: absolute; left: 50%; top: -15px; width: 17px; height: 34px; margin-left: -8.5px; z-index: 4; }
+  .card .no {
+    position: absolute; top: 8px; right: 8px; min-width: 18px; height: 18px; padding: 0 4px;
+    border-radius: 6px; background: var(--bg-warm); color: var(--primary-deep);
+    font-size: 11px; font-weight: 600; display: grid; place-items: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .card .card-text {
+    font-size: var(--fs-13); line-height: 1.55; color: var(--ink);
+    display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .card .source {
+    position: absolute; left: 10px; bottom: 7px;
+    display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px;
+    border-radius: 999px; background: #FFFDFB; border: 1px dashed rgba(206,194,192,.8);
+    font-size: 11px; color: var(--muted); line-height: 1;
+  }
+
+  /* 款式切换胶囊 */
+  .chips { margin-top: 16px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .chips .lbl { font-size: var(--fs-11); color: var(--muted); }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    height: 30px; padding: 0 12px 0 8px; border-radius: 999px;
+    background: var(--surface-2); font-size: var(--fs-12); color: var(--ink-2);
+    transition: background .15s ease, color .15s ease;
+  }
+  .chip .swatch { width: 14px; height: 14px; border-radius: 4px; }
+  .chip:hover { background: #EDE7E2; }
+  .chip.on { background: var(--primary); color: #fff; }
+  .chip.on .swatch { outline: 1.5px solid rgba(255,255,255,.8); outline-offset: 1px; }
+
+  /* 2× 详情 */
+  .zooms { margin-top: 18px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .zoom { width: 196px; }
+  .zoom .zb {
+    position: relative; height: 108px; margin-bottom: 10px;
+    border-radius: 10px; background: #F7F4F1; border: 1px solid var(--line);
+    overflow: visible;
+  }
+  .zoom .zb-paper {
+    position: absolute; left: 12px; right: 12px; top: 30px; bottom: 0;
+    background: var(--surface); border-radius: 6px 6px 0 0;
+    box-shadow: 0 1px 3px rgba(62,52,46,.10);
+    z-index: 2;
+  }
+  /* 绳在纸后面：可见的绳到纸边就断，不会横穿纸面 */
+  .zoom .zb-rope { position: absolute; left: 0; right: 0; top: 30px; height: 2px; background: var(--rope); z-index: 1; }
+  .zoom .zb-clip { position: absolute; left: 50%; top: 0; width: 17px; height: 34px; margin-left: -8.5px; z-index: 3; }
+  .zoom figcaption { font-size: var(--fs-12); color: var(--ink-2); line-height: 1.6; }
+  .zoom figcaption b { display: block; color: var(--ink); font-weight: 600; }
+  .zoom figcaption .dim { color: var(--muted); font-size: 11px; }
+
+  /* 预览卡：640×360 纸面，1:1 */
+  .pv-wrap { margin-top: 20px; padding: 44px 0 8px; display: flex; justify-content: center; position: relative; }
+  /* 绳在纸后面，只从卡片左右露出来（实机就是这样） */
+  .pv-rope {
+    position: absolute; left: 50%; top: 46px; width: 732px; height: 2px; margin-left: -366px;
+    background: var(--rope); z-index: 0;
+  }
+  .pv-sheet {
+    position: relative; width: 640px; height: 360px; padding: 22px;
+    background: var(--paper); border-radius: 12px;
+    box-shadow: 0 6px 14px rgba(62,52,46,.10), 0 18px 40px rgba(62,52,46,.14);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .pv-sheet > * { position: relative; z-index: 1; }
+  .pv-sheet { z-index: 1; }
+  .pv-clip { position: absolute; left: 306px; top: -26px; z-index: 3; }
+  .pv-head { display: flex; align-items: center; gap: 8px; }
+  .pv-chip {
+    height: 22px; padding: 0 8px; display: inline-flex; align-items: center; border-radius: 999px;
+    background: var(--primary-soft); color: var(--primary-deep); font-size: 11px; font-weight: 600;
+  }
+  .pv-meta { font-size: 11px; color: var(--muted); }
+  .pv-body { margin-top: 12px; font-size: 14px; line-height: 1.95; white-space: pre-wrap; color: var(--ink); }
+  .pv-foot {
+    margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .pv-foot .grow { flex: 1 1 auto; }
+  .pv-btn { height: 30px; padding: 0 12px; border-radius: 999px; font-size: var(--fs-12); color: var(--ink-2); }
+  .pv-btn.primary { background: var(--primary); color: #fff; }
+  .pv-picks { margin-top: 4px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .opt {
+    display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 10px;
+    border: 1px solid var(--line); background: var(--surface); font-size: var(--fs-12); color: var(--ink-2);
+  }
+  .opt.on { border-color: var(--primary); color: var(--ink); box-shadow: 0 1px 0 rgba(192,53,43,.10) inset; }
+  .opt .tag { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--primary-soft); color: var(--primary-deep); }
+  .opt .mini { width: 17px; height: 34px; position: relative; } /* 1:1 小样 */
+
+  /* 设置里的切换器：内容列 720 */
+  .set-frame {
+    margin-top: 18px; width: 720px; max-width: 100%;
+    padding: 16px 0 18px; border-bottom: 1px solid rgba(232,229,225,.9);
+  }
+  .set-title { font-size: 13px; font-weight: 550; }
+  .set-note { margin-top: 4px; font-size: 12px; color: var(--muted); line-height: 1.6; }
+  .clip-grid { margin-top: 12px; display: flex; gap: 10px; }
+  .clip-card {
+    width: 148px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+    background: var(--surface); text-align: left;
+    transition: box-shadow .16s ease, border-color .16s ease;
+  }
+  .clip-card:hover { box-shadow: 0 8px 20px rgba(62,52,46,.12); }
+  .clip-card.on { border-color: var(--primary); }
+  /* 预览区 58 高：绳 y22、纸头 y18、夹子 y3（全部 1:1） */
+  .clip-card .preview { position: relative; display: block; height: 58px; background: #F6F2EE; overflow: hidden; }
+  .clip-card .pv-rope2 { position: absolute; left: 0; right: 0; top: 22px; height: 1.5px; background: #CBB6A5; }
+  .clip-card .pv-paper {
+    position: absolute; left: 39px; width: 70px; top: 18px; bottom: 0;
+    background: #FFFDFB; border-radius: 3px 3px 0 0; box-shadow: 0 1px 3px rgba(62,52,46,.12);
+  }
+  .clip-card .pv-clip2 { position: absolute; left: 50%; top: 3px; margin-left: -8.5px; }
+  .clip-card .label {
+    display: grid; place-items: center; height: 30px;
+    font-size: 11.5px; color: var(--ink); background: #FFFDFB;
+  }
+  .clip-card.on .label { background: var(--primary); color: #fff; }
+  .set-note2 { margin-top: 10px; font-size: 11.5px; color: var(--muted); line-height: 1.7; }
+  .set-note2 code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+
+  /* 交接表 */
+  table { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 8px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+  th { font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  td b { font-weight: 600; }
+  td.n { font-family: var(--mono); font-size: 11px; color: var(--ink-2); white-space: nowrap; }
+  .rules { margin-top: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 22px; }
+  .rule { display: flex; gap: 8px; font-size: 12px; line-height: 1.7; color: var(--ink-2); }
+  .rule i {
+    flex: 0 0 auto; width: 5px; height: 5px; margin-top: 8px; border-radius: 50%; background: var(--primary);
+  }
+  .footnote { margin-top: 18px; font-size: 11px; color: var(--muted); line-height: 1.8; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div>
+    <h1>夹子 · 5 款卡片夹 + 1 枚预览专属夹</h1>
+    <p class="lede">
+      卡片夹 <b>五款同尺寸（17×34）</b>，只换造型不换位置——所以卡片、绳子、风动补偿一行代码都不用动；
+      预览卡另配一枚 <b>在卡片上找不到的</b> 夹子（B 铜环皮舌），一眼就能看出“这是预览”。
+      设置放在 <b>外观 → 主题下面</b>，五张 134 宽的卡一行排开，点一下即时换、重启保留。
+    </p>
+  </div>
+  <div class="top-tools">
+    <span class="lbl">主题</span>
+    <div class="seg" id="themeSeg">
+      <button data-theme-val="">陶土</button>
+      <button data-theme-val="pink">粉色（默认）</button>
+      <button data-theme-val="graphite">石墨</button>
+    </div>
+  </div>
+</header>
+
+<main>
+
+  <!-- ① 卡片夹 -->
+  <section class="block">
+    <h2><span class="idx">1</span>卡片上的夹子 · 五款</h2>
+    <p class="hint">
+      下面是 <b>1:1 真实尺寸</b>（180×204 的卡）；每张卡先用一款，点胶囊把整排换成同一款，看一条绳上统一的效果。
+      评审页把绳子拉直了，实机是弧线，夹子相对卡片的位置不变。
+    </p>
+
+    <div class="line">
+      <span class="rope" aria-hidden="true"></span>
+      <ol class="cards" id="cardLine">
+        <li class="card" data-own="wood">
+          <span class="peg-slot"></span><span class="no">1</span>
+          <p class="card-text">下周迭代计划：先修导入、再补分类管理，最后统一空状态文案</p>
+          <span class="source">记事本</span>
+        </li>
+        <li class="card" data-own="binder">
+          <span class="peg-slot"></span><span class="no">2</span>
+          <p class="card-text">金属长尾夹：两根细钢线架在绳上，一块金属板压住纸边</p>
+          <span class="source">浏览器</span>
+        </li>
+        <li class="card" data-own="plastic">
+          <span class="peg-slot"></span><span class="no">3</span>
+          <p class="card-text">塑料弹簧夹：一块塑料，顶上拇指孔，腰上一根钢弹簧</p>
+          <span class="source">取色器</span>
+        </li>
+        <li class="card" data-own="leather">
+          <span class="peg-slot"></span><span class="no">4</span>
+          <p class="card-text">皮质挂扣：一条窄皮带绕绳，铆钉固定，皮色跟着主题走</p>
+          <span class="source">终端</span>
+        </li>
+        <li class="card" data-own="paperclip">
+          <span class="peg-slot"></span><span class="no">5</span>
+          <p class="card-text">回形针：跟右键菜单那枚同一套描线，纸被别在绳上</p>
+          <span class="source">VS Code</span>
+        </li>
+      </ol>
+    </div>
+
+    <div class="chips">
+      <span class="lbl">整排换成</span>
+      <button class="chip" data-style="mixed"><span class="swatch" style="background:linear-gradient(90deg,#D97757 50%,#B4B9C0 0)"></span>每张各一款（对比）</button>
+      <button class="chip" data-style="wood"><span class="swatch" style="background:#D97757"></span>01 木夹（默认）</button>
+      <button class="chip" data-style="binder"><span class="swatch" style="background:#B4B9C0"></span>02 金属长尾夹</button>
+      <button class="chip" data-style="plastic"><span class="swatch" style="background:#F0A9C1"></span>03 塑料弹簧夹</button>
+      <button class="chip" data-style="leather"><span class="swatch" style="background:#B0765A"></span>04 皮质挂扣</button>
+      <button class="chip" data-style="paperclip"><span class="swatch" style="background:#C2C6CB"></span>05 回形针</button>
+    </div>
+
+    <div class="zooms" id="zoomRow">
+      <figure class="zoom">
+        <div class="zb"><span class="zb-paper"></span><span class="zb-rope"></span><span class="zb-clip" data-clip="wood"></span></div>
+        <figcaption><b>01 木夹 · 默认</b><span class="dim">17×34</span><br>两瓣 + 中缝 + 弹簧圈 + 绳槽 + 白下缝。现状原样，一行不改。</figcaption>
+      </figure>
+      <figure class="zoom">
+        <div class="zb"><span class="zb-paper"></span><span class="zb-rope"></span><span class="zb-clip" data-clip="binder"></span></div>
+        <figcaption><b>02 金属长尾夹</b><span class="dim">17×34</span><br>两根 2×13 钢线在纸面以上、齐着外沿，一块 17×20 金属板压住纸边；没有中缝、没有白下缝。</figcaption>
+      </figure>
+      <figure class="zoom">
+        <div class="zb"><span class="zb-paper"></span><span class="zb-rope"></span><span class="zb-clip" data-clip="plastic"></span></div>
+        <figcaption><b>03 塑料弹簧夹</b><span class="dim">17×34</span><br>一整块塑料 + 顶上 7×8 拇指孔 + 腰上一根横钢弹簧（中间一圈线圈）+ 下颚比上颚深一档，上一道白口。</figcaption>
+      </figure>
+      <figure class="zoom">
+        <div class="zb"><span class="zb-paper"></span><span class="zb-rope"></span><span class="zb-clip" data-clip="leather"></span></div>
+        <figcaption><b>04 皮质挂扣</b><span class="dim">17×34</span><br>13 宽皮带 + 两条虚线缝 + 4.5 铆钉；绕绳处一道压痕。皮色跟主题（公式见交接表）。</figcaption>
+      </figure>
+      <figure class="zoom">
+        <div class="zb"><span class="zb-paper"></span><span class="zb-rope"></span><span class="zb-clip" data-clip="paperclip"></span></div>
+        <figcaption><b>05 回形针</b><span class="dim">16×30</span><br>与右键菜单那枚同一套路径（不等距三竖 + 底双 U + 顶小勾），只是放大到 16×30；线身跟主题、墨线固定。</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- ② 预览卡的夹子 -->
+  <section class="block">
+    <h2><span class="idx">2</span>预览卡的专属夹子</h2>
+    <div class="hint">
+      预览是 640×360 的大纸，夹子要 <b>比卡片上的明显大一圈</b>，而且造型在卡片上完全不存在，才不会看成“同一枚放大版”。
+      已定用 <b>B 铜环皮舌（30×44）</b>：22 铜环穿绳、皮舌从环口垂下来、底部 18 宽铜压条咬住纸边。
+      （A 铜箍木夹 28×46 留在 <code>clips.css</code> 里当备选，未采用；两者都不跟款式设置走。）
+    </div>
+
+    <div class="pv-wrap">
+      <span class="pv-rope" aria-hidden="true"></span>
+      <div class="pv-sheet">
+        <span class="pv-clip" id="pvClip" aria-hidden="true"></span>
+        <div class="pv-head">
+          <span class="pv-chip">文字</span>
+          <span class="pv-meta">记事本 · 复制于 12:31 · 62 字</span>
+        </div>
+        <div class="pv-body">下周迭代计划：
+1. 先修导入链路——旧数据的图片缩略图偶发空白，优先排查解码失败的分支；
+2. 再补分类管理——分类由用户自定义，底部胶囊按分类数量逐个显示按钮；
+3. 最后统一空状态文案——无卡片、搜索无结果、筛选无结果，三种各写一句。</div>
+        <div class="pv-foot">
+          <button class="pv-btn">★ 收藏</button>
+          <span class="grow"></span>
+          <button class="pv-btn primary">复制全文</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="zooms" style="margin-top:26px">
+      <figure class="zoom" style="width:300px">
+        <div class="zb" style="height:132px"><span class="zb-paper" style="top:26px"></span><span class="zb-rope" style="top:26px"></span><span class="zb-clip" data-clip="pv-b" style="width:30px;height:44px;margin-left:-15px;top:8px"></span></div>
+        <figcaption><b>B 铜环皮舌 30×44</b><span class="dim">环心 = 绳 = 纸顶 +2</span><br>22 铜环（border 3，环内透明）+ 环里那一截 16×2 画出来的绳 + 14×24 皮舌（跟主题）+ 18×4 铜压条 + 4 铆钉。定位 <code>left 305 · top −13</code>。</figcaption>
+      </figure>
+    </div>
+
+    <div class="rules" style="margin-top:20px">
+      <div class="rule"><i></i><span><b>为什么选 B：</b>五款卡片夹里没有一个是“环 + 带”结构，它不是“夹子变胖”，而是另一件东西；大纸配大环，远看就知道在预览。</span></div>
+      <div class="rule"><i></i><span><b>铜件固定黄铜：</b>环与压条不跟主题（#DCC08F→#B08D57→#8A6C3E），这是它和五款卡片的另一个区别；皮舌 / 铆钉跟主题。</span></div>
+      <div class="rule"><i></i><span><b>环里那一截绳要画：</b>绳子在卡片后面（纸顶 +2），环又在纸前面，真“透”过去看不到；所以在环洞里补一截 16×2 的绳色横条（跟木夹画绳槽一个道理），才读得出“穿绳”。</span></div>
+      <div class="rule"><i></i><span><b>位置不变：</b>仍画在遮罩层、贴在纸顶正中，<code>preview_bounds</code> 不含它，点夹子不会误关预览；开关动画时跟纸一起位移/淡入（keep = 0）。</span></div>
+    </div>
+  </section>
+
+  <!-- ③ 设置 -->
+  <section class="block">
+    <h2><span class="idx">3</span>设置 · 外观页新增一段「夹子」</h2>
+    <p class="hint">
+      位置：<b>主题下面、强调色上面</b>。五张卡：宽 134、间距 10（134×5 + 10×4 = 710 ≤ 内容列 720），高 88 = 预览 58 + 标签 30，与主题卡同一套规格；
+      预览区里 <b>1:1</b> 画绳 + 纸头 + 真夹子，所见即所得；点卡即时生效、写进 settings.json。
+    </p>
+    <div class="set-frame">
+      <div class="set-title">夹子</div>
+      <div class="set-note">晾衣绳上的每张卡由它夹住；预览卡用的是另一枚专属夹子，不跟随此项。</div>
+      <div class="clip-grid" id="setGrid">
+        <button class="clip-card on" data-style="wood">
+          <span class="preview"><span class="pv-rope2"></span><span class="pv-paper"></span><span class="pv-clip2" data-clip="wood"></span></span>
+          <span class="label">木夹（默认）</span>
+        </button>
+        <button class="clip-card" data-style="binder">
+          <span class="preview"><span class="pv-rope2"></span><span class="pv-paper"></span><span class="pv-clip2" data-clip="binder"></span></span>
+          <span class="label">金属长尾夹</span>
+        </button>
+        <button class="clip-card" data-style="plastic">
+          <span class="preview"><span class="pv-rope2"></span><span class="pv-paper"></span><span class="pv-clip2" data-clip="plastic"></span></span>
+          <span class="label">塑料弹簧夹</span>
+        </button>
+        <button class="clip-card" data-style="leather">
+          <span class="preview"><span class="pv-rope2"></span><span class="pv-paper"></span><span class="pv-clip2" data-clip="leather"></span></span>
+          <span class="label">皮质挂扣</span>
+        </button>
+        <button class="clip-card" data-style="paperclip">
+          <span class="preview"><span class="pv-rope2"></span><span class="pv-paper"></span><span class="pv-clip2" data-clip="paperclip"></span></span>
+          <span class="label">回形针</span>
+        </button>
+      </div>
+      <p class="set-note2">
+        选中＝边框 accent + 标签底 accent 反白（跟主题卡同一套反馈）；hover＝上浮 2 + 阴影加深。
+        字段 <code>clip_style: "wood" | "binder" | "plastic" | "leather" | "paperclip"</code>，带 <code>#[serde(default)]</code>，老 settings.json 没这个键就回落木夹。
+      </p>
+    </div>
+  </section>
+
+  <!-- ④ 交接 -->
+  <section class="block">
+    <h2><span class="idx">4</span>交接数值与落地</h2>
+
+    <div class="rules" style="margin-top:6px">
+      <div class="rule"><i></i><span><b>包围盒五款统一 17×34</b>：卡片上仍是 <code>left 81.5 · top −15</code>，<code>peg_at(palette, keep)</code> 的风动反补偿不用改；回形针 16×30 放在框内 (0.5, 4)，也不超出。</span></div>
+      <div class="rule"><i></i><span><b>咬绳线固定</b>：夹子内 <code>y=19</code>（＝卡片顶 +4），纸顶在夹子内 <code>y=15</code>；绳子永远从 15–23 之间穿过。</span></div>
+      <div class="rule"><i></i><span><b>颜色全取 palette</b>：<code>peg_top / peg_bottom / card / ink</code>，五款都不新增 token。皮扣也用公式算色；只有两处固定色——“弹簧钢”与预览 B 的铜件。</span></div>
+      <div class="rule"><i></i><span><b>分支位置</b>：只在 <code>cards::peg_element</code> 里按 <code>settings.clip_style</code> match 五支；<code>peg / peg_at / peg_placed</code> 签名不动。</span></div>
+    </div>
+
+    <table>
+      <thead>
+        <tr><th>款式</th><th>图层（自下而上）</th><th>关键数值</th><th>与默认款的差别</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>01 木夹</b><br><span class="dim">现状</span></td>
+          <td class="n">body → seam → spring → groove → hl → split</td>
+          <td class="n">body 17×34 r8/8/5/5<br>seam 2×28 @x7.5,y2<br>spring 2 @y13 · groove 8 @y15<br>hl 1 @y19 · split 3×12</td>
+          <td>不动。作为基准。</td>
+        </tr>
+        <tr>
+          <td><b>02 金属长尾夹</b></td>
+          <td class="n">handle ×2 → body → edge → bite</td>
+          <td class="n">handle 2×13 @x1.5 / x13.5, y2<br>body 17×20 @y14 r3/3/2/2<br>edge 1 @y14 白85%<br>bite 2 @bottom2 黑26%</td>
+          <td>两根钢线齐外沿、纸面以上；没有中缝没有白下缝。深色主题别把 body 压到纯黑。</td>
+        </tr>
+        <tr>
+          <td><b>03 塑料弹簧夹</b></td>
+          <td class="n">body → hole → bar → coil → jaw → mouth</td>
+          <td class="n">body 17×34 r7/7/4/4<br>hole 7×8 @center,y4 r3.5 黑18%<br>bar 2.5 @y16.5（固定 #B4B9C0）<br>coil 5 r50% @y15.5<br>jaw 17×11 @y23 r2/2/4/4<br>mouth 1.5 @y22 卡面白</td>
+          <td>整块塑料 + 一根横钢弹簧；金属件用固定灰（不跟主题），才有「弹簧」的材质对比。</td>
+        </tr>
+        <tr>
+          <td><b>04 皮质挂扣</b></td>
+          <td class="n">strap → stitch ×2 → wrap → rivet</td>
+          <td class="n">strap 13×34 @x2 r5/5/3/3（皮色跟主题）<br>stitch 虚线 1 @x4.5 / x10.5, y5–28<br>wrap 15×4 @y17<br>rivet 4.5 r50% @y26（peg_top）</td>
+          <td>全款唯一没有大块金属的；缝线在 1:1 下只有 1px，别加粗到 1.5 以上会糊。皮色公式见下方“主题联动”。</td>
+        </tr>
+        <tr>
+          <td><b>05 回形针</b></td>
+          <td class="n">同一条 path 画三遍：阴影 → 墨线 → 线身</td>
+          <td class="n">16×30，框内 (0.5, 4)<br>inset 1.1 · step 4.6（不等距）<br>阴影 2.9(+1,+1 黑10%)<br>墨线 3.35 · 线身 2.35<br>无高光</td>
+          <td>与菜单那枚同一套拓扑（底双 U + 顶小勾），只是 16×30；<b>别复制两份路径，抽一个 <code>line</code> 内共用函数，菜单与卡片都调它</b>。</td>
+        </tr>
+        <tr>
+          <td><b>B 预览·铜环皮舌</b><br><span class="dim">已定用这个</span></td>
+          <td class="n">ring → thread → tongue → bar → rivet</td>
+          <td class="n">ring 22 r50% border3 @x4,y4（黄铜固定）<br>thread 16×2 @x7,y14（环里那截绳）<br>tongue 14×24 @x8,y16 r2/2/4/4（跟主题）<br>bar 18×4 @x6,y34 r2（黄铜固定）<br>rivet 4 r50% @y24</td>
+          <td>定位 <code>left 305 · top −13</code>（环心＝绳＝纸顶+2）；环内必须透明，绳才穿得过去。keep = 0。</td>
+        </tr>
+        <tr>
+          <td><b>A 预览·铜箍木夹</b><br><span class="dim">备选未采用</span></td>
+          <td class="n">body → seam → collar → slot → screw ×2 → bite → split</td>
+          <td class="n">body 28×46 r12/12/7/7<br>seam 3×38 @x12.5,y4<br>collar 30×10 @y23 r3（黄铜三段）<br>slot 2 @y27 · screw 1.6 @y27<br>bite 2.5 @bottom1 · split 4×16</td>
+          <td>只留在 <code>clips.css</code> 里当存档，实机不要实现（定位 <code>left 306 · top −26</code>）。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3 style="margin-top:22px;font-size:13px;font-weight:600">主题联动（六套都走这一条）</h3>
+    <div class="rules">
+      <div class="rule"><i></i><span><b>皮扣全跟主题</b>：带身 = <code>peg_bottom</code> 分别混 <code>ink</code> 10% / 26%（上段亮、下段暗）；亮度 &lt;0.30 的深色主题（石墨）改取 <code>peg_top</code> 提亮 10% / 压暗 8%——<b>不能继续往下混墨</b>，否则跟木夹一个色，两者就只能靠缝线分。</span></div>
+      <div class="rule"><i></i><span>皮扣铆钉 = <code>peg_top</code>（不再固定黄铜）；缝线 = 白 55%。参考值：粉 <code>#D05E85 / #B35575</code>、陶土 <code>#C86F53 / #AC634C</code>、石墨 <code>#6A6F78 / #4A4E57</code>——以代码 mix 结果为准，别手抄。</span></div>
+      <div class="rule"><i></i><span><b>回形针线身</b> = <code>peg_bottom</code> 提亮 18%，墨线固定 <code>#2E2A2C</code>（石墨 <code>#1C1E22</code>）——直接复用 <code>menu::clip_colors()</code>，与右键菜单那枚同一个函数。</span></div>
+      <div class="rule"><i></i><span><b>全卡固定色只有两处</b>：塑料夹那根 2.5px“弹簧钢”横条 <code>#B4B9C0</code>；预览 B 的铜环 + 压条（<code>#DCC08F → #B08D57 → #8A6C3E</code>）。其余全部取 palette。</span></div>
+    </div>
+
+    <h3 style="margin-top:22px;font-size:13px;font-weight:600">GPUI 落地限制（照这个写，别按 CSS 想）</h3>
+    <div class="rules">
+      <div class="rule"><i></i><span><b>没有渐变</b>：木身/金属板的深浅用 2–3 个叠放圆角 div 的实色，交界处各让 1px 中间色；本稿的 linear-gradient 只是示意。</span></div>
+      <div class="rule"><i></i><span><b>没有 transform</b>：评审页的 2× 只是放大看细节；实机一律按上表 1:1 数值画，不要写 <code>scale(1.5)</code>。</span></div>
+      <div class="rule"><i></i><span><b>没有伪元素</b>：本稿 <code>::before/::after</code> 的地方全部改成子 div。</span></div>
+      <div class="rule"><i></i><span><b>阴影别加新参数</b>：沿用现有 <code>shadow_sm</code> 一档，五款视觉厚度才一致。</span></div>
+      <div class="rule"><i></i><span><b>性能</b>：夹子只在主题/款式变更时重建，不进每帧；滚动时仍只有 <code>peg_at</code> 那一个位移。</span></div>
+      <div class="rule"><i></i><span><b>DPI</b>：数值是逻辑 px，150% 时 ×1.5；1px 缝线在 150% 下是 1.5 物理 px，先在 150% 看一遍再定粗细。</span></div>
+    </div>
+
+    <h3 style="margin-top:22px;font-size:13px;font-weight:600">验收建议</h3>
+    <div class="rules">
+      <div class="rule"><i></i><span>150% DPI、沙箱 APPDATA：五款各截一张 1:1（卡顶 + 夹子局部），预览夹 B 一张 1:1 加一张 2×。</span></div>
+      <div class="rule"><i></i><span>切到每款后重启，看 settings.json 是否记住；六套主题各过一次，重点石墨（深色金属别糊成黑块）。</span></div>
+      <div class="rule"><i></i><span>回归：风动下夹子仍咬在绳上（`peg_at` 补偿）、折叠卡也有夹子、预览开关时夹子跟着纸一起位移/淡入。</span></div>
+      <div class="rule"><i></i><span><code>scripts\build.bat check</code> 零告警 + <code>test</code> 全过；<code>data.json</code> 不写、不改。</span></div>
+    </div>
+
+    <p class="footnote">
+      本页只用于方案评审，不参与 UI 验收：没有联网、没有外部资源，“陶土 / 粉色 / 石墨”只是验证五款造型在深浅主题下都读得出来。
+      夹子造型的唯一真源是 <code>clips.css</code>，<code>settings.html</code> 与 <code>home.html</code> 共用它；改形状只改那一个文件。
+    </p>
+  </section>
+
+</main>
+
+<script>
+  // 夹子零件：五款卡片夹 + 预览夹（B 已采用，A 存稿），统一从这张表注入，避免各处 markup 分叉。
+  const PARTS = {
+    wood: '<span class="seam"></span><span class="spring"></span><span class="groove"></span><span class="hl"></span><span class="split"></span>',
+    binder: '<span class="handle l"></span><span class="handle r"></span><span class="body"></span><span class="edge"></span><span class="bite"></span>',
+    plastic: '<span class="hole"></span><span class="bar"></span><span class="coil"></span><span class="jaw"></span><span class="mouth"></span>',
+    leather: '<span class="strap"></span><span class="stitch l"></span><span class="stitch r"></span><span class="wrap"></span><span class="rivet"></span>',
+    paperclip: '',
+    // A 铜箍木夹（28×46）未采用，只存稿；实机不要实现
+    'pv-b': '<span class="thread"></span><span class="ring"></span><span class="tongue"></span><span class="bar"></span><span class="rivet"></span>',
+  };
+  // 回形针：与 app 侧 clip_path(CLIP_W=16, CLIP_H=30) 同一条路径（inset 1.1、step 4.6、
+  // top 18%、inner_bottom 57%、outer_bottom 64%），稿里用 SVG 展示
+  const PC_D = 'M14.9 6 L14.9 19.2 C14.9 28.4 1.1 28.4 1.1 19.2 L1.1 5.4 C1.1 2.33 5.7 2.33 5.7 5.4 L5.7 17.1 C5.7 20.17 10.3 20.17 10.3 17.1 L10.3 13.8';
+  const paperclipSVG = () => `<svg class="pc" width="18" height="32" viewBox="-1 -1 18 32" aria-hidden="true">`
+    + `<path class="shade" transform="translate(1 1)" d="${PC_D}"/>`
+    + `<path class="ink" d="${PC_D}"/>`
+    + `<path class="wire" d="${PC_D}"/></svg>`;
+
+  const clipHTML = (style, extraClass = '') =>
+    `<span class="clip clip--${style}${extraClass}">`
+    + (style === 'paperclip' ? paperclipSVG() : PARTS[style])
+    + '</span>';
+
+  // 1) 卡片：每张卡先按自己的款式放夹子；"整排换成 X" 时全换
+  const line = document.getElementById('cardLine');
+  const cards = [...line.querySelectorAll('.card')];
+  cards.forEach((card) => {
+    card.querySelector('.peg-slot').innerHTML = clipHTML(card.dataset.own);
+  });
+
+  const setLineStyle = (style) => {
+    cards.forEach((card) => {
+      const s = style === 'mixed' ? card.dataset.own : style;
+      card.querySelector('.peg-slot').innerHTML = clipHTML(s);
+    });
+    document.querySelectorAll('.chip[data-style]').forEach((chip) => {
+      chip.classList.toggle('on', chip.dataset.style === style);
+    });
+    document.querySelectorAll('.clip-card[data-style]').forEach((tile) => {
+      tile.classList.toggle('on', tile.dataset.style === style);
+    });
+  };
+
+  document.querySelectorAll('[data-style]').forEach((btn) => {
+    btn.addEventListener('click', () => setLineStyle(btn.dataset.style));
+  });
+  setLineStyle('mixed');
+
+  // 2) 2× 详情：直接复用同一套零件
+  document.querySelectorAll('.zb-clip[data-clip]').forEach((slot) => {
+    slot.innerHTML = clipHTML(slot.dataset.clip, ' clip--2x');
+  });
+
+  // 3) 设置里的五张缩略图（1:1，不缩放）
+  document.querySelectorAll('.pv-clip2[data-clip]').forEach((slot) => {
+    slot.innerHTML = clipHTML(slot.dataset.clip);
+  });
+
+  // 4) 预览卡专属夹：已定 B（铜环皮舌 30×44），A 只在 CSS 里存稿
+  const pvClip = document.getElementById('pvClip');
+  pvClip.innerHTML = clipHTML('pv-b');
+  pvClip.style.left = '305px';
+  pvClip.style.top = '-13px';
+
+  // 5) 主题：只换夹子/绳的颜色，验证五款在深浅主题下都成立
+  document.querySelectorAll('#themeSeg button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.documentElement.dataset.theme = btn.dataset.themeVal;
+      document.querySelectorAll('#themeSeg button').forEach((b) => b.classList.toggle('on', b === btn));
+    });
+  });
+  document.querySelector('#themeSeg button').classList.add('on');
+</script>
+</body>
+</html>
