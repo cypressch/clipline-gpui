@@ -12,6 +12,7 @@ mod cards;
 pub(crate) mod category;
 pub(crate) mod clip;
 mod fold;
+mod jolt;
 mod menu;
 pub(crate) mod note;
 mod overlays;
@@ -23,6 +24,7 @@ use clip::peg;
 use menu::{CardMenu, MenuAction};
 use wind::{slots_for, Wind, PITCH};
 use fold::{range_of, Range};
+use jolt::Jolt;
 
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -190,6 +192,8 @@ pub struct LineView {
     /// 风动槽位锚点：本次翻页屏幕扫过的第一张卡的绝对序号。
     /// 渲染按 `index - 锚点` 取槽位，不对绝对序号取——否则第二页起序号超过槽位容量，卡片恒为零。
     wind_anchor: usize,
+    /// 反馈动效（换一批 / 改一张之后的晃动）：与风动分开存，各写各的那份位移。
+    jolt: Jolt,
     /// 复制飞回动画。
     fly: Option<FlyGhost>,
     /// 每张卡片中心的窗口坐标，复制飞回时当起点。
@@ -523,6 +527,7 @@ impl LineView {
             front_id,
             wind: Wind::new(12),
             wind_anchor: 0,
+            jolt: Jolt::new(20),
             fly: None,
             card_centers: HashMap::new(),
             _sub: sub,
@@ -588,6 +593,54 @@ impl LineView {
             self.scroll_anim_start = None;
         }
         cx.notify();
+    }
+
+    /// A·「拨一下绳」：筛选变化后整排抖一次（类型胶囊 / 分类胶囊 / 再点一次取消）。
+    ///
+    /// 空列表没有可动的对象，直接不播；风动也写横移，起手前必须先把它归零。
+    pub(super) fn start_row_jolt(&mut self, cx: &mut Context<Self>) {
+        if self.visible_card_count() == 0 {
+            return;
+        }
+        self.wind.stop();
+        let reduced = app_state::read(cx).settings.reduced_motion;
+        self.jolt.begin_row(reduced, slots_for(self.page_size.max(1)));
+        cx.notify();
+    }
+
+    /// B·「捏一下」：稿纸里保存成功后，只让被改的那张卡抖一下。
+    pub(super) fn start_single_jolt(&mut self, id: u64, cx: &mut Context<Self>) {
+        let reduced = app_state::read(cx).settings.reduced_motion;
+        self.jolt.begin_single(id, reduced);
+        cx.notify();
+    }
+
+    /// 反馈动效收尾：返回是否还需要继续画帧（false 时已清零，渲染层不再预约下一帧）。
+    pub(super) fn settle_jolt(&mut self) -> bool {
+        self.jolt.settle()
+    }
+
+    /// 一条卡片是否通过当前的类型筛选 / 搜索 / 分类筛选（不含日期折叠）。
+    ///
+    /// 渲染与「空列表不播动效」的判断共用这一个口径，避免两处筛选条件写歪。
+    pub(super) fn card_passes_filters(&self, item: &clipboard::ClipItem) -> bool {
+        matches_filter(item, self.filter, self.favorites_only)
+            && self.query_matches(item)
+            && self
+                .category_filter
+                .map(|id| item.category_id == Some(id))
+                .unwrap_or(true)
+    }
+
+    /// 当前真正会摆到绳上的卡片数（再扣掉被折叠的日期段）。
+    fn visible_card_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| {
+                self.card_passes_filters(item)
+                    && !self.collapsed_ranges.contains(&range_of(item.ts))
+            })
+            .count()
     }
 
     /// 打开预览：只记动画起点，帧由 render 里的 on_next_frame 逐帧预约。
@@ -887,6 +940,9 @@ impl LineView {
         clipboard::update_text(id, text.clone());
         self.editing_original = text;
         self.editor_saved = Some(Instant::now());
+        // 绳上那张卡也要有反馈：稿纸盖住正中几张时靠稿纸下沉（见 overlays），
+        // 卡片露出来的时候靠这一下横移。
+        self.start_single_jolt(id, cx);
         // 600ms 后把「已保存 ✓」换回常态（上扬 2px 的动画只跑前 120ms）。
         cx.spawn(async move |this, cx| {
             cx.background_executor()

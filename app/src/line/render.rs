@@ -52,6 +52,16 @@ impl Render for LineView {
                 let _ = weak.update(app, |view, cx| view.advance_scroll(cx));
             });
         }
+        // 反馈动效（拨一下绳 / 捏一下）：同样逐帧预约，跑完自己清零停帧。
+        if self.jolt.active() {
+            let weak = cx.weak_entity();
+            window.on_next_frame(move |_window, app| {
+                let _ = weak.update(app, |view, cx| {
+                    view.settle_jolt();
+                    cx.notify();
+                });
+            });
+        }
         // 预览开合同样按帧推进：定时器会在帧中间触发，看着就卡；
         // 这里跟滚动一样用 on_next_frame，与合成器刷新对齐。
         if self.preview_at.is_some() || self.preview_closing.is_some() {
@@ -146,18 +156,11 @@ impl Render for LineView {
             .min(14);
         let filter = self.filter;
         let favorites_only = self.favorites_only;
-        let category_filter = self.category_filter;
         let filtered: Vec<&clipboard::ClipItem> = self
             .items
             .iter()
-            .filter(|item| {
-                matches_filter(item, filter, favorites_only)
-                    && self.query_matches(item)
-                    // 分类筛选：只看挂了这个分类的卡片。
-                    && category_filter
-                        .map(|id| item.category_id == Some(id))
-                        .unwrap_or(true)
-            })
+            // 类型筛选 / 搜索 / 分类筛选的口径收在 mod.rs 里，动效那边也用它判空列表。
+            .filter(|item| self.card_passes_filters(item))
             .collect();
         let visible_count = filtered.len();
 
@@ -489,11 +492,20 @@ impl Render for LineView {
             // 槽位按「本页锚点」算：绝对序号从第二页起会超出槽位容量，取到的就是 0（只有第一页有风）。
             let wind_slot = slot_of(index, self.wind_anchor);
             let wind_dx = self.wind.dx(wind_slot);
-            let x = px(PITCH * index as f32) - px(offset) + px(wind_dx);
+            // 反馈动效的槽位：从本屏最左边那张算起（错开效果从左向右扫）。
+            let jolt_slot = index.saturating_sub(first);
+            let (mut jolt_dx, mut jolt_dy) = self.jolt.delta(jolt_slot, item.id);
+            // 互斥：正在落绳（写 top）或正被拖拽（手指拿着）的卡不参与反馈动效。
+            let dropping = drop_in.map(|(id, _)| id) == Some(item.id);
+            if dropping || drag_id == Some(item.id) {
+                jolt_dx = 0.0;
+                jolt_dy = 0.0;
+            }
+            let x = px(PITCH * index as f32) - px(offset) + px(wind_dx + jolt_dx);
             let center = px(row_start) + x + px(90.0);
             let row_y = px(rope_y(center.as_f32(), width.as_f32())) - px(2.0);
-            // 悬停上浮 + 新卡片落绳位移 + 风动上下飘（dy 为负 = 被吹起来）。
-            let mut y = row_y + px(self.wind.dy(wind_slot));
+            // 悬停上浮 + 新卡片落绳位移 + 风动上下飘 + 反馈动效微抬（dy 为负 = 被抬起来）。
+            let mut y = row_y + px(self.wind.dy(wind_slot) + jolt_dy);
             if self.hovered == Some(item.id) {
                 y = y - px(6.);
             }
@@ -1075,8 +1087,8 @@ impl Render for LineView {
                 on_right,
                 on_click,
                 on_hover,
-                // 风动抬起量：阴影跟着散开，卡片才像被吹离绳面。
-                (-self.wind.dy(index)).max(0.0),
+                // 抬起量（风动 + 反馈动效）：阴影跟着散开，卡片才像被抬离绳面。
+                (-(self.wind.dy(index) + jolt_dy)).max(0.0),
                 menu_target || drag_target,
                 category_mark,
                 // 便签条（Strip）走卡片子层；竖票 / 票根已经作为兄弟节点在上面画过了。
@@ -1209,6 +1221,8 @@ impl Render for LineView {
                         this.page = 0;
                         this.scroll_offset = 0.0;
                         this.scroll_target = 0.0;
+                        // 换一批了：整排「拨一下绳」（点同一个胶囊也照给，那也是一次状态变化）。
+                        this.start_row_jolt(cx);
                         cx.notify();
                     })),
             );

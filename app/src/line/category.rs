@@ -695,6 +695,8 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
         self.page = 0;
         self.scroll_offset = 0.0;
         self.scroll_target = 0.0;
+        // 换一批了：整排「拨一下绳」（取消筛选也是状态变到另一批，同样要反馈）。
+        self.start_row_jolt(cx);
         cx.notify();
     }
 
