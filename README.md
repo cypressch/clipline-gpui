@@ -1,66 +1,142 @@
-# ClipLine-GPUI
+<p align="center">
+  <img src="app/assets/icon-256.png" width="120" alt="ClipLine">
+</p>
 
-基于 Rust + GPUI 重写的 Windows 剪贴板历史工具。按下快捷键，一条「晾衣绳」从屏幕顶部垂下来，剪过的文字、图片、文件都夹在绳上，看一眼就捡回来。
+<h1 align="center">ClipLine-GPUI</h1>
 
-> 前身是 Tauri + WebView 版的 ClipLine；这次换成 GPUI 直接 GPU 绘制，为了冷启动、首帧和常驻内存。
+<p align="center">按下快捷键，一条晾衣绳从屏幕顶上垂下来，刚剪过的东西都挂在那儿</p>
 
-## 它长什么样
+## 简介
 
-- **绳子窗口**：贴主屏顶部的透明置顶覆盖层，`WS_EX_NOACTIVATE`，不抢焦点、不进任务栏
-- **卡片**：180×204 的纸片挂在绳上，木夹 / 长尾夹 / 弹簧夹 / 皮质挂扣 / 回形针五款可选
-- **分类**：底栏彩色胶囊，拖卡片到胶囊上即归类，胶囊过多用 `‹ ›` 翻页
-- **备注**：每张卡可以贴一条便签，三种展示（纸内便签 / 竖票 / 卡下票根）
-- **编辑**：双击卡片或点左下角 ✎ 打开稿纸卡，`Ctrl+Enter` 保存
+Windows 剪贴板历史工具。复制的文字、链接、颜色、图片、文件会自动挂成一排卡片，按分类归堆、贴备注、搜得到、改得动，用完点一下就重新复制回剪贴板。
 
-设计稿在 [`design/clipline-rope/`](design/clipline-rope/)，纯静态 HTML + CSS，可直接双击打开对照。
+界面是一条「晾衣绳」：全屏宽的透明置顶覆盖层，绳子上的纸片卡用木夹、长尾夹、回形针夹着，底下一条彩色分类胶囊。呼出时不抢当前窗口的焦点，收起来就像没出现过。
 
-## 技术栈
+前身是 Tauri v2 + WebView 的旧版 ClipLine，这一版用 Rust + GPUI 重写，直接 GPU 绘制，不再是网页套壳。
 
-| 项 | 取值 |
+<p align="center">
+  <img alt="version" src="https://img.shields.io/badge/version-0.1.0-8A5A87">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-edition%202024-CE422B?logo=rust&logoColor=white">
+  <img alt="GPUI" src="https://img.shields.io/badge/GPUI-0.3.12-C0352B">
+  <img alt="gpui-kit" src="https://img.shields.io/badge/gpui--kit-0.9.1-2B6CB0">
+  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-schema%20v4-003B57?logo=sqlite&logoColor=white">
+  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4?logo=windows&logoColor=white">
+  <img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-4A7C59">
+</p>
+
+技术栈一句话：Rust 2024 + GPUI 0.3.12（配 gpui-kit 0.9.1）负责界面，SQLite（rusqlite bundled）负责数据，Win32 只碰 GPUI 不给的那部分（透明置顶窗、全局热键、托盘、拖拽、DPI）。
+
+## 为什么是 GPUI，不是 Tauri
+
+| 维度 | Tauri v2 + WebView（旧版） | GPUI（本项目） |
+|---|---|---|
+| 渲染方式 | WebView2 里跑 HTML/CSS/JS，由浏览器引擎绘制 | Rust 直接 GPU 绘制，没有 WebView |
+| 运行时构成 | Rust 后端 + WebView 前端，两套运行时同时活着 | 单一 Rust 进程 |
+| 常驻开销 | 浏览器内核常驻，空闲时也要养着 | 没有内核常驻，静态画面零重绘（验收阈值：内存 <250 MB、空闲 CPU <1%） |
+| 启动速度 | 要等 WebView 初始化 + 前端资源加载 | 直接建窗（验收阈值：冷启动 <800 ms、放下绳子首帧 <100 ms） |
+| 动画能力 | CSS 什么都能做：transform、渐变、模糊、过渡 | **没有 transform、没有渐变、没有 backdrop-blur**，只能用位置、尺寸、透明度、阴影 |
+| 系统能力 | 靠 Tauri 插件与本机桥接 | Win32 自己写，已落地的有透明置顶窗、`WS_EX_NOACTIVATE`、全局热键、托盘、OLE 拖出、逐屏 DPI |
+| UI 迭代 | 改 HTML/CSS，热更新手感好 | 改 Rust，重编译再看；动效要自己排帧 |
+| 生态成熟度 | Web 生态完整，库随便挑 | GPUI 仍是 pre-1.0，组件库版本要钉死 |
+| 分发 | 依赖系统 WebView2（Win11 自带，Win10 有的机器要另装） | 单个 exe，无外部运行时 |
+| 维护成本 | 前后端两套语言、两套构建 | 一套 Rust + 一套构建流程 |
+
+**换掉的理由**：剪贴板工具是常驻进程，一天要开关几十次，用户对「按下快捷键到看见东西」的那几百毫秒非常敏感。WebView 的内核常驻与初始化开销跟这个场景正面冲突。而窗口层那堆活（透明置顶、不进任务栏、不抢焦点、全局热键、OLE 拖拽）本来就是 Win32 的事，用 Tauri 也一样要桥接，不如一步到位。
+
+**付出的代价**：拿视觉自由度换性能。GPUI 的 `Style` 没有变换字段，卡片倾角、风摆、3D 翻页这类招牌效果只能靠整卡位移 + 绳子曲率 + 阴影滞后近似；没有渐变，木夹、皮革要拆成两三层实色圆角块；没有 z-index，压盖关系全靠绘制顺序排。这些降级逐条记在 [`docs/FEASIBILITY.md`](docs/FEASIBILITY.md) 的豁免清单里。
+
+> 诚实说明：上表性能两行的数字是**项目验收阈值**，不是两版在同一台机器上的对照实测 —— 冷启动与常驻内存的旧版/新版实测对比还没做过。
+
+## 功能一览
+
+**捕获**
+
+- 文字、链接、颜色（自动识别 `#RRGGBB` / `rgb()` 并显示色块）、图片（落盘 + 缩略图）、文件（多选一次成一张卡）
+- 事件驱动监听（`AddClipboardFormatListener`，失败回退 400 ms 轮询），复制即上绳
+- 重复内容置顶去重；程序自己写回剪贴板的内容不会重复上绳
+- 容量上限与保留期清理（默认 1 万条）
+
+**组织**
+
+- 分类：底栏彩色胶囊，8 个预设色 + 自定义取色（12 色相 × 3 明度共 36 格），支持增减、改名、改色
+- 归类：把卡片拖到胶囊上，或按住右键拖过去
+- 整理模式：多选后批量复制 / 收藏 / 删除
+- 搜索：标题与全文一起搜（120 ms 防抖）；按日期分组浏览
+- 收藏（钉住不被清理）、预览、删除（带「撤销」toast）
+
+**卡片**
+
+- 标题与正文按像素宽度折行，中英混排不会乱断
+- 卡片备注三种常驻样式：纸内便签 / 卡片上方竖票 / 卡片下方票根，最多两行超出省略
+- 编辑稿纸：横格纸 + 红边线，实时字数、「未保存」提示，`Ctrl+Enter` 保存，`Esc` 二次确认才丢弃，超 2 万字只提示不拦
+- 夹子五款可换：木夹 / 金属长尾夹 / 塑料弹簧夹 / 皮质挂扣 / 回形针
+
+**界面**
+
+- 全宽透明置顶覆盖层，呼出不抢焦点、不进任务栏；放下 / 收起动效、hover 抬升与阴影
+- 分类胶囊过多时用 `‹ ›` 翻页（覆盖窗收不到滚轮消息，所以不靠滚轮）
+- 右键菜单、toast、主题与透明度、中英双语（跟随系统或手动切）
+- 六套主题（粉 / 柔彩 / 银灰 / 棉麻 / 奶白 / 石墨）加可选强调色、可拖拽大小的设置窗：常规 / 呼出与快捷键 / 剪贴板 / 外观
+- 设计稿在 [`design/clipline-rope/`](design/clipline-rope/)，纯静态 HTML + CSS，双击就能开
+
+**系统**
+
+- 全局热键呼出（默认 `Alt+V`，可在设置里改）
+- 托盘图标：左键显示 / 隐藏绳子，右键菜单开设置或退出
+- 拖出到资源管理器（OLE `DoDragDrop`），文件卡可生成副本
+- 单实例、逐显示器 DPI 感知、日志落文件、便携数据目录
+- 旧数据迁移：Tauri 旧版 `%APPDATA%` 与上一代 `data.json` 都能导
+
+## 常用操作
+
+| 想做的事 | 怎么做 |
 |---|---|
-| 语言 | Rust edition 2024（`rust-version` 1.92） |
-| UI | GPUI 0.3.12 + gpui-kit 0.9.1 |
-| 存储 | SQLite（rusqlite bundled），schema v4 |
-| 平台 | Windows MSVC x64，Win32 交互全部收在 `platform/` |
+| 呼出绳子 | 按全局热键（默认 `Alt+V`）；或托盘图标左键 |
+| 收起绳子 | `Esc`，或点到绳子以外的地方 |
+| 复制一条 | 单击卡片（会等一个双击窗口，约 120–300 ms 才真正复制） |
+| 编辑内容 | 双击卡片 / 右键「编辑内容」/ 悬停后点左下角 ✎ |
+| 预览 | 悬停卡片，点 ⌕ |
+| 收藏 / 取消收藏 | 悬停卡片，点 ☆；或右键菜单 |
+| 删除 | 悬停卡片，点 ✕；或右键「删除」。删掉后可在 toast 上「撤销」 |
+| 归类到分类 | 按住右键不动（≥250 ms）后拖动卡片，或按住左键拖，松手落在分类胶囊上；落在空白处则取消 |
+| 打开右键菜单 | 右键快速按下松开（<250 ms 且没移动） |
+| 拖出文件 | 把文件卡拖出窗口，丢到资源管理器 |
+| 筛选类型 / 分类 | 点底栏胶囊；分类多时用 `‹ ›` 翻页 |
+| 搜索 | 底栏搜索框，边打边筛（含全文） |
+| 批量操作 | 点底栏「整理」进多选，再批量复制 / 收藏 / 删除 |
+| 管理分类 | 底栏「＋分类」进管理面板：增减、改名、改色 |
+| 打开设置 | 底栏右下 ⚙，或托盘右键菜单 |
+| 直接进设置页 | `clipline-gpui.exe --settings` |
 
-## 目录
+## 从源码构建
 
-```
-app/src/
-  main.rs      入口：DPI 感知、单实例、设置加载、窗口创建、全局钩子
-  shell/       壳层：主题、设置窗、全局状态、i18n
-  line/        主界面：绳、卡片、分类胶囊、右键菜单、备注、编辑稿纸、预览
-  clipboard/   剪贴板域：监听、去重、内容归一化、图片/文件卡片
-  storage/     数据层：建表与迁移、设置、图片与图标落盘
-  migrate/     旧版 data.json 迁移与提示窗
-  platform/    Win32：窗口框架、全局热键、托盘、拖出、Esc 钩子、日志
-design/        设计稿（静态演示，不参与构建）
-docs/          架构 / 可行性 / spike 结论 / 数据层说明
-scripts/       构建与验收脚本
-```
+### 前提条件
 
-## 构建
+| 需要 | 说明 |
+|---|---|
+| Windows 10 / 11 x64 | 只支持 Windows，Win32 相关代码没有跨平台分支 |
+| Visual Studio 2022 | 装「使用 C++ 的桌面开发」工作负载，需要其中的 `vcvars64.bat`、`cl.exe` 和 Windows SDK |
+| Rust | stable ≥ **1.92**（工程用 edition 2024），工具链 `x86_64-pc-windows-msvc` |
+| 磁盘空间 | 构建产物默认写到 `D:\SDK\cargo-target\clipline-gpui`（见 `.cargo/config.toml` 的 `target-dir`），可以改成自己的盘 |
 
-需要 Visual Studio 2022（提供 `vcvars64.bat`）。
+不需要预装 SQLite：`rusqlite` 用 `bundled` 特性自带源码编译，但要靠上面的 MSVC 工具链来编。
+
+### 步骤
 
 ```bat
+git clone https://github.com/cypressch/clipline-gpui.git
+cd clipline-gpui
+
 scripts\build.bat check            :: cargo check
 scripts\build.bat test             :: 单元测试
-scripts\build.bat build --release  :: 或 scripts\release.bat
+scripts\release.bat                :: 构建 release 并复制到 dist\
 ```
 
-产物在 `dist\clipline-gpui.exe`。数据目录是便携式的：优先 `CLIPLINE_DATA_DIR`，其次 exe 同级 `ClipLineData\`，最后 `%LOCALAPPDATA%`。
+产物：`dist\clipline-gpui.exe`（约 30 MB，无外部运行时依赖），双击即用。
 
-`dist/`、`target/` 不入库。
+### 说明
 
-## 现状
-
-能用：剪贴板监听与去重、五种内容卡（文本 / 链接 / 图片 / 文件 / 颜色）、分类与归类、搜索、备注、编辑、设置窗、托盘、拖回资源管理器、旧数据迁移。
-
-还没验收：卡片拖拽排序（面板行与底栏胶囊）只有代码级，实机按下无反馈；100% / 200% DPI 与深色主题下的白票边界未测；全局热键默认 `Alt+V` 会被旧 Tauri 版占用。
-
-## 文档
-
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) —— 分层与规范（改代码前先读）
-- [`docs/FEASIBILITY.md`](docs/FEASIBILITY.md) —— 可行性评估与技术决策
-- [`docs/SPIKE.md`](docs/SPIKE.md) —— M0 技术验证结论
+- 所有构建脚本内部先调 `vcvars64.bat` 再转给 cargo。直接在普通终端裸跑 `cargo build` 很可能报找不到 `link.exe` / SDK，那是环境没进，不是代码问题。
+- 运行时的数据目录是便携式的，按这个顺序找：`CLIPLINE_DATA_DIR` 环境变量 → exe 同级的 `ClipLineData\` → `%LOCALAPPDATA%`。首次启动会建库并写默认 `settings.json`。
+- `dist/`、`target/`、设计稿目录里的临时截图都不入库。
+- 架构与分层规范见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)，改代码前先读；技术验证结论见 [`docs/SPIKE.md`](docs/SPIKE.md)。
