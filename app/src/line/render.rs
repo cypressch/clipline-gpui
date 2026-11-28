@@ -850,6 +850,8 @@ impl Render for LineView {
                             .into_any_element()
                     } else {
                         // 图片卡：缩略图铺满整张卡片，来源/收藏/编号浮在图片之上。
+                        // 圆角必须画在 img 自己身上：gpui 的 overflow_hidden 只按矩形裁，
+                        // 子元素不会跟着父级圆角走，只给容器圆角的话整张图还是方角。
                         match item.thumb_path.clone().or_else(|| item.image_path.clone()) {
                             Some(path) => div()
                                 .absolute()
@@ -863,7 +865,8 @@ impl Render for LineView {
                                     img(path)
                                         .w_full()
                                         .h_full()
-                                        .object_fit(ObjectFit::Cover),
+                                        .object_fit(ObjectFit::Cover)
+                                        .rounded(rs(10.)),
                                 )
                                 .into_any_element(),
                             None => div().into_any_element(),
