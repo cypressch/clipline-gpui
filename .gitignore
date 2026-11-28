@@ -18,3 +18,10 @@ Thumbs.db
 .idea/
 .vscode/
 dist/
+
+# 设计稿目录只放稿子本体（.html/.css/.md）：测试截图、参考截图一律不入库
+# 截图请放各 agent 自己的工作目录（C:\Users\Admin\OpenBot\Agents\...）或 %TEMP%
+design/**/_shot_*.png
+design/**/shots/
+design/**/shot-*.png
+design/**/refs/
