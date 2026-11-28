@@ -21,11 +21,15 @@
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 
   /* 背景：晾衣绳界面压暗虚化 */
-  .backdrop { position: absolute; inset: 0; overflow: hidden; }
-  .backdrop img {
-    position: absolute; inset: 0; width: 100%; height: 100%;
-    object-fit: cover; object-position: top center;
-    filter: blur(6px) saturate(.9);
+  /* 桌面背景改用纯 CSS 画（设计稿目录不存壁纸/截图，只存稿子本体） */
+  .backdrop { position: absolute; inset: 0; overflow: hidden; background: #332D28; }
+  .backdrop .wall {
+    position: absolute; left: 7%; top: 5%; width: 64%; height: 76%;
+    background: #4A4038; border-radius: 6px;
+  }
+  .backdrop .wall::after {
+    content: ""; position: absolute; left: 6%; right: 6%; top: 9%;
+    height: 58%; background: #E9E2DA; border-radius: 3px; opacity: .82;
   }
   .scrim {
     position: absolute; inset: 0;
@@ -604,7 +608,7 @@
 </style>
 </head>
 <body>
-  <div class="backdrop" aria-hidden="true"><img src="assets/app-bg.png" alt=""></div>
+  <div class="backdrop" aria-hidden="true"><span class="wall"></span></div>
   <div class="scrim" id="scrim" aria-hidden="true"></div>
 
   <section class="sheet" role="dialog" aria-label="ClipLine 设置">
