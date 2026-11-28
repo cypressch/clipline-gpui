@@ -537,6 +537,8 @@ impl LineView {
     ) -> Option<AnyElement> {
         let id = self.editing?;
         let item = self.items.iter().find(|item| item.id == id)?.clone();
+        // 「减少动效」时下沉得更轻（设计稿：普通 3px / reduced 2px）。
+        let reduced_motion = app_state::read(cx).settings.reduced_motion;
         // 纸面尺寸与位置（稿里 920 窗口 → left 140 / top 63）。
         const PAPER_W: f32 = 640.0;
         const PAPER_H: f32 = 300.0;
@@ -548,7 +550,10 @@ impl LineView {
             size: size(px(PAPER_W), px(PAPER_H)),
         });
 
-        // 开合：出现落 8px / 120ms + 90ms 淡入；关闭上抬 6px / 90ms；保存成功再上扬 2px。
+        // 开合：出现落 8px / 120ms + 90ms 淡入；关闭上抬 6px / 90ms；
+        // 保存成功则是「按下去记住」：整体下沉（普通 3px / 减少动效 2px）再 ease-out 回落到 0，160ms。
+        // 为什么不是上扬：稿纸整张盖住正中三张卡，上扬在那个位置读作「页面被顶起来」；
+        // 下沉回落是「捏一下」里唯一 100% 可见的那一层。
         let (dy, alpha) = match self.editor_closing {
             Some(start) => {
                 let p = (start.elapsed().as_secs_f32() / 0.09).clamp(0.0, 1.0);
@@ -560,14 +565,16 @@ impl LineView {
                     .map(|start| start.elapsed().as_secs_f32())
                     .unwrap_or(1.0);
                 let rise = ease_out(t / 0.12);
-                let bounce = self
+                let sink_depth = if reduced_motion { 2.0 } else { 3.0 };
+                let sink = self
                     .editor_saved
                     .map(|start| {
-                        let p = (start.elapsed().as_secs_f32() / 0.06).clamp(0.0, 1.0);
-                        -2.0 * (1.0 - ease_out(p))
+                        let p = (start.elapsed().as_secs_f32() / 0.16).clamp(0.0, 1.0);
+                        // 正数 = 往下沉，随 ease-out 回落到 0。
+                        sink_depth * (1.0 - ease_out(p))
                     })
                     .unwrap_or(0.0);
-                (-8.0 * (1.0 - rise) + bounce, (t / 0.09).clamp(0.0, 1.0))
+                (-8.0 * (1.0 - rise) + sink, (t / 0.09).clamp(0.0, 1.0))
             }
         };
 

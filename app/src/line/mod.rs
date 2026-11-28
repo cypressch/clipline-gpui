@@ -933,9 +933,9 @@ impl LineView {
                 active = true;
             }
         }
-        // 保存成功后的上扬回弹只跑 60ms，过了就不需要继续刷帧。
+        // 保存成功后的下沉回落跑 160ms（设计稿：「上扬 2px」换成「下沉 3px 回落」）。
         if let Some(start) = self.editor_saved {
-            if start.elapsed().as_secs_f32() < 0.12 {
+            if start.elapsed().as_secs_f32() < 0.16 {
                 active = true;
             }
         }

@@ -85,11 +85,11 @@ impl Render for LineView {
                 });
             }
         }
-        // 编辑浮层（稿纸卡）：出现 / 关闭 / 保存回弹都按帧推进，超过 120ms 就停帧。
-        // 「已保存 ✓」会驻留 600ms，但回弹动画只有 60ms，不能为它一直刷。
+        // 编辑浮层（稿纸卡）：出现 / 关闭 / 保存回落都按帧推进，全部跑完就停帧。
+        // 「已保存 ✓」会驻留 600ms，但回落只有 160ms，不能为它一直刷。
         let bounce_active = self
             .editor_saved
-            .map(|start| start.elapsed().as_secs_f32() < 0.12)
+            .map(|start| start.elapsed().as_secs_f32() < 0.16)
             .unwrap_or(false);
         if self.editor_at.is_some() || self.editor_closing.is_some() || bounce_active {
             let weak = cx.weak_entity();
