@@ -13,7 +13,7 @@ serde_json = "1"
 rusqlite = { version = "0.43", features = ["bundled"] }
 # 图片/图标按内容寻址落盘，需要内容指纹
 sha2 = "0.10"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
 gpui-kit = { workspace = true }
 raw-window-handle = "0.6"
 # 与 windows 0.62 配套；#[implement] 宏生成代码会直接引用 ::windows_core

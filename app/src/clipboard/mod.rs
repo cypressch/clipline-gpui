@@ -1,7 +1,7 @@
 //! 剪贴板监听：文本 / 图片 / 文件三类。
 //!
 //! 默认用 AddClipboardFormatListener 事件驱动（失败回退 400ms 轮询），优先级为「文件列表 → 图片 → 文本」：
-//! - 文件：CF_HDROP 读路径列表；
+//! - 文件：CF_HDROP 读路径列表；只有一张图片文件时按图片处理（解码文件，见 read_image_file）；
 //! - 图片：CF_DIB 解码成 RGBA 后按内容指纹落盘到 ClipLineData/data/images/；
 //! - 文本：CF_UNICODETEXT。
 //!
@@ -128,52 +128,32 @@ impl Watcher {
                     self.last_files = signature;
                 } else if signature != self.last_files {
                     self.last_files = signature.clone();
-                    let (source, source_icon, icon_uid) = source_for_item();
-                    let mut item = ClipItem::fresh(
-                        next_id(),
-                        Kind::File,
-                        signature,
-                        None,
-                        files,
-                        now_ms(),
-                        None,
-                        None,
-                    );
-                    attach_source(&mut item, source, source_icon, icon_uid);
-                    push_item(item);
+                    // 复制的是「图片文件」时按图片上绳：资源管理器 / 截图工具只给 CF_HDROP，
+                    // 没有 CF_DIB，走文件分支就只剩文件名、看不到图。
+                    if let Some((rgba, width, height, sig)) = read_image_file(&files) {
+                        self.hang_image(&rgba, width, height, sig);
+                    } else {
+                        let (source, source_icon, icon_uid) = source_for_item();
+                        let mut item = ClipItem::fresh(
+                            next_id(),
+                            Kind::File,
+                            signature,
+                            None,
+                            files,
+                            now_ms(),
+                            None,
+                            None,
+                        );
+                        attach_source(&mut item, source, source_icon, icon_uid);
+                        push_item(item);
+                    }
                 }
             } else if let Some((rgba, width, height, sig)) = read_image().or_else(read_bitmap) {
                 // 图片：用像素哈希去重（连续复制同一张图不重复上绳）。
                 if consume_suppressed(&format!("img:{sig}")) {
                     self.last_image_sig = sig;
                 } else if sig != self.last_image_sig {
-                    self.last_image_sig = sig;
-                    match save_image(&rgba, width, height) {
-                        Ok((path, image_uid, thumb)) => {
-                            let (source, source_icon, icon_uid) = source_for_item();
-                            let mut item = ClipItem::fresh(
-                                next_id(),
-                                Kind::Image,
-                                String::new(),
-                                Some(path),
-                                Vec::new(),
-                                now_ms(),
-                                None,
-                                None,
-                            );
-                            item.image_uid = image_uid;
-                            if let Some((thumb_uid, thumb_rel)) = thumb {
-                                item.thumb_uid = thumb_uid;
-                                item.thumb_path = Some(
-                                    storage::data_dir()
-                                        .join(thumb_rel.replace('/', std::path::MAIN_SEPARATOR_STR)),
-                                );
-                            }
-                            attach_source(&mut item, source, source_icon, icon_uid);
-                            push_item(item);
-                        }
-                        Err(err) => eprintln!("保存图片失败：{err}"),
-                    }
+                    self.hang_image(&rgba, width, height, sig);
                 }
             } else if let Some(text) = read_text() {
                 if !text.trim().is_empty() {
@@ -198,7 +178,37 @@ impl Watcher {
                 }
             }
         }
+
+    /// 把一帧 RGBA 落盘并挂成图片卡；剪贴板位图与图片文件两个入口共用。
+    fn hang_image(&mut self, rgba: &[u8], width: u32, height: u32, sig: u64) {
+        self.last_image_sig = sig;
+        match save_image(rgba, width, height) {
+            Ok((path, image_uid, thumb)) => {
+                let (source, source_icon, icon_uid) = source_for_item();
+                let mut item = ClipItem::fresh(
+                    next_id(),
+                    Kind::Image,
+                    String::new(),
+                    Some(path),
+                    Vec::new(),
+                    now_ms(),
+                    None,
+                    None,
+                );
+                item.image_uid = image_uid;
+                if let Some((thumb_uid, thumb_rel)) = thumb {
+                    item.thumb_uid = thumb_uid;
+                    item.thumb_path = Some(
+                        storage::data_dir().join(thumb_rel.replace('/', std::path::MAIN_SEPARATOR_STR)),
+                    );
+                }
+                attach_source(&mut item, source, source_icon, icon_uid);
+                push_item(item);
+            }
+            Err(err) => eprintln!("保存图片失败：{err}"),
+        }
     }
+}
 
 /// 启动监听线程（只启动一次）：优先事件驱动，创建失败时回退 400ms 轮询。
 pub fn start() {
@@ -463,6 +473,33 @@ fn read_files() -> Option<Vec<PathBuf>> {
         let _ = CloseClipboard();
         result
     }
+}
+
+/// 读取「图片文件」（资源管理器里复制的图片、截图工具导出的临时 png）：解码成 RGBA。
+///
+/// 这类内容在剪贴板里只有 CF_HDROP、没有 CF_DIB，必须自己读文件解码，
+/// 否则一张图会被当成文件卡，绳上只剩文件名。
+fn read_image_file(files: &[PathBuf]) -> Option<(Vec<u8>, u32, u32, u64)> {
+    if files.len() != 1 || !is_image_path(&files[0]) {
+        return None;
+    }
+    let bytes = std::fs::read(&files[0]).ok()?;
+    let decoded = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let (width, height) = decoded.dimensions();
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let rgba = decoded.into_raw();
+    let signature = hash_image(&rgba);
+    Some((rgba, width, height, signature))
+}
+
+/// 按扩展名先筛一遍，免得把几百 MB 的视频当图片读进内存。
+fn is_image_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .is_some_and(|ext| matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "bmp" | "gif" | "webp"))
 }
 
 /// 读取剪贴板图片（CF_DIB，仅支持 BI_RGB 的 24/32 位），返回 RGBA 像素与尺寸。
@@ -958,5 +995,58 @@ pub fn update_text(id: u64, text: String) {
     if let Some(item) = list.iter_mut().find(|item| item.id == id) {
         item.text = short;
         item.content_hash = hash;
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 临时目录里的测试文件，进程结束不强求清理（系统盘 TMP 会自己回收）。
+    fn temp_file(name: &str, bytes: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("clipline-image-file-{}", next_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    /// 复制一张图片文件（资源管理器 / 截图工具）：应该解出像素，按图片上绳。
+    #[test]
+    fn reads_single_image_file() {
+        let rgba = vec![10u8, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255];
+        let png = encode_png(&rgba, 2, 2).unwrap();
+        let path = temp_file("shot.png", &png);
+        let (out, width, height, _sig) = read_image_file(&[path]).expect("图片文件应能解码");
+        assert_eq!((width, height), (2, 2));
+        assert_eq!(out.len(), 16);
+        assert_eq!(&out[..4], &[10, 20, 30, 255]);
+    }
+
+    /// 非图片文件、多选文件都按文件卡走，别把文件列表也去解码。
+    #[test]
+    fn skips_non_image_or_multi_file() {
+        let txt = temp_file("note.txt", b"hello");
+        assert!(read_image_file(&[txt.clone()]).is_none());
+        let png = temp_file("a.png", &encode_png(&[0u8, 0, 0, 255], 1, 1).unwrap());
+        assert!(read_image_file(&[png.clone(), txt]).is_none());
+    }
+
+    /// 扩展名像图片但内容坏了：回退成文件卡，不能整张卡丢掉。
+    #[test]
+    fn broken_image_file_falls_back() {
+        let path = temp_file("broken.png", b"not a png");
+        assert!(read_image_file(&[path]).is_none());
+    }
+
+    /// 壁纸级大图（2000×1300，报告里那张就是这尺寸）也要能一次解出来。
+    #[test]
+    fn reads_wallpaper_sized_png() {
+        let (width, height) = (2000u32, 1300u32);
+        let rgba = vec![200u8; (width * height * 4) as usize];
+        let png = encode_png(&rgba, width, height).unwrap();
+        let path = temp_file("wallpaper.png", &png);
+        let (out, w, h, _sig) = read_image_file(&[path]).expect("大图应能解码");
+        assert_eq!((w, h), (width, height));
+        assert_eq!(out.len(), rgba.len());
     }
 }
