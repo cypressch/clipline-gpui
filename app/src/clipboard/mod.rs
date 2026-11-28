@@ -313,9 +313,13 @@ fn push_item(mut item: ClipItem) {
     // 与最前面一条完全相同：什么都不做，避免重启后把同一内容重新插一遍。
     // 比指纹而不是比摘要：两条长文本可能前 160 字相同。
     let incoming_hash = crate::storage::model::content_hash(item.kind, &item.text);
-    if let Some(front) = list.first() {
-        if front.kind == item.kind && front.content_hash == incoming_hash {
-            return;
+    // 图片卡的 text 恒为空，指纹全相同；图片去重只看像素哈希（poll_once 里已比过），
+    // 这里再按指纹比一次会直接把「连续复制的第二张图」整条丢掉。
+    if item.kind != Kind::Image {
+        if let Some(front) = list.first() {
+            if front.kind == item.kind && front.content_hash == incoming_hash {
+                return;
+            }
         }
     }
     // 文本类按内容指纹去重（索引查找，不再线性扫）；文件卡按路径串；图片每次是新内容。
