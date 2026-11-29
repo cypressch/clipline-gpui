@@ -1257,42 +1257,62 @@ impl Render for LineView {
         layer = layer.child(cards_surface);
         // 消失边界的阴影：卡片滑到舞台边不是被硬切，而是「滑进影子里」。
         //
-        // 两段 28px 宽的黑色线性渐变（外侧 14% → 内侧透明），画在卡片之后、其他元素之前：
-        // 窗口本身是透明的，所以只能叠一层半透明黑；它对任何壁纸都能读作「边缘的阴影」。
-        // 宽度取 28：卡宽 180，阴影超过 1/6 卡宽就会看着像遮罩而不是阴。
-        const EDGE_SHADE_W: f32 = 28.0;
+        // 两段黑色线性渐变（外侧 17% → 内侧透明），画在卡片之后、其他元素之前：
+        // 窗口本身是透明的，只能叠一层半透明黑；它对任何壁纸都能读作「屏幕边缘的暗」。
+        // 宽度取 38：原来 28 是从 EDGE_PAD=10 起算的（终点落在 38），贴到 0 之后仍用 28
+        // 会让坡度陡 1/3、看着像硬边；取 38 则内外落点与原来完全一致（稿子同口径）。
+        const EDGE_SHADE_W: f32 = 38.0;
         /// 阴影带的纵向范围：绳子（y≈84）上下各留一点，到票根底部为止。
         const EDGE_SHADE_TOP: f32 = 60.0;
         const EDGE_SHADE_H: f32 = 290.0;
+        // 「边界阴影随滚动变浓」（稿子的可选项）：静止时一条都不画，翻页开始 90ms 拉到满、
+        // 滚动结束后 260ms 退回 0。整层乘 opacity，颜色值不用改。
+        let shade = self
+            .scroll_shade_at
+            .map(|start| edge_shade(start.elapsed().as_secs_f32()))
+            .unwrap_or(0.0);
+        if shade > 0.0 {
+            // 浓度还在变：逐帧预约；退到 0 之后不再约帧（静态零重绘）。
+            let weak = cx.weak_entity();
+            window.on_next_frame(move |_window, app| {
+                let _ = weak.update(app, |_view, cx| cx.notify());
+            });
+        }
         let shade_left = linear_gradient(
             90.,
-            linear_color_stop(rgba(0x00000024), 0.),
+            linear_color_stop(rgba(0x0000002B), 0.),
             linear_color_stop(rgba(0x00000000), 1.),
         );
         let shade_right = linear_gradient(
             90.,
             linear_color_stop(rgba(0x00000000), 0.),
-            linear_color_stop(rgba(0x00000024), 1.),
+            linear_color_stop(rgba(0x0000002B), 1.),
         );
         layer = layer
             .child(
                 div()
                     .absolute()
-                    .left(px(EDGE_PAD))
+                    // 阴影贴屏幕最左（0px）：它读作「屏幕边缘的暗」，不是「卡片消失处的暗」，
+                    // 所以不跟着 EDGE_PAD 走（用户 2026-11-29：边界不动，阴影挪到 0）。
+                    .left(px(0.))
                     // 只压卡片带（绳子 y≈84 到卡片底部 + 票根），不铺满整窗：
                     // 窗口是透明的，铺满会在没卡片的地方把桌面也压出一条灰带。
                     .top(px(EDGE_SHADE_TOP))
                     .w(px(EDGE_SHADE_W))
                     .h(px(EDGE_SHADE_H))
+                    .opacity(shade)
                     .bg(shade_left),
             )
             .child(
                 div()
                     .absolute()
-                    .left(px(EDGE_PAD + stage_w - EDGE_SHADE_W))
+                    // 右侧用 right:0，而不是 left = 窗口宽 − 38：右边还有折叠卡的预留宽，
+                    // 用 left 算会被 right_reserve 带歪（稿子专门点了这一条）。
+                    .right(px(0.))
                     .top(px(EDGE_SHADE_TOP))
                     .w(px(EDGE_SHADE_W))
                     .h(px(EDGE_SHADE_H))
+                    .opacity(shade)
                     .bg(shade_right),
             );
         self.card_centers = card_centers;
@@ -2180,6 +2200,29 @@ fn truncate_chars(text: &str, max: usize) -> String {
 }
 
 
+/// 边界阴影的浓度包络：0 → 满 90ms，滚动结束后 260ms 退回 0。
+///
+/// 稿子的可选项「边界阴影随滚动变浓」：静止时完全不画，只有滚动那一小会儿才有阴影，
+/// 所以它是一个「随时长衰减到 0」的函数，渲染层乘到两道渐变的 opacity 上；
+/// 回到 0 之后渲染层不再预约帧（静态零重绘）。
+fn edge_shade(elapsed: f32) -> f32 {
+    /// 拉起时长（秒）。
+    const ATTACK: f32 = 0.09;
+    /// 满浓度保持到这一刻（覆盖一次 0.22s 的翻页）。
+    const HOLD_UNTIL: f32 = 0.30;
+    /// 退回时长（秒）。
+    const RELEASE: f32 = 0.26;
+    if elapsed <= 0.0 {
+        0.0
+    } else if elapsed < ATTACK {
+        elapsed / ATTACK
+    } else if elapsed < HOLD_UNTIL {
+        1.0
+    } else {
+        (1.0 - (elapsed - HOLD_UNTIL) / RELEASE).clamp(0.0, 1.0)
+    }
+}
+
 #[cfg(test)]
 mod pill_width_tests {
     // 只测纯函数：胶囊宽度模型（决定箭头出不出现、翻页边界）。
@@ -2217,7 +2260,7 @@ mod pill_width_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{stack_badge, TAG_H, TAG_LEFT, TAG_THREAD, TAG_TOP, TAG_W};
+    use super::{edge_shade, stack_badge, TAG_H, TAG_LEFT, TAG_THREAD, TAG_TOP, TAG_W};
 
     /// 堆叠吊牌：只有一项时不画；两项起「＋1」；超过 99 封顶「＋99+」。
     #[test]
@@ -2240,5 +2283,20 @@ mod tests {
         assert_eq!(TAG_LEFT + TAG_W, 176.0, "吊牌右缘 176，仍在 180 宽的卡之内");
         // 夹子居中占 81..99，吊牌从 136 起 —— 两者不相交。
         assert!(TAG_LEFT >= 99.0);
+    }
+
+    /// 边界阴影只在滚动时出现：静止 / 退完是 0，滚动中拉满，之后自己回 0（否则会一直画帧）。
+    #[test]
+    fn edge_shade_only_shows_while_scrolling() {
+        assert_eq!(edge_shade(0.0), 0.0, "静止时一条都不画");
+        assert!(
+            (edge_shade(0.045) - 0.5).abs() < 0.01,
+            "90ms 内线性拉起：{}",
+            edge_shade(0.045)
+        );
+        assert_eq!(edge_shade(0.15), 1.0, "滚动中满浓度");
+        assert_eq!(edge_shade(0.30), 1.0, "滚动结束那一瞬仍是满的");
+        assert!(edge_shade(0.56) < 0.02, "滚动结束后 260ms 内退回 0");
+        assert_eq!(edge_shade(1.5), 0.0, "退完就是 0，不再预约帧");
     }
 }

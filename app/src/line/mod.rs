@@ -82,6 +82,9 @@ pub struct LineView {
     scroll_animating: bool,
     /// 动画起点（用于按时间插值，帧率无关）。
     scroll_anim_start: Option<std::time::Instant>,
+    /// 边界阴影的起点：翻页一开始置为当前时刻，之后按 `edge_shade(已过秒数)` 拉浓再退回去。
+    /// 稿子的可选项「边界阴影随滚动变浓」—— 静止时一条都不画，只有滚动那一小会儿才有。
+    scroll_shade_at: Option<std::time::Instant>,
     /// 动画起点位移。
     scroll_from: f32,
     /// 动画目标位移。
@@ -478,6 +481,7 @@ impl LineView {
             scroll_target: 0.0,
             scroll_animating: false,
             scroll_anim_start: None,
+            scroll_shade_at: None,
             scroll_from: 0.0,
             scroll_to: 0.0,
             scroll_duration: 0.22,
@@ -559,6 +563,8 @@ impl LineView {
             self.scroll_anim_start = Some(std::time::Instant::now());
             self.scroll_duration = 0.22;
             self.scroll_animating = true;
+            // 边界阴影开始拉浓；直跳（不顺滑）不算滚动，所以只在 smooth 这一支置位。
+            self.scroll_shade_at = Some(std::time::Instant::now());
             // 起风：阵风是不是这一次有，看设置开关 + 页号播种。
             // 槽位锚点取两个端点里更靠前的那张卡：下滚时旧页在前，上滚时新页在前。
             let anchor_from = (self.scroll_from.min(self.scroll_to) / PITCH).floor().max(0.0) as usize;
