@@ -247,18 +247,18 @@
   .g-sun { position: absolute; width: 6px; height: 6px; border-radius: 50%; }
   .g-wave span { position: absolute; bottom: 0; width: 2px; border-radius: 1px; }
 
-  /* 文件夹图标（纸夹，牛皮） */
+  /* 文件夹图标：牛皮实底 + 2px 白缝 + 3 条浅纸内容线（2026-11-29 修订：浅纸面那版 44px 下几乎看不出） */
   .fi.dir { background: transparent; box-shadow: none; }
   .fi.dir .tab {
-    position: absolute; left: 0; top: 6px; width: 18px; height: 9px;
-    border-radius: 3px 3px 0 0; background: #EFE2D2; box-shadow: inset 0 0 0 1px #E0CDB8;
+    position: absolute; left: 1px; top: 5px; width: 16px; height: 7px;
+    border-radius: 2px 2px 0 0; background: #C9996B;
   }
   .fi.dir .body {
-    position: absolute; left: 0; top: 13px; width: 44px; height: 32px;
-    border-radius: 4px; background: #F8F0E6; box-shadow: inset 0 0 0 1px #E0CDB8;
+    position: absolute; left: 1px; top: 14px; width: 40px; height: 29px;
+    border-radius: 4px; background: #B08050;
   }
   .fi.dir .body span {
-    position: absolute; left: 7px; height: 2px; width: 16px; border-radius: 1px; background: #E4D2BC;
+    position: absolute; left: 7px; height: 2px; width: 12px; border-radius: 1px; background: #F6EEE4;
   }
 
   .fi.sm { width: 20px; height: 24px; border-radius: 3px; }
@@ -266,8 +266,9 @@
   .fi.sm .ear::after { top: -6px; width: 6px; }
   .fi.sm .glyph { left: 6px; top: 6px; width: 8px; height: 8px; }
   .fi.sm .fmt { display: none; }
-  .fi.dir.sm .tab { top: 2px; width: 8px; height: 4px; }
-  .fi.dir.sm .body { top: 5px; width: 20px; height: 17px; }
+  .fi.dir.sm .tab { top: 3px; width: 8px; height: 3px; }
+  .fi.dir.sm .body { top: 7px; width: 16px; height: 13px; }
+  .fi.dir.sm .body span { left: 3px; height: 1px; width: 8px; }
 
   /* ── 图标墙 ─────────────────────────── */
   .iconwall { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; }
@@ -509,7 +510,8 @@
           <tr><td>幽灵纸 A 偏移</td><td>+5x / +4y</td></tr>
           <tr><td>幽灵纸 B 偏移</td><td>+9x / +8y</td></tr>
           <tr><td>幽灵纸尺寸</td><td>180×204 r10</td></tr>
-          <tr><td>幽灵纸描边</td><td>1px #E9E2DB</td></tr>
+          <tr><td>幽灵纸描边</td><td>1px #E3D9CF</td></tr>
+          <tr><td>幽灵纸阴影</td><td><b>无</b>（两层 shadow 叠起来会在右侧拉出一条脏灰带）</td></tr>
           <tr><td>吊牌尺寸</td><td>40×24 r6</td></tr>
           <tr><td>吊牌位置</td><td>left 136 / top −30</td></tr>
           <tr><td>吊牌字</td><td>＋N · 12px / 650</td></tr>
@@ -581,9 +583,11 @@
           <tr><td>格式条</td><td>36×13 r3 @ (4,37)</td></tr>
           <tr><td>格式字</td><td>8.5px / 600 mono</td></tr>
           <tr><td>未知族中央字</td><td>11px / 700 mono @ 居中</td></tr>
-          <tr><td>文件夹主体</td><td>44×32 r4 @ y13</td></tr>
-          <tr><td>文件夹标签页</td><td>18×9 r3 @ (0,6)</td></tr>
-          <tr><td>列表版</td><td>20×24（字标 8×8，无格式条、无中央字）</td></tr>
+          <tr><td>文件夹主体</td><td>40×29 r4 @ (1,14) · 牛皮 #B08050</td></tr>
+          <tr><td>文件夹标签页</td><td>16×7 r2 @ (1,5) · #C9996B（浅一档）</td></tr>
+          <tr><td>tag ↔ body 白缝</td><td><b>2px</b>（tag 底 y12 / body 顶 y14，<b>不得重叠</b>）</td></tr>
+          <tr><td>文件夹内容线</td><td>3 条 12×2 r1 @ (7, 21/26/31) · #F6EEE4</td></tr>
+          <tr><td>列表版</td><td>20×24（字标 8×8，无格式条、无中央字）；文件夹：tag 8×3 @(1,3) + body 16×13 @(1,7)</td></tr>
         </table>
       </div>
     </div>
@@ -717,8 +721,10 @@
           <tr><td>正文区宽</td><td>596</td></tr>
           <tr><td>计数胶囊</td><td>h20 · 11px</td></tr>
           <tr><td>网格格位</td><td>190×118 间隙 8</td></tr>
+          <tr><td>网格格位圆角</td><td>8 · <b>缩略图用 Contain 不溢出</b></td></tr>
           <tr><td>网格行数</td><td>2（首屏 6 张）</td></tr>
-          <tr><td>列表行高</td><td>32 · 分隔 1px</td></tr>
+          <tr><td>列表行高</td><td>32（含 1px 底线 #EFE9E4）</td></tr>
+          <tr><td>列表图标占位</td><td>20×24 占位盒 + 名称，间距 9</td></tr>
           <tr><td>列表首屏</td><td>6 行</td></tr>
           <tr><td>底部渐隐</td><td>26px</td></tr>
           <tr><td>页脚按钮</td><td>h28</td></tr>
@@ -773,6 +779,44 @@
     </tbody>
   </table>
   <p class="callout blue"><b>性能口径：</b>多选卡每张多 2 个盒子（幽灵纸）+ 1 个吊牌，静态绘制、不新增帧；预览网格每格一张缩略图纹理，7 张图在 300px 宽缩略图下约 7×0.36MB。<b>超过 24 张时</b>预览只解码首屏 6 格（其余显示「＋N」），别一次性铺 200 张。</p>
+</section>
+
+<!-- ══════════ 实现红线 ══════════ -->
+<section>
+  <h2 class="sec">实现红线（2026-11-29 首次落地时踩中的四条）</h2>
+  <p class="sub">实机截图发现与稿子不符的三处 + 一处计数文案，根因都在下面；这几条不是建议，是「画出来一定不像」的硬约束。</p>
+  <table class="grid">
+    <thead>
+      <tr><th style="width:190px">场景</th><th>红线</th><th style="width:260px">踩中的后果</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>文件夹图标（纸夹）</td>
+        <td><b>三段结构，不许整块填满</b>：tag 16×7 @(1,5) → <b>2px 白缝</b> → body 40×29 @(1,14)，两侧各留 1px 让纸的白边露出来，body 里再画 3 条 12×2 的内容线。<br><b>tag 与 body 不得重叠</b>（重叠 1px 就糊成一个 L 形积木）。</td>
+        <td>整块牛皮色 + 无内容线 + body 盖住纸边 = 看不出是文件夹</td>
+      </tr>
+      <tr>
+        <td>预览列表行</td>
+        <td><b>图标必须放在 20×24 的占位盒里</b>（占位盒自己是 flex 子元素、`flex_shrink_0`，图标在盒内绝对定位）。<br>不许把「绝对定位的图标元素」直接当 flex 子元素：绝对定位不占宽，名称会从行首开始、直接压在图标上。</td>
+        <td>名称左边被图标遮住、图标与文字叠在一起</td>
+      </tr>
+      <tr>
+        <td>图片网格缩略图</td>
+        <td><b>不要用 Cover 让位图溢出格子</b>再指望圆角：gpui 的 `overflow_hidden` 只按矩形裁，溢出方向的那两个角会被裁成直角（上圆下直就是这么来的）。<br>改用 <b>Contain + 格子底 #F3F0EE</b>（四角必圆、不变形），或预先把缩略图裁成格子比例；名称条单独一行，不得压在图上。</td>
+        <td>格子底部两角是直角（用户 2026-11-29 报）</td>
+      </tr>
+      <tr>
+        <td>计数文案</td>
+        <td>中文量词分开：图片 <b>「3 张」</b>、纯文件 <b>「8 个」</b>、纯文件夹 <b>「3 个」</b>、混合 <b>「6 个项目」</b>；类型胶囊已经写了「文件夹」时，计数胶囊<b>只写「3 个」</b>不重复报类型。页脚主按钮同口径。</td>
+        <td>「3 个项目」用在图片上、「3 个文件夹」与类型胶囊重复</td>
+      </tr>
+      <tr>
+        <td>幽灵纸阴影</td>
+        <td>幽灵纸<b>只画 1px 边，不画 shadow</b>：两层 shadow_md 叠在卡片右侧会拉出一条脏灰带，看着像卡片脏了。</td>
+        <td>卡片右边一泻灰影</td>
+      </tr>
+    </tbody>
+  </table>
 </section>
 
 <!-- ══════════ 未验 / 可选 ══════════ -->
@@ -861,7 +905,7 @@
         '<div class="fmt" style="background:rgba(176,128,80,.12);color:#8A6136">DIR</div>';
       return '<div class="' + cls + '">' +
         '<div class="tab"></div><div class="body">' +
-        '<span style="top:6px"></span><span style="top:11px"></span><span style="top:16px;width:10px"></span>' +
+        '<span style="top:7px"></span><span style="top:12px"></span><span style="top:17px;width:8px"></span>' +
         '</div>' + fmt + '</div>';
     }
     if (fam.unk) {
