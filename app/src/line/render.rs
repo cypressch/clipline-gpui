@@ -263,6 +263,31 @@ impl Render for LineView {
                         crate::platform::esc_hook::set_search_focused(false);
                         window.blur(cx);
                     }
+                    // 分类管理面板在最上层：点外面只关面板，这一下不再往卡片上派。
+                    if this.cat_manager {
+                        // 范围还没算出来（同一帧刚打开）时视为在内部，避免这一下把它关掉。
+                        let inside = this
+                            .cat_manager_bounds
+                            .map(|bounds| bounds.contains(&event.position))
+                            .unwrap_or(true);
+                        this.swallow_blank = false;
+                        if !inside {
+                            this.close_cat_manager(cx);
+                        }
+                        return;
+                    }
+                    // 「添加到分类」弹窗：同上（Esc 也关它，见 take_escape 那条链）。
+                    if this.cat_pick.is_some() {
+                        let inside = this
+                            .cat_pick_bounds
+                            .map(|bounds| bounds.contains(&event.position))
+                            .unwrap_or(true);
+                        this.swallow_blank = false;
+                        if !inside {
+                            this.close_cat_pick(cx);
+                        }
+                        return;
+                    }
                     // 右键菜单打开时：点菜单里交给行自己，点外面收起菜单，
                     // 这一下不再传给卡片（否则会顺手复制/开预览）。
                     if this.menu.is_some() {
@@ -2498,6 +2523,10 @@ impl Render for LineView {
         // 右键菜单最后画：压在卡片与底栏之上（预览开着时不会出现，不会互相遮挡）。
         for element in self.render_menu(lang, palette, width, window.viewport_size().height, cx) {
             layer = layer.child(element);
+        }
+        // 「添加到分类」弹窗：压在右键菜单之上（菜单那一下会先收起来，只剩这一层）。
+        if let Some(pick) = self.render_cat_pick(lang, palette, width, window.viewport_size().height, window, cx) {
+            layer = layer.child(pick);
         }
         // 备注弹窗：压在菜单之上（打开备注时会先收掉菜单）。
         if let Some(note) = self.render_note(lang, palette, width, window.viewport_size().height, cx) {

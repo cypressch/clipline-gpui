@@ -44,8 +44,12 @@ pub(super) enum MenuAction {
     Edit,
     /// 添加 / 编辑备注（所有类型都能加）。
     Note,
+    /// 删掉这张卡的备注（只有有备注的卡才有这一行）。
+    DeleteNote,
     /// 打开卡片内容所在的目录（文件 / 图片 / 文件夹都有；走 Win32 外壳）。
     OpenDir,
+    /// 给这张卡挑一个分类（弹下一层分类弹窗，含「无分类」）。
+    AddCategory,
     /// 删除这张卡。
     Delete,
 }
@@ -143,8 +147,19 @@ pub(super) fn rows_for(item: &clipboard::ClipItem, lang: Lang) -> Vec<MenuRow> {
         divider: false,
         action: MenuAction::Note,
     });
+    // 删除备注：只有真写过备注的卡片才给这一行（没有备注时这行不出现，免得点了个寂寞）。
+    if item.note.is_some() {
+        rows.push(MenuRow {
+            glyph: "⌫",
+            label: t(lang, "delete_note"),
+            key: None,
+            enabled: true,
+            danger: false,
+            divider: false,
+            action: MenuAction::DeleteNote,
+        });
+    }
     match item.kind {
-        // 图片卡：与文件卡同一条「打开所在目录」，不再单独分支。
         // 文件卡与图片卡都给「打开所在目录」（用户 2026-11-29：原来只有文件夹类型才有）。
         // 文件卡打开第一个文件所在目录（本身是文件夹就打开它），图片卡打开图片所在目录；
         // 一律交给 Win32 外壳（platform::shell_open），不自己调 GPUI。
@@ -171,13 +186,23 @@ pub(super) fn rows_for(item: &clipboard::ClipItem, lang: Lang) -> Vec<MenuRow> {
             action: MenuAction::Edit,
         }),
     }
+    // 添加到分类：弹下一层分类弹窗（含「无分类」），与拖拽归类是同一个写库入口。
+    rows.push(MenuRow {
+        glyph: "◈",
+        label: t(lang, "add_to_category"),
+        key: None,
+        enabled: true,
+        danger: false,
+        divider: true,
+        action: MenuAction::AddCategory,
+    });
     rows.push(MenuRow {
         glyph: "✕",
         label: t(lang, "delete"),
         key: Some("Del"),
         enabled: true,
         danger: true,
-        divider: true,
+        divider: false,
         action: MenuAction::Delete,
     });
     rows
@@ -519,40 +544,39 @@ mod tests {
         item
     }
 
-    /// 行数与高度：P3 加了「添加备注」一行 → 文字卡 6 行 1 线 = 215；文件卡 5 行 1 线 = 183。
-    /// （设计稿 2026-11-26：文字/链接/颜色 183→215，图片/文件 151→183。）
+    /// 行数与高度（用户 2026-11-29 加了两项之后）：
+    /// 复制 / 预览 / 收藏 / 备注 / 〔编辑内容|打开所在目录〕 / 添加到分类 / 删除 = 7 行 1 线 = 247；
+    /// 写了备注再 +1 行 = 279（行高 32、分隔线 11、上下内边距 12）。
     #[test]
     fn menu_height_matches_draft() {
         let text = rows_for(&item(Kind::Text, false), Lang::Zh);
-        assert_eq!(text.len(), 6);
-        assert_eq!(menu_height(&text), 215.0);
+        assert_eq!(text.len(), 7);
+        assert_eq!(menu_height(&text), 247.0);
         assert_eq!(text.last().map(|row| row.action), Some(MenuAction::Delete));
 
-        // 文件卡与图片卡都有「打开所在目录」（用户 2026-11-29：从「只有文件夹」扩到全部）：
-        // 复制 / 预览 / 收藏 / 备注 / 打开所在目录 / 删除 = 6 行 215。
+        // 文件卡与图片卡不再分叉：两者都是 7 行（都有「打开所在目录」）。
         let file = rows_for(&item(Kind::File, false), Lang::Zh);
-        assert_eq!(file.len(), 6);
-        assert_eq!(menu_height(&file), 215.0);
+        assert_eq!(file.len(), 7);
+        assert_eq!(menu_height(&file), 247.0);
         assert!(file.iter().all(|row| row.enabled));
-        // 文件夹卡同高（不再因为「里面是目录」才多一行）。
+        let image = rows_for(&item(Kind::Image, false), Lang::Zh);
+        assert_eq!(image.len(), 7);
+        assert_eq!(menu_height(&image), 247.0);
+        // 文件夹卡与普通文件卡同高（以前文件夹多一行，现在都走「打开所在目录」）。
         let mut dir = item(Kind::File, false);
         dir.files = vec![std::path::PathBuf::from("D:素材")];
         dir.dir_flags = vec![true];
         let dir_rows = rows_for(&dir, Lang::Zh);
-        assert_eq!(dir_rows.len(), 6);
-        assert_eq!(menu_height(&dir_rows), 215.0);
+        assert_eq!(dir_rows.len(), 7);
+        assert_eq!(menu_height(&dir_rows), 247.0);
         assert!(dir_rows.iter().any(|row| row.action == MenuAction::OpenDir));
-        // 图片卡同样有（以前没有）。
-        let image = rows_for(&item(Kind::Image, false), Lang::Zh);
-        assert_eq!(image.len(), 6);
-        assert!(image.iter().any(|row| row.action == MenuAction::OpenDir));
     }
 
     /// 链接卡：与文字/颜色卡一样有「编辑内容」与「添加备注」；收藏行反映当前状态。
     #[test]
     fn link_rows_use_edit_and_pin_state() {
         let link = rows_for(&item(Kind::Link, true), Lang::Zh);
-        assert_eq!(link.len(), 6);
+        assert_eq!(link.len(), 7);
         assert!(link.iter().any(|row| row.action == MenuAction::Edit));
         assert_eq!(link[2].glyph, "★");
         assert_eq!(link[2].label, t(Lang::Zh, "unpin"));
@@ -604,4 +628,58 @@ mod tests {
         );
         assert_eq!((ink.r * 255.0).round() as u32, 0x1C);
     }
+    /// 造一张「带备注 / 文件是目录」的卡片（复用 fresh，只补这次要用的字段）。
+    fn item_with(kind: Kind, note: Option<&'static str>, dir: bool) -> ClipItem {
+        let files = if kind == Kind::File {
+            vec![std::path::PathBuf::from("C:/work/a.txt")]
+        } else {
+            Vec::new()
+        };
+        let mut it = ClipItem::fresh(1, kind, "x".into(), None, files, 0, None, None);
+        it.note = note.map(|text| text.to_string());
+        if kind == Kind::File {
+            it.dir_flags = vec![dir];
+        }
+        it
+    }
+
+    fn actions(it: &ClipItem) -> Vec<MenuAction> {
+        rows_for(it, Lang::Zh).into_iter().map(|row| row.action).collect()
+    }
+
+    /// 「删除备注」只在真有备注时出现 —— 没备注时给这行等于骗人。
+    #[test]
+    fn delete_note_row_only_with_a_note() {
+        assert!(actions(&item_with(Kind::Text, Some("待办：改 bug"), false)).contains(&MenuAction::DeleteNote));
+        assert!(!actions(&item_with(Kind::Text, None, false)).contains(&MenuAction::DeleteNote));
+        // 图片卡写了备注也有这一行。
+        assert!(actions(&item_with(Kind::Image, Some("截图：登录页"), false)).contains(&MenuAction::DeleteNote));
+        // 写了备注的卡片整体高一行。
+        let with_note = rows_for(&item_with(Kind::Text, Some("x"), false), Lang::Zh);
+        let without = rows_for(&item_with(Kind::Text, None, false), Lang::Zh);
+        assert_eq!(menu_height(&with_note) - menu_height(&without), 32.0);
+    }
+
+    /// 「打开所在目录」：普通文件卡 / 文件夹卡 / 图片卡都有，文字卡没有。
+    #[test]
+    fn open_dir_row_covers_file_and_image() {
+        assert!(actions(&item_with(Kind::File, None, false)).contains(&MenuAction::OpenDir));
+        assert!(actions(&item_with(Kind::File, None, true)).contains(&MenuAction::OpenDir));
+        assert!(actions(&item_with(Kind::Image, None, false)).contains(&MenuAction::OpenDir));
+        assert!(!actions(&item_with(Kind::Text, None, false)).contains(&MenuAction::OpenDir));
+        // 旧动作 OpenFolder 已被 OpenDir 取代（枚举里没有它了，编译期就挡住回退）。
+    }
+
+    /// 「添加到分类」在所有类型上都在，并且排在删除之前（危险项永远最后一行）。
+    #[test]
+    fn add_category_sits_before_delete() {
+        for kind in [Kind::Text, Kind::Link, Kind::Color, Kind::Image, Kind::File] {
+            let list = actions(&item_with(kind, None, false));
+            let cat = list.iter().position(|action| *action == MenuAction::AddCategory);
+            let del = list.iter().position(|action| *action == MenuAction::Delete);
+            assert!(cat.is_some(), "{kind:?} 缺「添加到分类」");
+            assert!(cat.unwrap() < del.unwrap(), "{kind:?} 删除必须是最后一行");
+        }
+    }
 }
+

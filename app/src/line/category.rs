@@ -713,6 +713,8 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
         self.preview_at = None;
         self.preview_closing = None;
         self.menu = None;
+        self.cat_pick = None;
+        self.cat_pick_bounds = None;
         self.note_target = None;
         self.cat_name
             .update(cx, |state, cx| state.set_value(String::new(), window, cx));
@@ -1583,6 +1585,25 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
             );
         }
 
-        Some(div().absolute().inset_0().child(panel).into_any_element())
+        // 点外面关：**挂在这层全窗容器上**，不能只靠根层的 mouse_down —— 面板带 occlude、
+        // 外面又套了一层 inset_0 的容器，实测根层那条收不到点外事件（点盖板没反应）。
+        // 处理完把 swallow_blank 置真：这一下不能再传下去把整根绳子收掉。
+        let wrap = div()
+            .absolute()
+            .inset_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                    this.swallow_blank = true;
+                    let inside = this
+                        .cat_manager_bounds
+                        .map(|bounds| bounds.contains(&event.position))
+                        .unwrap_or(true);
+                    if !inside {
+                        this.close_cat_manager(cx);
+                    }
+                }),
+            );
+        Some(wrap.child(panel).into_any_element())
     }
 }

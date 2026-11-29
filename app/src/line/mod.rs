@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 mod cards;
 pub(crate) mod category;
+mod catpick;
 pub(crate) mod clip;
 mod fileicon;
 mod fold;
@@ -150,6 +151,10 @@ pub struct LineView {
     cat_manager: bool,
     /// 分类管理面板的命中范围（点外面关）。
     cat_manager_bounds: Option<Bounds<Pixels>>,
+    /// 「添加到分类」弹窗（右键菜单的下一层）：目标卡片 / 位置 / 打开时刻。
+    cat_pick: Option<catpick::CatPick>,
+    /// 弹窗的命中范围（Esc 与点外关闭都按它判）。
+    cat_pick_bounds: Option<Bounds<Pixels>>,
     /// 管理面板里正在编辑的分类 id（None = 新建）。
     cat_editing: Option<i64>,
     /// 管理面板里当前选中的颜色（#RRGGBB 整数）。
@@ -367,8 +372,13 @@ impl LineView {
                 // Esc：按图层从最上层关闭（预览弹窗 → 编辑浮层 → 多选 → 收起绳子）。
                 if crate::platform::esc_hook::take_escape() {
                     let _ = this.update(cx, |view, cx| {
-                        // Esc 关菜单优先于关预览（菜单是最上层）。
-                        if view.image_peek.is_some() {
+                        // 分类管理面板在最上层（画在菜单/预览之后）：先关它。
+                        if view.cat_manager {
+                            view.close_cat_manager(cx);
+                        } else if view.cat_pick.is_some() {
+                            // 再下一层是「添加到分类」弹窗。
+                            view.close_cat_pick(cx);
+                        } else if view.image_peek.is_some() {
                             // 大图是最上层（比菜单、预览都上）：先关它。
                             view.image_peek = None;
                             cx.notify();
@@ -522,6 +532,8 @@ impl LineView {
             category_filter: None,
             cat_manager: false,
             cat_manager_bounds: None,
+            cat_pick: None,
+            cat_pick_bounds: None,
             cat_editing: None,
             cat_color: crate::line::category::DEFAULT_CATEGORY_COLOR,
             cat_name,
@@ -824,6 +836,7 @@ impl LineView {
 
     /// 执行一条菜单动作；执行完统一收起菜单（删除除外，卡片已经没了）。
     fn run_menu_action(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
+        let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
         let Some(id) = self.menu.map(|menu| menu.id) else {
             return;
         };
@@ -845,6 +858,26 @@ impl LineView {
             }
             MenuAction::Edit => self.begin_edit_full(id, window, cx),
             MenuAction::Note => self.open_note(id, window, cx),
+            // 删备注：清空正文（clear_note），内存里同步成 None，弹一条 1.2s 提示。
+            MenuAction::DeleteNote => {
+                clipboard::set_note(id, "");
+                if let Some(entry) = self.items.iter_mut().find(|entry| entry.id == id) {
+                    entry.note = None;
+                }
+                self.cat_toast = Some((crate::shell::i18n::t(lang, "note_deleted").to_string(), Instant::now()));
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(1200))
+                        .await;
+                    let _ = this.update(cx, |view, cx| {
+                        if view.cat_toast.is_some() {
+                            view.cat_toast = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
             // 打开所在目录：文件卡给第一个文件所在目录（本身是文件夹就开它），
             // 图片卡给图片所在目录。一律交给 Windows 外壳（不自己碰 GPUI）。
             MenuAction::OpenDir => {
@@ -865,6 +898,13 @@ impl LineView {
                     if let Err(err) = crate::platform::shell_open::open_path(&path) {
                         eprintln!("打开所在目录失败：{err}");
                     }
+                }
+            }
+            // 添加到分类：弹下一层「分类弹窗」（含「无分类」与「新建分类」入口）。
+            MenuAction::AddCategory => {
+                if let Some(menu) = self.menu {
+                    self.open_cat_pick(menu.id, menu.at, cx);
+                    return;
                 }
             }
             MenuAction::Delete => {

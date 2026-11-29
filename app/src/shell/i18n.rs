@@ -118,6 +118,13 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         "category_preview" => ("分类预览", "Preview"),
         "add_note" => ("添加备注", "Add note"),
         "edit_note" => ("编辑备注", "Edit note"),
+        // 右键菜单新增：删备注 / 加到分类；分类弹窗里的「无分类」与「新建分类」。
+        "delete_note" => ("删除备注", "Delete note"),
+        "add_to_category" => ("添加到分类", "Add to category"),
+        "no_category" => ("无分类", "No category"),
+        "new_category" => ("新建分类", "New category"),
+        "category_cleared" => ("已取消分类", "Category cleared"),
+        "note_deleted" => ("备注已删除", "Note deleted"),
         "note_title" => ("备注", "Note"),
         "note_placeholder" => ("写点备注…", "Add a note…"),
         "note_clear" => ("删除备注", "Clear note"),
