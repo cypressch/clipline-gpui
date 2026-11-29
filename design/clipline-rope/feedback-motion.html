@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ClipLine · 换一批 / 改一张 的卡片动效反馈（方案稿）</title>
+<style>
+  /* 变量取自 tokens.css（方案页要能单独双击打开，内联一份） */
+  :root {
+    --bg: #FAFAFA;
+    --bg-warm: #F6F3F1;
+    --surface: #FFFFFF;
+    --surface-2: #F3F0EE;
+    --line: #E5E1DE;
+    --line-strong: #D9D4D0;
+    --ink: #2A2826;
+    --ink-2: #4C4844;
+    --muted: #6B6763;
+    --rope: #AC9E9D;
+    --rope-shadow: #CEC2C0;
+    --primary: #C0352B;
+    --primary-soft: #FBE9E6;
+    --green: #4A7C59;
+    --amber: #C08A2E;
+    --shadow-soft: 0 1px 2px rgba(62, 52, 46, .05), 0 2px 6px rgba(62, 52, 46, .06);
+    --shadow-card: 0 1px 2px rgba(62, 52, 46, .06), 0 8px 18px rgba(62, 52, 46, .10);
+    --shadow-float: 0 6px 14px rgba(62, 52, 46, .10), 0 18px 40px rgba(62, 52, 46, .14);
+    --r-sm: 10px;
+    --r-md: 14px;
+    --r-pill: 999px;
+    --font: "Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg-warm);
+    color: var(--ink);
+    font: 13px/1.6 var(--font);
+    -webkit-font-smoothing: antialiased;
+    padding: 32px 0 64px;
+  }
+  .page { width: 1040px; margin: 0 auto; }
+
+  header { margin-bottom: 20px; }
+  .kicker {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 10px;
+  }
+  .kicker b { color: var(--primary); font-weight: 600; }
+  h1 { font-size: 26px; line-height: 1.3; margin: 0 0 8px; font-weight: 650; letter-spacing: -.01em; }
+  .lede { margin: 0; color: var(--ink-2); font-size: 13px; max-width: 780px; }
+  code, .mono { font-family: var(--mono); font-size: 11.5px; }
+  .lede code { background: var(--surface); padding: 1px 5px; border-radius: 5px; border: 1px solid var(--line); }
+
+  /* ── 结论条 ─────────────────────────── */
+  .verdict {
+    margin: 22px 0 26px; padding: 18px 22px;
+    background: var(--surface); border: 1px solid var(--line);
+    border-left: 3px solid var(--primary); border-radius: var(--r-md);
+    box-shadow: var(--shadow-soft);
+  }
+  .verdict h2 { margin: 0 0 8px; font-size: 15px; font-weight: 620; }
+  .verdict ol { margin: 0 0 0 18px; padding: 0; color: var(--ink-2); font-size: 12.5px; }
+  .verdict li { margin: 5px 0; }
+  .verdict b { color: var(--ink); font-weight: 620; }
+  .verdict .fine { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+
+  /* ── 通用块 ─────────────────────────── */
+  section { margin-bottom: 30px; }
+  h2.sec { font-size: 16px; margin: 0 0 4px; font-weight: 620; letter-spacing: -.01em; }
+  p.sub { margin: 0 0 14px; color: var(--muted); font-size: 12px; }
+  .panel {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--r-md); box-shadow: var(--shadow-card); overflow: hidden;
+  }
+
+  table.grid {
+    width: 100%; border-collapse: separate; border-spacing: 0;
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow-soft);
+    font-size: 12.5px;
+  }
+  table.grid th, table.grid td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.grid thead th { font-size: 11px; letter-spacing: .04em; color: var(--muted); font-weight: 600; background: var(--surface-2); }
+  table.grid tbody tr:last-child td { border-bottom: 0; }
+  table.grid td.num, table.grid td code { font-family: var(--mono); font-size: 11.5px; white-space: nowrap; }
+  table.grid td.mid { text-align: center; }
+  table.grid td.yes { color: var(--green); }
+  table.grid td.no { color: var(--amber); }
+  .dash { color: var(--muted); }
+
+  /* ── 舞台 ───────────────────────────── */
+  .bar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--surface-2);
+  }
+  .bar .lab { font-size: 11px; color: var(--muted); letter-spacing: .04em; }
+  .bar .sep { width: 1px; height: 16px; background: var(--line-strong); }
+  button {
+    font: inherit; font-size: 12px; padding: 5px 12px; cursor: pointer;
+    border-radius: var(--r-pill); border: 1px solid var(--line-strong);
+    background: var(--surface); color: var(--ink-2);
+    transition: background .12s, border-color .12s, box-shadow .12s;
+  }
+  button:hover { background: var(--surface-2); box-shadow: var(--shadow-soft); }
+  button.on { background: var(--primary-soft); border-color: rgba(192, 53, 43, .35); color: var(--primary); }
+
+  .stage {
+    position: relative; height: 320px; overflow: hidden;
+    background: radial-gradient(120% 80% at 50% 0%, #FDFBF9 0%, #F6F3F1 72%);
+  }
+  .stage.tint { background: radial-gradient(120% 80% at 50% 0%, #FDFBF9 0%, #F4F1EF 72%); }
+  .rope-svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  .slot { position: absolute; width: 180px; height: 204px; will-change: left, top; }
+  .card {
+    position: relative; width: 180px; height: 204px;
+    background: var(--surface); border-radius: var(--r-sm);
+    box-shadow: var(--shadow-card);
+    padding: 13px 12px 26px;
+    display: flex; flex-direction: column; gap: 7px;
+    will-change: left, top, box-shadow;
+  }
+  .card .type {
+    align-self: flex-start; font-size: 10.5px; color: var(--primary);
+    background: var(--primary-soft); padding: 2px 8px; border-radius: var(--r-pill);
+  }
+  .card .body { font-size: 11.5px; line-height: 1.55; color: var(--ink-2); overflow: hidden; }
+  .card .body.mono { font-family: var(--mono); font-size: 10.5px; }
+  .card .foot { margin-top: auto; display: flex; align-items: center; gap: 6px; }
+  .card .src {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 10px; color: var(--muted);
+    background: var(--surface-2); border-radius: var(--r-pill); padding: 2px 7px;
+  }
+  .card .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--rope); }
+  .peg {
+    position: absolute; top: -15px; left: 50%; width: 17px; height: 34px;
+    margin-left: -8.5px; border-radius: 8px 8px 5px 5px; z-index: 2;
+    background:
+      radial-gradient(circle at 50% 44%, rgba(255, 255, 255, .55) 0 1.1px, transparent 2px),
+      linear-gradient(180deg, transparent 0 39%, rgba(168, 160, 152, .95) 39% 41%, rgba(72, 66, 61, .95) 41% 42.6%, transparent 42.6% 100%),
+      linear-gradient(90deg, rgba(255, 255, 255, .22) 0 2px, rgba(0, 0, 0, .06) 2px 100%),
+      linear-gradient(180deg, #C86B5A, #A95441 60%, #8E4436);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 1px 2px rgba(62, 52, 46, .18);
+  }
+
+  /* 底栏胶囊（1:1：底栏胶囊 h24 / 字 11 / 色点 6） */
+  .pills {
+    position: absolute; left: 50%; transform: translateX(-50%); bottom: 8px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .pill {
+    height: 24px; display: inline-flex; align-items: center; gap: 5px;
+    padding: 0 9px; border-radius: var(--r-pill);
+    font-size: 11px; color: var(--ink-2); background: rgba(255, 255, 255, .9);
+    border: 1px solid var(--line); cursor: pointer; user-select: none;
+    transition: background .12s, color .12s, border-color .12s;
+  }
+  .pill:hover { border-color: var(--line-strong); background: #fff; }
+  .pill .cdot { width: 6px; height: 6px; border-radius: 50%; background: var(--rope); }
+  .pill.sel { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .pill.sel .cdot { background: rgba(255, 255, 255, .85); }
+
+  /* 稿纸卡（640×300，实机同尺寸） */
+  .sheet {
+    position: absolute; left: 50%; top: 63px; width: 640px; height: 300px;
+    margin-left: -320px; background: #FFFDFB; border-radius: 12px;
+    box-shadow: var(--shadow-float); display: none; flex-direction: column;
+    z-index: 5; will-change: top;
+  }
+  .sheet.show { display: flex; }
+  .sheet .head {
+    height: 40px; flex: none; display: flex; align-items: center; gap: 8px;
+    padding: 0 12px 0 14px; border-bottom: 1px dashed var(--line-strong);
+  }
+  .sheet .head .kind {
+    font-size: 10.5px; color: var(--primary); background: rgba(192, 53, 43, .12);
+    padding: 2px 8px; border-radius: var(--r-pill);
+  }
+  .sheet .head .count { font-size: 10.5px; color: #A79E99; }
+  .sheet .head .x { margin-left: auto; font-size: 13px; color: var(--muted); }
+  .sheet .body {
+    flex: 1; padding: 12px 14px; font-size: 12px; line-height: 22px; color: var(--ink-2);
+    background-image: repeating-linear-gradient(180deg, transparent 0 21px, #F1EBE5 21px 22px);
+  }
+  .sheet .foot {
+    height: 60px; flex: none; display: flex; align-items: center; gap: 8px;
+    padding: 0 14px; border-top: 1px dashed var(--line-strong);
+  }
+  .sheet .foot .unsaved { font-size: 11px; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; }
+  .sheet .foot .unsaved i { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
+  .sheet .foot .save {
+    margin-left: auto; height: 30px; padding: 0 14px; border-radius: var(--r-pill);
+    font-size: 11.5px; color: #fff; background: var(--primary);
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .sheet .foot .save.ok { background: var(--green); }
+
+  /* ── 静帧姿势条 ─────────────────────── */
+  .poses { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; border-top: 1px solid var(--line); }
+  .poses.three { grid-template-columns: repeat(3, 1fr); }
+  .pose { padding: 12px 14px 14px; border-right: 1px solid var(--line); }
+  .pose:last-child { border-right: 0; }
+  .pose .t { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .pose .row { position: relative; height: 96px; margin-top: 8px; }
+  .pose .rope { position: absolute; left: 0; right: 0; top: 18px; height: 2px; background: var(--rope); }
+  .pose .mini {
+    position: absolute; top: 22px; width: 46px; height: 52px; border-radius: 6px;
+    background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-soft);
+  }
+  .pose .ghost {
+    position: absolute; top: 22px; width: 46px; height: 52px; border-radius: 6px;
+    border: 1px dashed var(--line-strong);
+  }
+  .pose .val { font-family: var(--mono); font-size: 10px; color: var(--primary); }
+  .poses.three .mini, .poses.three .ghost { margin-left: 84px; }
+
+  /* ── 参数两栏 ───────────────────────── */
+  .plan-foot { display: grid; grid-template-columns: 1.1fr 1fr; }
+  .notes { padding: 15px 20px 17px; border-right: 1px solid var(--line); }
+  .notes h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .notes ul { margin: 0; padding-left: 16px; color: var(--ink-2); font-size: 12.5px; }
+  .notes li { margin: 3px 0; }
+  .notes li b { color: var(--ink); font-weight: 600; }
+  .params { padding: 15px 20px 17px; }
+  .params table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .params th { text-align: left; font-weight: 500; color: var(--muted); padding: 2px 0 6px; border-bottom: 1px solid var(--line); font-size: 11px; }
+  .params td { padding: 5px 0; border-bottom: 1px dashed var(--line); color: var(--ink-2); }
+  .params td:last-child { text-align: right; font-family: var(--mono); font-size: 11.5px; color: var(--ink); white-space: nowrap; }
+  .params tr:last-child td { border-bottom: 0; }
+
+  .callout {
+    margin: 14px 0 0; padding: 12px 14px; font-size: 12px; color: var(--ink-2);
+    background: rgba(192, 138, 46, .06); border: 1px solid rgba(192, 138, 46, .28);
+    border-radius: 10px;
+  }
+  .callout b { color: var(--amber); font-weight: 620; }
+  .callout.blue { background: rgba(43, 108, 176, .05); border-color: rgba(43, 108, 176, .22); }
+  .callout.blue b { color: #2B6CB0; }
+
+  footer { margin-top: 34px; font-size: 12px; color: var(--muted); }
+  footer b { color: var(--ink-2); }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <div class="kicker"><b>●</b> Interaction / Motion · 方案稿 · 不参与 UI 验收</div>
+  <h1>「换一批」和「改一张」之后，绳上的卡片该动一下</h1>
+  <p class="lede">
+    现在点大胶囊（全部→文字）或分类胶囊，卡片是硬换；稿纸里保存成功，绳上那张卡毫无反应。
+    本页给两个事件各一套动效，可在下面的舞台里真按。所有数值都按实现能力选：GPUI 0.3.12 无 <code>transform</code>，
+    卡片只能改 <code>left / top / 阴影</code>，所以「晃」= 沿绳横移 + 微抬，不是旋转。
+  </p>
+</header>
+
+<div class="verdict">
+  <h2>结论：两套动效，一套一个语义</h2>
+  <ol>
+    <li><b>A ·「拨一下绳」</b>（换一批）：整页卡片按 18ms 从左到右错开，横移 10px、衰减两三个来回，共 0.55s。读作「这一排被换掉了」。</li>
+    <li><b>B ·「捏一下」</b>（改一张）：只有被改的那张卡横移 7px、两个来回，0.45s；同时稿纸卡自己下沉 3px 回弹 —— 因为正中那几张卡被稿纸整张盖住（一排 5 张时有 3 张完全看不见），只晃卡片等于没反馈。</li>
+    <li>两者共用一条「瞬时位移」通道，<b>不与风动/落绳/悬停/拖拽打架</b>：同一张卡同一时刻只有一套位移在写。</li>
+    <li>「减少动效」开着时，A 只抬 3px 单半波、B 只留稿纸回弹，都不横移。</li>
+  </ol>
+  <p class="fine">下面两块舞台就是 1:1 演示（卡片 180×204、节距 190、胶囊 h24 全按实机尺寸）；A 舞台的「动效：开 / 关」可切回现在的硬切做对照。</p>
+</div>
+
+<!-- ══════════ 硬前提 ══════════ -->
+<section>
+  <h2 class="sec">先量代码：能动什么、现有动效占了哪些地盘</h2>
+  <p class="sub">2026-11-28 对 <code>app/src/line/*.rs</code> 实测，不是照设计稿抄的。</p>
+  <table class="grid">
+    <thead>
+      <tr><th style="width:160px">项</th><th>实况</th><th style="width:250px">对新动效的约束</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>卡片几何</td>
+        <td>180×204、圆角 10、节距 <span class="mono">PITCH = 190</span>（间隙 10）；夹子 17×34 挂在卡顶 −15</td>
+        <td>横移上限 ≈ 11px，再大就压到邻卡</td>
+      </tr>
+      <tr>
+        <td>可动字段</td>
+        <td><code>Style</code> 无 <code>transform</code>；能动的只有绝对定位的 <code>left / top</code>、透明度、<code>BoxShadow</code></td>
+        <td>「晃」只能是位移；旋转/缩放<b>做不出来</b>，稿子里也不画</td>
+      </tr>
+      <tr>
+        <td>已有风动</td>
+        <td>横移 13px、上飘 6px、周期 0.34s、错开 12ms、衰减 10/s，只在平滑翻页期间跑</td>
+        <td>A 要比它小一号（10px），且翻页途中切筛选必须先 <code>wind.stop()</code></td>
+      </tr>
+      <tr>
+        <td>落绳动效</td>
+        <td>新卡从上方 36px 滑入、220ms ease-out（<code>drop_in</code>）</td>
+        <td>已占用 <code>top</code>；同一张卡不叠 A</td>
+      </tr>
+      <tr>
+        <td>悬停 / 菜单 / 拖拽</td>
+        <td>悬停 −6px、菜单目标 −2px + 2px 环、拖拽 −5px</td>
+        <td>A 的抬起量可相加（都是 <code>top</code>），横移独立，不用取消悬停</td>
+      </tr>
+      <tr>
+        <td>稿纸卡</td>
+        <td>640×300 居中（top ≈ 63），保存后「已保存 ✓」驻留 600ms、上扬 2px 只跑 60ms</td>
+        <td>它整张盖住正中 3 张卡（一排 5 张时）、两侧各压 30px → 卡片晃动在正中那几张上<b>看不见</b></td>
+      </tr>
+      <tr>
+        <td>帧与静态</td>
+        <td>全部动效走 <code>window.on_next_frame</code> 逐帧预约，状态清完就停帧（静态零重绘）</td>
+        <td>新动效必须能在 0.68s 内自己清完，且每帧只写 ≤8 张卡 × 2 个 f32</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="callout blue"><b>口径：</b>「晃」在 GPUI 里只能沿绳左右滑 —— 夹子走在绳上，卡片跟着夹子走。这条限制反而帮了忙：纸条被拨动本来就该这样动，看着比旋转更对。</p>
+</section>
+
+<!-- ══════════ A ══════════ -->
+<section>
+  <h2 class="sec">A ·「拨一下绳」—— 换一批（类型胶囊 / 分类胶囊 / 再点一次回第一页）</h2>
+  <p class="sub">触发点：<code>render.rs</code> 里类型胶囊 <code>this.filter = value</code>、<code>category.rs</code> 的 <code>toggle_category_filter</code>、以及点已选中胶囊（等于回第一页）。</p>
+
+  <div class="panel">
+    <div class="bar">
+      <span class="lab">点下面的胶囊试试</span>
+      <div class="sep"></div>
+      <button id="a-all" class="on">全部</button>
+      <button id="a-text">文字</button>
+      <button id="a-link">链接</button>
+      <div class="sep"></div>
+      <button id="a-toggle" class="on">动效：开</button>
+      <button id="a-replay">重播</button>
+    </div>
+    <div class="stage" id="stage-a">
+      <div class="pills" id="pills-a">
+        <span class="pill sel" data-f="all">全部</span>
+        <span class="pill" data-f="text">文字</span>
+        <span class="pill" data-f="link">链接</span>
+        <span class="pill" data-cat="1"><i class="cdot" style="background:#C0553B"></i>工作</span>
+        <span class="pill" data-cat="2"><i class="cdot" style="background:#4A7C59"></i>素材</span>
+      </div>
+    </div>
+    <div class="poses">
+      <div class="pose">
+        <div class="t">0 ms　起手那一帧</div>
+        <div class="row"><div class="rope"></div>
+          <div class="ghost" style="left:2px"></div><div class="mini" style="left:-6px"></div>
+          <div class="ghost" style="left:52px"></div><div class="mini" style="left:44px"></div>
+          <div class="ghost" style="left:102px"></div><div class="mini" style="left:94px"></div>
+          <div class="ghost" style="left:152px"></div><div class="mini" style="left:144px"></div>
+          <div class="val" style="position:absolute;left:0;bottom:0">dx −6 · 无空帧</div>
+        </div>
+      </div>
+      <div class="pose">
+        <div class="t">80 ms　反向摆到最大</div>
+        <div class="row"><div class="rope"></div>
+          <div class="ghost" style="left:2px"></div><div class="mini" style="left:10px"></div>
+          <div class="ghost" style="left:52px"></div><div class="mini" style="left:58px"></div>
+          <div class="ghost" style="left:102px"></div><div class="mini" style="left:104px"></div>
+          <div class="ghost" style="left:152px"></div><div class="mini" style="left:150px"></div>
+          <div class="val" style="position:absolute;left:0;bottom:0">dx +8.6 · 抬 2.8</div>
+        </div>
+      </div>
+      <div class="pose">
+        <div class="t">240 ms　第三个来回</div>
+        <div class="row"><div class="rope"></div>
+          <div class="ghost" style="left:2px"></div><div class="mini" style="left:-1px"></div>
+          <div class="ghost" style="left:52px"></div><div class="mini" style="left:51px"></div>
+          <div class="ghost" style="left:102px"></div><div class="mini" style="left:99px"></div>
+          <div class="ghost" style="left:152px"></div><div class="mini" style="left:148px"></div>
+          <div class="val" style="position:absolute;left:0;bottom:0">dx −1.4 · 已明显收</div>
+        </div>
+      </div>
+      <div class="pose">
+        <div class="t">680 ms　全停</div>
+        <div class="row"><div class="rope"></div>
+          <div class="ghost" style="left:2px"></div><div class="mini" style="left:2px"></div>
+          <div class="ghost" style="left:52px"></div><div class="mini" style="left:52px"></div>
+          <div class="ghost" style="left:102px"></div><div class="mini" style="left:102px"></div>
+          <div class="ghost" style="left:152px"></div><div class="mini" style="left:152px"></div>
+          <div class="val" style="position:absolute;left:0;bottom:0">dx 0 · 停帧</div>
+        </div>
+      </div>
+    </div>
+    <div class="plan-foot">
+      <div class="notes">
+        <h3>为什么这么给</h3>
+        <ul>
+          <li><b>不做淡入淡出：</b>内容确实换了，但「换」应该由<b>动</b>说，不该让卡片闪一下——闪一下像加载失败重试。</li>
+          <li><b>从左到右错开 18ms：</b>跟风动同一个语感（风是扫过去），整排一起抖会像报错。</li>
+          <li><b>10px 而不是 13px：</b>比风动小一号；风是「跟着滚动走」，反馈是「一记」，同一幅度会分不清哪个是反馈。</li>
+          <li><b>起手不给空帧：</b>相位取 −0.6rad、不做起手加速，第一帧就已经 −5.6px，点下去立刻有反应。（加 40ms 缓入的话前两帧几乎看不出动，得不偿失。）</li>
+          <li><b>抬起 3.2px 顺带加深阴影：</b>复用现有 <code>wind_lift &gt; 0.4</code> 那条分支，不新增绘制路径。</li>
+          <li><b>连点也照给：</b>每次点击重置起点，看到的是「绳被连拨」，不累积、不排队。</li>
+          <li><b>不做整排滑入：</b>那能顺手盖住跨页硬跳，但要给每张卡加一层透明度渐变，收益是「看起来更贵」，成本与遮挡风险都更高 —— 放「可选」。</li>
+        </ul>
+      </div>
+      <div class="params">
+        <h3 style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:0 0 6px">参数</h3>
+        <table>
+          <tr><th>量</th><th>值</th></tr>
+          <tr><td>横移振幅 <code>AMP</code></td><td>10 px</td></tr>
+          <tr><td>摆动周期 <code>T</code></td><td>0.30 s</td></tr>
+          <tr><td>初始相位</td><td>−0.6 rad</td></tr>
+          <tr><td>衰减率 <code>DECAY</code></td><td>5.5 /s</td></tr>
+          <tr><td>起手加速 <code>ATTACK</code></td><td>无</td></tr>
+          <tr><td>卡片间错开 <code>STAGGER</code></td><td>0.018 s</td></tr>
+          <tr><td>抬起上限</td><td>3.2 px</td></tr>
+          <tr><td>位移夹紧</td><td>±11 px</td></tr>
+          <tr><td>单卡时长 / 整排</td><td>0.55 / ≤0.68 s</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ B ══════════ -->
+<section>
+  <h2 class="sec">B ·「捏一下」—— 稿纸里保存成功（Ctrl+Enter / 保存按钮）</h2>
+  <p class="sub">触发点：<code>mod.rs</code> 的 <code>save_edit</code>（写库成功那一刻，<code>editor_saved = Some(now)</code>）。</p>
+
+  <div class="panel">
+    <div class="bar">
+      <span class="lab">先选改的是哪张卡，再点「保存」</span>
+      <div class="sep"></div>
+      <button id="b-mid" class="on">改中间那张</button>
+      <button id="b-edge">改最左那张</button>
+      <div class="sep"></div>
+      <button id="b-mode-card">只晃卡片</button>
+      <button id="b-mode-both" class="on">卡片 + 稿纸</button>
+      <button id="b-save">保存</button>
+    </div>
+    <div class="stage tint" id="stage-b" style="height:392px">
+      <div class="sheet show" id="sheet-b">
+        <div class="head">
+          <span class="kind">文字</span>
+          <span class="count" id="sheet-count">18 字</span>
+          <span class="x">✕</span>
+        </div>
+        <div class="body" id="sheet-body">下周迭代计划：先修导入、再补分类管理，最后统一空状态文案。</div>
+        <div class="foot">
+          <span class="unsaved" id="sheet-unsaved"><i></i>未保存</span>
+          <span class="save" id="sheet-save">保存 ⌘↵</span>
+        </div>
+      </div>
+    </div>
+    <div class="poses three">
+      <div class="pose">
+        <div class="t">0 ms　按下保存</div>
+        <div class="row"><div class="rope"></div>
+          <div class="ghost" style="left:2px"></div><div class="mini" style="left:-4px"></div>
+          <div class="ghost" style="left:52px"></div><div class="mini" style="left:52px"></div>
+          <div class="ghost" style="left:102px"></div><div class="mini" style="left:102px"></div>
+          <div class="val" style="position:absolute;left:0;bottom:0">dx −5.5 · 稿纸 −1</div>
+        </div>
+      </div>
+      <div class="pose">
+        <div class="t">100 ms　摆到另一侧</div>
+        <div class="row"><div class="rope"></div>
+          <div class="ghost" style="left:2px"></div><div class="mini" style="left:6px"></div>
+          <div class="ghost" style="left:52px"></div><div class="mini" style="left:52px"></div>
+          <div class="ghost" style="left:102px"></div><div class="mini" style="left:102px"></div>
+          <div class="val" style="position:absolute;left:0;bottom:0">dx +3.6 · 稿纸 −3</div>
+        </div>
+      </div>
+      <div class="pose">
+        <div class="t">450 ms　停 / ✓ 还在</div>
+        <div class="row"><div class="rope"></div>
+          <div class="ghost" style="left:2px"></div><div class="mini" style="left:2px"></div>
+          <div class="ghost" style="left:52px"></div><div class="mini" style="left:52px"></div>
+          <div class="ghost" style="left:102px"></div><div class="mini" style="left:102px"></div>
+          <div class="val" style="position:absolute;left:0;bottom:0">dx 0 · 稿纸归位</div>
+        </div>
+      </div>
+    </div>
+    <div class="plan-foot">
+      <div class="notes">
+        <h3>为什么必须带稿纸</h3>
+        <ul>
+          <li><b>遮挡是硬事实：</b>稿纸 640 宽居中，一排 5 张时整张盖住正中 3 张、两侧各压 30px。改正中那张时，卡片晃 100% 看不见；改最左/最右那张才露得出来。</li>
+          <li><b>所以拆成两层：</b>卡片晃（用户要的那层）+ 稿纸自己下沉 3px 回弹（唯一 100% 可见的那层）。现有 60ms 上扬 2px 太轻，看不出「成功了」。</li>
+          <li><b>只有那一张动：</b>整排动会被读成「换了一批」，和 A 混了。</li>
+          <li><b>7px 比 A 的 10px 小：</b>单张卡、近距离看，7px 已很清楚；2.4px 抬起刚好让阴影动一下，不用加新绘制。</li>
+          <li><b>不在关闭稿纸时补晃：</b>那时用户已经在收尾，再晃一次像故障。</li>
+          <li><b>✓ 与 600ms 都不动：</b>文本确认仍然在，晃动只是加一层手感，不承担唯一反馈（无障碍口径）。</li>
+        </ul>
+      </div>
+      <div class="params">
+        <h3 style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:0 0 6px">参数</h3>
+        <table>
+          <tr><th>量</th><th>值</th></tr>
+          <tr><td>横移振幅 <code>AMP</code></td><td>7 px</td></tr>
+          <tr><td>摆动周期 <code>T</code></td><td>0.26 s</td></tr>
+          <tr><td>初始相位</td><td>−0.9 rad</td></tr>
+          <tr><td>衰减率 <code>DECAY</code></td><td>6.5 /s</td></tr>
+          <tr><td>抬起上限</td><td>2.4 px</td></tr>
+          <tr><td>单卡时长</td><td>0.45 s</td></tr>
+          <tr><td>稿纸下沉 / 时长</td><td>3 px / 0.16 s</td></tr>
+          <tr><td>「已保存 ✓」驻留</td><td>600 ms（不变）</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+  <p class="callout"><b>要一起改的一处：</b>稿纸卡现在的「上扬 2px / 60ms」建议换成「下沉 3px → 回落 / 160ms」（ease-out）。上扬在这个位置读作「页面被顶起来」，下沉再落回更像「按下去、记住」。</p>
+</section>
+
+<!-- ══════════ 互斥 ══════════ -->
+<section>
+  <h2 class="sec">谁先谁后：新动效与现有动效的互斥表</h2>
+  <p class="sub">同一张卡同一时刻只能有一套位移在写 <code>left / top</code>，否则会互相覆盖成抖动。</p>
+  <table class="grid">
+    <thead>
+      <tr><th style="width:280px">同时发生</th><th>结果</th><th style="width:190px">原因</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>翻页风动还在跑，点胶囊切筛选</td><td><code>wind.stop()</code> 归零后再起 A</td><td>两个都写横移</td></tr>
+      <tr><td>卡片正在落绳（drop_in 220ms）</td><td>这张卡不参与 A</td><td>二者都写 <code>top</code></td></tr>
+      <tr><td>卡片被悬停（−6px）/ 菜单目标（−2px）</td><td>A 的抬起<b>相加</b>，横移独立</td><td>都是纵向位移，可叠</td></tr>
+      <tr><td>卡片正被右键拖拽归类</td><td>这张卡不参与 A</td><td>手指正拿着它</td></tr>
+      <tr><td>A 还没跑完就保存成功</td><td>B 接管那一张卡的横移，其余卡继续 A</td><td>单卡通道后写覆盖</td></tr>
+      <tr><td>点同一个已选中的胶囊（回第一页）</td><td>照给一次 A</td><td>也是一次状态变化</td></tr>
+      <tr><td>筛选后一页都没有卡片（空列表）</td><td>不播 A，走空状态</td><td>没有可动的对象</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ══════════ 无障碍 / 减少动效 ══════════ -->
+<section>
+  <h2 class="sec">减少动效与无障碍</h2>
+  <table class="grid">
+    <thead>
+      <tr><th style="width:200px">开关</th><th>A（换一批）</th><th>B（改一张）</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>正常</td>
+        <td>横移 10px · 三个来回 · 0.55s</td>
+        <td>卡片横移 7px + 稿纸下沉 3px</td>
+      </tr>
+      <tr>
+        <td><code>reduced_motion = true</code></td>
+        <td>只抬 3px 单半波、0.18s，不横移（沿用风动的 reduced 口径）</td>
+        <td>卡片不动，只留稿纸 −2px 回弹 + ✓</td>
+      </tr>
+      <tr>
+        <td>不看动效的用户</td>
+        <td colspan="2">胶囊选中态（实底白字）、分类色点、分类名筛选项本身、稿纸里「已保存 ✓」600ms —— 三条静态信息都在，晃动不承担唯一反馈</td>
+      </tr>
+      <tr>
+        <td>前庭敏感</td>
+        <td colspan="2">全程无旋转、无缩放、无闪白；单次横移 ≤10px（&lt; 窗口宽 1%），无循环播放，无自动重播</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="callout blue"><b>不再加的东西：</b>音效、震动、卡片边框闪一下。桌面剪贴板工具每次筛选都响一声是噪音，闪边框会和「保存成功」的绿 ✓ 抢戏。</p>
+</section>
+
+<!-- ══════════ 交接 ══════════ -->
+<section>
+  <h2 class="sec">交接：实现落在哪、怎么验</h2>
+  <p class="sub">给柠檬柒 / 柚子照着写，不需要再猜数值。</p>
+  <table class="grid">
+    <thead>
+      <tr><th style="width:230px">位置</th><th>做什么</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>app/src/line/jolt.rs</code>（新文件，一文件一职责）</td>
+        <td>两种脉冲 <code>JoltKind::Row</code> / <code>Single(u64)</code>；每帧给 <code>dx(i)</code> / <code>dy(i)</code>。公式见上两张参数表：
+          <br><code>dx = AMP · env(ti) · sin(2π·ti/T + φ)</code>，<code>env = e^(−DECAY·ti)</code>，<code>ti = t − STAGGER·i</code>，<code>dy = −LIFT · |dx|/AMP</code>。</td>
+      </tr>
+      <tr>
+        <td><code>render.rs</code> 类型胶囊 on_click<br><code>category.rs</code> <code>toggle_category_filter</code></td>
+        <td>状态改完之后起 <code>JoltKind::Row</code>（起点 = 点下去那一刻）。三处都要，别漏「点已选中胶囊」。</td>
+      </tr>
+      <tr>
+        <td><code>mod.rs</code> <code>save_edit</code></td>
+        <td>写库成功之后起 <code>JoltKind::Single(id)</code>；稿纸卡 top 从 −3px 回落到 0（160ms），把现有 60ms/2px 那条换掉。</td>
+      </tr>
+      <tr>
+        <td><code>render.rs</code> 卡片定位</td>
+        <td><code>x += jolt.dx(i)</code>、<code>y += jolt.dy(i)</code>；卡片 lift 参数取 <code>−(wind.dy + jolt.dy)</code>，阴影自动跟着深。</td>
+      </tr>
+      <tr>
+        <td><code>render.rs</code> 帧预约</td>
+        <td>照 wind 的写法加一段 <code>on_next_frame</code>，<code>settle_jolt()</code> 返回 <code>false</code> 时停帧；全部归零必须在 0.68s 内。</td>
+      </tr>
+      <tr>
+        <td>单测（跟 jolt.rs 同文件）</td>
+        <td>① 走完必须全归零；② 相邻卡最大相对位移 &lt; 10px（不压卡）；③ reduced 时 <code>dx ≡ 0</code>；④ 整排最晚 0.68s 静；⑤ Single 只动目标那张。</td>
+      </tr>
+      <tr>
+        <td>验收（用户实机）</td>
+        <td>①「全部↔文字」来回点 5 次：每次都有一次拨动，不累积、不闪；② 点分类胶囊、再点一次取消；③ 双击卡 → 改一个字 → Ctrl+Enter：稿纸 −3px 回落 + ✓，卡片（露出稿纸时）晃一下；④ 动完看任务管理器 CPU 归 0（证明停帧）；⑤ 打开「减少动效」重跑①②③。</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="callout"><b>不要顺手做的：</b>不要为了「更明显」把 A 加到 15px（= 风动上限，邻卡会压住）；不要给 A 加透明度渐变（每帧多一次合成，静态零重绘的口径要重算）。</p>
+</section>
+
+<footer>
+  <b>本稿状态：</b>方案，未实装。页面只做静态可交互演示（不联网、无外部资源、无图片素材），1:1 尺寸取自实现；
+  <b>未验：</b>150% DPI 下的观感、深色主题下的阴影深度、真机 60fps（本机演示按 60fps 假设）、减少动效那两档未实装。<br>
+  <b>复现截图：</b>地址后加 <code>?freeze=0.08</code> 可把 A 钉在「反向摆到最大」那一帧（B 用 <code>?freezeB=0.1</code>）。
+</footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  const PITCH = 190, CARD_W = 180, CARD_H = 204;
+  const SAG = [11, 24, 32, 35, 32];
+  const VISIBLE = 5;
+  /* 5 张一排 = 5×190−10 = 940，在 1040 的页面里左右各留 50（实现里同样按可视张数居中） */
+  const ROW_START = 50;
+  const FREEZE_A = (function () {
+    const v = new URLSearchParams(location.search).get('freeze');
+    return v === null ? null : Math.max(0, Math.min(0.7, parseFloat(v) || 0));
+  })();
+  const FREEZE_B = (function () {
+    const v = new URLSearchParams(location.search).get('freezeB');
+    return v === null ? null : Math.max(0, Math.min(0.5, parseFloat(v) || 0));
+  })();
+
+  /* A 的参数：与参数表一字不差 */
+  const A = { AMP: 10, T: 0.30, PH: -0.6, DECAY: 5.5, STAGGER: 0.018, LIFT: 3.2, CLAMP: 11 };
+  /* B 的参数 */
+  const B = { AMP: 7, T: 0.26, PH: -0.9, DECAY: 6.5, LIFT: 2.4 };
+
+  const ITEMS = [
+    { f: 'link', cat: 0, type: '链接', body: 'github.com/zed-industries/zed', mono: true, src: 'chrome' },
+    { f: 'text', cat: 1, type: '文字', body: '下周迭代计划：先修导入、再补分类管理，最后统一空状态文案。', mono: false, src: 'Notion' },
+    { f: 'text', cat: 1, type: '文字', body: 'SELECT id, kind, ts FROM item ORDER BY ts DESC LIMIT 200;', mono: true, src: 'DataGrip' },
+    { f: 'link', cat: 2, type: '链接', body: 'figma.com/file/9ad2…/ClipLine', mono: true, src: 'Figma' },
+    { f: 'text', cat: 0, type: '文字', body: 'fn main() { let app = Application::new(); app.run(init) }', mono: true, src: 'Code' },
+    { f: 'text', cat: 2, type: '文字', body: '把「纸底便签」的字数改成按像素截断，超出补省略号。', mono: false, src: 'WeChat' }
+  ];
+
+  function env(ti, spec) {
+    const att = spec.ATTACK === undefined ? 0 : spec.ATTACK;
+    const a = att <= 0 ? 1 : Math.min(1, Math.max(0, ti) / att);
+    return ti <= 0 ? 0 : a * Math.exp(-spec.DECAY * ti);
+  }
+  function dxAt(ti, spec) {
+    if (ti <= 0) return 0;
+    const raw = spec.AMP * env(ti, spec) * Math.sin(2 * Math.PI * ti / spec.T + spec.PH);
+    return Math.max(-spec.CLAMP || -99, Math.min(spec.CLAMP || 99, raw));
+  }
+  function dyAt(ti, spec) {
+    return -(spec.LIFT || 0) * Math.abs(dxAt(ti, spec)) / spec.AMP;
+  }
+
+  /* ── 舞台 A ─────────────────────────── */
+  const stageA = document.getElementById('stage-a');
+  const stateA = { filter: 'all', cat: 0, on: true, t0: null };
+
+  const svgA = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svgA.setAttribute('class', 'rope-svg');
+  svgA.setAttribute('viewBox', '0 0 1040 320');
+  svgA.setAttribute('preserveAspectRatio', 'none');
+  const ropeA = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  ropeA.setAttribute('fill', 'none');
+  ropeA.setAttribute('stroke', 'var(--rope)');
+  ropeA.setAttribute('stroke-width', '2');
+  ropeA.setAttribute('stroke-linecap', 'round');
+  const ropeShA = ropeA.cloneNode();
+  ropeShA.setAttribute('stroke', 'var(--rope-shadow)');
+  ropeShA.setAttribute('stroke-width', '4');
+  ropeShA.setAttribute('opacity', '.55');
+  svgA.appendChild(ropeShA); svgA.appendChild(ropeA);
+  stageA.insertBefore(svgA, stageA.firstChild);
+
+  const layerA = document.createElement('div');
+  layerA.style.cssText = 'position:absolute;inset:0;';
+  stageA.insertBefore(layerA, stageA.querySelector('.pills'));
+
+  const cardsA = [];
+  for (let i = 0; i < VISIBLE; i++) {
+    const slot = document.createElement('div');
+    slot.className = 'slot';
+    const card = document.createElement('div');
+    card.className = 'card';
+    const peg = document.createElement('div'); peg.className = 'peg';
+    const type = document.createElement('div'); type.className = 'type';
+    const body = document.createElement('div'); body.className = 'body';
+    const foot = document.createElement('div'); foot.className = 'foot';
+    const src = document.createElement('span'); src.className = 'src';
+    const dot = document.createElement('i'); dot.className = 'dot';
+    src.appendChild(dot);
+    foot.appendChild(src);
+    card.appendChild(peg); card.appendChild(type); card.appendChild(body); card.appendChild(foot);
+    slot.appendChild(card);
+    layerA.appendChild(slot);
+    const left = ROW_START + PITCH * i;
+    const top = 28 + SAG[i];
+    cardsA.push({ slot: slot, card: card, type: type, body: body, src: src, dot: dot,
+                  baseLeft: left, baseTop: top });
+  }
+
+  function renderA() {
+    const list = ITEMS.filter(function (it) {
+      if (stateA.cat) return it.cat === stateA.cat;
+      return stateA.filter === 'all' || it.f === stateA.filter;
+    });
+    cardsA.forEach(function (c, i) {
+      const it = list[i];
+      if (!it) {
+        // 筛选后只剩两张就是两张：不循环填充，否刚会让人以为「筛选没生效」
+        c.slot.style.display = 'none';
+        return;
+      }
+      c.slot.style.display = '';
+      c.type.textContent = it.type;
+      c.body.textContent = it.body;
+      c.body.className = 'body' + (it.mono ? ' mono' : '');
+      c.dot.style.background = it.cat === 1 ? '#C0553B' : it.cat === 2 ? '#4A7C59' : 'var(--rope)';
+      c.src.lastChild.textContent = it.src;
+    });
+    const pts = cardsA.filter(function (c, i) { return i < list.length; }).map(function (c) {
+      return { x: c.baseLeft + CARD_W / 2, y: c.baseTop - 1 };
+    });
+    const d = pts.map(function (p, i) { return (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ');
+    ropeA.setAttribute('d', d);
+    ropeShA.setAttribute('d', d);
+  }
+
+  function fireA() { stateA.t0 = performance.now(); }
+  renderA();
+
+  document.querySelectorAll('#pills-a .pill').forEach(function (pill) {
+    pill.addEventListener('click', function () {
+      document.querySelectorAll('#pills-a .pill').forEach(function (p) { p.classList.remove('sel'); });
+      pill.classList.add('sel');
+      stateA.cat = 0; stateA.filter = 'all';
+      if (pill.dataset.cat) stateA.cat = +pill.dataset.cat;
+      else stateA.filter = pill.dataset.f;
+      renderA();
+      fireA();
+    });
+  });
+  function markPill(sel) {
+    document.querySelectorAll('#pills-a .pill').forEach(function (p) {
+      p.classList.toggle('sel', p.matches(sel));
+    });
+  }
+  document.getElementById('a-all').addEventListener('click', function () {
+    stateA.filter = 'all'; stateA.cat = 0; renderA(); markPill('[data-f="all"]'); fireA();
+  });
+  document.getElementById('a-text').addEventListener('click', function () {
+    stateA.filter = 'text'; stateA.cat = 0; renderA(); markPill('[data-f="text"]'); fireA();
+  });
+  document.getElementById('a-link').addEventListener('click', function () {
+    stateA.filter = 'link'; stateA.cat = 0; renderA(); markPill('[data-f="link"]'); fireA();
+  });
+  const aTog = document.getElementById('a-toggle');
+  aTog.addEventListener('click', function () {
+    stateA.on = !stateA.on;
+    aTog.textContent = '动效：' + (stateA.on ? '开' : '关');
+    aTog.classList.toggle('on', stateA.on);
+  });
+  document.getElementById('a-replay').addEventListener('click', fireA);
+
+  /* ── 舞台 B ─────────────────────────── */
+  const stageB = document.getElementById('stage-b');
+  const sheetB = document.getElementById('sheet-b');
+  const stateB = { target: 2, both: true, t0: null };
+
+  const svgB = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svgB.setAttribute('class', 'rope-svg');
+  svgB.setAttribute('viewBox', '0 0 1040 392');
+  svgB.setAttribute('preserveAspectRatio', 'none');
+  const ropeB = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  ropeB.setAttribute('fill', 'none');
+  ropeB.setAttribute('stroke', 'var(--rope)');
+  ropeB.setAttribute('stroke-width', '2');
+  ropeB.setAttribute('stroke-linecap', 'round');
+  const ropeShB = ropeB.cloneNode();
+  ropeShB.setAttribute('stroke', 'var(--rope-shadow)');
+  ropeShB.setAttribute('stroke-width', '4');
+  ropeShB.setAttribute('opacity', '.55');
+  svgB.appendChild(ropeShB); svgB.appendChild(ropeB);
+  stageB.insertBefore(svgB, stageB.firstChild);
+
+  const layerB = document.createElement('div');
+  layerB.style.cssText = 'position:absolute;inset:0;';
+  stageB.insertBefore(layerB, sheetB);
+
+  const cardsB = [];
+  for (let i = 0; i < VISIBLE; i++) {
+    const slot = document.createElement('div');
+    slot.className = 'slot';
+    const card = document.createElement('div');
+    card.className = 'card';
+    const peg = document.createElement('div'); peg.className = 'peg';
+    card.appendChild(peg);
+    const type = document.createElement('div'); type.className = 'type'; type.textContent = '文字';
+    const body = document.createElement('div'); body.className = 'body';
+    body.textContent = ITEMS[i].body;
+    if (ITEMS[i].mono) body.classList.add('mono');
+    const foot = document.createElement('div'); foot.className = 'foot';
+    const src = document.createElement('span'); src.className = 'src';
+    const dot = document.createElement('i'); dot.className = 'dot';
+    src.appendChild(dot); src.appendChild(document.createTextNode(ITEMS[i].src));
+    foot.appendChild(src);
+    card.appendChild(type); card.appendChild(body); card.appendChild(foot);
+    slot.appendChild(card);
+    layerB.appendChild(slot);
+    cardsB.push({ slot: slot, card: card, baseLeft: ROW_START + PITCH * i, baseTop: 74 + SAG[i] });
+  }
+  const ptsB = cardsB.map(function (c) { return { x: c.baseLeft + CARD_W / 2, y: c.baseTop - 1 }; });
+  const dB = ptsB.map(function (p, i) { return (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ');
+  ropeB.setAttribute('d', dB); ropeShB.setAttribute('d', dB);
+
+  const saveBtn = document.getElementById('sheet-save');
+  const unsavedEl = document.getElementById('sheet-unsaved');
+  function fireB() {
+    stateB.t0 = performance.now();
+    saveBtn.textContent = '已保存 ✓';
+    saveBtn.classList.add('ok');
+    unsavedEl.style.opacity = '.35';
+    setTimeout(function () {
+      saveBtn.textContent = '保存 ⌘↵';
+      saveBtn.classList.remove('ok');
+      unsavedEl.style.opacity = '1';
+    }, 600);
+  }
+  saveBtn.addEventListener('click', fireB);
+  document.getElementById('b-save').addEventListener('click', fireB);
+  document.getElementById('b-mid').addEventListener('click', function () {
+    stateB.target = 2;
+    this.classList.add('on');
+    document.getElementById('b-edge').classList.remove('on');
+    fireB();
+  });
+  document.getElementById('b-edge').addEventListener('click', function () {
+    stateB.target = 0;
+    this.classList.add('on');
+    document.getElementById('b-mid').classList.remove('on');
+    fireB();
+  });
+  document.getElementById('b-mode-card').addEventListener('click', function () {
+    stateB.both = false;
+    this.classList.add('on');
+    document.getElementById('b-mode-both').classList.remove('on');
+  });
+  document.getElementById('b-mode-both').addEventListener('click', function () {
+    stateB.both = true;
+    this.classList.add('on');
+    document.getElementById('b-mode-card').classList.remove('on');
+  });
+
+  /* ── 每帧 ───────────────────────────── */
+  function shadowFor(lift) {
+    if (lift <= 0.2) return '';
+    return '0 1px 2px rgba(62,52,46,.06), 0 ' + (8 + lift * 2).toFixed(1) + 'px ' +
+      (18 + lift * 4).toFixed(1) + 'px rgba(62,52,46,.10)';
+  }
+
+  function frame(now) {
+    /* A */
+    let ta = 0;
+    if (FREEZE_A !== null) ta = FREEZE_A;
+    else if (stateA.t0 !== null) ta = (now - stateA.t0) / 1000;
+    const settledA = (!stateA.on || FREEZE_A !== null) ? 0 : ta;
+    cardsA.forEach(function (c, i) {
+      let dx = 0, dy = 0;
+      if (stateA.on && settledA > 0) {
+        const ti = settledA - A.STAGGER * i;
+        dx = dxAt(ti, A); dy = dyAt(ti, A);
+      }
+      c.slot.style.left = (c.baseLeft + dx).toFixed(2) + 'px';
+      c.slot.style.top = (c.baseTop + dy).toFixed(2) + 'px';
+      c.card.style.boxShadow = shadowFor(-dy) || '';
+    });
+
+    /* B */
+    let tb = 0;
+    if (FREEZE_B !== null) tb = FREEZE_B;
+    else if (stateB.t0 !== null) tb = (now - stateB.t0) / 1000;
+    cardsB.forEach(function (c, i) {
+      let dx = 0, dy = 0;
+      if (tb > 0 && i === stateB.target) { dx = dxAt(tb, B); dy = dyAt(tb, B); }
+      c.slot.style.left = (c.baseLeft + dx).toFixed(2) + 'px';
+      c.slot.style.top = (c.baseTop + dy).toFixed(2) + 'px';
+      c.card.style.boxShadow = shadowFor(-dy) || '';
+    });
+    /* 稿纸：下沉 3px 回落到 0（160ms ease-out） */
+    if (stateB.both) {
+      let p = FREEZE_B !== null ? FREEZE_B : (stateB.t0 === null ? 1 : Math.min(1, tb / 0.16));
+      const sink = -3 * Math.sin(Math.PI * Math.min(1, p));
+      sheetB.style.top = (63 + sink).toFixed(2) + 'px';
+    } else {
+      sheetB.style.top = '63px';
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  if (FREEZE_A !== null) fireA();
+  if (FREEZE_B !== null) {
+    saveBtn.textContent = '已保存 ✓';
+    saveBtn.classList.add('ok');
+  }
+})();
+</script>
+</body>
+</html>
