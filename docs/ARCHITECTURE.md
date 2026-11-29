@@ -77,6 +77,7 @@ app/src/
     ├── ghost.rs         拖拽图像窗口
     ├── shell_open.rs    交给外壳：用默认程序打开路径（文件夹 = 在资源管理器打开）
     ├── log_file.rs      日志落盘：接管 stdout/stderr 写 %APPDATA%\clipline.chenclub.top\clipline.log
+    ├── clock.rs         本地时钟：今天本地 00:00 的时间戳（按日期分段用）
     └── tray.rs          托盘图标与菜单
 ~~~
 
