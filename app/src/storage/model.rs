@@ -97,6 +97,12 @@ pub struct ClipItem {
     pub image_uid: String,
     /// 文件卡：原始路径列表。
     pub files: Vec<PathBuf>,
+    /// 文件卡：与 `files` 一一对应的「这一项是不是目录」。
+    ///
+    /// 来源是 `item_file.is_dir`（入库时 stat 一次），读回内存后渲染层不用再碰文件系统；
+    /// 旧 JSON / 旧行没有这个字段时按空处理（全部当普通文件）。
+    #[serde(default)]
+    pub dir_flags: Vec<bool>,
     /// 记录时间（Unix 毫秒），用于保留期清理与排序。
     pub ts: i64,
     /// 是否收藏；收藏的卡片不参与保留期清理。
@@ -149,6 +155,7 @@ impl ClipItem {
             thumb_uid: String::new(),
             image_uid: String::new(),
             files,
+            dir_flags: Vec::new(),
             ts,
             pinned: false,
             paste_count: 0,
@@ -159,6 +166,16 @@ impl ClipItem {
             category_id: None,
             note: None,
         }
+    }
+
+    /// 文件卡里有多少个目录（`dir_flags` 与 `files` 对齐，比 `files` 短的部分当普通文件）。
+    pub fn dir_count(&self) -> usize {
+        self.dir_flags.iter().filter(|is_dir| **is_dir).count()
+    }
+
+    /// 文件卡的第一项是不是目录（标题用「文件夹」而不是文件名）。
+    pub fn first_is_dir(&self) -> bool {
+        self.dir_flags.first().copied().unwrap_or(false)
     }
 }
 

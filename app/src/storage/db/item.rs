@@ -121,7 +121,7 @@ impl Db {
     /// 新卡片插进来时由调用方把 `text` 换成摘要（`insert_item` 收全文单独入参），
     /// 需要全文（复制 / 预览 / 编辑）时走 `text_of`。
     pub fn load_items_in(&self, root: &Path) -> Vec<ClipItem> {
-        let files = self.files_by_item();
+        let files_with_flags = self.files_with_flags_by_item();
         let notes = self.notes_by_item();
         let images = self.images_by_item();
         let assets = self.asset_paths();
@@ -204,7 +204,14 @@ impl Db {
                 text,
                 image_path,
                 image_uid,
-                files: files.get(&item_uid).cloned().unwrap_or_default(),
+                files: files_with_flags
+                    .get(&item_uid)
+                    .map(|rows| rows.iter().map(|(path, _)| path.clone()).collect())
+                    .unwrap_or_default(),
+                dir_flags: files_with_flags
+                    .get(&item_uid)
+                    .map(|rows| rows.iter().map(|(_, is_dir)| *is_dir).collect())
+                    .unwrap_or_default(),
                 ts,
                 pinned,
                 paste_count,
@@ -475,22 +482,29 @@ impl Db {
             .ok()
     }
 
-    /// item_uid → 文件路径列表。
-    fn files_by_item(&self) -> HashMap<String, Vec<PathBuf>> {
-        let mut map: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    /// item_uid → [(路径, 是不是目录)]，按 `pos` 保序。
+    ///
+    /// 路径与 `is_dir` 一趟 SQL 拿完：原来只取路径，渲染层为了分文件夹和普通文件
+    /// 只能对每个路径 stat 一次，多选几十项时每帧都要摸文件系统。
+    fn files_with_flags_by_item(&self) -> HashMap<String, Vec<(PathBuf, bool)>> {
+        let mut map: HashMap<String, Vec<(PathBuf, bool)>> = HashMap::new();
         let Ok(mut statement) = self
             .conn
-            .prepare("SELECT item_uid, path FROM item_file ORDER BY item_uid, pos")
+            .prepare("SELECT item_uid, path, is_dir FROM item_file ORDER BY item_uid, pos")
         else {
             return map;
         };
         let Ok(rows) = statement.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)? != 0,
+            ))
         }) else {
             return map;
         };
-        for (uid, path) in rows.flatten() {
-            map.entry(uid).or_default().push(PathBuf::from(path));
+        for (uid, path, is_dir) in rows.flatten() {
+            map.entry(uid).or_default().push((PathBuf::from(path), is_dir));
         }
         map
     }
@@ -614,6 +628,10 @@ mod item_tests {
         db.insert_item(&mut item, &full).unwrap();
         let loaded = db.load_items_in(&root);
         assert_eq!(loaded[0].files, vec![PathBuf::from("C:\\a.txt"), dir]);
+        // is_dir 必须读回内存：渲染层靠它分文件夹与普通文件，不能每帧 stat。
+        assert_eq!(loaded[0].dir_flags, vec![false, true]);
+        assert_eq!(loaded[0].dir_count(), 1);
+        assert!(loaded[0].first_is_dir() == false);
         let is_dir: i64 = db
             .conn
             .query_row(
