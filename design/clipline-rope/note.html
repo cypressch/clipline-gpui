@@ -205,10 +205,12 @@
 <body>
 
 <header class="top">
-  <h1>备注 · 修订 4（纸底便签去透明 / 竖票 / 卡下票根）</h1>
+  <h1>备注 · 修订 6（纸底便签 / 卡下票根 —— 竖票下线）</h1>
   <p class="lede">
-    2026-11-28 按用户实机反馈重做三款常驻展示：<b>① 纸底便签保留，但去掉半透明</b>（原来 accent@7% 直接叠在卡面上，备注字和底下正文糊成一片）；<b>② 左上书签、③ 右缘页签双双下线</b>——备注是正文的补充，只露一个图标等于没显示。
-    新两款都<b>带纸、带字、有支撑</b>：<b>B 竖票</b>从夹嘴里竖起来（夹子只压住票的下缘 5px），<b>C 卡下票根</b>塞在纸下沿、上缘被纸压住，两款都不是悬空贴上去的。<b>修订 4 只改 B 一处</b>：原「横票」压在纸面上、夹子正好横穿文字，改成竖票后文字整块在夹子之上。
+    <b>修订 6（2026-11-29，用户定）：竖票下线</b>，「备注展示」只剩 <b>A 纸底便签（默认）</b> 与 <b>C 卡下票根</b>；设置页那一段也从三款改成两款。下面 B 小节与表格里的「竖票」行<b>标记为已下线、保留作历史</b>，实装时删掉 <code>ticket</code> 分支。
+    <br><br>
+    2026-11-28 修订 4 的背景（仍成立的部分）：<b>① 纸底便签保留，但去掉半透明</b>（原来 accent@7% 直接叠在卡面上，备注字和底下正文糊成一片）；<b>② 左上书签、③ 右缘页签双双下线</b>——备注是正文的补充，只露一个图标等于没显示。
+    剩下一款都<b>带纸、带字、有支撑</b>：<b>C 卡下票根</b>塞在纸下沿、上缘被纸压住，不是悬空贴上去的。
     尺寸仍按实机 1:1：卡 180×204·r10、预览 640×360。本页只做评审，不参与 UI 验收。
     </p>
 </header>
@@ -319,7 +321,7 @@
   <section class="block">
     <h2><span class="idx">2</span>备注常驻显示 · 三套（全部不透明纸、全部露字）</h2>
     <p class="hint">
-      三款都是<b>常显正文</b>，不做「点图标才展开」——备注是对卡片内容的补充，藏起来就失去意义。<b>纸面一律纯白 #FFFFFF</b>（比卡面 #FFFDFB 亮一档，读作“另外贴了一张纸”），边用实色，<b>全程不用 alpha 叠在正文上</b>，这是这次的核心修正。
+      现剩两款、都是<b>常显正文</b>，不做「点图标才展开」——备注是对卡片内容的补充，藏起来就失去意义。<b>纸面一律纯白 #FFFFFF</b>（比卡面 #FFFDFB 亮一档，读作“另外贴了一张纸”），边用实色，<b>全程不用 alpha 叠在正文上</b>，这是这次的核心修正。
     </p>
 
     <div class="cards">
@@ -344,7 +346,7 @@
           <p class="text">浏览器 https://gpui.rs/docs 这是要读的第二篇，先别处理</p>
           <span class="src">浏览器</span>
         </div>
-        <figcaption class="cap"><b>B 竖票 <span class="badge-rec">改</span></b><span class="dim">164×31~46 · 票底落在纸顶 · 下缘 11px 被夹子咬住</span><br>中英混排 <b>DataGrip配置文件</b> = 92.8 &lt; 144 → <b>1 行 31 高</b>（不是硬切成两行 46）；文字整块在夹子之上，不占正文。</figcaption>
+        <figcaption class="cap"><b>B 竖票 <span class="badge-rec" style="background:#F3F0EE;color:#8A8683;border-color:#E4DAD1">已下线</span></b><span class="dim">164×31~46 · 票底落在纸顶 · 下缘 11px 被夹子咬住</span><br>2026-11-29 用户定下线（卡片上方不再放任何备注元素，那个位置留给多选吊牌）；此图与数值仅作历史。</figcaption>
       </figure>
 
       <figure class="col">
@@ -361,7 +363,7 @@
     </div>
 
     <div class="rules">
-      <div class="rule"><i></i><span><b>三款都常显正文</b>：便签 1 行 18 字；竖票/票根最多 2 行（可用宽 144，按字宽换行），超出「…」；不做「点图标展开」。</span></div>
+      <div class="rule"><i></i><span><b>两款都常显正文</b>：便签 1 行 18 字；票根最多 2 行（可用宽 144，按字宽换行），超出「…」；不做「点图标展开」。</span></div>
       <div class="rule"><i></i><span><b>去透明（硬）</b>：纸面 #FFFFFF、边 #E8DFD8 / #E4DAD1、左 2px accent 实色，<b>禁止任何 @alpha 底垫在正文上</b>；悬停只换到 #FFF7F4（实色）。</span></div>
       <div class="rule"><i></i><span><b>B 靠夹子支撑、且不挡字</b>：票 <b>164 宽（left/right 8）· top = −票高</b>（票底永远落在纸顶 y0），夹子 z 更高压住票底；文字从票顶 +5 起，全部在夹子咬合区之上，一个字都不被遮。</span></div>
       <div class="rule"><i></i><span><b>换行按「字宽」算，不按固定字数硬切（修订 5）</b>：单行可用宽 = <code>164 − 2 − 10 − 8 = 144</code>，<code>字宽 = 中文/全角 11、ASCII 6.1</code>，<code>行数 = ceil(总宽 / 144)</code>，最多 2 行。反例：<code>DataGrip配置文件</code> 只有 8×6.1+4×11 = <b>92.8</b> &lt; 144 → <b>必须 1 行</b>（旧规格按 10 字硬切会切成两行，票白多出 15px）。</span></div>
@@ -377,12 +379,12 @@
 
   <!-- ③ 组合矩阵 + Esc -->
   <section class="block">
-    <h2><span class="idx">3</span>分类标记 × 备注展示：9 种组合逐个查重叠</h2>
+    <h2><span class="idx">3</span>分类标记 × 备注展示：6 种组合逐个查重叠</h2>
     <p class="hint">
-      两个设置项各是单选，共 <b>3×3 = 9 种组合</b>。改款之后<b>已经没有任何一格需要额外规则</b>：B 竖票在纸外（top −46…0），跟纸顶色带、左上标签、整纸淡染都不碰；C 票根在纸下。剩下的只是正文行数这种排版代价。
+      两个设置项各是单选，共 <b>2×3 = 6 种组合</b>（竖票列已下线，保留在表里作历史）。<b>已经没有任何一格需要额外规则</b>：C 票根在卡下，跟纸顶色带、左上标签、整纸淡染都不碰。剩下的只是正文行数这种排版代价。
     </p>
     <table>
-      <thead><tr><th>分类标记 ＼ 备注</th><th>A 纸底便签（纸内底部）</th><th>B 竖票（夹子上方、纸外）</th><th>C 卡下票根（卡片下方）</th></tr></thead>
+      <thead><tr><th>分类标记 ＼ 备注</th><th>A 纸底便签（纸内底部）</th><th style="color:#8A8683">B 竖票（已下线）</th><th>C 卡下票根（卡片下方）</th></tr></thead>
       <tbody>
         <tr>
           <td><b>顶部色带</b>（纸顶 3px）</td>
@@ -407,9 +409,9 @@
 
     <div class="rules">
       <div class="rule"><i></i><span><b>硬约束不变</b>：<b>纸顶 3px 只属于分类色带</b>；备注的合法位置只有三个——纸内底部（A）、<b>纸外顶部、被夹子咬住（B）</b>、卡片下沿塞在纸下（C）。</span></div>
-      <div class="rule"><i></i><span><b>9 格里没有任何一格会让卡片变高</b>：三款都在卡片既有高度内或卡片外；正文行数 4 → 3（A 便签）或 2（标签 × A），不影响网格对齐。</span></div>
+      <div class="rule"><i></i><span><b>没有任何一格会让卡片变高</b>：两款都在卡片既有高度内或卡片外；正文行数 4 → 3（A 便签）或 2（标签 × A），不影响网格对齐。</span></div>
       <div class="rule"><i></i><span><b>同一时刻只有一款</b>：设置单选，不存在一条备注既显示便签又显示小票。</span></div>
-      <div class="rule"><i></i><span><b>三款都可点</b>：点它开输入条（输入条贴在被点卡片下沿 +8，208×34）；B/C 打开时自身淡出 90ms。</span></div>
+      <div class="rule"><i></i><span><b>两款都可点</b>：点它开输入条（输入条贴在被点卡片下沿 +8，208×34）；B/C 打开时自身淡出 90ms。</span></div>
     </div>
 
     <h3 style="margin-top:22px;font-size:13px;font-weight:600">Esc 归属：输入条打开时，Esc 只能关输入条</h3>
@@ -462,7 +464,7 @@
         <tr><td><b>A 纸底便签</b></td><td class="n">left 12 · right 12 · bottom 30 · h22 · r4 · 底 <b>#FFFFFF</b> · 边 1 #E8DFD8 · 左 2 accent · hover #FFF7F4</td><td><b>可点</b>；1 行 18 字；<b>底不再半透明</b>（原来 accent@7%）</td></tr>
         <tr><td><b>B 竖票</b></td><td class="n"><b>164 宽（left/right 8）</b>· 高 <b>5+行数×15+11</b>（31/46）· top = <b>−票高</b>（票底 = 纸顶 y0）· r 上3 下0 · 白底 · 边 1 #E4DAD1 · 左 2 accent · pad 5 8 11 10 · 字 11/15 · <b>行数按字宽算（可用宽 144；中文 11、ASCII 6.1）</b></td><td>最多 2 行，<b>行数按字宽算</b>（1 行 31 / 2 行 46），<b>文字整块在夹子顶之上</b>；票底与纸顶齐平，下缘留 11px 空白正好被夹子咬住（夹子 z 更高）；<b>不占正文</b>（4 行不变）；输入条打开时淡出 90ms；<b>卡片上方需 ≥50px 空</b>（纸顶 y86，票顶落在 y40，够）</td></tr>
         <tr><td><b>C 卡下票根</b></td><td class="n">left 8 · right 8（164 宽）· top <b>198</b> · 高 <b>max(34, 4+行数×15+4)</b>（34/38）· r 上0 下4 · 白底 · 边 1 #E4DAD1（上边不画）· 左 2 accent · pad 8 8 8 10 · 字 11/15 · 两颗 5px accent 绳结 · <b>z 在纸下</b></td><td>最多 2 行、<b>1 行也保底 34 高</b>；<b>票是卡片的兄弟层、卡 z-index 更高</b> → 上缘 6px 被纸压住 = 不悬空；左右各一颗 5px 绳结；不占正文；卡下沿到胶囊行 &lt;34 退回 A</td></tr>
-        <tr><td>三款共通</td><td class="n">纸面 #FFFFFF · 字 11（便签本体 11/13）· 左 2px accent · 全部可点开输入条</td><td><b>禁 alpha 底垫字</b>；同一时刻只显示一款</td></tr>
+        <tr><td>两款共通</td><td class="n">纸面 #FFFFFF · 字 11（便签本体 11/13）· 左 2px accent · 全部可点开输入条</td><td><b>禁 alpha 底垫字</b>；同一时刻只显示一款</td></tr>
         <tr><td>预览块</td><td class="n">宽 596 · 左 3 accent · 边 1 #E7DFD8 · 12/18 · 最多 3 行</td><td>正文后、页脚前；无备注不画（详见 preview.html）</td></tr>
         <tr><td>右键菜单</td><td class="n">文字/链接/颜色 215（6 行）· 图片/文件 183（5 行）</td><td>已实现，保留</td></tr>
       </tbody>
@@ -470,10 +472,10 @@
 
     <h3 style="margin-top:22px;font-size:13px;font-weight:600">设置 → 外观 → 分类与备注（这一行要改）</h3>
     <div class="rules">
-      <div class="rule"><i></i><span><b>「备注展示」只剩三款</b>：<b>纸底便签（默认）</b> / <b>竖票</b> / <b>卡下票根</b>。书签、右缘页签、顶部高亮条三款全部下线。</span></div>
-      <div class="rule"><i></i><span><b>不再有互斥/置灰</b>：三款与三种分类标记 9 种组合全部可以直接共存，没有任何一格要额外规则（修订 4 之后连「标签下移」也不需要了）。</span></div>
-      <div class="rule"><i></i><span>字段：<code>note_card_style: "strip"|"ticket"|"stub"</code>（旧的 <code>bookmark</code>/<code>edge</code>/<code>topbar</code> 读到一律回落 <code>strip</code>，不做数据迁移）；其余字段不动。</span></div>
-      <div class="rule"><i></i><span>i18n：<code>note_style_strip</code> 保留（文案「纸底便签」）、<code>note_style_bookmark</code> → <code>note_style_ticket</code>（「竖票」）、<code>note_style_edge</code> → <code>note_style_stub</code>（「卡下票根」）；<b>删掉 <code>note_style_bookmark/edge</code> 两个键</b>。</span></div>
+      <div class="rule"><i></i><span><b>「备注展示」只剩两款（修订 6）</b>：<b>纸底便签（默认）</b> / <b>卡下票根</b>。<b>竖票、书签、右缘页签、顶部高亮条全部下线</b>。</span></div>
+      <div class="rule"><i></i><span><b>不再有互斥/置灰</b>：两款与三种分类标记 6 种组合全部可以直接共存，没有任何一格要额外规则。</span></div>
+      <div class="rule"><i></i><span>字段：<code>note_card_style: "strip"|"stub"</code>（旧的 <code>bookmark</code>/<code>edge</code>/<code>topbar</code>/<code>ticket</code> 读到一律回落 <code>strip</code>，不做数据迁移）；其余字段不动。</span></div>
+      <div class="rule"><i></i><span>i18n：<code>note_style_strip</code>（「纸底便签」）、<code>note_style_stub</code>（「卡下票根」）；<b>删掉 <code>note_style_ticket</code> 键</b>。</span></div>
     </div>
   </section>
 
