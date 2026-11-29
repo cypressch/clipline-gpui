@@ -11,6 +11,7 @@ use gpui_kit::*;
 mod cards;
 pub(crate) mod category;
 pub(crate) mod clip;
+mod fileicon;
 mod fold;
 mod jolt;
 mod menu;
@@ -93,6 +94,8 @@ pub struct LineView {
     page_size: usize,
     /// 正在预览的卡片 id。
     preview: Option<u64>,
+    /// 无边框大图：从预览里的图片格点开，路径 + 打开时刻（120ms 淡入）。
+    image_peek: Option<(std::path::PathBuf, Instant)>,
     /// 预览浮层在窗口内的范围，用于判断点击是否落在预览卡片内。
     preview_bounds: Option<Bounds<Pixels>>,
     /// 预览打开动画的起点（落回绳上 + 淡入）。
@@ -354,7 +357,11 @@ impl LineView {
                 if crate::platform::esc_hook::take_escape() {
                     let _ = this.update(cx, |view, cx| {
                         // Esc 关菜单优先于关预览（菜单是最上层）。
-                        if view.menu.is_some() {
+                        if view.image_peek.is_some() {
+                            // 大图是最上层（比菜单、预览都上）：先关它。
+                            view.image_peek = None;
+                            cx.notify();
+                        } else if view.menu.is_some() {
                             view.close_menu(cx);
                         } else if view.note_target.is_some() {
                             // 备注输入条开着：Esc 只收输入条，不能把整根绳子收起来
@@ -477,6 +484,7 @@ impl LineView {
             scroll_accum: 0.0,
             page_size: 8,
             preview: None,
+            image_peek: None,
             preview_bounds: None,
             preview_at: None,
             preview_closing: None,
@@ -869,6 +877,12 @@ impl LineView {
     fn preview_card(&mut self, id: u64, cx: &mut Context<Self>) {
         self.editing = None;
         self.open_preview(id, cx);
+        cx.notify();
+    }
+
+    /// 打开无边框大图（点预览里的某张图片）：只记路径与时刻，帧由渲染层预约。
+    pub(super) fn open_peek(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        self.image_peek = Some((path, Instant::now()));
         cx.notify();
     }
 

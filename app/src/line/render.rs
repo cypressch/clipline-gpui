@@ -24,6 +24,30 @@ fn pill_width_est(name: &str) -> f32 {
     26. + text
 }
 
+/// 计数吊牌几何（稿：40×24，left 136 / top −30 —— 卡外右上角）。
+const TAG_W: f32 = 40.0;
+/// 吊牌高度。
+const TAG_H: f32 = 24.0;
+/// 吊牌左边（136..176，正好在卡片 180 宽之内、夹子 81..99 之外）。
+const TAG_LEFT: f32 = 136.0;
+/// 吊牌顶边：负数表示在卡片上沿之上。
+const TAG_TOP: f32 = -30.0;
+/// 细绳长度：吊牌下沿（−30 + 24 = −6）往下 6px 正好接到卡片上沿 y = 0。
+/// 用户 2026-11-29 专门提过这根绳不能忘 —— 少了它吊牌就是浮着的。
+const TAG_THREAD: f32 = 6.0;
+
+/// 多选堆叠的「＋N」：N = 总项数 − 1，超过 99 显示 99+；只有一项时返回 None（不画纸边也不画吊牌）。
+fn stack_badge(total: usize) -> Option<String> {
+    let rest = total.saturating_sub(1);
+    if rest == 0 {
+        return None;
+    }
+    Some(format!(
+        "＋{}",
+        if rest > 99 { "99+".to_string() } else { rest.to_string() }
+    ))
+}
+
 /// 整条胶囊行的估算宽度（含胶囊之间的 4px 间距）。
 fn pill_row_width(categories: &[crate::storage::model::Category]) -> f32 {
     if categories.is_empty() {
@@ -149,11 +173,13 @@ impl Render for LineView {
         } else {
             Vec::new()
         };
-        // 卡片 150 宽 + 14 间距；按窗口宽度自适应能放几张，右侧给折叠卡留位。
-        let right_reserve = fold_ranges.len() as f32 * 190.0;
-        let max_cards = (((width.as_f32() - 48.0 - right_reserve) / 190.0).floor() as usize)
-            .max(1)
-            .min(14);
+        // 卡片消失边界：绳的两端只留 EDGE_PAD，卡片一直滑到离屏幕边 10px 才消失
+        // （用户 2026-11-29：以前按整页宽居中裁，两侧黑边太宽，像卡片在屏中间就没了）。
+        const EDGE_PAD: f32 = 10.0;
+        // 舞台＝窗口去掉左右各 10px，再给右侧折叠卡留位；能放几张由舞台宽算。
+        let right_reserve = fold_ranges.len() as f32 * PITCH;
+        let stage_w = (width.as_f32() - EDGE_PAD * 2.0 - right_reserve).max(180.0);
+        let max_cards = ((stage_w / PITCH).floor() as usize).max(1).min(14);
         let filter = self.filter;
         let favorites_only = self.favorites_only;
         let filtered: Vec<&clipboard::ClipItem> = self
@@ -253,6 +279,12 @@ impl Render for LineView {
                     // 这样卡片、按钮等会先设置 swallow_blank 的目标也不会挡住关闭；
                     // 点在预览卡片内部则保持预览与原有交互。
                     if this.preview.is_some() {
+                        // 大图（比预览还上一层）开着时，这一下只归它：预览先留着，
+                        // 不然一下点击会把大图和预览两层一起关掉，就不是「逐层关」了。
+                        if this.image_peek.is_some() {
+                            this.swallow_blank = true;
+                            return;
+                        }
                         let inside = this
                             .preview_bounds
                             .map(|bounds| bounds.contains(&event.position))
@@ -450,11 +482,11 @@ impl Render for LineView {
         self.page_size = max_cards;
         // 动画结束后把位移对齐到当前页，避免筛选变化后残留越界。
         if !self.scroll_animating {
-            self.scroll_target = (page * max_cards) as f32 * 190.0;
+            self.scroll_target = (page * max_cards) as f32 * PITCH;
             self.scroll_offset = self.scroll_target;
         }
         let offset = self.scroll_offset;
-        let first = ((offset / 190.0).floor().max(0.0) as usize).saturating_sub(1);
+        let first = ((offset / PITCH).floor().max(0.0) as usize).saturating_sub(1);
         // 新卡片落绳动画进度：0.22 秒内从上方滑入。
         let drop_in = self.drop_in.and_then(|(id, start)| {
             let progress = (start.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0);
@@ -468,11 +500,12 @@ impl Render for LineView {
             self.drop_in = None;
         }
         let mut card_centers: HashMap<u64, Point<Pixels>> = HashMap::new();
-        // 整行按可视卡片数居中；只渲染当前页 + 两张滚动缓冲，并裁在本页范围内。
-        let row_w = max_cards as f32 * 190.0 - 10.0;
-        // 左右留同样的 24px 边距，卡片消失边界与右侧对称。
-        let row_start = ((width.as_f32() - right_reserve - row_w) / 2.0).max(24.0);
-        let page_w = row_w.max(1.0);
+        // 一页卡片实际占宽（n 张卡 + n−1 个间隙）。
+        let used_w = max_cards as f32 * PITCH - (PITCH - 180.0);
+        // 卡片块在舞台里居中：舞台比整页宽时多出来的空隙平均分到左右，
+        // 但裁切边界始终是舞台边（离屏幕 10px），所以滚动时卡片能一直滑到屏幕边。
+        let block_inset = ((stage_w - used_w) / 2.0).max(0.0);
+        let row_start = EDGE_PAD;
         // 正在被拖拽归类的卡片 id：本体不跟手（重绘整棵树太贵），只抬起 + 强调色环。
         let drag_id = self
             .cat_drag_card
@@ -482,7 +515,7 @@ impl Render for LineView {
             .absolute()
             .left(px(row_start))
             .top(px(0.))
-            .w(px(page_w))
+            .w(px(stage_w))
             .h_full()
             .overflow_hidden();
         for (index, item) in visible_items.iter().enumerate().skip(first).take(max_cards + 2) {
@@ -501,7 +534,7 @@ impl Render for LineView {
                 jolt_dx = 0.0;
                 jolt_dy = 0.0;
             }
-            let x = px(PITCH * index as f32) - px(offset) + px(wind_dx + jolt_dx);
+            let x = px(block_inset) + px(PITCH * index as f32) - px(offset) + px(wind_dx + jolt_dx);
             let center = px(row_start) + x + px(90.0);
             let row_y = px(rope_y(center.as_f32(), width.as_f32())) - px(2.0);
             // 悬停上浮 + 新卡片落绳位移 + 风动上下飘 + 反馈动效微抬（dy 为负 = 被抬起来）。
@@ -886,80 +919,112 @@ impl Render for LineView {
                     }
                 }
                 clipboard::Kind::File => {
-                    // 文件卡：显示第一个文件名，多文件再补一个数量；源文件不在了就置灰并标注。
+                    // 文件卡：44×54 纸型图标（十族）+ 文件名 + 元信息；
+                    // 首项是图片且解码出了缩略图时直接铺满（多选图片就是「首张铺满 + 堆叠」）。
                     let missing = item_missing(item);
                     let ink = if missing { palette.ink_soft } else { palette.ink };
-                    let first = item
-                        .files
-                        .first()
-                        .and_then(|path| path.file_name())
-                        .map(|name| name.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "文件".to_string());
-                    let mut detail = item
-                        .files
-                        .first()
-                        .and_then(|path| path.extension())
-                        .map(|ext| ext.to_string_lossy().to_uppercase())
-                        .unwrap_or_default();
-                    if item.files.len() > 1 {
-                        detail = format!("+{} 个文件", item.files.len() - 1);
-                    }
-                    let ext_label = if item.files.len() > 1 {
-                        format!("+{}", item.files.len() - 1)
+                    // 缩略图：只有「文件卡但已经解码过首张图」才会有（来源文件还在时才算）。
+                    let thumb = if missing {
+                        None
                     } else {
-                        detail.clone()
+                        item.thumb_path.clone().or_else(|| item.image_path.clone())
                     };
-                    let mut file_body = div()
-                        .pt(px(body_top))
-                        .px(px(12.))
-                        .size_full()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .overflow_hidden()
-                        .child(
+                    match thumb {
+                        Some(path) => div()
+                            .absolute()
+                            .inset_0()
+                            .overflow_hidden()
+                            .rounded_tl(rs(10.))
+                            .rounded_tr(rs(10.))
+                            .rounded_bl(rs(10.))
+                            .rounded_br(rs(10.))
+                            .child(
+                                img(path)
+                                    .w_full()
+                                    .h_full()
+                                    .object_fit(ObjectFit::Cover)
+                                    .rounded(rs(10.)),
+                            )
+                            .into_any_element(),
+                        None => {
+                            // 图标：拿第一项的路径判族（目录优先于扩展名）。
+                            let first = item.files.first();
+                            let first_is_dir = item.first_is_dir();
+                            let icon = match first {
+                                Some(path) => fileicon::card_icon(path, first_is_dir),
+                                None => fileicon::card_icon(std::path::Path::new("unknown"), false),
+                            };
+                            // 标题：第一项的文件名（文件夹就是文件夹名）。
+                            let name = first
+                                .and_then(|path| path.file_name())
+                                .map(|name| name.to_string_lossy().to_string())
+                                .unwrap_or_else(|| {
+                                    crate::shell::i18n::t(lang, "file").to_string()
+                                });
+                            // 元信息：替代原来那个「+N 个文件」，不再与吊牌重复报数。
+                            let total = item.files.len();
+                            let dirs = item.dir_count();
+                            let meta = if total == 0 {
+                                String::new()
+                            } else if dirs == total {
+                                crate::shell::i18n::count_label(lang, total, "folder")
+                            } else if dirs == 0 {
+                                crate::shell::i18n::count_label(lang, total, "file")
+                            } else {
+                                crate::shell::i18n::count_label(lang, total, "items")
+                            };
+                            // 稿：图标 44×54 水平居中 · top 46；文件名 11.5px 单行 148 宽；
+                            // 图标↔文件名 8px；文件名↔元信息 4px；元信息 10px。
                             div()
-                                .w(px(54.))
-                                .h(px(66.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .bg(rgb(0xF6F3F1))
-                                .rounded_tl(rs(8.))
-                                .rounded_tr(rs(8.))
-                                .rounded_bl(rs(8.))
-                                .rounded_br(rs(8.))
+                                .absolute()
+                                .inset_0()
+                                .overflow_hidden()
                                 .child(
                                     div()
-                                        .px_1()
-                                        .bg(rgb(0x4C4844))
-                                        .rounded_tl(rs(4.))
-                                        .rounded_tr(rs(4.))
-                                        .rounded_bl(rs(4.))
-                                        .rounded_br(rs(4.))
-                                        .text_xs()
-                                        .text_color(rgb(0xEFE9E4))
-                                        .child(ext_label),
-                                ),
-                        )
-                        .child(div().h(px(10.)))
-                        .child(
-                            div()
-                                .w_full()
-                                .text_xs()
-                                .text_color(ink)
-                                .overflow_hidden()
-                                .child(first),
-                        );
-                    if missing {
-                        file_body = file_body.child(
-                            div()
-                                .text_xs()
-                                .text_color(palette.accent)
-                                .child(crate::shell::i18n::t(lang, "missing")),
-                        );
+                                        .absolute()
+                                        .left(px(68.))
+                                        .top(px(46.))
+                                        .w(px(fileicon::CARD_ICON_W))
+                                        .h(px(fileicon::CARD_ICON_H))
+                                        .child(icon),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left(px(16.))
+                                        .top(px(108.))
+                                        .w(px(148.))
+                                        .text_size(px(11.5))
+                                        .text_color(ink)
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(name),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left(px(16.))
+                                        .top(px(126.))
+                                        .w(px(148.))
+                                        .text_size(px(10.))
+                                        .text_color(if missing {
+                                            palette.accent
+                                        } else {
+                                            rgb(0x6B6763)
+                                        })
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(if missing {
+                                            crate::shell::i18n::t(lang, "missing").to_string()
+                                        } else {
+                                            meta
+                                        }),
+                                )
+                                .into_any_element()
+                        }
                     }
-                    file_body.into_any_element()
                 }
             };
             // 点击卡片把内容写回剪贴板，并短暂显示「已复制」。
@@ -1043,6 +1108,46 @@ impl Render for LineView {
             } else {
                 (None, note_mark)
             };
+            // 多选堆叠：只画第一项，后面几项用两张「幽灵纸」露纸边，剩余数量写在绳上的红吊牌里。
+            // 幽灵纸必须画在卡片之前（GPUI 没有 z-index，后画的压住先画的），
+            // 而且必须是卡片的**兄弟**节点：写进卡片子层会盖住正文。
+            let stack_rest = if item.kind == clipboard::Kind::File {
+                item.files.len().saturating_sub(1)
+            } else {
+                0
+            };
+            if stack_rest >= 1 {
+                for (dx, dy) in [(9.0, 8.0), (5.0, 4.0)] {
+                    cards_surface = cards_surface.child(
+                        div()
+                            .absolute()
+                            .left(x + px(dx))
+                            .top(y + px(dy))
+                            .w(px(180.))
+                            .h(px(204.))
+                            // 两层叠出 1px 描边：直接画 border 会改尺寸。
+                            .bg(rgb(0xE3D9CF))
+                            .rounded_tl(rs(10.))
+                            .rounded_tr(rs(10.))
+                            .rounded_bl(rs(10.))
+                            .rounded_br(rs(10.))
+                            // 幽灵纸不画阴影：两层 shadow 叠在卡片右侧会拉出一条灰带（稿的「实现红线」）。
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(1.))
+                                    .top(px(1.))
+                                    .w(px(178.))
+                                    .h(px(202.))
+                                    .bg(rgb(0xFBF7F2))
+                                    .rounded_tl(rs(9.))
+                                    .rounded_tr(rs(9.))
+                                    .rounded_bl(rs(9.))
+                                    .rounded_br(rs(9.)),
+                            ),
+                    );
+                }
+            }
             if let Some(mark) = note_mark_behind {
                 cards_surface = cards_surface.child(
                     // 这层必须跟卡片同尺寸：票根和便签用的是 left/right 对边定位，
@@ -1094,8 +1199,102 @@ impl Render for LineView {
                 // 便签条（Strip）走卡片子层；竖票 / 票根已经作为兄弟节点在上面画过了。
                 note_on_paper.then(|| note_mark_for_card.take()).flatten(),
             ));
+            // 计数吊牌：卡外右上方（left 136 / top −30），骑在卡片上沿外侧 ——
+            // 卡里四个角全被占了（色带 / 编号 / 悬停 ✕ / 来源徽标），塞进去只能压正文。
+            // 画在卡片之后：吊牌是「挂上去的」，必须压在卡边之上。
+            if let Some(badge) = stack_badge(stack_rest + 1) {
+                const ROPE: u32 = 0xAC9E9D;
+                cards_surface = cards_surface.child(
+                    div()
+                        .absolute()
+                        .left(x + px(TAG_LEFT))
+                        .top(y + px(TAG_TOP))
+                        .w(px(TAG_W))
+                        .h(px(TAG_H))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(palette.accent)
+                        .rounded_tl(rs(6.))
+                        .rounded_tr(rs(6.))
+                        .rounded_bl(rs(6.))
+                        .rounded_br(rs(6.))
+                        .shadow_md()
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(rgb(0xFFFFFF))
+                                .child(badge),
+                        )
+                        // 穿孔：吊牌顶部正中一颗 4×4 的绳色圆（绳子从这里穿进去）。
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(18.))
+                                .top(px(3.))
+                                .w(px(4.))
+                                .h(px(4.))
+                                .bg(rgb(ROPE))
+                                .rounded_tl(rs(9.))
+                                .rounded_tr(rs(9.))
+                                .rounded_bl(rs(9.))
+                                .rounded_br(rs(9.)),
+                        )
+                        // 细绳：吊牌下沿往下 6px，正好接到卡片上沿（缺了这 6px 吊牌就是浮着的）。
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(19.5))
+                                .top(px(TAG_H))
+                                .w(px(1.))
+                                .h(px(TAG_THREAD))
+                                .bg(rgb(ROPE)),
+                        ),
+                );
+            }
         }
         layer = layer.child(cards_surface);
+        // 消失边界的阴影：卡片滑到舞台边不是被硬切，而是「滑进影子里」。
+        //
+        // 两段 28px 宽的黑色线性渐变（外侧 14% → 内侧透明），画在卡片之后、其他元素之前：
+        // 窗口本身是透明的，所以只能叠一层半透明黑；它对任何壁纸都能读作「边缘的阴影」。
+        // 宽度取 28：卡宽 180，阴影超过 1/6 卡宽就会看着像遮罩而不是阴。
+        const EDGE_SHADE_W: f32 = 28.0;
+        /// 阴影带的纵向范围：绳子（y≈84）上下各留一点，到票根底部为止。
+        const EDGE_SHADE_TOP: f32 = 60.0;
+        const EDGE_SHADE_H: f32 = 290.0;
+        let shade_left = linear_gradient(
+            90.,
+            linear_color_stop(rgba(0x00000024), 0.),
+            linear_color_stop(rgba(0x00000000), 1.),
+        );
+        let shade_right = linear_gradient(
+            90.,
+            linear_color_stop(rgba(0x00000000), 0.),
+            linear_color_stop(rgba(0x00000024), 1.),
+        );
+        layer = layer
+            .child(
+                div()
+                    .absolute()
+                    .left(px(EDGE_PAD))
+                    // 只压卡片带（绳子 y≈84 到卡片底部 + 票根），不铺满整窗：
+                    // 窗口是透明的，铺满会在没卡片的地方把桌面也压出一条灰带。
+                    .top(px(EDGE_SHADE_TOP))
+                    .w(px(EDGE_SHADE_W))
+                    .h(px(EDGE_SHADE_H))
+                    .bg(shade_left),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(EDGE_PAD + stage_w - EDGE_SHADE_W))
+                    .top(px(EDGE_SHADE_TOP))
+                    .w(px(EDGE_SHADE_W))
+                    .h(px(EDGE_SHADE_H))
+                    .bg(shade_right),
+            );
         self.card_centers = card_centers;
         // 右侧常驻折叠卡：跟普通卡片一样挂在绳子上，位置固定在最右侧几格。
         let fold_total = fold_ranges.len();
@@ -1104,7 +1303,7 @@ impl Render for LineView {
             let count = *count;
             // 从右往左排：最后一格贴着右边距。
             let slot = index as f32 - fold_total as f32;
-            let x = width - px(24.) + px(190.0 * slot);
+            let x = width - px(24.) + px(PITCH * slot);
             let center = x + px(90.0);
             let y = px(rope_y(center.as_f32(), width.as_f32())) - px(2.0);
             layer = layer.child(
@@ -1801,7 +2000,7 @@ impl Render for LineView {
         if let Some(family) = theme::ui_font_family(&prefs) {
             layer = layer.font_family(family);
         }
-        for overlay in self.render_overlays(lang, palette, width, window.viewport_size().height, cx) {
+        for overlay in self.render_overlays(lang, palette, width, window.viewport_size().height, window, cx) {
             layer = layer.child(overlay);
         }
         // 右键菜单最后画：压在卡片与底栏之上（预览开着时不会出现，不会互相遮挡）。
@@ -2013,5 +2212,33 @@ mod pill_width_tests {
         let one = pill_row_width(&[make("提示词")]);
         let two = pill_row_width(&[make("提示词"), make("代码快")]);
         assert!(two > one);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{stack_badge, TAG_H, TAG_LEFT, TAG_THREAD, TAG_TOP, TAG_W};
+
+    /// 堆叠吊牌：只有一项时不画；两项起「＋1」；超过 99 封顶「＋99+」。
+    #[test]
+    fn stack_badge_counts_the_rest() {
+        assert_eq!(stack_badge(0), None);
+        assert_eq!(stack_badge(1), None);
+        assert_eq!(stack_badge(2).as_deref(), Some("＋1"));
+        assert_eq!(stack_badge(9).as_deref(), Some("＋8"));
+        // 稿子口径：剩余 > 99 才封顶「99+」，恰好 99 仍写「＋99」。
+        assert_eq!(stack_badge(100).as_deref(), Some("＋99"));
+        assert_eq!(stack_badge(101).as_deref(), Some("＋99+"));
+        assert_eq!(stack_badge(128).as_deref(), Some("＋99+"));
+    }
+
+    /// 吊牌几何：细绳必须**正好**把吊牌下沿连到卡片上沿（用户点名的那根绳）。
+    #[test]
+    fn tag_thread_reaches_the_card() {
+        assert_eq!(TAG_TOP + TAG_H + TAG_THREAD, 0.0, "细绳末端要落在卡片上沿 y=0");
+        assert!(TAG_TOP + TAG_H < 0.0, "吊牌整体在卡外，不压卡内角标");
+        assert_eq!(TAG_LEFT + TAG_W, 176.0, "吊牌右缘 176，仍在 180 宽的卡之内");
+        // 夹子居中占 81..99，吊牌从 136 起 —— 两者不相交。
+        assert!(TAG_LEFT >= 99.0);
     }
 }

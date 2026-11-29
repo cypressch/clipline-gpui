@@ -12,6 +12,7 @@ impl LineView {
         palette: Palette,
         width: Pixels,
         height: Pixels,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut out = Vec::new();
@@ -40,11 +41,20 @@ impl LineView {
             if let Some(item) = self.items.iter().find(|item| item.id == preview_id) {
                 // 列表里只有 160 字摘要：预览要看全文，按需从库里取一次。
                 let body = clipboard::full_text(item.id).unwrap_or_else(|| item.text.clone());
+                // 多选的两种形态：全是图片（有缩略图）→ 图片网格；否则文件/文件夹列表。
+                let multi = item.kind == clipboard::Kind::File && item.files.len() > 1;
+                let multi_images = multi && (item.thumb_path.is_some() || item.image_path.is_some());
+                let all_dirs = item.kind == clipboard::Kind::File
+                    && !item.files.is_empty()
+                    && item.dir_count() == item.files.len();
                 let type_label = match item.kind {
                     clipboard::Kind::Text => crate::shell::i18n::t(lang, "text"),
                     clipboard::Kind::Link => crate::shell::i18n::t(lang, "link"),
                     clipboard::Kind::Color => crate::shell::i18n::t(lang, "color"),
                     clipboard::Kind::Image => crate::shell::i18n::t(lang, "image"),
+                    // 多选图片在库里是文件卡（带首张缩略图），标题按用户看到的东西说。
+                    clipboard::Kind::File if multi_images => crate::shell::i18n::t(lang, "image"),
+                    clipboard::Kind::File if all_dirs => crate::shell::i18n::t(lang, "folder"),
                     clipboard::Kind::File => crate::shell::i18n::t(lang, "file"),
                 };
                 let content: AnyElement = match item.kind {
@@ -100,24 +110,33 @@ impl LineView {
                         None => div().into_any_element(),
                     },
                     clipboard::Kind::File => {
-                        let name = item
-                            .files
-                            .first()
-                            .and_then(|path| path.file_name())
-                            .map(|name| name.to_string_lossy().to_string())
-                            .unwrap_or_default();
-                        let path = item
-                            .files
-                            .first()
-                            .map(|path| path.to_string_lossy().to_string())
-                            .unwrap_or_default();
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(div().text_sm().text_color(palette.ink).child(name))
-                            .child(div().text_xs().text_color(palette.ink_soft).child(path))
-                            .into_any_element()
+                        if multi_images {
+                            // 多选图片：3×2 网格，首屏 6 张，超出的合成「＋N 张」。
+                            self.preview_grid(item, palette, cx)
+                        } else if multi {
+                            // 文件 / 文件夹多选：32 高列表，顺序 = 粘贴顺序（pos）。
+                            preview_rows(item, lang, palette)
+                        } else {
+                            // 单选保持原样：一个名字 + 一条路径。
+                            let name = item
+                                .files
+                                .first()
+                                .and_then(|path| path.file_name())
+                                .map(|name| name.to_string_lossy().to_string())
+                                .unwrap_or_default();
+                            let path = item
+                                .files
+                                .first()
+                                .map(|path| path.to_string_lossy().to_string())
+                                .unwrap_or_default();
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(div().text_sm().text_color(palette.ink).child(name))
+                                .child(div().text_xs().text_color(palette.ink_soft).child(path))
+                                .into_any_element()
+                        }
                     }
                 };
                 // 开合动效：打开时从绳上方 28px 落回（180ms ease-out）+ 120ms 淡入；
@@ -192,6 +211,33 @@ impl LineView {
                                     .text_color(palette.accent)
                                     .child(type_label),
                             )
+                            // 计数胶囊：多选在预览里的第一次显式确认（白底 + 1px 边 + 红字）。
+                            .children(multi.then(|| {
+                                let unit = if multi_images {
+                                    "pics"
+                                } else if all_dirs {
+                                    "folder"
+                                } else if item.dir_count() == 0 {
+                                    "file"
+                                } else {
+                                    "items"
+                                };
+                                div()
+                                    .h(px(20.))
+                                    .px(px(8.))
+                                    .flex()
+                                    .items_center()
+                                    .bg(rgb(0xFFFFFF))
+                                    .border_1()
+                                    .border_color(rgb(0xE7DFD8))
+                                    .rounded_tl(rs(999.))
+                                    .rounded_tr(rs(999.))
+                                    .rounded_bl(rs(999.))
+                                    .rounded_br(rs(999.))
+                                    .text_size(fs(11.))
+                                    .text_color(palette.accent)
+                                    .child(crate::shell::i18n::count_pill(lang, item.files.len(), unit))
+                            }))
                             // 分类标识：实底色 + 反色 6px 点 + 名字（截 8 字）。没分类就不画。
                             .children(preview_cat.clone().map(|(name, color)| {
                                 let base = rgb(color);
@@ -428,7 +474,142 @@ impl LineView {
                                     })),
                             )
                             .child(div().flex_1())
-                            .child(
+                            // 多选页脚：主按钮变「全部复制（N）」，单张习惯降为右侧「复制第一项」；
+                            // 全是文件夹时再多一颗「打开第一个」（Win32 外壳打开，不自己碰 GPUI）。
+                            .children(multi.then(|| {
+                                let count = item.files.len();
+                                let unit = if multi_images {
+                                    "pics"
+                                } else if all_dirs {
+                                    "folder"
+                                } else if item.dir_count() == 0 {
+                                    "file"
+                                } else {
+                                    "items"
+                                };
+                                let mut buttons = div().flex().items_center().gap_2();
+                                if all_dirs {
+                                    let target = item.files.first().cloned();
+                                    buttons = buttons.child(
+                                        div()
+                                            .id(ElementId::Name("preview-open-first".into()))
+                                            .h(px(28.))
+                                            .px_3()
+                                            .flex()
+                                            .items_center()
+                                            .rounded_tl(rs(999.))
+                                            .rounded_tr(rs(999.))
+                                            .rounded_bl(rs(999.))
+                                            .rounded_br(rs(999.))
+                                            .text_xs()
+                                            .text_color(palette.ink_soft)
+                                            .hover(|s| s.bg(rgb(0xF3F0EE)))
+                                            .cursor_pointer()
+                                            .child(crate::shell::i18n::t(lang, "open_first"))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _event, _window, _cx| {
+                                                    this.swallow_blank = true;
+                                                }),
+                                            )
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(path) = target.clone() {
+                                                    if let Err(err) =
+                                                        crate::platform::shell_open::open_path(&path)
+                                                    {
+                                                        eprintln!("打开文件夹失败：{err}");
+                                                    }
+                                                }
+                                                this.swallow_blank = true;
+                                                cx.notify();
+                                            })),
+                                    );
+                                }
+                                buttons
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name("preview-copy-first".into()))
+                                            .h(px(28.))
+                                            .px_3()
+                                            .flex()
+                                            .items_center()
+                                            .rounded_tl(rs(999.))
+                                            .rounded_tr(rs(999.))
+                                            .rounded_bl(rs(999.))
+                                            .rounded_br(rs(999.))
+                                            .text_xs()
+                                            .text_color(palette.ink_soft)
+                                            .hover(|s| s.bg(rgb(0xF3F0EE)))
+                                            .cursor_pointer()
+                                            .child(crate::shell::i18n::t(lang, "copy_first"))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _event, _window, _cx| {
+                                                    this.swallow_blank = true;
+                                                }),
+                                            )
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if let Some(id) = this.preview {
+                                                    if let Some(item) = this
+                                                        .items
+                                                        .iter()
+                                                        .find(|item| item.id == id)
+                                                    {
+                                                        if let Some(path) = item.files.first() {
+                                                            if clipboard::copy_files(&[path.clone()])
+                                                                .is_ok()
+                                                            {
+                                                                clipboard::bump_paste(item.id);
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(ElementId::Name("preview-copy-all".into()))
+                                            .h(px(28.))
+                                            .px_3()
+                                            .flex()
+                                            .items_center()
+                                            .rounded_tl(rs(999.))
+                                            .rounded_tr(rs(999.))
+                                            .rounded_bl(rs(999.))
+                                            .rounded_br(rs(999.))
+                                            .bg(palette.accent)
+                                            .text_xs()
+                                            .text_color(rgb(0xFFFFFF))
+                                            .cursor_pointer()
+                                            .child(format!(
+                                                "{}（{}）",
+                                                crate::shell::i18n::t(lang, "copy_all"),
+                                                crate::shell::i18n::count_pill(lang, count, unit)
+                                            ))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _event, _window, _cx| {
+                                                    this.swallow_blank = true;
+                                                }),
+                                            )
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if let Some(id) = this.preview {
+                                                    if let Some(item) = this
+                                                        .items
+                                                        .iter()
+                                                        .find(|item| item.id == id)
+                                                        .cloned()
+                                                    {
+                                                        this.copy_item(&item, cx);
+                                                    }
+                                                }
+                                                cx.notify();
+                                            })),
+                                    )
+                            }))
+                            // 单张：保持原来的「复制」按钮（走 copy_item，各类型各自处理）。
+                            .children((!multi).then(|| {
                                 div()
                                     .id(ElementId::Name("preview-copy".into()))
                                     .h(px(28.))
@@ -442,7 +623,6 @@ impl LineView {
                                     .bg(palette.accent)
                                     .text_xs()
                                     .text_color(rgb(0xFFFFFF))
-                                    .hover(|s| s.bg(palette.accent))
                                     .cursor_pointer()
                                     .child(crate::shell::i18n::t(lang, "copy"))
                                     .on_mouse_down(
@@ -453,29 +633,33 @@ impl LineView {
                                     )
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(id) = this.preview {
-                                            if let Some(item) =
-                                                this.items.iter().find(|item| item.id == id)
+                                            if let Some(item) = this
+                                                .items
+                                                .iter()
+                                                .find(|item| item.id == id)
+                                                .cloned()
                                             {
-                                                let full = clipboard::full_text(item.id)
-                                                    .unwrap_or_else(|| item.text.clone());
-                                                if clipboard::copy_text(&full).is_ok() {
-                                                    clipboard::bump_paste(item.id);
-                                                }
+                                                this.copy_item(&item, cx);
                                             }
                                         }
                                         cx.notify();
-                                    })),
-                            ),
+                                    }))
+                            })),
                     );
                 out.push(
                     div()
                         .absolute()
                         .inset_0()
                         // 透明遮罩：只负责接“点外面关闭”，不再铺一层浅白底色。
+                        // occlude 必须有：gpui 的 hit_test 不带 BlockMouse 时会把下层命中盒全收上来，
+                        // 遮罩只能“顺带关预览”，卡片照样收到按下（预览后面还能点、还能复制）。
+                        .occlude()
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, event: &MouseDownEvent, _window, cx| {
                                 // 只有点到预览卡外面才关闭；卡片内点击一律保留。
+                                // 这一下归遮罩：记号给根层，别再让它当成“点空白”把整根绳子收了。
+                                this.swallow_blank = true;
                                 let inside = this
                                     .preview_bounds
                                     .map(|bounds| bounds.contains(&event.position))
@@ -505,6 +689,11 @@ impl LineView {
                         .into_any_element(),
                 );
             }
+        }
+
+        // 大图查看（点预览里的图片格打开）：最后画，盖在所有浮层之上；它无边框、无白底。
+        if let Some(peek) = self.render_image_peek(window, width, height, cx) {
+            out.push(peek);
         }
 
         out.into_iter()
@@ -875,5 +1064,259 @@ impl LineView {
         paper = paper.child(foot);
 
         Some(paper.into_any_element())
+    }
+}
+
+// ── 多选预览（design/clipline-rope/multi.html 三）────────────────────
+//
+// 绳上只露第一张，预览是「看到整叠」的唯一入口：图片走 3×2 网格，
+// 文件 / 文件夹走 32 高列表，首屏 6 格 / 6 行，超出的合成一格「＋N」。
+
+/// 网格格位宽（稿：190×118，间隙 8）。
+const GRID_CELL_W: f32 = 190.0;
+/// 网格格位高（缩略图 96 + 名称约 22）。
+const GRID_CELL_H: f32 = 118.0;
+/// 网格间隙。
+const GRID_GAP: f32 = 8.0;
+/// 列表行高。
+const ROW_H: f32 = 32.0;
+/// 网格一次最多画多少格。
+///
+/// 预览正文本身可滚，所以不再像稿里那样截断到 6 格（用户报「超过 6 张看不到剩下的」）；
+/// 但一次铺几百张纹理没必要，超过这个数只画前这么多格（剩下的靠「全部复制」或大图查看）。
+const MAX_GRID: usize = 48;
+
+/// 图片网格要几行（3 列）。单测用它核对「7 张不再被截成 2 行」。
+#[cfg(test)]
+fn grid_rows(total: usize) -> usize {
+    total.min(MAX_GRID).div_ceil(3)
+}
+
+impl LineView {
+/// 图片多选：3 列网格（格 190×118，间隙 8），画到 `MAX_GRID` 为止，其余靠正文滚动。
+fn preview_grid(
+    &self,
+    item: &clipboard::ClipItem,
+    palette: Palette,
+    cx: &mut Context<Self>,
+) -> AnyElement {
+    let shown = item.files.len().min(MAX_GRID);
+    let mut rows = div().flex().flex_col().gap(px(GRID_GAP));
+    for row_start in (0..shown).step_by(3) {
+        let mut cells = div().flex().gap(px(GRID_GAP));
+        for index in row_start..(row_start + 3).min(shown) {
+            let path = item.files[index].clone();
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default();
+            // 首格用已落盘的缩略图，其余交给 gpui 的图片缓存异步解码原文件。
+            let source = if index == 0 {
+                item.thumb_path
+                    .clone()
+                    .or_else(|| item.image_path.clone())
+                    .unwrap_or_else(|| path.clone())
+            } else {
+                path.clone()
+            };
+            let open_path = path.clone();
+            cells = cells.child(
+                div()
+                    .id(ElementId::Name(format!("preview-cell-{index}").into()))
+                    .w(px(GRID_CELL_W))
+                    .h(px(GRID_CELL_H))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .cursor_pointer()
+                    // 点格子 = 看大图（图本身没有边框，像直接摊在桌面上）。
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_peek(open_path.clone(), cx);
+                    }))
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(96.))
+                            .overflow_hidden()
+                            // 格子底色：Contain 时两侧/上下的留白靠它兜住（稿：「格子底 #F3F0EE」）。
+                            .bg(rgb(0xF3F0EE))
+                            .rounded_tl(rs(8.))
+                            .rounded_tr(rs(8.))
+                            .rounded_bl(rs(8.))
+                            .rounded_br(rs(8.))
+                            .child(
+                                // 尺寸写死 + Contain：Cover 会让位图溢出格子，
+                                // gpui 的 overflow_hidden 只按矩形裁，溢出方向那两角会被裁成直角。
+                                img(source)
+                                    .w(px(GRID_CELL_W))
+                                    .h(px(96.))
+                                    .object_fit(ObjectFit::Contain)
+                                    .rounded(rs(8.)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(fs(10.))
+                            .text_color(palette.ink_soft)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(name),
+                    ),
+            );
+        }
+        rows = rows.child(cells);
+    }
+    rows.into_any_element()
+}
+
+}
+
+/// 文件 / 文件夹多选：32 高列表（图标 20×24 + 名称 + 类型 + 所在目录），首屏 6 行。
+///
+/// 顺序就是 `files` 的顺序（= `item_file.pos`，用户的粘贴顺序），不排序、不分组。
+/// 不带大小：库里没有 size 列，逐行 stat 会卡。
+fn preview_rows(
+    item: &clipboard::ClipItem,
+    lang: crate::shell::i18n::Lang,
+    palette: Palette,
+) -> AnyElement {
+    let mut list = div().flex().flex_col().w_full();
+    // 行数不截断：正文区本身可滚，藏掉第 7 行等于让人以为只有 6 个。
+    for (index, path) in item.files.iter().enumerate() {
+        let is_dir = item.dir_flags.get(index).copied().unwrap_or(false);
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.display().to_string());
+        let kind_label = if is_dir {
+            crate::shell::i18n::t(lang, "dir_label").to_string()
+        } else {
+            fileicon::ext_label(path)
+        };
+        let parent = path
+            .parent()
+            .map(|parent| parent.display().to_string())
+            .unwrap_or_default();
+        list = list.child(
+            div()
+                .h(px(ROW_H))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(fileicon::row_icon(fileicon::Family::of_path(path, is_dir)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .text_sm()
+                        .text_color(palette.ink)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .text_size(fs(10.))
+                        .text_color(palette.ink_soft)
+                        .child(kind_label),
+                )
+                .child(
+                    // 目录靠右：中段省略、靠尾对齐，长路径不会把名称挤没。
+                    div()
+                        .w(px(180.))
+                        .text_size(fs(10.))
+                        .text_color(rgb(0xA79E99))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(parent),
+                )
+                // 行分隔：稿里每行 32 高含 1px 底线（之前那个 0 宽占位什么都画不出来）。
+                .border_b_1()
+                .border_color(rgb(0xEFE9E4)),
+        );
+    }
+    // 首屏只画 6 行，其余靠正文区滚动查看（设计稿：首屏 6 行 + 底部渐隐），
+    // 不再额外加一行「＋N 项」——正文本来就能滚到底，多一行纯属重复报数。
+    list.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    // 显式导入：use super::* 会把整个 line 模块的类型拖进来，测试宏展开会爆递归上限。
+    use super::{grid_rows, MAX_GRID};
+
+    /// 网格不再截断到 6 格：7 张要 3 行（第 7 张在第 3 行），只有 `MAX_GRID` 封顶。
+    #[test]
+    fn grid_rows_do_not_stop_at_six() {
+        assert_eq!(grid_rows(0), 0);
+        assert_eq!(grid_rows(3), 1);
+        assert_eq!(grid_rows(6), 2);
+        assert_eq!(grid_rows(7), 3, "7 张必须有第 3 行，否则第 7 张永远看不到");
+        assert_eq!(grid_rows(9), 3);
+        assert_eq!(grid_rows(128), MAX_GRID.div_ceil(3));
+    }
+}
+
+impl LineView {
+    /// 无边框大图：点预览里的图片格弹出，图片直接摊在桌面上（没有白纸条、没有标题栏）。
+    ///
+    /// 出现时 120ms 淡入；点任意处或 Esc 关闭。渲染层最后画，所以盖在预览之上。
+    pub(super) fn render_image_peek(
+        &mut self,
+        window: &mut Window,
+        width: Pixels,
+        height: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (path, at) = self.image_peek.clone()?;
+        // 90% 视口内等比容纳：不改原图比例，也不让图撑出窗口。
+        let box_w = width.as_f32() * 0.9;
+        let box_h = height.as_f32() * 0.9;
+        let alpha = (at.elapsed().as_secs_f32() / 0.12).clamp(0.0, 1.0);
+        if alpha < 1.0 {
+            // 淡入期间逐帧预约；120ms 后自己停（静态零重绘）。
+            let weak = cx.weak_entity();
+            window.on_next_frame(move |_window, app| {
+                let _ = weak.update(app, |_view, cx| cx.notify());
+            });
+        }
+        Some(
+            div()
+                .id(ElementId::Name("image-peek".into()))
+                .absolute()
+                .left(px(0.))
+                .top(px(0.))
+                .w_full()
+                .h_full()
+                .opacity(alpha)
+                // 半透明压暗：图还是那张图，不加白纸底、不加边框。
+                .bg(rgba(0x14121066))
+                // 点任意处关闭；这一下归我，别让根层把它当成点空白（那会收起绳子）。
+                // occlude：大图是最上层，它要把下面的预览遮罩与卡片全挡住，
+                // 否则一下点击会连预览一起关掉（没有 “逐层关”）。
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, _window, cx| {
+                        this.swallow_blank = true;
+                        this.image_peek = None;
+                        cx.notify();
+                    }),
+                )
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    img(path)
+                        .w(px(box_w))
+                        .h(px(box_h))
+                        .object_fit(ObjectFit::Contain)
+                        .rounded(rs(8.)),
+                )
+                .into_any_element(),
+        )
     }
 }
