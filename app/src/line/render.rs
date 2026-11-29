@@ -1205,7 +1205,9 @@ impl Render for LineView {
                 } else {
                     None
                 },
-                self.copied == Some(item.id),
+                self.copied.and_then(|(id, at)| {
+                    (id == item.id).then(|| at.elapsed().as_secs_f32())
+                }),
                 crate::shell::i18n::t(lang, "copied"),
                 palette.accent,
                 self.selected.contains(&item.id),
@@ -1819,6 +1821,14 @@ impl Render for LineView {
         }
         // 切换/绳结这些动效还在跑：逐帧预约（跑完自己停，静止零重绘）。
         if switching.is_some() || knot_animating {
+            let weak = cx.weak_entity();
+            window.on_next_frame(move |_window, app| {
+                let _ = weak.update(app, |_view, cx| cx.notify());
+            });
+        }
+        // 复制提示（卡片正中的「绳子 + 夹子 + 已复制纸片」）在播：逐帧预约。
+        // 1.12s 后由 `copy_item` 里的定时器清掉 `copied`，这里自然停。
+        if self.copied.is_some() {
             let weak = cx.weak_entity();
             window.on_next_frame(move |_window, app| {
                 let _ = weak.update(app, |_view, cx| cx.notify());

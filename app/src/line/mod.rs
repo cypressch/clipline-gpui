@@ -44,8 +44,8 @@ pub struct LineView {
     swallow_blank: bool,
     /// 当前要展示的剪贴板记录（来自监听线程）。
     items: Vec<clipboard::ClipItem>,
-    /// 刚刚复制成功的卡片 id，用于显示「已复制」。
-    copied: Option<u64>,
+    /// 刚刚复制成功的卡片 id 与起始时刻：卡片正中那块「已复制」纸片的动效按它算进度。
+    copied: Option<(u64, Instant)>,
     /// 单击复制先挂在这里，等一个双击间隔再真的写剪贴板。
     /// 双击的第一下也是一次单击，不等就变成「想编辑却把内容复制走」。
     pending_copy: Option<PendingCopy>,
@@ -890,15 +890,15 @@ impl LineView {
             Ok(()) => {
                 // 粘贴次数：卡片被复制回剪贴板就算一次。
                 clipboard::bump_paste(item.id);
-                self.copied = Some(item.id);
+                self.copied = Some((item.id, Instant::now()));
                 cx.notify();
                 let id = item.id;
                 cx.spawn(async move |this, cx| {
                     cx.background_executor()
-                        .timer(std::time::Duration::from_millis(900))
+                        .timer(std::time::Duration::from_millis(1120))
                         .await;
                     let _ = this.update(cx, |view, cx| {
-                        if view.copied == Some(id) {
+                        if view.copied.map(|(id, _)| id) == Some(id) {
                             view.copied = None;
                             cx.notify();
                         }

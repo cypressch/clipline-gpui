@@ -6,6 +6,51 @@ use crate::clipboard;
 use crate::shell::theme::Palette;
 use crate::line::clip::{peg_at, ClipStyle};
 use crate::line::{fs, rs};
+
+// ── 复制成功的提示（卡片正中的「绳子 + 夹子 + 纸片」）──
+//
+// 用户 2026-11-29：原来的「已复制」小字贴在卡片右下角，**遮住了 ☆ 收藏按钮**，而且
+// 太不起眼（看不出到底是哪张卡被复制了）。改成：在被点的那张卡**正中间**垂一条短绳、
+// 绳上夹一张「已复制」纸片，纸片从绳上落下来 → 落定 → 淡出，全程晾衣绳的语义。
+
+/// 短绳宽（卡宽 180，居中）。
+const COPY_ROPE_W: f32 = 96.0;
+/// 纸片尺寸（居中于 180×204 卡）。
+const COPY_PAPER_W: f32 = 120.0;
+const COPY_PAPER_H: f32 = 38.0;
+/// 纸片从绳上落下来的初始偏移（负值 = 起点在落点上方）。
+const COPY_DROP: f32 = 16.0;
+/// 整段动画时长（秒）：绳 0.14 / 落 0.06~0.26 / 回弹到 0.40 / 停到 0.90 / 淡出到 1.12。
+const COPY_MS: f32 = 1.12;
+
+/// ease-out cubic：起手快、收尾慢（绳张开与纸片落定都用它）。
+fn ease_out(p: f32) -> f32 {
+    1.0 - (1.0 - p).clamp(0.0, 1.0).powi(3)
+}
+
+/// 复制提示在某一时刻的几何：`(绳宽, 纸片下落位移, 整体不透明度, 卡片抬起量)`。
+///
+/// 纯函数，方便单测锁定每一段的边界（快照式的「看着对」不算数）。
+/// `elapsed` 单位是秒，超过 [`COPY_MS`] 后返回全零。
+pub(super) fn copy_anim(elapsed: f32) -> (f32, f32, f32, f32) {
+    let t = elapsed.max(0.0);
+    // 绳：0 → 满宽，0.14s ease-out。
+    let rope_w = COPY_ROPE_W * ease_out((t / 0.14).min(1.0));
+    // 纸片：0.06s 起从绳上落下 16px（ease-out），0.26~0.40s 再小幅回弹 2px。
+    let drop_p = ((t - 0.06) / 0.20).clamp(0.0, 1.0);
+    let mut drop_dy = -COPY_DROP * (1.0 - ease_out(drop_p));
+    if t > 0.26 {
+        // 落定后的半波回弹：0 → 2 → 0，读作纸片在绳上晃了一下。
+        let settle = ((t - 0.26) / 0.14).clamp(0.0, 1.0);
+        drop_dy += 2.0 * (settle * std::f32::consts::PI).sin();
+    }
+    // 卡片本身抬 3px 再落回（0~0.24s 半波），把「这张卡被点了」再说一遍。
+    let lift = 3.0 * ((t / 0.24).clamp(0.0, 1.0) * std::f32::consts::PI).sin();
+    // 0.90s 起淡出 + 整体再上提 6px。
+    let fade_p = ((t - 0.90) / (COPY_MS - 0.90)).clamp(0.0, 1.0);
+    let alpha = 1.0 - fade_p;
+    (rope_w, drop_dy - 6.0 * fade_p, alpha, lift)
+}
 /// 图片卡落盘的文件还能不能当缩略图用：存在、非空、PNG 头正确。
 fn image_file_ok(path: &std::path::Path) -> bool {
     use std::io::Read;
@@ -98,7 +143,7 @@ pub(super) fn card(
     actions: AnyElement,
     source: Option<String>,
     source_icon: Option<std::path::PathBuf>,
-    copied: bool,
+    copied: Option<f32>,
     copied_label: &'static str,
     accent: Rgba,
     selected: bool,
@@ -138,12 +183,14 @@ pub(super) fn card(
         .rounded_br(rs(10.))
         .shadow_md();
     // 风动抬起时阴影跟着散开：卡片「离开绳面」这层信息只靠影子传达。
-    // 右键菜单 / 拖拽目标再加一圈 2px 阴影环（不用 border：阴影不参与布局，也不会在卡内挤掉 1px）。
-    // 只在动画/菜单打开时走这条分支，静止仍是上面那个静态 shadow_md，零分配。
-    if wind_lift > 0.4 || menu_target {
+    // 右键菜单 / 拖拽目标 / 刚复制过的卡再加一圈 2px 阴影环（不用 border：阴影不参与布局，
+    // 也不会在卡内挤掉 1px）。只在动画/菜单/复制提示期间走这条分支，静止仍是上面那个
+    // 静态 shadow_md，零分配。
+    let copy_ring = copied.is_some();
+    if wind_lift > 0.4 || menu_target || copy_ring {
         let deep = (wind_lift / 6.0).clamp(0.0, 1.0);
         let mut shadows = Vec::with_capacity(3);
-        if menu_target {
+        if menu_target || copy_ring {
             shadows.push(
                 BoxShadow::new(px(0.), px(0.), Hsla::from(accent))
                     .blur_radius(px(0.))
@@ -358,16 +405,113 @@ pub(super) fn card(
                     .child("✓"),
             );
     }
-    // 复制成功后短暂显示「已复制」。
-    if copied {
+    // 复制成功的提示：卡片正中的「短绳 + 夹子 + 已复制纸片」。
+    // 画在最后（卡片子层最上面）—— GPUI 没有 z-index，只认绘制顺序。
+    if let Some(elapsed) = copied {
+        let (rope_w, drop_dy, alpha, _lift) = copy_anim(elapsed);
+        let rope_cy = 96.0;
+        let paper_left = (180.0 - COPY_PAPER_W) / 2.0;
+        let paper_top = rope_cy + 12.0 + drop_dy;
+        // 外圈扩散：0~0.18s 从卡缘向外扩 2→12px 并淡出，读作「章落下去、气浪散开」。
+        // 用 BoxShadow 的 spread（不占布局，也不会被卡片圆角裁掉）。
+        let ripple_t = (elapsed / 0.18).clamp(0.0, 1.0);
+        if ripple_t < 1.0 {
+            // 稿子的口径：spread 2 → 10、accent 浓度 22% → 0、180ms。
+            // 浓度直接写进阴影颜色（不再靠整个 div 的 opacity 淡），这样扩散的厚度与亮度
+            // 是两条独立曲线：半径一直在长、亮度一直在淡，读作「气浪散开」。
+            let mut ring = Hsla::from(accent);
+            ring.a = 0.22 * (1.0 - ripple_t);
+            element = element.child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(0.))
+                    .w(px(180.))
+                    .h(px(204.))
+                    .rounded_tl(rs(10.))
+                    .rounded_tr(rs(10.))
+                    .rounded_bl(rs(10.))
+                    .rounded_br(rs(10.))
+                    .shadow(vec![
+                        BoxShadow::new(px(0.), px(0.), ring)
+                            .blur_radius(px(0.))
+                            .spread_radius(px(2.0 + 8.0 * ripple_t)),
+                    ]),
+            );
+        }
+        // 短绳：从中心往两边张开。
         element = element.child(
             div()
                 .absolute()
-                .bottom(px(9.))
-                .right(px(10.))
-                .text_xs()
-                .text_color(accent)
-                .child(copied_label),
+                .left(px(90.0 - rope_w / 2.0))
+                .top(px(rope_cy))
+                .w(px(rope_w))
+                .h(px(2.))
+                .rounded_tl(rs(1.))
+                .rounded_tr(rs(1.))
+                .rounded_bl(rs(1.))
+                .rounded_br(rs(1.))
+                .bg(palette.rope)
+                .opacity(alpha),
+        );
+        // 夹子：骑在绳线上（纸片用同一颗夹子夹住，绳从它中间穿过）。
+        element = element.child(
+            div()
+                .absolute()
+                .left(px(90.0 - 7.0))
+                .top(px(rope_cy - 8.0))
+                .w(px(14.))
+                .h(px(16.))
+                .rounded_tl(rs(4.))
+                .rounded_tr(rs(4.))
+                .rounded_bl(rs(3.))
+                .rounded_br(rs(3.))
+                .bg(palette.peg_top)
+                .opacity(alpha),
+        );
+        // 纸片：「✓ 已复制」。白纸 + 1px 边 + 左 3px 强调条，落定在卡片正中。
+        element = element.child(
+            div()
+                .absolute()
+                .left(px(paper_left))
+                .top(px(paper_top))
+                .w(px(COPY_PAPER_W))
+                .h(px(COPY_PAPER_H))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .bg(rgb(0xFFFFFF))
+                .border_1()
+                .border_color(rgb(0xE4DAD1))
+                .rounded_tl(rs(8.))
+                .rounded_tr(rs(8.))
+                .rounded_bl(rs(8.))
+                .rounded_br(rs(8.))
+                .shadow_sm()
+                .opacity(alpha)
+                .child(
+                    div()
+                        .w(px(14.))
+                        .h(px(14.))
+                        .rounded_tl(rs(999.))
+                        .rounded_tr(rs(999.))
+                        .rounded_bl(rs(999.))
+                        .rounded_br(rs(999.))
+                        .bg(accent)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(fs(9.))
+                        .text_color(rgb(0xFFFFFF))
+                        .child("✓"),
+                )
+                .child(
+                    div()
+                        .text_size(fs(13.))
+                        .text_color(palette.ink)
+                        .child(copied_label),
+                ),
         );
     }
     element.into_any_element()
@@ -394,4 +538,49 @@ pub(super) fn temp_text_file(item: &clipboard::ClipItem) -> Option<std::path::Pa
     let full = clipboard::full_text(item.id).unwrap_or_else(|| item.text.clone());
     std::fs::write(&path, full.as_bytes()).ok()?;
     Some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{copy_anim, COPY_DROP, COPY_MS, COPY_PAPER_H, COPY_PAPER_W, COPY_ROPE_W};
+
+    /// 复制提示的每一段边界：绳张开 → 纸片落下 → 回弹 → 停住 → 淡出归零。
+    ///
+    /// 这些数字是「看得见 / 看不见」的分界，被谁动一下都会让提示变得不明显或闪一下就没，
+    /// 所以按时刻钉死在测试里，而不是靠肉眼看。
+    #[test]
+    fn copy_notice_has_visible_phases() {
+        let (rope0, drop0, alpha0, _) = copy_anim(0.0);
+        assert_eq!(rope0, 0.0, "0ms 绳子还没张开");
+        assert_eq!(alpha0, 1.0, "从一开始就是可见的（不做淡入，避免像闪烁）");
+        assert_eq!(drop0, -COPY_DROP, "纸片从绳上方的起点开始落");
+
+        let (rope_mid, ..) = copy_anim(0.07);
+        assert!(rope_mid > 0.0 && rope_mid < COPY_ROPE_W, "绳在 0.14s 内张开：{rope_mid}");
+
+        let (rope_full, drop_done, alpha_hold, _) = copy_anim(0.30);
+        assert_eq!(rope_full, COPY_ROPE_W, "0.14s 后绳满宽");
+        assert!(drop_done.abs() < 2.5, "0.26s 后纸片已落定（回弹幅度 2px 内）：{drop_done}");
+        assert_eq!(alpha_hold, 1.0, "停住阶段完全不透明");
+
+        let (_, _, alpha_late, _) = copy_anim(0.90);
+        assert_eq!(alpha_late, 1.0, "0.90s 才开始淡出");
+
+        let (rope_end, drop_end, alpha_end, _) = copy_anim(COPY_MS);
+        assert_eq!(alpha_end, 0.0, "1.12s 完全淡出");
+        assert!(drop_end < 0.0, "淡出时整体再上提 6px：{drop_end}");
+        assert_eq!(rope_end, COPY_ROPE_W, "绳宽不参与淡出，靠 opacity 一起淡");
+    }
+
+    /// 纸片与绳都在卡片可视范围里（卡 180×204）：不能被卡片边界裁掉，也不能压到夹子/角标。
+    #[test]
+    fn copy_paper_fits_inside_the_card() {
+        assert!(COPY_PAPER_W <= 180.0, "纸片不能比卡片宽");
+        assert!(COPY_PAPER_H <= 204.0);
+        // 纸片居中：左右留白相等且 ≥ 20（给角标/✕ 让位）。
+        let side = (180.0 - COPY_PAPER_W) / 2.0;
+        assert!(side >= 20.0, "左侧留白 {side}");
+        // 静止时纸片底 = 绳 y 96 + 12 + 38 = 146，仍在 204 之内，不压到卡底备注条。
+        assert!(96.0 + 12.0 + COPY_PAPER_H <= 204.0);
+    }
 }
