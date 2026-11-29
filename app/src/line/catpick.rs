@@ -21,8 +21,43 @@ const W: f32 = 196.0;
 /// 行高与内边距。
 const ROW_H: f32 = 30.0;
 const PAD: f32 = 6.0;
-/// 最多列几行分类（再多就去管理面板里看，这里不做滚动）。
-const MAX_ROWS: usize = 10;
+/// 翻页条行高（只有真需要翻页时才画，不占平时的高度）。
+const PAGE_H: f32 = 22.0;
+/// 每页最少给几行：窗口再矮也得看得出这一页有什么。
+const MIN_ROWS: usize = 3;
+/// 弹窗上下各留 8（跟 `menu::place` 的边距一致），面板不许顶到窗口边。
+const EDGE: f32 = 16.0;
+/// 不属于分类行的固定高度：上下内边距 + 「无分类」一行 + 底部「＋ 新建分类」一行 + 它上面那 6 间距。
+const CHROME: f32 = PAD * 2.0 + ROW_H * 2.0 + PAD;
+/// 翻页条占的高度（条本身 + 上间距），只有真翻页时才加。
+const PAGE_BAR: f32 = PAGE_H + 4.0;
+
+/// 一屏能放几行分类：按窗口高度算，**不写死**。
+///
+/// 写死过一次 10 行，150% 缩放下窗口只有 290 逻辑高，面板下沿直接被窗口裁掉 ——
+/// 用户看到的就是「分类超过 10 个之后没有滚动」。返回（不翻页能放几行、翻页时每页几行）。
+pub(super) fn rows_that_fit(avail_h: f32) -> (usize, usize) {
+    let plain = ((avail_h - EDGE - CHROME) / ROW_H).floor().max(0.0) as usize;
+    let paged = ((avail_h - EDGE - CHROME - PAGE_BAR) / ROW_H).floor() as usize;
+    (plain, paged.max(MIN_ROWS))
+}
+
+/// 翻页几何：返回（页首下标、末行下标不含、页数、当前页序号）。
+///
+/// `first` 先对齐到页首再夹进合法范围，外面不用自己判边界 —— 分类被删掉、
+/// 页码越界、每页行数随窗口变化都会自然收敛。
+pub(super) fn page_window(
+    total: usize,
+    first: usize,
+    rows: usize,
+) -> (usize, usize, usize, usize) {
+    let rows = rows.max(1);
+    let pages = total.div_ceil(rows).max(1);
+    let last_page_first = (pages - 1) * rows;
+    let first = ((first / rows) * rows).min(last_page_first);
+    let end = (first + rows).min(total);
+    (first, end, pages, first / rows)
+}
 
 /// 弹窗状态：目标卡片、出现位置、打开时刻（动效用）。
 #[derive(Clone, Copy)]
@@ -33,15 +68,30 @@ pub(super) struct CatPick {
     pub at: Point<Pixels>,
     /// 打开时刻。
     pub opened: Instant,
+    /// 这一页从哪个分类下标开始（打开时是当前分类的下标，渲染时对齐到页首）。
+    pub first: usize,
+    /// 每页几行 —— 渲染时按窗口高度算出来写回，翻页要用同一个数。
+    pub rows: usize,
 }
 
 impl LineView {
     /// 打开「添加到分类」弹窗。右键菜单那一下先收菜单，浮层永远只有一层。
     pub(crate) fn open_cat_pick(&mut self, item: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
+        // 打开就直接翻到这张卡当前分类所在那一页，不然分类一多还得自己找那颗 ✓。
+        let current = self
+            .items
+            .iter()
+            .find(|candidate| candidate.id == item)
+            .and_then(|candidate| candidate.category_id);
+        let first = current
+            .and_then(|id| self.categories.iter().position(|category| category.id == id))
+            .unwrap_or(0);
         self.cat_pick = Some(CatPick {
             item,
             at,
             opened: Instant::now(),
+            first,
+            rows: 0,
         });
         self.cat_pick_bounds = None;
         self.menu = None;
@@ -56,6 +106,23 @@ impl LineView {
         }
         self.cat_pick = None;
         self.cat_pick_bounds = None;
+        cx.notify();
+    }
+
+    /// 翻一页（只在分类超过一屏时才有那条翻页条）。
+    ///
+    /// 页码夹在合法范围内，越界就是不动 —— 边界判断只留在这里，渲染那边不重复一遍。
+    pub(crate) fn turn_cat_pick_page(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let Some(pick) = self.cat_pick.as_mut() else {
+            return;
+        };
+        let rows = pick.rows.max(1);
+        let (_, _, pages, page) = page_window(self.categories.len(), pick.first, rows);
+        let next = (page as i32 + delta).clamp(0, pages as i32 - 1) as usize;
+        if next == page {
+            return;
+        }
+        pick.first = next * rows;
         cx.notify();
     }
 
@@ -130,10 +197,20 @@ impl LineView {
             return None;
         };
         let current = item.category_id;
-        let categories: Vec<_> = self.categories.iter().take(MAX_ROWS).cloned().collect();
-        // 行数：「无分类」+ 分类 + 底部「＋ 新建分类」。
-        let body_rows = 1 + categories.len();
-        let rows_h = body_rows as f32 * ROW_H + ROW_H;
+        let total = self.categories.len();
+        // 能放几行看窗口高度；放不下就翻页（滚轮在这扇窗收不到，见 rows_that_fit 的注释）。
+        let (fit_plain, fit_paged) = rows_that_fit(height.as_f32());
+        let paging = total > fit_plain;
+        let rows = if paging { fit_paged } else { total.max(1) };
+        let (first, end, pages, page) = page_window(total, pick.first, rows);
+        if let Some(open) = self.cat_pick.as_mut() {
+            open.rows = rows;
+        }
+        let categories: Vec<_> = self.categories[first..end].to_vec();
+        // 行数：「无分类」+ 这一页的分类 + 底部「＋ 新建分类」；
+        // 翻页时列表固定一屏高（末页剩下的位置留白，面板不会一页一个高矮）+ 一条翻页条。
+        let body_rows = 1 + if paging { rows } else { categories.len() };
+        let rows_h = body_rows as f32 * ROW_H + ROW_H + if paging { PAGE_BAR } else { 0.0 };
         let total_h = rows_h + PAD * 2.0;
         let pos = menu::place(pick.at, total_h, size(width, height));
         self.cat_pick_bounds = Some(Bounds {
@@ -218,13 +295,17 @@ impl LineView {
                 }),
         );
 
-        // ② 全部分类：色点 + 名字 + 当前那颗打勾。
+        // ② 这一页的分类：色点 + 名字 + 当前那颗打勾。
+        let mut list = div().flex().flex_col().w_full();
+        if paging {
+            list = list.h(px(rows as f32 * ROW_H)).overflow_hidden();
+        }
         for category in categories {
             let id = category.id;
             let dot = rgb(crate::line::category::color_of(category.color));
             let selected = current == Some(id);
             let item_id = pick.item;
-            panel = panel.child(
+            list = list.child(
                 div()
                     .id(ElementId::Name(format!("cat-pick-{id}").into()))
                     .h(px(ROW_H))
@@ -263,6 +344,81 @@ impl LineView {
                     } else {
                         div().into_any_element()
                     }),
+            );
+        }
+        panel = panel.child(list);
+
+        // ②·5 翻页条：0 / 1 / 2 … 只在放不下的时候出现，平时不占高度。
+        if paging {
+            let mut prev = div()
+                .id(ElementId::Name("cat-pick-prev".into()))
+                .w(px(26.))
+                .h(px(PAGE_H))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_size(fs(13.))
+                        .text_color(palette.accent)
+                        .child("‹"),
+                );
+            if page > 0 {
+                prev = prev
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(with_alpha(palette.accent, 26)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.turn_cat_pick_page(-1, cx);
+                    }));
+            } else {
+                // 第一页：箭头变淡且不接受点击（不挂 hover，免得看着能点）。
+                prev = prev.opacity(0.30);
+            }
+            let mut next = div()
+                .id(ElementId::Name("cat-pick-next".into()))
+                .w(px(26.))
+                .h(px(PAGE_H))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_size(fs(13.))
+                        .text_color(palette.accent)
+                        .child("›"),
+                );
+            if page + 1 < pages {
+                next = next
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(with_alpha(palette.accent, 26)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.turn_cat_pick_page(1, cx);
+                    }));
+            } else {
+                next = next.opacity(0.30);
+            }
+            panel = panel.child(
+                div()
+                    .h(px(PAGE_H))
+                    .mt(px(4.))
+                    .px(px(2.))
+                    .flex()
+                    .items_center()
+                    .child(prev)
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .text_size(fs(11.))
+                                    .text_color(palette.ink_soft)
+                                    // 页码用文字锚定「还有多少」：11 个分类时一眼看出 2 页。
+                                    .child(format!("{} / {}", page + 1, pages)),
+                            ),
+                    )
+                    .child(next),
             );
         }
 
@@ -325,5 +481,51 @@ impl LineView {
                 }),
             );
         Some(wrap.child(panel).into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // 只引这两个函数：`use super::*` 会把 gpui_kit 的预导入一起拉进来，`#[test]` 展开会撞递归上限。
+    use super::{page_window, rows_that_fit};
+
+    /// 150% 缩放下实测的窗口高度（435 物理 = 290 逻辑）。
+    const SHORT: f32 = 290.0;
+    /// 100% 缩放下的窗口高度。
+    const TALL: f32 = 640.0;
+
+    #[test]
+    fn rows_that_fit_follows_the_window_height() {
+        // 矮窗口（150%）：6 行不翻页 / 5 行带翻页条。写死 10 行时这里会算成 10 → 面板被裁。
+        assert_eq!(rows_that_fit(SHORT), (6, 5));
+        // 高窗口（100%）：一屏能放十几行，就不该再拦在 10。
+        assert_eq!(rows_that_fit(TALL), (18, 17));
+        // 极端小窗口也要给最少几行，别算出 0 行来。
+        assert_eq!(rows_that_fit(80.0).1, 3);
+    }
+
+    #[test]
+    fn page_window_keeps_one_page_when_it_fits() {
+        assert_eq!(page_window(0, 0, 10), (0, 0, 1, 0));
+        assert_eq!(page_window(10, 0, 10), (0, 10, 1, 0));
+        // 越界的 first 夹回来，不会画出空面板。
+        assert_eq!(page_window(10, 99, 10), (0, 10, 1, 0));
+    }
+
+    #[test]
+    fn page_window_turns_to_the_last_partial_page() {
+        assert_eq!(page_window(11, 0, 10), (0, 10, 2, 0));
+        assert_eq!(page_window(11, 10, 10), (10, 11, 2, 1));
+        assert_eq!(page_window(25, 20, 10), (20, 25, 3, 2));
+    }
+
+    #[test]
+    fn page_window_follows_the_current_category() {
+        // 第 13 个分类（下标 12）在第 2 页：打开弹窗要直接翻到那一页。
+        assert_eq!(page_window(23, 12, 10), (10, 20, 3, 1));
+        // 分类被删到只剩一页时，原先停在第 3 页也要收敛回来。
+        assert_eq!(page_window(10, 20, 10), (0, 10, 1, 0));
+        // 每页 5 行（矮窗口）：下标 7 落第 2 页。
+        assert_eq!(page_window(13, 7, 5), (5, 10, 3, 1));
     }
 }
