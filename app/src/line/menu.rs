@@ -44,8 +44,8 @@ pub(super) enum MenuAction {
     Edit,
     /// 添加 / 编辑备注（所有类型都能加）。
     Note,
-    /// 在资源管理器里打开这个文件夹（只有目录卡才有这一行；走 Win32 外壳）。
-    OpenFolder,
+    /// 打开卡片内容所在的目录（文件 / 图片 / 文件夹都有；走 Win32 外壳）。
+    OpenDir,
     /// 删除这张卡。
     Delete,
 }
@@ -144,23 +144,21 @@ pub(super) fn rows_for(item: &clipboard::ClipItem, lang: Lang) -> Vec<MenuRow> {
         action: MenuAction::Note,
     });
     match item.kind {
-        // 图片卡：不加额外行（在文件夹中显示仍暂停）。
-        clipboard::Kind::Image => {}
-        // 文件卡：里面是文件夹就给一行「打开文件夹」（用户 2026-11-29 要求）。
-        // 用 Win32 外壳打开（platform::shell_open），不自己调 GPUI。
-        clipboard::Kind::File => {
-            if item.first_is_dir() {
-                rows.push(MenuRow {
-                    glyph: "▸",
-                    label: t(lang, "open_folder"),
-                    key: None,
-                    // 文件夹已经不存在就没得开。
-                    enabled: !invalid,
-                    danger: false,
-                    divider: false,
-                    action: MenuAction::OpenFolder,
-                });
-            }
+        // 图片卡：与文件卡同一条「打开所在目录」，不再单独分支。
+        // 文件卡与图片卡都给「打开所在目录」（用户 2026-11-29：原来只有文件夹类型才有）。
+        // 文件卡打开第一个文件所在目录（本身是文件夹就打开它），图片卡打开图片所在目录；
+        // 一律交给 Win32 外壳（platform::shell_open），不自己调 GPUI。
+        clipboard::Kind::File | clipboard::Kind::Image => {
+            rows.push(MenuRow {
+                glyph: "▸",
+                label: t(lang, "open_dir"),
+                key: None,
+                // 源文件已经不存在就没得开。
+                enabled: !invalid,
+                danger: false,
+                divider: false,
+                action: MenuAction::OpenDir,
+            });
         }
         // 文字 / 颜色 / 链接卡：正文可改，进编辑浮层（链接不再有单独的「编辑备注」）。
         _ => rows.push(MenuRow {
@@ -530,19 +528,24 @@ mod tests {
         assert_eq!(menu_height(&text), 215.0);
         assert_eq!(text.last().map(|row| row.action), Some(MenuAction::Delete));
 
-        // 普通文件卡：复制 / 预览 / 收藏 / 备注 / 删除 共 5 行 183。
+        // 文件卡与图片卡都有「打开所在目录」（用户 2026-11-29：从「只有文件夹」扩到全部）：
+        // 复制 / 预览 / 收藏 / 备注 / 打开所在目录 / 删除 = 6 行 215。
         let file = rows_for(&item(Kind::File, false), Lang::Zh);
-        assert_eq!(file.len(), 5);
-        assert_eq!(menu_height(&file), 183.0);
+        assert_eq!(file.len(), 6);
+        assert_eq!(menu_height(&file), 215.0);
         assert!(file.iter().all(|row| row.enabled));
-        // 文件夹卡：多一行「打开文件夹」，高度 32 → 215（用户 2026-11-29 要求）。
+        // 文件夹卡同高（不再因为「里面是目录」才多一行）。
         let mut dir = item(Kind::File, false);
         dir.files = vec![std::path::PathBuf::from("D:素材")];
         dir.dir_flags = vec![true];
         let dir_rows = rows_for(&dir, Lang::Zh);
         assert_eq!(dir_rows.len(), 6);
         assert_eq!(menu_height(&dir_rows), 215.0);
-        assert!(dir_rows.iter().any(|row| row.action == MenuAction::OpenFolder));
+        assert!(dir_rows.iter().any(|row| row.action == MenuAction::OpenDir));
+        // 图片卡同样有（以前没有）。
+        let image = rows_for(&item(Kind::Image, false), Lang::Zh);
+        assert_eq!(image.len(), 6);
+        assert!(image.iter().any(|row| row.action == MenuAction::OpenDir));
     }
 
     /// 链接卡：与文字/颜色卡一样有「编辑内容」与「添加备注」；收藏行反映当前状态。

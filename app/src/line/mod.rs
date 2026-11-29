@@ -845,11 +845,25 @@ impl LineView {
             }
             MenuAction::Edit => self.begin_edit_full(id, window, cx),
             MenuAction::Note => self.open_note(id, window, cx),
-            // 文件夹卡：交给 Windows 外壳在资源管理器里打开（不自己碰 GPUI）。
-            MenuAction::OpenFolder => {
-                if let Some(path) = item.files.first() {
-                    if let Err(err) = crate::platform::shell_open::open_path(path) {
-                        eprintln!("打开文件夹失败：{err}");
+            // 打开所在目录：文件卡给第一个文件所在目录（本身是文件夹就开它），
+            // 图片卡给图片所在目录。一律交给 Windows 外壳（不自己碰 GPUI）。
+            MenuAction::OpenDir => {
+                let target = match item.kind {
+                    clipboard::Kind::Image => item
+                        .image_path
+                        .as_ref()
+                        .and_then(|path| path.parent().map(|dir| dir.to_path_buf())),
+                    _ => item.files.first().map(|path| {
+                        if path.is_dir() {
+                            path.clone()
+                        } else {
+                            path.parent().map(|dir| dir.to_path_buf()).unwrap_or_else(|| path.clone())
+                        }
+                    }),
+                };
+                if let Some(path) = target {
+                    if let Err(err) = crate::platform::shell_open::open_path(&path) {
+                        eprintln!("打开所在目录失败：{err}");
                     }
                 }
             }

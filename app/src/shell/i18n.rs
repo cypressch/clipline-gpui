@@ -50,7 +50,7 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         "copy_first" => ("复制第一个", "Copy first"),
         "open_first" => ("打开第一个", "Open first"),
         "reveal" => ("在资源管理器中显示", "Show in Explorer"),
-        "open_folder" => ("打开文件夹", "Open folder"),
+        "open_dir" => ("打开所在目录", "Open containing folder"),
         "pics" => ("张", "pics"),
         "items" => ("项", "items"),
         "favorites" => ("收藏", "Favorites"),
