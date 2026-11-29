@@ -128,12 +128,16 @@ impl Watcher {
                     self.last_files = signature;
                 } else if signature != self.last_files {
                     self.last_files = signature.clone();
-                    // 复制的是「图片文件」时按图片上绳：资源管理器 / 截图工具只给 CF_HDROP，
+                    // 复制的是「图片文件」时带上像素：资源管理器 / 截图工具只给 CF_HDROP，
                     // 没有 CF_DIB，走文件分支就只剩文件名、看不到图。
-                    if let Some((rgba, width, height, sig)) = read_image_file(&files) {
+                    // 单选图片 → 图片卡（老行为不变）；多选时首项是图片就取首张当缩略图，
+                    // 卡片仍是文件卡（要留全部路径与计数），渲染时「首张铺满 + 堆叠」。
+                    let first_image = read_image_file(&files[..1]);
+                    let (source, source_icon, icon_uid) = source_for_item();
+                    if let (1, Some((rgba, width, height, sig))) = (files.len(), first_image.clone()) {
+                        // 单选图片文件：老行为不变，就是一张图片卡。
                         self.hang_image(&rgba, width, height, sig);
                     } else {
-                        let (source, source_icon, icon_uid) = source_for_item();
                         let mut item = ClipItem::fresh(
                             next_id(),
                             Kind::File,
@@ -144,6 +148,11 @@ impl Watcher {
                             None,
                             None,
                         );
+                        // 多选图片：首张解码成缩略图挂到这张文件卡上（失败就退成普通文件卡）。
+                        if let Some((rgba, width, height, sig)) = first_image {
+                            self.attach_image(&mut item, &rgba, width, height);
+                            self.last_image_sig = sig;
+                        }
                         attach_source(&mut item, source, source_icon, icon_uid);
                         push_item(item);
                     }
@@ -182,28 +191,38 @@ impl Watcher {
     /// 把一帧 RGBA 落盘并挂成图片卡；剪贴板位图与图片文件两个入口共用。
     fn hang_image(&mut self, rgba: &[u8], width: u32, height: u32, sig: u64) {
         self.last_image_sig = sig;
+        let (source, source_icon, icon_uid) = source_for_item();
+        let mut item = ClipItem::fresh(
+            next_id(),
+            Kind::Image,
+            String::new(),
+            None,
+            Vec::new(),
+            now_ms(),
+            None,
+            None,
+        );
+        self.attach_image(&mut item, rgba, width, height);
+        attach_source(&mut item, source, source_icon, icon_uid);
+        push_item(item);
+    }
+
+    /// 把一帧 RGBA 落盘（原图 + 缩略图），并把引用挂到给定卡片上。
+    ///
+    /// 图片卡和「多选首张是图片的文件卡」共用这一段：后者虽然 kind 是 File，
+    /// 也要有 image_uid / thumb_uid，渲染层才能铺那张缩略图。落盘失败时静默（卡变成无图卡）。
+    fn attach_image(&mut self, item: &mut ClipItem, rgba: &[u8], width: u32, height: u32) {
         match save_image(rgba, width, height) {
             Ok((path, image_uid, thumb)) => {
-                let (source, source_icon, icon_uid) = source_for_item();
-                let mut item = ClipItem::fresh(
-                    next_id(),
-                    Kind::Image,
-                    String::new(),
-                    Some(path),
-                    Vec::new(),
-                    now_ms(),
-                    None,
-                    None,
-                );
+                item.image_path = Some(path);
                 item.image_uid = image_uid;
                 if let Some((thumb_uid, thumb_rel)) = thumb {
                     item.thumb_uid = thumb_uid;
                     item.thumb_path = Some(
-                        storage::data_dir().join(thumb_rel.replace('/', std::path::MAIN_SEPARATOR_STR)),
+                        storage::data_dir()
+                            .join(thumb_rel.replace('/', std::path::MAIN_SEPARATOR_STR)),
                     );
                 }
-                attach_source(&mut item, source, source_icon, icon_uid);
-                push_item(item);
             }
             Err(err) => eprintln!("保存图片失败：{err}"),
         }
