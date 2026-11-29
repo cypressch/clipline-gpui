@@ -37,10 +37,12 @@ app/src/
 │   ├── mod.rs           LineView 状态、筛选/分页/滚动、编辑保存、绳子几何
 │   ├── render.rs        Render 实现：卡片、折叠卡、底部胶囊、动效
 │   ├── cards.rs         卡片外观、失效判定、颜色解析、文件配色、临时拖出文件
+│   ├── fileicon.rs      文件/文件夹十族格式图标（44×54 纸型 + 20×24 列表版，glyph 按 size/18 缩放）
 │   ├── clip.rs          卡片夹五款造型、预览卡专属夹 B、回形针路径与配色
 │   ├── fold.rs          时间范围折叠（三日内 / 一周内 / 更早前）
 │   ├── category.rs      分类八色/底栏胶囊/卡片标记/分类管理面板（P3）
-│   ├── note.rs          备注三套常驻展示 + 备注弹窗（P3）
+│   ├── note.rs          备注常驻展示（纸底便签 / 卡下票根）+ 备注弹窗（P3）
+│   ├── jolt.rs          换一批 / 改一张的卡片反馈动效（A 整排拨动、B 单卡捏一下）
 │   ├── overlays.rs      预览与编辑浮层
 │   └── menu.rs          卡片右键菜单（方案 C：一叠便签 + 卡通回形针）、菜单几何与键盘
 ├── clipboard/           剪贴板域
@@ -73,6 +75,7 @@ app/src/
     ├── single_instance.rs
     ├── drag_out.rs      OLE 拖出
     ├── ghost.rs         拖拽图像窗口
+    ├── shell_open.rs    交给外壳：用默认程序打开路径（文件夹 = 在资源管理器打开）
     ├── log_file.rs      日志落盘：接管 stdout/stderr 写 %APPDATA%\clipline.chenclub.top\clipline.log
     └── tray.rs          托盘图标与菜单
 ~~~
