@@ -1,0 +1,1106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ClipLine · 多选堆叠卡 / 类型图标 / 多选预览（方案稿）</title>
+<style>
+  /* 变量取自 tokens.css（方案页要能单独双击打开，内联一份） */
+  :root {
+    --bg: #FAFAFA;
+    --bg-warm: #F6F3F1;
+    --surface: #FFFFFF;
+    --surface-2: #F3F0EE;
+    --line: #E5E1DE;
+    --line-soft: #EFE9E4;
+    --line-strong: #D9D4D0;
+    --ink: #2A2826;
+    --ink-2: #4C4844;
+    --muted: #6B6763;
+    --rope: #AC9E9D;
+    --rope-shadow: #CEC2C0;
+    --primary: #C0352B;
+    --primary-deep: #A32A22;
+    --primary-soft: #FBE9E6;
+    --green: #4A7C59;
+    --amber: #C08A2E;
+    --kraft: #B08050;
+    --shadow-soft: 0 1px 2px rgba(62, 52, 46, .05), 0 2px 6px rgba(62, 52, 46, .06);
+    --shadow-card: 0 1px 2px rgba(62, 52, 46, .06), 0 8px 18px rgba(62, 52, 46, .10);
+    --shadow-float: 0 6px 14px rgba(62, 52, 46, .10), 0 18px 40px rgba(62, 52, 46, .14);
+    --r-sm: 10px;
+    --r-md: 14px;
+    --r-pill: 999px;
+    --font: "Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
+    /* 十族格式色：全部取自现有八色 + 牛皮，不新增色相 */
+    --f-image: #2F6F6B;
+    --f-doc: #4A4E56;
+    --f-sheet: #4A7C59;
+    --f-slide: #C0553B;
+    --f-code: #2B6CB0;
+    --f-zip: #C08A2E;
+    --f-audio: #D373A0;
+    --f-video: #8A5A87;
+    --f-dir: #B08050;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg-warm);
+    color: var(--ink);
+    font: 13px/1.6 var(--font);
+    -webkit-font-smoothing: antialiased;
+    padding: 32px 0 64px;
+  }
+  .page { width: 1040px; margin: 0 auto; }
+
+  header { margin-bottom: 20px; }
+  .kicker {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 10px;
+  }
+  .kicker b { color: var(--primary); font-weight: 600; }
+  h1 { font-size: 26px; line-height: 1.3; margin: 0 0 8px; font-weight: 650; letter-spacing: -.01em; }
+  .lede { margin: 0; color: var(--ink-2); font-size: 13px; max-width: 790px; }
+  code, .mono { font-family: var(--mono); font-size: 11.5px; }
+  .lede code { background: var(--surface); padding: 1px 5px; border-radius: 5px; border: 1px solid var(--line); }
+
+  section { margin: 30px 0 0; }
+  h2.sec { font-size: 16px; margin: 0 0 4px; font-weight: 620; letter-spacing: -.01em; }
+  p.sub { margin: 0 0 14px; color: var(--muted); font-size: 12px; }
+  .panel {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--r-md); box-shadow: var(--shadow-card); overflow: hidden;
+    margin-top: 12px;
+  }
+
+  table.grid {
+    width: 100%; border-collapse: separate; border-spacing: 0;
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow-soft);
+    font-size: 12.5px;
+  }
+  table.grid th, table.grid td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.grid thead th { font-size: 11px; letter-spacing: .04em; color: var(--muted); font-weight: 600; background: var(--surface-2); }
+  table.grid tbody tr:last-child td { border-bottom: 0; }
+  table.grid td.num, table.grid td code { font-family: var(--mono); font-size: 11.5px; }
+  table.grid td.mid { text-align: center; }
+  table.grid td.yes { color: var(--green); }
+  table.grid td.no { color: var(--amber); }
+
+  .verdict {
+    margin: 22px 0 0; padding: 18px 22px;
+    background: var(--surface); border: 1px solid var(--line);
+    border-left: 3px solid var(--primary); border-radius: var(--r-md);
+    box-shadow: var(--shadow-soft);
+  }
+  .verdict h2 { margin: 0 0 8px; font-size: 15px; font-weight: 620; }
+  .verdict ol { margin: 0 0 0 18px; padding: 0; color: var(--ink-2); font-size: 12.5px; }
+  .verdict li { margin: 5px 0; }
+  .verdict b { color: var(--ink); font-weight: 620; }
+
+  /* ── 控制条 ─────────────────────────── */
+  .bar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--surface-2);
+  }
+  .bar .lab { font-size: 11px; color: var(--muted); letter-spacing: .04em; }
+  .bar .sep { width: 1px; height: 16px; background: var(--line-strong); }
+  button {
+    font: inherit; font-size: 12px; padding: 5px 12px; cursor: pointer;
+    border-radius: var(--r-pill); border: 1px solid var(--line-strong);
+    background: var(--surface); color: var(--ink-2);
+    transition: background .12s, border-color .12s, box-shadow .12s;
+  }
+  button:hover { background: var(--surface-2); box-shadow: var(--shadow-soft); }
+  button.on { background: var(--primary-soft); border-color: rgba(192, 53, 43, .35); color: var(--primary); }
+
+  /* ── 绳子舞台 ───────────────────────── */
+  .stage {
+    position: relative; overflow: hidden;
+    background: radial-gradient(120% 80% at 50% 0%, #FDFBF9 0%, #F6F3F1 72%);
+  }
+  .stage.row { height: 360px; }
+  .rope-svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  .slot { position: absolute; width: 180px; height: 204px; }
+
+  .ghost {
+    position: absolute; width: 180px; height: 204px; border-radius: var(--r-sm);
+    background: #FBF7F2; box-shadow: var(--shadow-card);
+  }
+  .ghost::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit;
+    box-shadow: inset 0 0 0 1px #E3D9CF;
+  }
+  .card {
+    position: relative; width: 180px; height: 204px;
+    background: var(--surface); border-radius: var(--r-sm);
+    box-shadow: var(--shadow-card);
+    display: flex; flex-direction: column; align-items: center;
+    overflow: hidden;
+  }
+  .card .type {
+    position: absolute; top: 9px; left: 9px;
+    font-size: 10px; color: var(--primary); background: var(--primary-soft);
+    padding: 1px 7px; border-radius: var(--r-pill); z-index: 3;
+  }
+  .card .idx {
+    position: absolute; top: 8px; right: 8px; min-width: 18px; height: 18px;
+    display: grid; place-items: center; border-radius: 6px;
+    background: var(--surface-2); color: var(--muted); font: 600 10px var(--mono); z-index: 3;
+  }
+  .card .src {
+    position: absolute; left: 9px; bottom: 8px;
+    display: inline-flex; align-items: center; gap: 4px; z-index: 3;
+    font-size: 10px; color: var(--muted); background: var(--surface-2);
+    border-radius: var(--r-pill); padding: 1px 7px;
+  }
+  .card .src i { width: 6px; height: 6px; border-radius: 50%; background: var(--rope); }
+  .peg {
+    position: absolute; top: -15px; left: 50%; width: 17px; height: 34px;
+    margin-left: -8.5px; border-radius: 8px 8px 5px 5px; z-index: 4;
+    background:
+      radial-gradient(circle at 50% 44%, rgba(255, 255, 255, .55) 0 1.1px, transparent 2px),
+      linear-gradient(180deg, transparent 0 39%, rgba(168, 160, 152, .95) 39% 41%, rgba(72, 66, 61, .95) 41% 42.6%, transparent 42.6% 100%),
+      linear-gradient(90deg, rgba(255, 255, 255, .22) 0 2px, rgba(0, 0, 0, .06) 2px 100%),
+      linear-gradient(180deg, #C86B5A, #A95441 60%, #8E4436);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 1px 2px rgba(62, 52, 46, .18);
+  }
+
+  /* 计数吊牌：40×24 骑在卡片上沿右角，绳上吊着 */
+  .tag {
+    position: absolute; left: 136px; top: -30px; width: 40px; height: 24px;
+    display: grid; place-items: center; z-index: 6;
+    background: var(--primary); color: #fff; border-radius: 6px;
+    font: 650 12px/1 var(--font); letter-spacing: -.01em;
+    box-shadow: 0 2px 6px rgba(163, 42, 34, .28);
+  }
+  .tag .hole {
+    position: absolute; top: 3px; left: 50%; margin-left: -2px;
+    width: 4px; height: 4px; border-radius: 50%; background: var(--rope);
+  }
+  .tag .thread {
+    position: absolute; left: 50%; top: 24px; width: 1px; height: 6px;
+    background: var(--rope);
+  }
+
+  /* 文件卡 / 文件夹卡 主体 */
+  .card .filebody {
+    width: 100%; height: 100%; display: flex; flex-direction: column;
+    align-items: center; justify-content: flex-start; gap: 8px; padding-top: 44px;
+  }
+  .card .fname {
+    width: 148px; font-size: 11.5px; color: var(--ink); text-align: center;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .card .fmeta { font-size: 10px; color: var(--muted); }
+
+  /* 图片卡：缩略图铺满（首张） */
+  .thumbfill {
+    position: absolute; inset: 0; border-radius: var(--r-sm); overflow: hidden;
+    background:
+      radial-gradient(circle at 30% 26%, #FFE6C9 0 22%, transparent 23%),
+      linear-gradient(150deg, #9CC3C0 0%, #6E9E9A 45%, #547F7C 100%);
+  }
+  .thumbfill.alt {
+    background:
+      radial-gradient(circle at 68% 30%, #FBD7C4 0 18%, transparent 19%),
+      linear-gradient(150deg, #C9A9C6 0%, #9A7C99 50%, #6F5872 100%);
+  }
+
+  /* ── 图标（44×54 纸型，全实色无渐变） ── */
+  .fi {
+    position: relative; width: 44px; height: 54px; flex: none;
+    border-radius: 6px; background: #FFFFFF; box-shadow: inset 0 0 0 1px #E4DAD1;
+  }
+  .fi .ear {
+    position: absolute; top: -1px; right: -1px; width: 0; height: 0;
+    border-top: 12px solid #F3F0EE; border-left: 12px solid transparent;
+    border-top-right-radius: 5px;
+  }
+  .fi .ear::after {
+    content: ""; position: absolute; right: 0; top: -12px; width: 12px; height: 1px;
+    background: #E4DAD1; transform: rotate(-45deg); transform-origin: right top;
+  }
+  .fi .glyph { position: absolute; left: 13px; top: 13px; width: 18px; height: 18px; }
+  .fi .fmt {
+    position: absolute; left: 4px; right: 4px; bottom: 4px; height: 13px;
+    display: grid; place-items: center; border-radius: 3px;
+    font: 600 8.5px/1 var(--mono); letter-spacing: .02em;
+  }
+  /* 未知族：不画族字标，中央直接写扩展名 */
+  .fi .unkx {
+    position: absolute; left: 0; right: 0; top: 21px; text-align: center;
+    font: 700 11px/1 var(--mono); letter-spacing: .02em; color: #6B6763;
+    white-space: nowrap; overflow: hidden;
+  }
+  .fi.sm .unkx { display: none; }
+  /* 字标：只用实心矩形/三角形 */
+  .g-bars span { position: absolute; left: 0; height: 2px; border-radius: 1px; }
+  .g-grid span { position: absolute; width: 8px; height: 8px; border-radius: 2px; }
+  .g-tri {
+    position: absolute; width: 0; height: 0;
+    border-top: 6px solid transparent; border-bottom: 6px solid transparent;
+  }
+  .g-sun { position: absolute; width: 6px; height: 6px; border-radius: 50%; }
+  .g-wave span { position: absolute; bottom: 0; width: 2px; border-radius: 1px; }
+
+  /* 文件夹图标（纸夹，牛皮） */
+  .fi.dir { background: transparent; box-shadow: none; }
+  .fi.dir .tab {
+    position: absolute; left: 0; top: 6px; width: 18px; height: 9px;
+    border-radius: 3px 3px 0 0; background: #EFE2D2; box-shadow: inset 0 0 0 1px #E0CDB8;
+  }
+  .fi.dir .body {
+    position: absolute; left: 0; top: 13px; width: 44px; height: 32px;
+    border-radius: 4px; background: #F8F0E6; box-shadow: inset 0 0 0 1px #E0CDB8;
+  }
+  .fi.dir .body span {
+    position: absolute; left: 7px; height: 2px; width: 16px; border-radius: 1px; background: #E4D2BC;
+  }
+
+  .fi.sm { width: 20px; height: 24px; border-radius: 3px; }
+  .fi.sm .ear { border-top-width: 6px; border-left-width: 6px; }
+  .fi.sm .ear::after { top: -6px; width: 6px; }
+  .fi.sm .glyph { left: 6px; top: 6px; width: 8px; height: 8px; }
+  .fi.sm .fmt { display: none; }
+  .fi.dir.sm .tab { top: 2px; width: 8px; height: 4px; }
+  .fi.dir.sm .body { top: 5px; width: 20px; height: 17px; }
+
+  /* ── 图标墙 ─────────────────────────── */
+  .iconwall { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; }
+  .fam { padding: 16px 16px 18px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .fam:nth-child(5n) { border-right: 0; }
+  .fam:nth-last-child(-n+5) { border-bottom: 0; }
+  .fam .hd { display: flex; align-items: center; gap: 10px; }
+  .fam .nm { font-size: 12.5px; font-weight: 620; }
+  .fam .hex { font: 10.5px var(--mono); color: var(--muted); }
+  .fam .exts { margin: 10px 0 0; font: 10.5px/1.7 var(--mono); color: var(--ink-2); word-break: break-word; }
+  .fam .sizes { margin-top: 10px; display: flex; align-items: end; gap: 8px; }
+  .fam .sizes figure { margin: 0; display: grid; justify-items: center; gap: 3px; }
+  .fam .sizes figcaption { font-size: 9.5px; color: var(--muted); }
+  .fam .scale2 { zoom: 2; }
+
+  /* ── 预览舞台 640×360 ──────────────── */
+  .pv-wrap { padding: 22px 26px 26px; display: grid; gap: 18px; }
+  .pv {
+    position: relative; width: 640px; height: 360px; margin: 0 auto;
+    background: #FFFDFB; border-radius: 12px; padding: 22px;
+    box-shadow: var(--shadow-float); display: flex; flex-direction: column; gap: 8px;
+  }
+  .pv .head { display: flex; align-items: center; gap: 8px; flex: none; }
+  .pv .pill-type {
+    height: 20px; padding: 0 8px; display: inline-flex; align-items: center;
+    border-radius: var(--r-pill); font-size: 11px; color: var(--primary);
+    background: rgba(192, 53, 43, .12);
+  }
+  .pv .pill-count {
+    height: 20px; padding: 0 8px; display: inline-flex; align-items: center; gap: 4px;
+    border-radius: var(--r-pill); font-size: 11px; color: var(--ink);
+    background: #FFFFFF; border: 1px solid #E7DFD8;
+  }
+  .pv .pill-count b { color: var(--primary); font-weight: 650; }
+  .pv .pill-note {
+    height: 20px; padding: 0 8px; display: inline-flex; align-items: center; gap: 4px;
+    border-radius: var(--r-pill); font-size: 11px; color: var(--muted);
+    background: #FFFFFF; border: 1px solid #E7DFD8;
+  }
+  .pv .meta { margin-left: auto; font-size: 10.5px; color: var(--muted); }
+  .pv .x { width: 24px; height: 24px; display: grid; place-items: center; color: var(--muted); font-size: 12px; }
+  .pv .body { flex: 1; min-height: 0; }
+
+  .pv .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .pv .cell {
+    position: relative; height: 118px; border-radius: 8px; overflow: hidden;
+    box-shadow: inset 0 0 0 1px rgba(62, 52, 46, .08);
+  }
+  .pv .cell.more {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+    background: #FFFDFB; box-shadow: inset 0 0 0 1px #E7DFD8;
+  }
+  .pv .cell.more b { font-size: 17px; color: var(--primary); font-weight: 650; }
+  .pv .cell.more span { font-size: 10.5px; color: var(--muted); }
+  .pv .cell .nm {
+    position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 7px 4px;
+    font-size: 9.5px; color: #fff; background: rgba(42, 40, 38, .55);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  .pv .rows { display: flex; flex-direction: column; }
+  .pv .row {
+    display: flex; align-items: center; gap: 9px; height: 32px; flex: none;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .pv .row:last-child { border-bottom: 0; }
+  .pv .row .nm { font-size: 12.5px; color: var(--ink); white-space: nowrap; }
+  .pv .row .path { margin-left: auto; font-size: 10.5px; color: var(--muted); max-width: 220px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+  .pv .row .kind {
+    flex: none; font-size: 9.5px; color: var(--muted); background: var(--surface-2);
+    border-radius: 4px; padding: 0 5px; height: 15px; display: inline-flex; align-items: center;
+  }
+  .pv .foot { flex: none; display: flex; align-items: center; gap: 8px; padding-top: 2px; }
+  .pv .foot .btn {
+    height: 28px; padding: 0 12px; border-radius: var(--r-pill); font-size: 11.5px;
+    display: inline-flex; align-items: center; gap: 5px;
+    border: 1px solid var(--line-strong); color: var(--ink-2);
+  }
+  .pv .foot .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .pv .fade {
+    position: absolute; left: 22px; right: 22px; bottom: 60px; height: 26px;
+    background: linear-gradient(180deg, rgba(255, 253, 251, 0), #FFFDFB 88%);
+    border-radius: 0 0 10px 10px; pointer-events: none;
+  }
+
+  .caption { margin: 8px auto 0; width: 640px; font-size: 11.5px; color: var(--muted); }
+  .caption b { color: var(--ink-2); font-weight: 600; }
+
+  /* ── 参数两栏 ───────────────────────── */
+  .plan-foot { display: grid; grid-template-columns: 1.1fr 1fr; border-top: 1px solid var(--line); }
+  .notes { padding: 15px 20px 17px; border-right: 1px solid var(--line); }
+  .notes h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .notes ul { margin: 0; padding-left: 16px; color: var(--ink-2); font-size: 12.5px; }
+  .notes li { margin: 3px 0; }
+  .notes li b { color: var(--ink); font-weight: 600; }
+  .params { padding: 15px 20px 17px; }
+  .params h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .params table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .params th { text-align: left; font-weight: 500; color: var(--muted); padding: 2px 0 6px; border-bottom: 1px solid var(--line); font-size: 11px; }
+  .params td { padding: 5px 0; border-bottom: 1px dashed var(--line); color: var(--ink-2); }
+  .params td:last-child { text-align: right; font-family: var(--mono); font-size: 11.5px; color: var(--ink); white-space: nowrap; }
+  .params tr:last-child td { border-bottom: 0; }
+
+  .callout {
+    margin: 14px 0 0; padding: 12px 14px; font-size: 12px; color: var(--ink-2);
+    background: rgba(192, 138, 46, .06); border: 1px solid rgba(192, 138, 46, .28);
+    border-radius: 10px;
+  }
+  .callout b { color: var(--amber); font-weight: 620; }
+  .callout.blue { background: rgba(43, 108, 176, .05); border-color: rgba(43, 108, 176, .22); }
+  .callout.blue b { color: #2B6CB0; }
+  .callout.red { background: rgba(192, 53, 43, .05); border-color: rgba(192, 53, 43, .22); }
+  .callout.red b { color: var(--primary-deep); }
+
+  footer { margin-top: 34px; font-size: 12px; color: var(--muted); }
+  footer b { color: var(--ink-2); }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <div class="kicker"><b>●</b> Multi-item / Icons / Preview · 方案稿 · 不参与 UI 验收</div>
+  <h1>多选之后，卡要看起来像「一叠」</h1>
+  <p class="lede">
+    复制 8 个文件、7 张图、3 个文件夹，现在绳上只有一张普通卡：只显示第一个名字，多出来的数量缩在扩展名角标里（`+7`），
+    看不出来是「多选」。本页给三件事：<b>卡上堆叠 + 计数吊牌</b>、<b>十族格式图标</b>（图片/文件/文件夹现在没有图标）、
+    <b>多选预览</b>（640×360 里看到整叠）。全部按实机尺寸画，1:1 可切。
+  </p>
+</header>
+
+<div class="verdict">
+  <h2>结论</h2>
+  <ol>
+    <li><b>堆叠 = 两张露边的幽灵纸</b>（右 +5、右 +9 各一张，画在卡片之前），只露右侧与底部几条纸边；不旋转、不缩小 —— GPUI 没有 <code>transform</code>，「真扇形」做不出来。</li>
+    <li><b>计数用绳上吊牌</b>：40×24 的红底白字「＋N」，吊在卡片上沿右角外侧（top −30），一根 6px 的绳连着绳面。比卡内角标醒目，也不占卡片里任何一个既有占位区。</li>
+    <li><b>图标十族</b>：纸型 44×54（折角 + 族字标 + 格式标签），文件夹单独用纸夹造型；颜色全部取自现有八色 + 牛皮，不新增色相。</li>
+    <li><b>预览</b>：图片 = 3×2 网格 + 第 6 格「＋N」；文件/文件夹 = 32 高列表（图标 + 名称 + 目录）；头部加一枚「7 张 / 8 个」计数胶囊，页脚「全部复制」。</li>
+    <li><b>先纠一个前提</b>：多选<b>图片</b>现在落的是<b>文件卡</b>（多选图片走 CF_HDROP、不走解码分支），所以「多选图片 = 首张缩略图铺满 + 堆叠」需要实现上补一步：解码第一张当缩略图。这是本稿里唯一要动采集侧的地方。</li>
+  </ol>
+</div>
+
+<!-- ══════════ 量代码 ══════════ -->
+<section>
+  <h2 class="sec">先量代码：多选现在到底存成什么</h2>
+  <p class="sub">2026-11-29 对 <code>app/src/storage/model.rs</code>、<code>clipboard/mod.rs</code>、<code>line/render.rs</code>、<code>line/overlays.rs</code> 实测。</p>
+  <table class="grid">
+    <thead>
+      <tr><th style="width:170px">事实</th><th>实况</th><th style="width:270px">对本稿的影响</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>多选怎么存</td>
+        <td><b>一条 item</b> + <code>item_file</code> 1:N（<code>pos</code> 保序）；内存里 <code>ClipItem.files: Vec&lt;PathBuf&gt;</code></td>
+        <td>堆叠只需读 <code>files.len()</code>，不新增卡片类型</td>
+      </tr>
+      <tr>
+        <td>文件夹怎么认</td>
+        <td>DB 有 <code>item_file.is_dir</code>，但<b>没进内存模型</b>，渲染层拿不到 → 现在只能靠 <code>path.is_dir()</code> 现算</td>
+        <td>文件夹图标/「3 个文件夹」要先把 <code>is_dir</code> 读回 <code>ClipItem</code>（或加 <code>dirs</code> 计数）</td>
+      </tr>
+      <tr>
+        <td>文件卡现在长什么样</td>
+        <td>54×66 圆角块 + <b>扩展名文字</b>（深底浅字），下面文件名；多选时扩展名块被替换成 <code>+N</code></td>
+        <td>这就是「没有图标」的现状；本稿把这块换成 44×54 纸型图标</td>
+      </tr>
+      <tr>
+        <td>图片卡</td>
+        <td>缩略图铺满整卡 + <code>rounded(10)</code>；无图标</td>
+        <td>图片卡不画格式图标（图自己就是图标），只在缺失时用图标占位</td>
+      </tr>
+      <tr>
+        <td>多选图片</td>
+        <td>文件分支里「只有单张图片文件」才解码成图片卡；<b>多选直接走文件卡</b></td>
+        <td>要做「首张缩略图」得在采集侧补一步解码</td>
+      </tr>
+      <tr>
+        <td>预览的多选</td>
+        <td><code>Kind::File</code> 分支只取 <code>files.first()</code>：一个名字 + 一条路径，其余看不见</td>
+        <td>预览是「看到整叠」的唯一入口，必须改</td>
+      </tr>
+      <tr>
+        <td>卡片占位区</td>
+        <td>分类色带 top 3 · 编号 18×18 @top8/right8（悬停淡出）· 悬停 ✕ 同位置 · 来源徽标 left9/bottom8 · 备注：便签在纸内底部、票根在卡下方（172 宽 / top 198）· 夹子 17×34 居中 top −15</td>
+        <td>吊牌只能落在<b>卡上方 x 136..176</b>：避开夹子 81..99、编号徽标；<b>卡上方现在只剩夹子一个占位物</b>（竖票已下线）</td>
+      </tr>
+      <tr>
+        <td>卡片几何</td>
+        <td>180×204 r10，节距 190（间隙 10）；<code>cards_surface</code> 右缘每张卡后还有 ≥10px 余量</td>
+        <td>幽灵纸右伸 9px 不会顶到下一张、也不会被页面裁掉</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="callout red"><b>必须先说的两条限制：</b>①「真扇形堆叠」（每张转一点角度）在 GPUI 里做不出来 —— 没有 <code>transform</code>，卡片转不了；②<b>文件大小现在拿不到</b>，<code>item_file</code> 没有 size 列，逐行显示大小要在渲染时 stat 一遍（会卡）。所以本稿第一版的列表不带大小，只带「类型 + 名称 + 目录」。</p>
+</section>
+
+<!-- ══════════ 一、堆叠 + 计数 ══════════ -->
+<section>
+  <h2 class="sec">一、卡上堆叠 + 计数吊牌</h2>
+  <p class="sub">只画第一张（<code>files[0]</code>）；后面几张用两张「幽灵纸」露边；剩余几个写在吊牌上。下面的舞台是 1:1，可切类型与数量。</p>
+
+  <div class="panel">
+    <div class="bar">
+      <span class="lab">类型</span>
+      <button id="k-file" class="on">文件</button>
+      <button id="k-image">图片</button>
+      <button id="k-dir">文件夹</button>
+      <div class="sep"></div>
+      <span class="lab">数量</span>
+      <button id="n-1">1</button>
+      <button id="n-3" class="on">3</button>
+      <button id="n-9">9</button>
+      <button id="n-128">128</button>
+      <div class="sep"></div>
+      <button id="t-stack" class="on">堆叠：开</button>
+      <button id="t-tag" class="on">吊牌：开</button>
+    </div>
+    <div class="stage row" id="stage-row">
+      <div class="slot" id="slot-multi"></div>
+    </div>
+    <div class="plan-foot">
+      <div class="notes">
+        <h3>为什么这么画</h3>
+        <ul>
+          <li><b>不旋转，只错位</b>：幽灵纸各右移 5 / 9px、下移 4 / 8px，露出一条纸边就是「一叠」。这是无 <code>transform</code> 下唯一读得出来的堆叠。</li>
+          <li><b>幽灵纸画在卡片<b>之前</b></b>（绘制顺序＝层级，GPUI 没有 z-index）：它们必须是兄弟且先画，才会被卡片压住；写进卡片子层反而会盖住正文。</li>
+          <li><b>只露 9px 而不是 20px</b>：卡间距只有 10px，露多了就顶到邻居，整排会显得挤。</li>
+          <li><b>吊牌放卡外</b>：卡里四个角全被占了（分类色带 / 编号 / 悬停 ✕ / 来源徽标），塞进去只能压正文。挂在绳上、骑在卡片上沿右角外侧，是唯一既不压正文又足够醒目的位置。</li>
+          <li><b>红底白字</b>：全卡唯一的强色块，扫一眼就看得到；和「已选 N 张」的工具条同一套强调色，语义连贯。</li>
+          <li><b>「＋N」不是「N」</b>：N 是「还剩下几个」（<code>files.len() − 1</code>），加号说明是<b>除了这张还有</b>。总数在首页卡上看不出来（1+N 要心算），所以再给吊牌一个 hover 提示「共 9 个，点卡复制全部」—— 见下方交互表。</li>
+          <li><b>不做的</b>：不做「每张都画一遍再叠起来」（内存与绘制 ×N，100 张文件就废了），也不做悬停展开扇（那是新交互，先不掺）。</li>
+        </ul>
+      </div>
+      <div class="params">
+        <h3>参数（逻辑像素）</h3>
+        <table>
+          <tr><th>项</th><th>值</th></tr>
+          <tr><td>幽灵纸 A 偏移</td><td>+5x / +4y</td></tr>
+          <tr><td>幽灵纸 B 偏移</td><td>+9x / +8y</td></tr>
+          <tr><td>幽灵纸尺寸</td><td>180×204 r10</td></tr>
+          <tr><td>幽灵纸描边</td><td>1px #E9E2DB</td></tr>
+          <tr><td>吊牌尺寸</td><td>40×24 r6</td></tr>
+          <tr><td>吊牌位置</td><td>left 136 / top −30</td></tr>
+          <tr><td>吊牌字</td><td>＋N · 12px / 650</td></tr>
+          <tr><td>吊绳</td><td>1×6 #AC9E9D</td></tr>
+          <tr><td>穿孔</td><td>4×4 圆 #AC9E9D</td></tr>
+          <tr><td>N 上限显示</td><td>99+</td></tr>
+          <tr><td>露边触发</td><td>N ≥ 1 才画</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <h3 class="sec" style="font-size:13.5px;margin:22px 0 6px">占位表：吊牌跟谁抢地方</h3>
+  <table class="grid">
+    <thead>
+      <tr><th style="width:180px">同屏元素</th><th style="width:210px">它的位置</th><th>结论</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>夹子 17×34</td><td>居中，top −15</td><td class="yes">不相交（吊牌 136..176）</td></tr>
+      <tr><td>编号徽标 18×18</td><td>top 8 / right 8（卡内）</td><td class="yes">不相交（吊牌在卡外 y &lt; 0）</td></tr>
+      <tr><td>备注便签 / 票根</td><td>纸内底部 / 卡下方</td><td class="yes">不相交。备注现在只有这两款（<b>竖票 2026-11-29 下线</b>），卡上方不再有任何备注元素，吊牌那个位置是干净的</td></tr>
+      <tr><td>卡片上方空间 &lt; 34px</td><td>贴到窗口上沿时</td><td class="no">吊牌无位可放 → 退化成卡内右上角的红底「＋N」22×22（接管编号位置，编号让位）</td></tr>
+      <tr><td>悬停 ✕ / 收藏 ☆</td><td>卡内右上，24×24</td><td class="yes">悬停时才出现，此时吊牌仍在卡外；两者不打架</td></tr>
+    </tbody>
+  </table>
+
+  <h3 class="sec" style="font-size:13.5px;margin:22px 0 6px">三个方案，为什么选中间那个</h3>
+  <table class="grid">
+    <thead>
+      <tr><th style="width:150px">方案</th><th>做法</th><th style="width:150px">代价</th><th style="width:110px">结论</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>S1 只加数字</td><td>卡内右上角把 <code>+N</code> 从扩展名块挪成红色角标，不做堆叠</td><td>2 处改动，无新绘制</td><td class="no">省，但「一叠」的错觉没有</td></tr>
+      <tr><td><b>S2 露边 + 吊牌</b></td><td>两张幽灵纸 + 绳上红吊牌（本稿）</td><td>多 2 个盒子 / 卡、多 1 个吊牌</td><td class="yes"><b>采用</b></td></tr>
+      <tr><td>S3 真扇形</td><td>每张转 3°〜6° 叠成扇</td><td>GPUI 无 <code>transform</code>，做不出来</td><td class="no">不可行</td></tr>
+    </tbody>
+  </table>
+  <p class="callout"><b>与现有动效的关系：</b>幽灵纸和吊牌都是<b>静态</b>绘制，不参与 <code>wind</code> / <code>jolt</code> 的位移，也不新增帧。<code>jolt</code> 晃卡时，幽灵纸和吊牌要跟着整卡一起位移（同一组 <code>dx/dy</code> 加到 slot 上），否则晃的时候会「脱层」。</p>
+</section>
+
+<!-- ══════════ 二、图标 ══════════ -->
+<section>
+  <h2 class="sec">二、十族格式图标（8 类格式 + 文件夹 + 未知）</h2>
+  <p class="sub">纸型 44×54（卡内）+ 20×24（预览列表）两种尺寸；文件夹用纸夹造型。全部实色、无渐变、无旋转，GPUI 里用几块填充矩形/三角形就能画。</p>
+
+  <div class="panel">
+    <div class="iconwall" id="iconwall"></div>
+    <div class="plan-foot">
+      <div class="notes">
+        <h3>为什么是「纸」而不是 App 图标</h3>
+        <ul>
+          <li><b>与主题同源</b>：绳、木夹、纸面是本产品的三个物件；文件本来就是纸。十族都是同一张纸，只换族字标与底色块，一眼是一套。</li>
+          <li><b>折角而不是圆角小方块</b>：折角是「纸」的唯一识别符，44×54 下也读得出来；半径 6 与卡片圆角（10）拉开一档，不会和卡边混淆。</li>
+          <li><b>族色只用现有八色 + 牛皮</b>，不加新色相；格式标签用族色 12% 底色 + 族色深字，在暖白纸面上不刺眼。</li>
+          <li><b>格式标签最多 4 字</b>（<code>DOCX</code>/<code>WEBP</code>），超出取前 3 + 「…」；无扩展名不画标签条。</li>
+          <li><b>未知族不画族字标，直接把扩展名当字标</b>：44×54 纸型 + 中央 11px/700 mono 的大字（<code>XYZ</code>/<code>LOG</code>），因为「未知」本身没含义，真正有信息的就是那几个字母；无扩展名写 <code>FILE</code>。这样也不用再画一条格式条（中央已经写了）。</li>
+          <li><b>字体用 mono</b>：和卡片上的代码/扩展名习惯一致，等宽下 4 个字宽度稳定，不会因为 JPG/WEBP 让底条忽宽忽窄。</li>
+          <li><b>文件夹不给折角</b>：纸夹造型（顶左标签页 + 主体）比「折角纸」更像目录，也顺带把「这是容器不是文件」说清楚。</li>
+        </ul>
+      </div>
+      <div class="params">
+        <h3>几何（44×54）</h3>
+        <table>
+          <tr><th>层</th><th>值</th></tr>
+          <tr><td>纸</td><td>44×54 r6</td></tr>
+          <tr><td>纸面 / 描边</td><td>#FFFFFF / 1px #E4DAD1</td></tr>
+          <tr><td>折角</td><td>12×12 三角 #F3F0EE</td></tr>
+          <tr><td>族字标</td><td>18×18 @ (13,13)</td></tr>
+          <tr><td>格式条</td><td>36×13 r3 @ (4,37)</td></tr>
+          <tr><td>格式字</td><td>8.5px / 600 mono</td></tr>
+          <tr><td>未知族中央字</td><td>11px / 700 mono @ 居中</td></tr>
+          <tr><td>文件夹主体</td><td>44×32 r4 @ y13</td></tr>
+          <tr><td>文件夹标签页</td><td>18×9 r3 @ (0,6)</td></tr>
+          <tr><td>列表版</td><td>20×24（字标 8×8，无格式条、无中央字）</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <h3 class="sec" style="font-size:13.5px;margin:22px 0 6px">文件卡里的实际用法</h3>
+  <div class="panel">
+    <div class="stage" style="height:268px" id="stage-card">
+      <div class="slot" id="slot-single"></div>
+    </div>
+    <div class="plan-foot">
+      <div class="notes">
+        <h3>卡内排布（180×204）</h3>
+        <ul>
+          <li>图标 44×54 水平居中，<b>垂直中心略上</b>（top 46），给下面两行字留位。</li>
+          <li>文件名 11.5px 一行，宽度 148，超出「…」；不去掉扩展名——用户靠它认文件。</li>
+          <li>元信息 10px：「8 个文件」/「3 个文件夹」/「6 个项目」（混选）—— <b>就是替代原来那个 <code>+N 个文件</code></b>，不再和吊牌重复报数。</li>
+          <li>原来那块 54×66 的深底扩展名方块<b>退役</b>：它既是「没有图标」的原因，也和现在的图标重复表达格式。</li>
+          <li>图片缺失（<code>image_missing</code>）时用图片族图标 + 灰字占位，不再只写「图片已丢失」。</li>
+        </ul>
+      </div>
+      <div class="params">
+        <h3>卡内位置</h3>
+        <table>
+          <tr><th>项</th><th>值</th></tr>
+          <tr><td>图标</td><td>44×54 @ 居中, top 46</td></tr>
+          <tr><td>文件名</td><td>11.5px 单行 · 宽 148</td></tr>
+          <tr><td>图标 ↔ 文件名</td><td>8px</td></tr>
+          <tr><td>文件名 ↔ 元信息</td><td>4px</td></tr>
+          <tr><td>元信息字</td><td>10px #6B6763</td></tr>
+          <tr><td>来源徽标</td><td>不动（left 9 / bottom 8）</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ 三、预览 ══════════ -->
+<section>
+  <h2 class="sec">三、多选预览（640×360）</h2>
+  <p class="sub">预览是「看到整叠」的唯一入口：绳上只露第一张，这里要能看见全部 7 张 / 8 个。三张图都是 1:1（内边距 22，正文区 596 宽）。</p>
+
+  <div class="panel">
+    <div class="pv-wrap">
+
+      <!-- 图片网格 -->
+      <div class="pv">
+        <div class="head">
+          <span class="pill-type">图片</span>
+          <span class="pill-count"><b>7</b> 张</span>
+          <span class="pill-note">❝ 备注</span>
+          <span class="meta">Figma · 11-29 14:06</span>
+          <span class="x">✕</span>
+        </div>
+        <div class="body">
+          <div class="grid3">
+            <div class="cell"><div class="thumbfill"></div><div class="nm">-8659-Happy birthda…</div></div>
+            <div class="cell"><div class="thumbfill alt"></div><div class="nm">cover-01.png</div></div>
+            <div class="cell"><div class="thumbfill"></div><div class="nm">shot-2301.png</div></div>
+            <div class="cell"><div class="thumbfill alt"></div><div class="nm">refs/markup.png</div></div>
+            <div class="cell"><div class="thumbfill"></div><div class="nm">icon-256.png</div></div>
+            <div class="cell more"><b>＋2</b><span>张</span></div>
+          </div>
+        </div>
+        <div class="foot">
+          <span class="btn primary">全部复制（7 张）</span>
+          <span class="btn">收藏</span>
+          <span class="btn">删除</span>
+          <span class="btn" style="margin-left:auto">复制第一张</span>
+        </div>
+      </div>
+      <p class="caption"><b>图片 · 7 张</b>：3×2 网格，格 190×118、间隙 8；超过 6 张时第 6 格变成「＋N 张」纸白蒙层。单击放大、双击复制单张（可选，见末段）。</p>
+
+      <!-- 文件列表 -->
+      <div class="pv">
+        <div class="head">
+          <span class="pill-type">文件</span>
+          <span class="pill-count"><b>8</b> 个</span>
+          <span class="meta">explorer · 11-29 13:52</span>
+          <span class="x">✕</span>
+        </div>
+        <div class="body">
+          <div class="rows" id="rows-file"></div>
+        </div>
+        <div class="fade" style="bottom:60px"></div>
+        <div class="foot">
+          <span class="btn primary">全部复制（8 个）</span>
+          <span class="btn">收藏</span>
+          <span class="btn">删除</span>
+          <span class="btn" style="margin-left:auto">复制第一项</span>
+        </div>
+      </div>
+      <p class="caption"><b>文件 · 8 个</b>：32 高列表，首屏 6 行 + 底部 26px 渐隐；图标用 20×24 小纸型，右侧是所在目录（中段省略、靠尾对齐）。<b>不带大小</b>——库里没有 size 列，逐行 stat 会卡。</p>
+
+      <!-- 文件夹列表 -->
+      <div class="pv">
+        <div class="head">
+          <span class="pill-type">文件夹</span>
+          <span class="pill-count"><b>3</b> 个</span>
+          <span class="meta">explorer · 11-29 13:40</span>
+          <span class="x">✕</span>
+        </div>
+        <div class="body">
+          <div class="rows" id="rows-dir"></div>
+        </div>
+        <div class="foot">
+          <span class="btn primary">全部复制（3 个）</span>
+          <span class="btn">收藏</span>
+          <span class="btn">删除</span>
+          <span class="btn" style="margin-left:auto">打开第一个</span>
+        </div>
+      </div>
+      <p class="caption"><b>文件夹 · 3 个</b>：同一套列表，纸夹图标 + 「目录」标签；<b>不显示子项数</b>（要 IO，卡顿时用户在等）。混选（文件 + 文件夹）就按 <code>pos</code> 原顺序排，图标区分，头部写「6 个项目」。</p>
+    </div>
+
+    <div class="plan-foot">
+      <div class="notes">
+        <h3>预览的三条口径</h3>
+        <ul>
+          <li><b>顺序 = 用户的粘贴顺序</b>（<code>item_file.pos</code>），不排序、不按类型分组 —— 用户是「选了这几个」，顺序本身是信息。</li>
+          <li><b>头部计数胶囊</b>：白底 + 1px 边 + 红色数字，跟类型胶囊并列；这是「多选」在预览里的第一次显式确认。</li>
+          <li><b>页脚主按钮 = 全部复制</b>：多选预览的心智是「我选了 8 个」，默认动作就该是复制 8 个；「复制第一项」降级成右侧次级按钮，保留单张习惯。</li>
+          <li><b>不做</b>：不做缩略图懒加载占位骨架（本机文件，解码很快），不做拖拽排序（顺序应保持粘贴顺序）。</li>
+        </ul>
+      </div>
+      <div class="params">
+        <h3>预览数值</h3>
+        <table>
+          <tr><th>项</th><th>值</th></tr>
+          <tr><td>卡面</td><td>640×360 r12 / p22</td></tr>
+          <tr><td>正文区宽</td><td>596</td></tr>
+          <tr><td>计数胶囊</td><td>h20 · 11px</td></tr>
+          <tr><td>网格格位</td><td>190×118 间隙 8</td></tr>
+          <tr><td>网格行数</td><td>2（首屏 6 张）</td></tr>
+          <tr><td>列表行高</td><td>32 · 分隔 1px</td></tr>
+          <tr><td>列表首屏</td><td>6 行</td></tr>
+          <tr><td>底部渐隐</td><td>26px</td></tr>
+          <tr><td>页脚按钮</td><td>h28</td></tr>
+          <tr><td>备注票</td><td>不动（页脚之上）</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ 交接 ══════════ -->
+<section>
+  <h2 class="sec">交接：落在哪、怎么验</h2>
+  <p class="sub">给柠檬柒照着写；数据侧有一处必须补的（is_dir、首张缩略图）。</p>
+  <table class="grid">
+    <thead>
+      <tr><th style="width:230px">位置</th><th>做什么</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>storage/model.rs</code> <code>ClipItem</code></td>
+        <td>把 <code>item_file.is_dir</code> 读回内存（例如 <code>dir_flags: Vec&lt;bool&gt;</code> 或 <code>dir_count</code>），渲染层不再 stat；这一项不补，文件夹图标只能靠渲染时 IO。</td>
+      </tr>
+      <tr>
+        <td><code>clipboard/mod.rs</code> 文件分支</td>
+        <td>多选里第一项是图片文件时，解码它当缩略图（<code>files.len() &gt; 1</code> 也走），卡片就能「首张铺满 + 堆叠」。不做的话多选图片只能是文件卡外观。</td>
+      </tr>
+      <tr>
+        <td><code>line/render.rs</code> 文件卡</td>
+        <td>退役 54×66 扩展名块，换成 44×54 纸型图标（新模块 <code>line/fileicon.rs</code>：族判定 + 四块填充路径 + 格式条）；下面两行 = 文件名 / 元信息。</td>
+      </tr>
+      <tr>
+        <td><code>line/render.rs</code> 卡片层</td>
+        <td><code>N = files.len() − 1 ≥ 1</code> 时，在卡片<b>之前</b>画两张幽灵纸（+5/+4、+9/+8），<b>之后</b>画吊牌；三者共用同一组 <code>dx/dy</code>（wind + jolt），否则晃动时脱层。</td>
+      </tr>
+      <tr>
+        <td><code>line/overlays.rs</code> 预览</td>
+        <td><code>Kind::File</code> 分支改成「多选网格 / 列表」；图片多选走网格。头部加计数胶囊，页脚加「全部复制」主按钮。空/单项时保持现在的样子（别让单选也变成网格）。</td>
+      </tr>
+      <tr>
+        <td>i18n</td>
+        <td>新增 <code>folder</code>（文件夹/Folder）、<code>n_items</code>、<code>copy_all</code> 三个键；「＋N」里的加号用全角 <code>＋</code>。</td>
+      </tr>
+      <tr>
+        <td>单测</td>
+        <td>① 前缀判定：<code>a.PNG</code>/<code>a.png</code> 同族、无扩展名回落「未知」；② <code>N</code> 计算与 99+ 截断；③ 目录数统计（is_dir 从库里读回）；④ 网格分页：7 张 → 6 格 + ＋1；⑤ 列表顺序 = <code>pos</code>。</td>
+      </tr>
+      <tr>
+        <td>验收（用户实机）</td>
+        <td>① 选 8 个文件复制 → 卡上两张纸边 + 吊牌「＋7」；② 复制 3 个文件夹 → 纸夹图标 + 「3 个文件夹」；③ 复制 7 张图 → 首张铺满 + 「＋6」，预览网格 6 格 + ＋1；④ 把卡拖到最右一列看纸边有没有被裁；⑤ 备注开着（便签 / 票根）看吊牌有没有压字；⑥ 晃动（切筛选）时纸边与吊牌跟着卡一起动。</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="callout blue"><b>性能口径：</b>多选卡每张多 2 个盒子（幽灵纸）+ 1 个吊牌，静态绘制、不新增帧；预览网格每格一张缩略图纹理，7 张图在 300px 宽缩略图下约 7×0.36MB。<b>超过 24 张时</b>预览只解码首屏 6 格（其余显示「＋N」），别一次性铺 200 张。</p>
+</section>
+
+<!-- ══════════ 未验 / 可选 ══════════ -->
+<section>
+  <h2 class="sec">未验</h2>
+  <table class="grid">
+    <tbody>
+      <tr><td style="width:170px">深色主题</td><td>幽灵纸 #FFFFFF 在石墨主题下是否过硬（现有卡片也是白纸，但两层纸边叠起来会更亮一档）。</td></tr>
+      <tr><td>150% / 200% DPI</td><td>吊牌 12px/650 在 150% 下的实际字重；40×24 是否够放「＋128」。</td></tr>
+      <tr><td>真机手感</td><td>「＋N」红块在一排 5 张卡里是否抢戏；幽灵纸 5/9px 是否真读得出「一叠」（也可能是"卡片画歪了"）。</td></tr>
+      <tr><td>未知族的字</td><td>扩展名 4 字以内（<code>XYZ</code>/<code>FLAC</code>）在 44×54 下很清楚；超过 4 字只能截成 <code>TOR…</code>，此时不如直接看文件名——截断是否可接受要实机看。</td></tr>
+      <tr><td>文件大小</td><td>本稿不显示大小；要显示得先给 <code>item_file</code> 加 size 列（采集时 stat 一次），属于数据层改动，另开。</td></tr>
+    </tbody>
+  </table>
+
+  <h2 class="sec" style="margin-top:24px">可选（不做也不影响任务）</h2>
+  <table class="grid">
+    <tbody>
+      <tr><td style="width:170px">吊牌 hover 提示</td><td>悬停吊牌 → 90ms 淡入「共 9 个，点卡复制全部」（与拖拽提示同一套气泡样式）。</td></tr>
+      <tr><td>预览单击放大</td><td>图片网格点一格 → 大图（再点空白回网格）；双击复制该张。要先定 Esc 归属，别和「关预览」抢。</td></tr>
+      <tr><td>堆叠层数</td><td>现在固定露 2 张纸边；9 个以上是否露第 3 张（+13px，会顶到邻卡间隙，不建议）。</td></tr>
+      <tr><td>文件夹子项数</td><td>采集时顺手记 <code>child_count</code>，预览里「目录 · 12 项」比裸路径有用，但要一次遍历，取舍交给实现。</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<footer>
+  <b>本稿状态：</b>方案，未实装。页面只做静态可交互演示（不联网、无外部资源、无图片素材），尺寸 1:1 取自实现；
+  图标全部用实色矩形/三角形拼，刻意不用渐变、不用旋转 —— 那是 GPUI 画得出来的范围。<br>
+  <b>图片里的缩略图</b>是纯 CSS 画的示意，不是真照片。
+</footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ── 图标墙 ─────────────────────────── */
+  const FAMILIES = [
+    { key: 'image', name: '图片', color: '#2F6F6B', exts: 'PNG JPG JPEG WEBP GIF BMP SVG HEIC ICO',
+      glyph: '<div style="position:absolute;left:0;top:2px;width:18px;height:14px;border-radius:2px;background:#2F6F6B"></div>' +
+             '<div style="position:absolute;left:3px;top:4px;width:4px;height:4px;border-radius:50%;background:#FFFFFF"></div>' +
+             '<div style="position:absolute;left:0;top:2px;width:18px;height:14px;background:#FFFFFF;clip-path:polygon(0 100%,0 64%,28% 26%,52% 64%,68% 42%,100% 80%,100% 100%)"></div>' },
+    { key: 'doc', name: '文档', color: '#4A4E56', exts: 'PDF DOCX DOC TXT MD RTF EPUB',
+      glyph: '<div class="g-bars"><span style="top:0;width:18px;background:#4A4E56"></span>' +
+             '<span style="top:5px;width:18px;background:#4A4E56"></span>' +
+             '<span style="top:10px;width:13px;background:#7A7672"></span>' +
+             '<span style="top:15px;width:16px;background:#7A7672"></span></div>' },
+    { key: 'sheet', name: '表格', color: '#4A7C59', exts: 'XLSX XLS CSV TSV',
+      glyph: '<div class="g-grid"><span style="left:0;top:0;background:#4A7C59"></span>' +
+             '<span style="right:0;top:0;background:#4A7C59"></span>' +
+             '<span style="left:0;bottom:0;background:#7F9E88"></span>' +
+             '<span style="right:0;bottom:0;background:#7F9E88"></span></div>' },
+    { key: 'slide', name: '演示', color: '#C0553B', exts: 'PPTX PPT KEY',
+      glyph: '<div style="position:absolute;left:0;top:1px;width:18px;height:12px;border-radius:2px;background:#C0553B"></div>' +
+             '<div style="position:absolute;left:7px;top:4px;width:5px;height:6px;background:#FFFFFF;clip-path:polygon(0 0,100% 50%,0 100%)"></div>' +
+             '<div style="position:absolute;left:4px;top:15px;width:10px;height:3px;border-radius:1px;background:#D98A76"></div>' },
+    { key: 'code', name: '代码', color: '#2B6CB0', exts: 'RS TS JS JSON PY HTML CSS TOML YAML SH BAT',
+      glyph: '<div style="position:absolute;left:0;top:0;width:7px;height:18px;background:#2B6CB0;clip-path:polygon(100% 0,100% 22%,44% 22%,44% 78%,100% 78%,100% 100%,0 100%,0 0)"></div>' +
+             '<div style="position:absolute;right:0;top:0;width:7px;height:18px;background:#2B6CB0;clip-path:polygon(0 0,100% 0,100% 100%,0 100%,0 78%,56% 78%,56% 22%,0 22%)"></div>' +
+             '<div style="position:absolute;left:8px;top:8px;width:3px;height:2px;border-radius:1px;background:#6D9BCB"></div>' },
+    { key: 'zip', name: '压缩', color: '#C08A2E', exts: 'ZIP 7Z RAR TAR GZ XZ',
+      glyph: '<div style="position:absolute;left:1px;top:0;width:16px;height:18px;border-radius:2px;background:#C08A2E"></div>' +
+             '<div style="position:absolute;left:8px;top:0;width:2px;height:13px;background:#FFFFFF"></div>' +
+             '<div style="position:absolute;left:7px;top:13px;width:4px;height:5px;border-radius:1px;background:#FFFFFF"></div>' },
+    { key: 'audio', name: '音频', color: '#D373A0', exts: 'MP3 WAV FLAC M4A AAC OGG',
+      glyph: '<div class="g-wave"><span style="left:0;height:6px;background:#D373A0"></span>' +
+             '<span style="left:4px;height:14px;background:#D373A0"></span>' +
+             '<span style="left:8px;height:18px;background:#D373A0"></span>' +
+             '<span style="left:12px;height:10px;background:#E29BB8"></span>' +
+             '<span style="left:16px;height:16px;background:#E29BB8"></span></div>' },
+    { key: 'video', name: '视频', color: '#8A5A87', exts: 'MP4 MKV MOV AVI WEBM',
+      glyph: '<div style="position:absolute;left:0;top:2px;width:18px;height:13px;border-radius:3px;background:#8A5A87"></div>' +
+             '<div style="position:absolute;left:7px;top:5px;width:6px;height:7px;background:#FFFFFF;clip-path:polygon(0 0,100% 50%,0 100%)"></div>' +
+             '<div style="position:absolute;left:2px;top:16px;width:4px;height:2px;border-radius:1px;background:#B08CAD"></div>' +
+             '<div style="position:absolute;right:2px;top:16px;width:4px;height:2px;border-radius:1px;background:#B08CAD"></div>' },
+    { key: 'dir', name: '文件夹', color: '#B08050', exts: '（is_dir，不看扩展名）', dir: true },
+    { key: 'unk', name: '未知', color: '#6B6763', exts: 'XYZ / TORRENT→TOR… / 无扩展名 → FILE', unk: true }
+  ];
+
+  function iconHTML(fam, small, label) {
+    const cls = 'fi' + (fam.dir ? ' dir' : '') + (small ? ' sm' : '');
+    if (fam.dir) {
+      // 文件夹也带格式条（只有大尺寸），写“DIR”
+      const fmt = small ? '' :
+        '<div class="fmt" style="background:rgba(176,128,80,.12);color:#8A6136">DIR</div>';
+      return '<div class="' + cls + '">' +
+        '<div class="tab"></div><div class="body">' +
+        '<span style="top:6px"></span><span style="top:11px"></span><span style="top:16px;width:10px"></span>' +
+        '</div>' + fmt + '</div>';
+    }
+    if (fam.unk) {
+      // 未知族：中央就是扩展名本身（最多 4 字，超出取前 3 + …；无扩展名写 FILE），不再画格式条
+      return '<div class="' + cls + '"><div class="ear"></div>' +
+        '<div class="unkx">' + (label || 'XYZ') + '</div></div>';
+    }
+    const fmt = small ? '' :
+      '<div class="fmt" style="background:' + fam.color + '1F;color:' + fam.color + '">' +
+      fam.exts.split(' ')[0] + '</div>';
+    return '<div class="' + cls + '"><div class="ear"></div>' +
+      '<div class="glyph">' + (fam.glyph || '') + '</div>' + fmt + '</div>';
+  }
+
+  const wall = document.getElementById('iconwall');
+  wall.innerHTML = FAMILIES.map(function (fam) {
+    // 未知族多给一排变体：4 字内 / 截断 / 无扩展名
+    const variants = fam.unk
+      ? '<div class="sizes" style="margin-top:4px">' +
+          '<figure>' + iconHTML(fam, false, 'XYZ') + '<figcaption>4 字内</figcaption></figure>' +
+          '<figure>' + iconHTML(fam, false, 'TOR…') + '<figcaption>超出截断</figcaption></figure>' +
+          '<figure>' + iconHTML(fam, false, 'FILE') + '<figcaption>无扩展名</figcaption></figure>' +
+        '</div>'
+      : '';
+    return '<div class="fam">' +
+      '<div class="hd">' + iconHTML(fam, false) +
+      '<div><div class="nm">' + fam.name + '</div><div class="hex">' + fam.color + '</div></div></div>' +
+      '<div class="exts">' + fam.exts + '</div>' +
+      '<div class="sizes">' +
+        '<figure>' + iconHTML(fam, true) + '<figcaption>20×24 列表</figcaption></figure>' +
+        '<figure><div class="scale2">' + iconHTML(fam, false) + '</div><figcaption>2× 细节</figcaption></figure>' +
+      '</div>' + variants + '</div>';
+  }).join('');
+
+  /* ── 单卡舞台（图标实际用法） ────────── */
+  const stageCard = document.getElementById('stage-card');
+  const svgCard = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svgCard.setAttribute('class', 'rope-svg');
+  svgCard.setAttribute('viewBox', '0 0 1040 268');
+  svgCard.setAttribute('preserveAspectRatio', 'none');
+  const ropeCard = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  ropeCard.setAttribute('fill', 'none');
+  ropeCard.setAttribute('stroke', 'var(--rope)');
+  ropeCard.setAttribute('stroke-width', '2');
+  ropeCard.setAttribute('stroke-linecap', 'round');
+  ropeCard.setAttribute('d', 'M0 40 L1040 40');
+  svgCard.appendChild(ropeCard);
+  stageCard.insertBefore(svgCard, stageCard.firstChild);
+
+  const slotSingle = document.getElementById('slot-single');
+  slotSingle.style.left = '430px';
+  slotSingle.style.top = '42px';
+  slotSingle.innerHTML =
+    '<div class="peg"></div>' +
+    '<div class="card">' +
+      '<div class="filebody">' +
+        iconHTML(FAMILIES[1], false) +
+        '<div class="fname">ClipLine 架构说明与分工.pdf</div>' +
+        '<div class="fmeta">1 个文件</div>' +
+      '</div>' +
+      '<div class="src"><i></i>explorer</div>' +
+      '<div class="idx">1</div>' +
+    '</div>';
+
+  /* ── 行舞台（堆叠 + 吊牌） ───────────── */
+  const PITCH = 190, ROW_START = 50, VISIBLE = 5, MULTI_INDEX = 2;
+  const SAG = [11, 24, 32, 35, 32];
+  const BASE_TOP = 28 + 52;          // 给吊牌留出上方 30px + 余量
+  const stageRow = document.getElementById('stage-row');
+
+  const svgRow = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svgRow.setAttribute('class', 'rope-svg');
+  svgRow.setAttribute('viewBox', '0 0 1040 360');
+  svgRow.setAttribute('preserveAspectRatio', 'none');
+  const ropeRow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  ropeRow.setAttribute('fill', 'none');
+  ropeRow.setAttribute('stroke', 'var(--rope)');
+  ropeRow.setAttribute('stroke-width', '2');
+  ropeRow.setAttribute('stroke-linecap', 'round');
+  svgRow.appendChild(ropeRow);
+  stageRow.insertBefore(svgRow, stageRow.firstChild);
+
+  const state = { kind: 'file', n: 3, stack: true, tag: true };
+
+  const SAMPLES = [
+    { name: '下周迭代计划：先修导入、再补分类管理', src: 'Notion', type: '文字' },
+    { name: 'github.com/zed-industries/zed', src: 'chrome', type: '链接' },
+    { name: 'MULTI', src: 'explorer', type: '' },
+    { name: 'SELECT id, kind, ts FROM item LIMIT 200;', src: 'DataGrip', type: '文字' },
+    { name: '把「纸底便签」改成按像素截断', src: 'WeChat', type: '文字' }
+  ];
+
+  function cardInner(kind, n) {
+    const total = n;
+    if (kind === 'image') {
+      const name = 'Happy birthday to miku.png';
+      return '<div class="thumbfill"></div>' +
+        '<div class="src"><i></i>explorer</div>' +
+        '<div class="idx" style="background:rgba(255,255,255,.88)">1</div>';
+    }
+    const fam = kind === 'dir' ? FAMILIES[8] : FAMILIES[1];
+    const title = kind === 'dir' ? '电脑壁纸' : 'ClipLine 架构说明与分工.pdf';
+    const meta = kind === 'dir'
+      ? (total > 1 ? total + ' 个文件夹' : '1 个文件夹')
+      : (total > 1 ? total + ' 个文件' : '1 个文件');
+    return '<div class="filebody">' + iconHTML(fam, false) +
+      '<div class="fname">' + title + '</div>' +
+      '<div class="fmeta">' + meta + '</div></div>' +
+      '<div class="src"><i></i>explorer</div>' +
+      '<div class="idx">1</div>' +
+      (kind === 'dir' ? '<div class="type">文件夹</div>' : '');
+  }
+
+  function ghostHTML() {
+    return '<div class="ghost" style="left:9px;top:8px"></div>' +
+           '<div class="ghost" style="left:5px;top:4px"></div>';
+  }
+
+  function tagHTML(n) {
+    const rest = n - 1;
+    const label = '＋' + (rest > 99 ? '99+' : rest);
+    return '<div class="tag">' + label +
+      '<div class="hole"></div><div class="thread"></div></div>';
+  }
+
+  function renderRow() {
+    stageRow.querySelectorAll('.slot').forEach(function (el) {
+      if (el.id !== 'slot-multi') el.remove();
+    });
+    // 左到右重建，避免顺序错乱
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < VISIBLE; i++) {
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      slot.style.left = (ROW_START + PITCH * i) + 'px';
+      slot.style.top = (BASE_TOP + SAG[i]) + 'px';
+      const multi = i === MULTI_INDEX;
+      const n = multi ? state.n : 1;
+      const kind = multi ? state.kind : (i % 2 ? 'text' : 'link');
+      let html = '';
+      if (multi && state.stack && state.n > 1) html += ghostHTML();
+      html += '<div class="peg"></div>';
+      if (multi) {
+        html += '<div class="card">' + cardInner(kind, n) + '</div>';
+        if (state.tag && state.n > 1) html += tagHTML(state.n);
+      } else {
+        const s = SAMPLES[i];
+        html += '<div class="card" style="align-items:stretch;padding:13px 12px 26px;gap:7px">' +
+          (s.type ? '<div class="type" style="position:static;align-self:flex-start">' + s.type + '</div>' : '') +
+          '<div style="font-size:11.5px;line-height:1.55;color:var(--ink-2)">' + s.name + '</div>' +
+          '<div class="src"><i></i>' + s.src + '</div></div>';
+      }
+      slot.innerHTML = html;
+      frag.appendChild(slot);
+    }
+    const multiSlot = document.getElementById('slot-multi');
+    multiSlot.remove();
+    stageRow.appendChild(frag);
+    multiSlot.id = '';
+    // 记录多选那张，供后续切换
+    const slots = stageRow.querySelectorAll('.slot');
+    slots[MULTI_INDEX].id = 'slot-multi';
+
+    const d = [];
+    for (let i = 0; i < VISIBLE; i++) {
+      const x = ROW_START + PITCH * i + 90;
+      const y = BASE_TOP + SAG[i] - 1;
+      d.push((i ? 'L' : 'M') + x + ' ' + y);
+    }
+    ropeRow.setAttribute('d', d.join(' '));
+  }
+
+  renderRow();
+
+  function bind(id, fn) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('click', fn);
+  }
+  function solo(group, keep) {
+    group.forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle('on', id === keep);
+    });
+  }
+  bind('k-file', function () { state.kind = 'file'; solo(['k-file', 'k-image', 'k-dir'], 'k-file'); renderRow(); });
+  bind('k-image', function () { state.kind = 'image'; solo(['k-file', 'k-image', 'k-dir'], 'k-image'); renderRow(); });
+  bind('k-dir', function () { state.kind = 'dir'; solo(['k-file', 'k-image', 'k-dir'], 'k-dir'); renderRow(); });
+  bind('n-1', function () { state.n = 1; solo(['n-1', 'n-3', 'n-9', 'n-128'], 'n-1'); renderRow(); });
+  bind('n-3', function () { state.n = 3; solo(['n-1', 'n-3', 'n-9', 'n-128'], 'n-3'); renderRow(); });
+  bind('n-9', function () { state.n = 9; solo(['n-1', 'n-3', 'n-9', 'n-128'], 'n-9'); renderRow(); });
+  bind('n-128', function () { state.n = 128; solo(['n-1', 'n-3', 'n-9', 'n-128'], 'n-128'); renderRow(); });
+  bind('t-stack', function () {
+    state.stack = !state.stack;
+    const el = document.getElementById('t-stack');
+    el.textContent = '堆叠：' + (state.stack ? '开' : '关');
+    el.classList.toggle('on', state.stack);
+    renderRow();
+  });
+  bind('t-tag', function () {
+    state.tag = !state.tag;
+    const el = document.getElementById('t-tag');
+    el.textContent = '吊牌：' + (state.tag ? '开' : '关');
+    el.classList.toggle('on', state.tag);
+    renderRow();
+  });
+
+  /* ── 预览列表 ───────────────────────── */
+  const FILE_ROWS = [
+    ['ClipLine 架构说明与分工.pdf', 'doc', 'DOCX', 'D:\\Work\\ClipLine\\docs'],
+    ['屏幕截图 2026-11-28 2254.png', 'image', 'PNG', 'C:\\Users\\Admin\\Pictures'],
+    ['item.rs', 'code', 'RS', 'E:\\ClipLine-GPUI\\app\\src\\storage\\db'],
+    ['发布清单.xlsx', 'sheet', 'XLSX', 'D:\\Work\\ClipLine\\release'],
+    ['素材.zip', 'zip', 'ZIP', 'D:\\Downloads'],
+    ['录制 11-28.mp4', 'video', 'MP4', 'D:\\Videos\\capture'],
+    ['备忘.txt', 'doc', 'TXT', 'D:\\Work\\notes'],
+    ['启动脚本.bat', 'code', 'BAT', 'E:\\ClipLine-GPUI\\scripts']
+  ];
+  const DIR_ROWS = [
+    ['电脑壁纸', '', '', 'D:\\Pictures\\Wallpaper'],
+    ['2026-11 素材', '', '', 'D:\\Work\\素材\\2026-11'],
+    ['clipline-gpui', '', '', 'E:\\Workspaces\\IdeaProjects']
+  ];
+
+  function famByKey(k) {
+    return FAMILIES.find(function (f) { return f.key === k; }) || FAMILIES[9];
+  }
+  function rowsHTML(list, isDir) {
+    return list.map(function (row) {
+      const fam = famByKey(isDir ? 'dir' : row[1]);
+      return '<div class="row">' + iconHTML(fam, true) +
+        '<span class="nm">' + row[0] + '</span>' +
+        (isDir ? '<span class="kind">目录</span>' : '<span class="kind">' + row[2] + '</span>') +
+        '<span class="path">' + row[3] + '</span></div>';
+    }).join('');
+  }
+  document.getElementById('rows-file').innerHTML = rowsHTML(FILE_ROWS, false);
+  document.getElementById('rows-dir').innerHTML = rowsHTML(DIR_ROWS, true);
+
+})();
+</script>
+</body>
+</html>
