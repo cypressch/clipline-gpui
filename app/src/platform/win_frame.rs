@@ -291,15 +291,6 @@ pub fn hide_rope(hwnd: HWND) {
     );
 }
 
-/// 把窗口隐藏起来（不销毁），之后可以用快捷键重新显示。
-pub fn hide_window(window: &Window) -> Result<(), String> {
-    let hwnd = hwnd_of(window)?;
-    unsafe {
-        let _ = ShowWindow(hwnd, SW_HIDE);
-    }
-    Ok(())
-}
-
 /// 窗口的物理像素矩形：外框位置尺寸 + 客户区尺寸。
 ///
 /// 自绘边框拖拽要同时改位置和尺寸（拖左/上边缘时对边钉住不动），

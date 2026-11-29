@@ -313,8 +313,11 @@ impl Render for LineView {
                         this.swallow_blank = false;
                         return;
                     }
-                    if let Err(err) = crate::platform::win_frame::hide_window(window) {
-                        eprintln!("收起绳子失败：{err}");
+                    // 走 hide_rope（与快捷键/托盘/Esc/点外部同一个入口）：它有收起动画，
+                    // 并且会把「意图位」置成关。直接 hide_window 会跳过动画、还把意图位留成“开着”，
+                    // 下一次按快捷键就变成「再关一次」，快捷键看着像失灵。
+                    if let Ok(hwnd) = crate::platform::win_frame::hwnd_of(window) {
+                        crate::platform::win_frame::hide_rope(hwnd);
                     }
                 }),
             )
