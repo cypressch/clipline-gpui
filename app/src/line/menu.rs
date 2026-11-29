@@ -44,6 +44,8 @@ pub(super) enum MenuAction {
     Edit,
     /// 添加 / 编辑备注（所有类型都能加）。
     Note,
+    /// 在资源管理器里打开这个文件夹（只有目录卡才有这一行；走 Win32 外壳）。
+    OpenFolder,
     /// 删除这张卡。
     Delete,
 }
@@ -142,8 +144,24 @@ pub(super) fn rows_for(item: &clipboard::ClipItem, lang: Lang) -> Vec<MenuRow> {
         action: MenuAction::Note,
     });
     match item.kind {
-        // 图片 / 文件卡：「在文件夹中显示」按用户要求先暂停，这一档只留三项。
-        clipboard::Kind::Image | clipboard::Kind::File => {}
+        // 图片卡：不加额外行（在文件夹中显示仍暂停）。
+        clipboard::Kind::Image => {}
+        // 文件卡：里面是文件夹就给一行「打开文件夹」（用户 2026-11-29 要求）。
+        // 用 Win32 外壳打开（platform::shell_open），不自己调 GPUI。
+        clipboard::Kind::File => {
+            if item.first_is_dir() {
+                rows.push(MenuRow {
+                    glyph: "▸",
+                    label: t(lang, "open_folder"),
+                    key: None,
+                    // 文件夹已经不存在就没得开。
+                    enabled: !invalid,
+                    danger: false,
+                    divider: false,
+                    action: MenuAction::OpenFolder,
+                });
+            }
+        }
         // 文字 / 颜色 / 链接卡：正文可改，进编辑浮层（链接不再有单独的「编辑备注」）。
         _ => rows.push(MenuRow {
             glyph: "✎",
@@ -512,11 +530,19 @@ mod tests {
         assert_eq!(menu_height(&text), 215.0);
         assert_eq!(text.last().map(|row| row.action), Some(MenuAction::Delete));
 
+        // 普通文件卡：复制 / 预览 / 收藏 / 备注 / 删除 共 5 行 183。
         let file = rows_for(&item(Kind::File, false), Lang::Zh);
         assert_eq!(file.len(), 5);
         assert_eq!(menu_height(&file), 183.0);
-        // 「在文件夹中显示」按用户要求暂停：文件卡不允许出现额外行。
         assert!(file.iter().all(|row| row.enabled));
+        // 文件夹卡：多一行「打开文件夹」，高度 32 → 215（用户 2026-11-29 要求）。
+        let mut dir = item(Kind::File, false);
+        dir.files = vec![std::path::PathBuf::from("D:素材")];
+        dir.dir_flags = vec![true];
+        let dir_rows = rows_for(&dir, Lang::Zh);
+        assert_eq!(dir_rows.len(), 6);
+        assert_eq!(menu_height(&dir_rows), 215.0);
+        assert!(dir_rows.iter().any(|row| row.action == MenuAction::OpenFolder));
     }
 
     /// 链接卡：与文字/颜色卡一样有「编辑内容」与「添加备注」；收藏行反映当前状态。

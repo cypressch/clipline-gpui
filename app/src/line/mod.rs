@@ -795,6 +795,14 @@ impl LineView {
             }
             MenuAction::Edit => self.begin_edit_full(id, window, cx),
             MenuAction::Note => self.open_note(id, window, cx),
+            // 文件夹卡：交给 Windows 外壳在资源管理器里打开（不自己碰 GPUI）。
+            MenuAction::OpenFolder => {
+                if let Some(path) = item.files.first() {
+                    if let Err(err) = crate::platform::shell_open::open_path(path) {
+                        eprintln!("打开文件夹失败：{err}");
+                    }
+                }
+            }
             MenuAction::Delete => {
                 clipboard::remove_item(id);
                 self.items.retain(|item| item.id != id);
