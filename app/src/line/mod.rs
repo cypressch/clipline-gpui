@@ -24,7 +24,7 @@ use cards::{card, item_invalid, item_missing, parse_hex_color, temp_text_file};
 use clip::peg;
 use menu::{CardMenu, MenuAction};
 use wind::{slots_for, Wind, PITCH};
-use fold::{range_of, Range};
+use fold::{range_of, range_of_at, Range};
 use jolt::Jolt;
 
 use std::collections::{HashMap, HashSet};
@@ -127,8 +127,16 @@ pub struct LineView {
     editor_esc_warn: Option<Instant>,
     /// 编辑器事件订阅：Ctrl+Enter 保存、输入变化时刷新字数与按钮态。
     _editor_sub: Subscription,
-    /// 已折叠的时间范围（三日内 / 一周内 / 更早前）。
-    collapsed_ranges: HashSet<Range>,
+    /// 按日期时选中的那一段（四段互斥单选，默认今日）。互斥由结构保证，不是靠遍历清空集合。
+    selected_date: Range,
+    /// 切段时间戳：牌子上抬一下、新那排落绳、绳结横移都按它算进度。
+    date_switch_at: Option<Instant>,
+    /// 绳结上一次的水平位置（张数变了才横移 140ms；切换选中项不动）。
+    knot_x: f32,
+    /// 绳结横移的起点（上一帧画在的位置）。
+    knot_from_x: f32,
+    /// 绳结从上一个位置开始横移的时刻。
+    knot_move_at: Option<Instant>,
     /// 是否显示右侧的折叠卡片（「按日期」按钮控制）。
     date_fold: bool,
     /// 全部分类（按 sort_order）与每个分类的卡片数。
@@ -503,7 +511,11 @@ impl LineView {
             _editor_sub: editor_sub,
             undo_toast: None,
             editor_bounds: None,
-            collapsed_ranges: HashSet::new(),
+            selected_date: Range::Today,
+            date_switch_at: None,
+            knot_x: 0.0,
+            knot_from_x: 0.0,
+            knot_move_at: None,
             date_fold: false,
             categories,
             category_counts,
@@ -646,15 +658,39 @@ impl LineView {
                 .unwrap_or(true)
     }
 
-    /// 当前真正会摆到绳上的卡片数（再扣掉被折叠的日期段）。
+    /// 当前真正会摆到绳上的卡片数（按日期时只剩选中的那一段）。
     fn visible_card_count(&self) -> usize {
+        let selected = self.selected_date;
+        let date_fold = self.date_fold;
         self.items
             .iter()
             .filter(|item| {
-                self.card_passes_filters(item)
-                    && !self.collapsed_ranges.contains(&range_of(item.ts))
+                self.card_passes_filters(item) && (!date_fold || range_of(item.ts) == selected)
             })
             .count()
+    }
+
+    /// 切一段时间：四段互斥，只换 `selected_date` 一个值。
+    ///
+    /// 再点已选中的那段 = 回今日（稿子的口径：「已展开 · 再点收起」）。
+    fn select_date(&mut self, range: Range) {
+        let next = if self.selected_date == range {
+            Range::Today
+        } else {
+            range
+        };
+        if next == self.selected_date {
+            return;
+        }
+        self.selected_date = next;
+        // 切段的动效全按这个时刻算进度：牌子抬 2px / 新那排落绳 / 札抬落。
+        self.date_switch_at = Some(Instant::now());
+        // 换的是内容，滚动位移回到第一页，否则新那段会从中间开始显示。
+        self.page = 0;
+        self.scroll_target = 0.0;
+        self.scroll_offset = 0.0;
+        self.scroll_animating = false;
+        self.scroll_anim_start = None;
     }
 
     /// 打开预览：只记动画起点，帧由 render 里的 on_next_frame 逐帧预约。

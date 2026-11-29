@@ -150,17 +150,19 @@ impl Render for LineView {
         let clip_style = crate::line::clip::ClipStyle::from_key(&app_state::read(cx).settings.clip_style);
         // 界面语言（设置页可切换，切换后订阅会触发重绘）。
         let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
-        // 各范围的实际条数：某个范围没卡片就不显示对应折叠卡。
+        // 各范围的实际条数：某段没卡片就不显示对应时间札。今日是底座，不列札。
+        let midnight = crate::platform::clock::local_midnight_ms();
         let mut range_counts = [0usize; 3];
+        let mut today_count = 0usize;
         for item in &self.items {
-            let index = match range_of(item.ts) {
-                Range::Recent => 0,
-                Range::Week => 1,
-                Range::Older => 2,
-            };
-            range_counts[index] += 1;
+            match range_of_at(item.ts, midnight) {
+                Range::Today => today_count += 1,
+                Range::Recent => range_counts[0] += 1,
+                Range::Week => range_counts[1] += 1,
+                Range::Older => range_counts[2] += 1,
+            }
         }
-        // 右侧常驻折叠卡：只保留有卡片的范围，按日期开关控制显隐。
+        // 右侧常驻时间札：只保留有卡片的范围，按日期开关控制显隐。
         let fold_ranges: Vec<(Range, usize)> = if self.date_fold {
             Range::all()
                 .into_iter()
@@ -176,9 +178,11 @@ impl Render for LineView {
         // 卡片消失边界：绳的两端只留 EDGE_PAD，卡片一直滑到离屏幕边 10px 才消失
         // （用户 2026-11-29：以前按整页宽居中裁，两侧黑边太宽，像卡片在屏中间就没了）。
         const EDGE_PAD: f32 = 10.0;
-        // 舞台＝窗口去掉左右各 10px，再给右侧折叠卡留位；能放几张由舞台宽算。
-        let right_reserve = fold_ranges.len() as f32 * PITCH;
-        let stage_w = (width.as_f32() - EDGE_PAD * 2.0 - right_reserve).max(180.0);
+        // 舞台＝左边 10 到「绳结」（有札时），没札就到窗口右 - 10。
+        // 用户 2026-11-29：「左边卡片向右滚动消失边界不是在绳结位置消失」—— 旧实现舞台右缘
+        // 算在「窗口右 − 10 − n×200」，比结多出 36px，卡片会先越过结再消失。现在直接取结的左缘。
+        let stage_right = fold::card_stage_right(width.as_f32(), fold_ranges.len(), EDGE_PAD);
+        let stage_w = (stage_right - EDGE_PAD).max(180.0);
         let max_cards = ((stage_w / PITCH).floor() as usize).max(1).min(14);
         let filter = self.filter;
         let favorites_only = self.favorites_only;
@@ -190,13 +194,23 @@ impl Render for LineView {
             .collect();
         let visible_count = filtered.len();
 
-        // 折叠范围：点了右侧「三日内 / 一周内 / 更早前」就把对应范围的卡片藏起来。
+        // 按日期时只挂「选中那一段」的卡片（四段互斥单选）；关闭按日期时全量。
+        let selected_date = self.selected_date;
         let visible_items: Vec<&clipboard::ClipItem> = filtered
             .iter()
             .copied()
-            .filter(|item| !self.collapsed_ranges.contains(&range_of(item.ts)))
+            .filter(|item| !self.date_fold || range_of_at(item.ts, midnight) == selected_date)
             .collect();
         self.rows_total = visible_items.len();
+
+        // （切段时钟在卡片循环之前就算好，新那一排的落绳动效要用同一个值。）
+        let switching = self.date_switch_at.and_then(|at| {
+            let elapsed = at.elapsed().as_secs_f32();
+            (elapsed < 0.6).then_some(elapsed)
+        });
+        if self.date_switch_at.is_some() && switching.is_none() {
+            self.date_switch_at = None;
+        }
 
         let mut layer = div().size_full()
             // 点击绳子以外的空白处收起绳子；点在卡片/按钮上时由它们先吞掉按下事件。
@@ -559,6 +573,13 @@ impl Render for LineView {
                 if drop_id == item.id {
                     y = y - px(36.) * (1.0 - progress);
                 }
+            }
+            // 切日期段：新那一排整排从上方 36px 落下来，每张错开 30ms（从左往右）。
+            if let Some(elapsed) = switching {
+                let delay = 0.03 * jolt_slot as f32;
+                let progress = ((elapsed - delay) / 0.22).clamp(0.0, 1.0);
+                let eased = 1.0 - (1.0 - progress).powi(3);
+                y = y - px(36.0 * (1.0 - eased));
             }
             // 记下这张卡在窗口里的位置：备注弹窗要贴着它下方弹。
             self.card_bounds.insert(
@@ -1319,49 +1340,489 @@ impl Render for LineView {
                     .bg(shade_right),
             );
         self.card_centers = card_centers;
-        // 右侧常驻折叠卡：跟普通卡片一样挂在绳子上，位置固定在最右侧几格。
+        // ── 按日期：绳结 / 今日牌 / 右侧时间札 / 今日空态 ──
+        //
+        // 稿：design/clipline-rope/date-fold.html v4。四段互斥单选，绳上永远只挂一段；
+        // 右侧三张时间札是「抽屉把手」，只要那一段有卡片就一直在（与选中无关）。
         let fold_total = fold_ranges.len();
-        for (index, (range, count)) in fold_ranges.iter().enumerate() {
-            let range = *range;
-            let count = *count;
-            // 从右往左排：最后一格贴着右边距。
-            let slot = index as f32 - fold_total as f32;
-            let x = width - px(24.) + px(PITCH * slot);
-            let center = x + px(90.0);
-            let y = px(rope_y(center.as_f32(), width.as_f32())) - px(2.0);
-            layer = layer.child(
-                div()
-                    .absolute()
-                    .id(ElementId::Name(format!("fold-{index}").into()))
-                    .left(x)
-                    .top(y)
-                    .w(px(180.))
-                    .h(px(204.))
-                    .pt(px(14.))
-                    .px(px(12.))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .bg(palette.card)
-                    .rounded_tl(rs(10.))
-                    .rounded_tr(rs(10.))
-                    .rounded_bl(rs(10.))
-                    .rounded_br(rs(10.))
-                    .shadow_md()
+        // 今日牌：h36 / top44 / min_w220，水平居中于「这一排卡片」（不是窗口中心）。
+        let board_dy = switching
+            .map(|elapsed| -2.0 * (elapsed / 0.18 * std::f32::consts::PI).sin().abs())
+            .unwrap_or(0.0);
+        if self.date_fold {
+            let board = {
+                let tint = selected_date
+                    .tint()
+                    .map(rgb)
+                    .unwrap_or(palette.accent);
+                let text = if selected_date == Range::Today {
+                    crate::shell::i18n::t(lang, "board_today").to_string()
+                } else {
+                    format!(
+                        "{} {} · {}",
+                        crate::shell::i18n::t(lang, "board_range"),
+                        selected_date.label(lang),
+                        selected_date.date_span(midnight)
+                    )
+                };
+                let mut board = div()
+                    .relative()
+                    // 点牌子本身（含「回今日」）不算点空白：根层是按 mouse_down 判的，
+                    // 只在 on_click 里置位已经太晚，必须在按下阶段就吞掉。
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _event, _window, _cx| {
-                            // 点折叠卡不算点空白，别把绳子收起来。
                             this.swallow_blank = true;
                         }),
                     )
-                    .child(peg(palette, clip_style))
-                    .child(div().text_sm().text_color(palette.ink).child(range.label(lang)))
-                    .child(div().text_xs().text_color(palette.ink_soft).child(format!(
-                        "{count} · {}",
-                        crate::shell::i18n::t(lang, "folded")
-                    ))),
+                    // 宽高定死：牌子宽要参与「屏幕居中」公式，跟着文案变就会偏。
+                    .h(px(fold::BOARD_H))
+                    .w(px(fold::BOARD_W))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .bg(rgb(0xFFFDFB))
+                    .border_1()
+                    .border_color(rgb(0xE4DAD1))
+                    .rounded_tl(rs(7.))
+                    .rounded_tr(rs(7.))
+                    .rounded_bl(rs(7.))
+                    .rounded_br(rs(7.))
+                    .shadow_sm()
+                    .child(div().w(px(3.)).h(px(18.)).bg(tint))
+                    .child(
+                        div()
+                            .w(px(8.))
+                            .h(px(8.))
+                            .rounded_tl(rs(999.))
+                            .rounded_tr(rs(999.))
+                            .rounded_bl(rs(999.))
+                            .rounded_br(rs(999.))
+                            .bg(tint),
+                    )
+                    .child(
+                        div()
+                            .text_size(fs(13.))
+                            .text_color(palette.ink)
+                            .child(text),
+                    )
+                    ;
+                if selected_date != Range::Today {
+                    board = board.child(
+                        div()
+                            .id(ElementId::Name("back-today".into()))
+                            .h(px(24.))
+                            .px(px(11.))
+                            .ml_auto()
+                            .flex()
+                            .items_center()
+                            .rounded_tl(rs(999.))
+                            .rounded_tr(rs(999.))
+                            .rounded_bl(rs(999.))
+                            .rounded_br(rs(999.))
+                            .bg(palette.accent)
+                            .text_size(fs(11.5))
+                            .text_color(rgb(0xFFFFFF))
+                            .cursor_pointer()
+                            .child(crate::shell::i18n::t(lang, "back_today"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.swallow_blank = true;
+                                this.select_date(Range::Today);
+                                cx.notify();
+                            })),
+                    );
+                }
+                board
+            };
+            // 牌子：按**屏幕**居中（用户 2026-11-29），并且上移到 top 12 —— 牌底 48，
+            // 让开多选吊牌（吊牌顶 ≈ 54），不再压住图片/文件/文件夹卡片的「＋N」铭牌。
+            let board_left = fold::board_left(width.as_f32());
+            let board_top = fold::BOARD_TOP + board_dy;
+            // 用户 2026-11-29：牌子下方那条细线去掉（挂绳不再画）。
+            layer = layer.child(
+                div()
+                    .absolute()
+                    .left(px(board_left))
+                    .top(px(board_top))
+                    .child(board),
             );
+        }
+        // 绳结：18×19，结体骑在绳线上（top = 绳线 − 6，上下各盖 6px），n=0 不画。
+        let mut knot_animating = false;
+        if self.date_fold {
+            if let Some(target) = fold::knot_left(width.as_f32(), fold_total) {
+                if (self.knot_x - target).abs() > 0.5 && self.knot_move_at.is_none() {
+                    self.knot_from_x = self.knot_x;
+                    self.knot_move_at = Some(std::time::Instant::now());
+                }
+                let drawn = match self.knot_move_at {
+                    Some(at) => {
+                        let progress = (at.elapsed().as_secs_f32() / 0.14).clamp(0.0, 1.0);
+                        if progress >= 1.0 {
+                            self.knot_move_at = None;
+                            self.knot_x = target;
+                            target
+                        } else {
+                            knot_animating = true;
+                            let eased = 1.0 - (1.0 - progress).powi(3);
+                            self.knot_from_x + (target - self.knot_from_x) * eased
+                        }
+                    }
+                    None => {
+                        self.knot_x = target;
+                        target
+                    }
+                };
+                let knot_center = drawn + 9.0;
+                let knot_y = px(rope_y(knot_center, width.as_f32())) - px(6.0);
+                let leather = rgb(0x918583);
+                let cord = rgb(0x6E6463);
+                layer = layer.child(
+                    div()
+                        .absolute()
+                        .left(px(drawn))
+                        .top(knot_y)
+                        .w(px(18.))
+                        .h(px(19.))
+                        // 结体 18×12 r4
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(0.))
+                                .top(px(0.))
+                                .w(px(18.))
+                                .h(px(12.))
+                                .rounded_tl(rs(4.))
+                                .rounded_tr(rs(4.))
+                                .rounded_bl(rs(4.))
+                                .rounded_br(rs(4.))
+                                .bg(leather),
+                        )
+                        // 上下两道收口线：绳从两道线中间穿过，读作绕了两圈收紧
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(0.))
+                                .top(px(2.))
+                                .w(px(18.))
+                                .h(px(2.))
+                                .bg(cord),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(0.))
+                                .top(px(8.))
+                                .w(px(18.))
+                                .h(px(2.))
+                                .bg(cord),
+                        )
+                        // 3×7 垂尾
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(7.))
+                                .top(px(12.))
+                                .w(px(3.))
+                                .h(px(7.))
+                                .rounded_tl(rs(1.))
+                                .rounded_tr(rs(1.))
+                                .rounded_bl(rs(1.))
+                                .rounded_br(rs(1.))
+                                .bg(leather),
+                        ),
+                );
+            }
+        }
+        // 今日空态：选中今日但今天一条都没有——给一块虚线纸片，不空绳、不用灰卡。
+        if self.date_fold && selected_date == Range::Today && today_count == 0 {
+            let recent_count = range_counts[0];
+            let mut paper = div()
+                // 同上：点空态纸片与「看三天内 →」不算点空白。
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, _window, _cx| {
+                        this.swallow_blank = true;
+                    }),
+                )
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .w(px(320.))
+                .px(px(16.))
+                .py(px(14.))
+                .bg(rgb(0xFFFDFB))
+                .border_1()
+                .border_color(rgb(0xDCD2C8))
+                .rounded_tl(rs(8.))
+                .rounded_tr(rs(8.))
+                .rounded_bl(rs(8.))
+                .rounded_br(rs(8.))
+                .child(
+                    div()
+                        .text_size(fs(12.5))
+                        .text_color(palette.ink)
+                        .child(crate::shell::i18n::t(lang, "empty_today_title")),
+                )
+                .child(
+                    div()
+                        .text_size(fs(11.))
+                        .text_color(rgb(0x6B6763))
+                        .child(crate::shell::i18n::t(lang, "empty_today_hint")),
+                );
+            if recent_count > 0 {
+                paper = paper.child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .child(
+                            div()
+                                .id(ElementId::Name("look-recent".into()))
+                                .h(px(20.))
+                                .px(px(9.))
+                                .flex()
+                                .items_center()
+                                .rounded_tl(rs(999.))
+                                .rounded_tr(rs(999.))
+                                .rounded_bl(rs(999.))
+                                .rounded_br(rs(999.))
+                                .bg(palette.accent)
+                                .text_size(fs(10.5))
+                                .text_color(rgb(0xFFFFFF))
+                                .cursor_pointer()
+                                .child(format!(
+                                    "{} →",
+                                    crate::shell::i18n::t(lang, "look_recent")
+                                ))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.swallow_blank = true;
+                                    this.select_date(Range::Recent);
+                                    cx.notify();
+                                })),
+                        ),
+                );
+            }
+            // 空态纸片定宽 320，所以这里能直接用稿子的居中公式（牌子那边宽不固定，走 flex）。
+            let paper_left = (width.as_f32() - 320.0) / 2.0;
+            layer = layer.child(
+                div()
+                    .absolute()
+                    .left(px(paper_left))
+                    .top(px(rope_y(EDGE_PAD + 160.0, width.as_f32()) + 20.0))
+                    .child(paper),
+            );
+        }
+        // 右侧时间札：180×204，顶部色带 / 段名 / 日期范围 / 28px 条数 / 捆绳 / 状态行 / 票签。
+        for (index, (range, count)) in fold_ranges.iter().enumerate() {
+            let range = *range;
+            let count = *count;
+            // 右对齐：最右那张右缘距窗口右边 FOLD_RIGHT_MARGIN，其余按节距往左排。
+            let x = px(fold::fold_left(width.as_f32(), fold_total, index));
+            let center = (x + px(90.0)).as_f32();
+            let base_y = px(rope_y(center, width.as_f32())) - px(2.0);
+            let selected = selected_date == range;
+            // 选中那张抬 4px；切换时按 140ms 从 0 抬到 4（不做透明度）。
+            let lift = if selected {
+                let progress = switching
+                    .map(|elapsed| (elapsed / 0.14).clamp(0.0, 1.0))
+                    .unwrap_or(1.0);
+                4.0 * progress
+            } else {
+                0.0
+            };
+            let y = base_y - px(lift);
+            let tint = range.tint().map(rgb).unwrap_or(palette.accent);
+            // 幽灵纸：+5/−4、+9/−8，朝右上（三张札贴右边，往右下会出屏）。
+            for (dx, dy) in [(9.0, 8.0), (5.0, 4.0)] {
+                layer = layer.child(
+                    div()
+                        .absolute()
+                        .left(x + px(dx))
+                        .top(y - px(dy))
+                        .w(px(180.))
+                        .h(px(204.))
+                        .bg(rgb(0xFBF7F2))
+                        .border_1()
+                        .border_color(rgb(0xE3D9CF))
+                        .rounded_tl(rs(10.))
+                        .rounded_tr(rs(10.))
+                        .rounded_bl(rs(10.))
+                        .rounded_br(rs(10.)),
+                );
+            }
+            // 捆绳：未展开是实线，展开时变虚线（捆松了）——GPUI 画不出虚线，
+            // 用「四段短线段 + 缝隙」拼出来。
+            let mut bundle = div().absolute().left(px(12.)).top(px(122.)).w(px(156.)).h(px(2.));
+            if selected {
+                for i in 0..4 {
+                    bundle = bundle.child(
+                        div()
+                            .absolute()
+                            .left(px(i as f32 * 40.0))
+                            .w(px(26.))
+                            .h(px(2.))
+                            .bg(palette.rope),
+                    );
+                }
+            } else {
+                bundle = bundle.bg(palette.rope);
+            }
+            bundle = bundle
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(-4.))
+                        .top(px(-4.))
+                        .w(px(6.))
+                        .h(px(10.))
+                        .rounded_tl(rs(3.))
+                        .rounded_tr(rs(3.))
+                        .rounded_bl(rs(3.))
+                        .rounded_br(rs(3.))
+                        .bg(palette.rope),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(154.))
+                        .top(px(-4.))
+                        .w(px(6.))
+                        .h(px(10.))
+                        .rounded_tl(rs(3.))
+                        .rounded_tr(rs(3.))
+                        .rounded_bl(rs(3.))
+                        .rounded_br(rs(3.))
+                        .bg(palette.rope),
+                );
+            let mut card = div()
+                .absolute()
+                .id(ElementId::Name(format!("fold-{}", range.key()).into()))
+                .left(x)
+                .top(y)
+                .w(px(180.))
+                .h(px(204.))
+                .bg(palette.card)
+                .rounded_tl(rs(10.))
+                .rounded_tr(rs(10.))
+                .rounded_bl(rs(10.))
+                .rounded_br(rs(10.))
+                .shadow_md()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, _window, _cx| {
+                        // 点时间札不算点空白，别把绳子收起来。
+                        this.swallow_blank = true;
+                    }),
+                )
+                .on_click(cx.listener(move |this, _event, _window, cx| {
+                    // 四段互斥：点未选中的 = 选它；点已选中的 = 回今日。
+                    this.select_date(range);
+                    cx.notify();
+                }))
+                // 顶部色带 3px：这一捆的身份色（跟绳子、主题无关）。
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(0.))
+                        .w(px(180.))
+                        .h(px(3.))
+                        // 卡片不再 overflow_hidden（否则会裁掉夹子上半），色带自己圆角。
+                        .rounded_tl(rs(10.))
+                        .rounded_tr(rs(10.))
+                        .bg(tint),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(12.))
+                        .top(px(14.))
+                        .text_size(fs(16.))
+                        .text_color(palette.ink)
+                        .child(range.label(lang)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(12.))
+                        .top(px(38.))
+                        .text_size(fs(10.))
+                        .text_color(palette.ink_soft)
+                        .child(range.date_span(midnight)),
+                )
+                // 条数：28px 大数 + 「条」小字（原来那行 10px 小字升两档）。
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(12.))
+                        .top(px(58.))
+                        .flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .child(
+                            div()
+                                .text_size(fs(28.))
+                                .text_color(palette.ink)
+                                .child(format!("{count}")),
+                        )
+                        .child(
+                            div()
+                                .text_size(fs(11.))
+                                .text_color(palette.ink_soft)
+                                .child(crate::shell::i18n::t(lang, "items_unit")),
+                        ),
+                )
+                .child(bundle)
+                // 状态行：未展开「点开看这 N 条」/ 已展开「已展开 · 再点收起」（accent）。
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(12.))
+                        .bottom(px(12.))
+                        .text_size(fs(10.5))
+                        .text_color(if selected { palette.accent } else { palette.ink_soft })
+                        .child(if selected {
+                            crate::shell::i18n::t(lang, "opened_tap_close").to_string()
+                        } else {
+                            format!(
+                                "{} {} {}",
+                                crate::shell::i18n::t(lang, "tap_to_open"),
+                                count,
+                                crate::shell::i18n::t(lang, "items_unit")
+                            )
+                        }),
+                )
+                .child(peg(palette, clip_style));
+            // 「已展开」票签：只在选中那张出现。
+            if selected {
+                card = card.child(
+                    div()
+                        .absolute()
+                        .right(px(10.))
+                        .top(px(10.))
+                        .h(px(16.))
+                        .px(px(6.))
+                        .flex()
+                        .items_center()
+                        .rounded_tl(rs(4.))
+                        .rounded_tr(rs(4.))
+                        .rounded_bl(rs(4.))
+                        .rounded_br(rs(4.))
+                        .bg(with_alpha(palette.accent, 41))
+                        .text_size(fs(9.5))
+                        .text_color(palette.accent)
+                        .child(crate::shell::i18n::t(lang, "opened_tag")),
+                );
+            }
+            layer = layer.child(card);
+        }
+        // 切换/绳结这些动效还在跑：逐帧预约（跑完自己停，静止零重绘）。
+        if switching.is_some() || knot_animating {
+            let weak = cx.weak_entity();
+            window.on_next_frame(move |_window, app| {
+                let _ = weak.update(app, |_view, cx| cx.notify());
+            });
         }
         // 复制飞回：一个小色块从卡片飞向鼠标位置，再淡出。
         if let Some(fly) = self.fly {
@@ -1712,14 +2173,12 @@ impl Render for LineView {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.date_fold = !this.date_fold;
                     if this.date_fold {
-                        // 打开折叠区：有卡片的范围默认全部折叠（点卡展开的交互待设计）。
-                        for range in Range::all() {
-                            if this.items.iter().any(|item| range_of(item.ts) == range) {
-                                this.collapsed_ranges.insert(range);
-                            }
-                        }
+                        // 开启按日期：从今日开始（稿子的默认值，四段互斥只存一个值）。
+                        this.selected_date = Range::Today;
+                        this.date_switch_at = Some(std::time::Instant::now());
                     } else {
-                        this.collapsed_ranges.clear();
+                        // 关掉就回到全量；选中项留着不影响（关着时不看它）。
+                        this.selected_date = Range::Today;
                     }
                     this.page = 0;
                     this.scroll_offset = 0.0;

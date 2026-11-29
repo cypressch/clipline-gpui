@@ -3,6 +3,7 @@
 //! 这一层只负责与系统打交道，业务状态通过参数或 crate 内公开接口传入。
 
 pub mod app_icon;
+pub mod clock;
 pub mod drag_out;
 pub mod esc_hook;
 pub mod fonts;
