@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ClipLine · 点卡片后的「已复制」反馈（方案稿）</title>
+<style>
+  :root {
+    --bg-warm: #F6F3F1;
+    --surface: #FFFFFF;
+    --surface-2: #F3F0EE;
+    --line: #E5E1DE;
+    --line-soft: #EFE9E4;
+    --line-strong: #D9D4D0;
+    --ink: #2A2826;
+    --ink-2: #4C4844;
+    --muted: #6B6763;
+    --rope: #AC9E9D;
+    --rope-shadow: #CEC2C0;
+    --primary: #C0352B;
+    --primary-deep: #A32A22;
+    --primary-soft: #FBE9E6;
+    --green: #4A7C59;
+    --amber: #C08A2E;
+    --shadow-soft: 0 1px 2px rgba(62, 52, 46, .05), 0 2px 6px rgba(62, 52, 46, .06);
+    --shadow-card: 0 1px 2px rgba(62, 52, 46, .06), 0 8px 18px rgba(62, 52, 46, .10);
+    --r-sm: 10px;
+    --r-md: 14px;
+    --r-pill: 999px;
+    --font: "Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--bg-warm); color: var(--ink); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; padding: 32px 0 64px; }
+  .page { width: 1040px; margin: 0 auto; }
+  header { margin-bottom: 20px; }
+  .kicker { display: inline-flex; gap: 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+  .kicker b { color: var(--primary); font-weight: 600; }
+  h1 { font-size: 26px; line-height: 1.3; margin: 0 0 8px; font-weight: 650; letter-spacing: -.01em; }
+  .lede { margin: 0; color: var(--ink-2); font-size: 13px; max-width: 800px; }
+  code, .mono { font-family: var(--mono); font-size: 11.5px; }
+  .lede code { background: var(--surface); padding: 1px 5px; border-radius: 5px; border: 1px solid var(--line); }
+
+  section { margin: 30px 0 0; }
+  h2.sec { font-size: 16px; margin: 0 0 4px; font-weight: 620; letter-spacing: -.01em; }
+  h3.sub2 { font-size: 13.5px; margin: 22px 0 6px; font-weight: 620; }
+  p.sub { margin: 0 0 14px; color: var(--muted); font-size: 12px; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-card); overflow: hidden; margin-top: 12px; }
+
+  table.grid { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow-soft); font-size: 12.5px; }
+  table.grid th, table.grid td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.grid thead th { font-size: 11px; letter-spacing: .04em; color: var(--muted); font-weight: 600; background: var(--surface-2); }
+  table.grid tbody tr:last-child td { border-bottom: 0; }
+  table.grid td.num { font-family: var(--mono); font-size: 11.5px; white-space: nowrap; }
+  table.grid td.yes { color: var(--green); }
+  table.grid td.no { color: var(--amber); }
+
+  .verdict { margin: 22px 0 0; padding: 18px 22px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--primary); border-radius: var(--r-md); box-shadow: var(--shadow-soft); }
+  .verdict h2 { margin: 0 0 8px; font-size: 15px; font-weight: 620; }
+  .verdict ol { margin: 0 0 0 18px; padding: 0; color: var(--ink-2); font-size: 12.5px; }
+  .verdict li { margin: 5px 0; }
+  .verdict b { color: var(--ink); font-weight: 620; }
+
+  .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+  .bar .lab { font-size: 11px; color: var(--muted); letter-spacing: .04em; }
+  .bar .sep { width: 1px; height: 16px; background: var(--line-strong); }
+  button { font: inherit; font-size: 12px; padding: 5px 12px; cursor: pointer; border-radius: var(--r-pill); border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2); transition: background .12s, border-color .12s, box-shadow .12s; }
+  button:hover { background: var(--surface-2); box-shadow: var(--shadow-soft); }
+  button.on { background: var(--primary-soft); border-color: rgba(192,53,43,.35); color: var(--primary); }
+
+  /* ── 舞台 ─────────────────────────── */
+  .stage { position: relative; height: 330px; overflow: hidden; background: radial-gradient(120% 80% at 50% 0%, #FDFBF9 0%, #F6F3F1 72%); }
+  .rope-svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  .slot { position: absolute; width: 180px; height: 204px; }
+  .card { position: relative; width: 180px; height: 204px; background: var(--surface); border-radius: var(--r-sm); box-shadow: var(--shadow-card); padding: 13px 12px 26px; display: flex; flex-direction: column; gap: 7px; cursor: pointer; }
+  .card .type { align-self: flex-start; font-size: 10.5px; color: var(--primary); background: var(--primary-soft); padding: 2px 8px; border-radius: var(--r-pill); }
+  .card .body { font-size: 11.5px; line-height: 1.55; color: var(--ink-2); overflow: hidden; }
+  .card .src { margin-top: auto; align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; font-size: 10px; color: var(--muted); background: var(--surface-2); border-radius: var(--r-pill); padding: 2px 7px; }
+  .card .src i { width: 6px; height: 6px; border-radius: 50%; background: var(--rope); }
+  .card .idx { position: absolute; top: 8px; right: 8px; min-width: 18px; height: 18px; display: grid; place-items: center; border-radius: 6px; background: var(--surface-2); color: var(--muted); font: 600 10px var(--mono); }
+  .peg { position: absolute; top: -15px; left: 50%; width: 17px; height: 34px; margin-left: -8.5px; z-index: 4; border-radius: 8px 8px 5px 5px;
+    background:
+      radial-gradient(circle at 50% 44%, rgba(255,255,255,.55) 0 1.1px, transparent 2px),
+      linear-gradient(180deg, transparent 0 39%, rgba(168,160,152,.95) 39% 41%, rgba(72,66,61,.95) 41% 42.6%, transparent 42.6% 100%),
+      linear-gradient(90deg, rgba(255,255,255,.22) 0 2px, rgba(0,0,0,.06) 2px 100%),
+      linear-gradient(180deg, #C86B5A, #A95441 60%, #8E4436);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 1px 2px rgba(62,52,46,.18); }
+
+  /* 现状：右下角小字 */
+  .old-tip { position: absolute; right: 10px; bottom: 9px; font-size: 11px; color: var(--primary); }
+
+  /* S1 纸票（推荐） */
+  .ticket { position: absolute; left: 36px; top: 84px; width: 108px; height: 36px; border-radius: 6px;
+    background: #FFFDFB; border: 1px solid #E4DAD1; border-left: 2px solid var(--primary);
+    box-shadow: 0 2px 6px rgba(62,52,46,.18); display: flex; align-items: center; justify-content: center; gap: 6px;
+    overflow: hidden; pointer-events: none; }
+  .ticket .ck { font-size: 11px; color: var(--primary); font-weight: 700; }
+  .ticket .tx { font-size: 13px; font-weight: 650; color: var(--ink); letter-spacing: .01em; }
+
+  /* S2 洗衣章 */
+  .stamp { position: absolute; left: 46px; top: 58px; width: 88px; height: 88px; border-radius: 50%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+    background: rgba(255,253,251,.92); pointer-events: none; }
+  .stamp .ring2 { position: absolute; left: 5px; top: 5px; width: 78px; height: 78px; border-radius: 50%; }
+  .stamp .ck2 { font-size: 13px; color: var(--primary); font-weight: 700; line-height: 1; }
+  .stamp .tx2 { font-size: 18px; font-weight: 700; color: var(--primary); letter-spacing: .02em; }
+
+  /* ── 时序条 ───────────────────────── */
+  .poses { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--line); }
+  .pose { padding: 12px 14px 14px; border-right: 1px solid var(--line); }
+  .pose:last-child { border-right: 0; }
+  .pose .t { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .pose .mini { position: relative; width: 120px; height: 136px; margin-top: 8px; border-radius: 8px; background: #FFFFFF; box-shadow: inset 0 0 0 1px var(--line), 0 4px 10px rgba(62,52,46,.08); }
+  .pose .mini .bar { position: absolute; left: 10px; top: 12px; width: 60px; height: 6px; border-radius: 3px; background: #E9E2DB; box-shadow: none; border: 0; padding: 0; }
+  .pose .mini .bar2 { position: absolute; left: 10px; top: 26px; width: 88px; height: 5px; border-radius: 3px; background: #F1EBE5; }
+  .pose .mini .tp { position: absolute; left: 24px; width: 72px; height: 24px; border-radius: 5px; background: #FFFDFB; border: 1px solid #E4DAD1; border-left: 2px solid var(--primary); display: grid; place-items: center; font-size: 9px; color: var(--ink); font-weight: 650; }
+  .pose .d { margin-top: 6px; font-size: 10px; color: var(--muted); }
+
+  .plan-foot { display: grid; grid-template-columns: 1.1fr 1fr; border-top: 1px solid var(--line); }
+  .notes { padding: 15px 20px 17px; border-right: 1px solid var(--line); }
+  .notes h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .notes ul { margin: 0; padding-left: 16px; color: var(--ink-2); font-size: 12.5px; }
+  .notes li { margin: 3px 0; }
+  .notes li b { color: var(--ink); font-weight: 600; }
+  .params { padding: 15px 20px 17px; }
+  .params h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .params table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .params th { text-align: left; font-weight: 500; color: var(--muted); padding: 2px 0 6px; border-bottom: 1px solid var(--line); font-size: 11px; }
+  .params td { padding: 5px 0; border-bottom: 1px dashed var(--line); color: var(--ink-2); }
+  .params td:last-child { text-align: right; font-family: var(--mono); font-size: 11.5px; color: var(--ink); white-space: nowrap; }
+  .params tr:last-child td { border-bottom: 0; }
+
+  .callout { margin: 14px 0 0; padding: 12px 14px; font-size: 12px; color: var(--ink-2); background: rgba(192,138,46,.06); border: 1px solid rgba(192,138,46,.28); border-radius: 10px; }
+  .callout b { color: var(--amber); font-weight: 620; }
+  .callout.blue { background: rgba(43,108,176,.05); border-color: rgba(43,108,176,.22); }
+  .callout.blue b { color: #2B6CB0; }
+  .callout.red { background: rgba(192,53,43,.05); border-color: rgba(192,53,43,.22); }
+  .callout.red b { color: var(--primary-deep); }
+
+  footer { margin-top: 34px; font-size: 12px; color: var(--muted); }
+  footer b { color: var(--ink-2); }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <div class="kicker"><b>●</b> Copy feedback · 方案稿 · 不参与 UI 验收</div>
+  <h1>点卡片之后：一张小票从绳上落下来，盖在卡片正中</h1>
+  <p class="lede">
+    现在的「已复制」是卡片右下角一行 11px 红字（<code>bottom 9 / right 10</code>），正好压住收藏 ☆ 那一排角标，而且没有动效、900ms 后自己消失。
+    改成：<b>卡片正中的一张白纸小票「✓ 已复制」</b>，出现时从上方 10px 落下来、落定轻轻一顿、外圈散一道光环，900ms 后像被人抽走一样上收。
+    另给一档更强的「洗衣章」备选。全部 1:1，可点卡片看重放。
+  </p>
+</header>
+
+<div class="verdict">
+  <h2>结论</h2>
+  <ol>
+    <li><b>位置</b>：居中于被点的那张卡（108×36 @ left 36 / top 84，正中点 = 卡片中心 90,102），<b>不碰</b>右上 ✕ / 编号、左下 ✎ / ∠、右下 ☆ 这三处角标。</li>
+    <li><b>样子</b>：白纸小票（和备注票根、时间札同一套纸），左缘 2px accent，`✓ 已复制` 13px/650——比现在的 11px 纯字大三档，且有纸底，压在图片卡上也读得出。</li>
+    <li><b>动效</b>：0–80ms 从 dy −10 落到 0（ease-out）→ 80–220ms 3px 单半波回弹（复用 <code>jolt::Single</code> 的参数）→ 同 180ms 外圈散一道光环 → 900ms 开始 80ms 上收 8px 并收高度。</li>
+    <li><b>备选 S2「洗衣章」</b>：88×88 圆章 + 双环 + 18px「已复制」，落章 + 环扩散。更抢眼，但红圈在深色主题/图片卡上更重，先给数值不推荐默认。</li>
+    <li><b>不用透明度做进出场</b>（沿用你之前定的口径）：出现靠位移和尺寸，收场靠上收；光环是 <code>BoxShadow</code> 的 spread，不是渐变。</li>
+  </ol>
+</div>
+
+<!-- ══════════ 一、现状 ══════════ -->
+<section>
+  <h2 class="sec">一、先量代码：现在这行字是怎么画的</h2>
+  <p class="sub">2026-11-29 对 <code>line/cards.rs</code>、<code>line/mod.rs</code> 实测。</p>
+  <table class="grid">
+    <thead><tr><th style="width:170px">事实</th><th>实况</th><th style="width:250px">影响</th></tr></thead>
+    <tbody>
+      <tr><td>位置</td><td><code>.absolute().bottom(9).right(10)</code>，<code>text_xs</code>（11px）纯文字、accent 色，无背景无阴影</td><td>正好压在右下角标区（☆ / ✎ 那一排）上——你看到的就是这个</td></tr>
+      <tr><td>时机</td><td>复制成功后 <code>copied = Some(id)</code>，<b>900ms</b> 后由 <code>background_executor::timer</code> 清掉</td><td>没有帧驱动 → 现在没有任何动效；要动效得加一个「时刻 + on_next_frame」</td></tr>
+      <tr><td>与双击的关系</td><td>单击复制要等 120–300ms 的双击窗口（<code>queue_copy</code>），提示在这个窗口之后才出现</td><td>提示本身不能再加延迟，否则「点了半天没反应」</td></tr>
+      <tr><td>同时只会有一张</td><td><code>copied: Option&lt;u64&gt;</code>，同一时刻只标一张卡</td><td>连点两张：后一张接管，前一张的票立即收掉（符合预期）</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ══════════ 二、S1 纸票 ══════════ -->
+<section>
+  <h2 class="sec">二、S1 纸票（推荐）：点任意一张卡看重放</h2>
+  <div class="panel">
+    <div class="bar">
+      <span class="lab">点卡片重放</span>
+      <button id="replay">再放一次</button>
+      <div class="sep"></div>
+      <button id="show-old">对照：现在的右下角红字</button>
+      <div class="sep"></div>
+      <button id="slow">1/4 速</button>
+    </div>
+    <div class="stage" id="stage">
+      <svg class="rope-svg" id="rope"></svg>
+    </div>
+    <div class="poses">
+      <div class="pose">
+        <div class="t">0 ms</div>
+        <div class="mini"><div class="bar"></div><div class="bar2"></div><div class="tp" style="top:34px">✓ 已复制</div></div>
+        <div class="d">dy −10，同帧出现</div>
+      </div>
+      <div class="pose">
+        <div class="t">80 ms</div>
+        <div class="mini"><div class="bar"></div><div class="bar2"></div><div class="tp" style="top:56px">✓ 已复制</div></div>
+        <div class="d">落到 0 + 光环起</div>
+      </div>
+      <div class="pose">
+        <div class="t">220 ms</div>
+        <div class="mini"><div class="bar"></div><div class="bar2"></div><div class="tp" style="top:53px">✓ 已复制</div></div>
+        <div class="d">3px 回弹收住</div>
+      </div>
+      <div class="pose">
+        <div class="t">900 ms</div>
+        <div class="mini"><div class="bar"></div><div class="bar2"></div><div class="tp" style="top:56px">✓ 已复制</div></div>
+        <div class="d">驻留结束，开始上收</div>
+      </div>
+      <div class="pose">
+        <div class="t">980 ms</div>
+        <div class="mini"><div class="bar"></div><div class="bar2"></div><div class="tp" style="top:48px;height:12px;font-size:7px">✓ 已复制</div></div>
+        <div class="d">上收 8px、高度收窄 → 清</div>
+      </div>
+    </div>
+    <div class="plan-foot">
+      <div class="notes">
+        <h3>为什么是「小票」</h3>
+        <ul>
+          <li><b>主题同源</b>：这产品的物件是绳、木夹、纸。备注票根、时间札、文件图标都用同一套「白纸 + 1px 暖边 + 左 2px accent」；提示也长成一张纸，用户不用学第二套语言。</li>
+          <li><b>为什么居中而不是角落</b>：角落已被三个角标占满（编号 / ✕ / ☆ / ✎）；而且卡片是「一整块可点的面」，反馈放在这块面的中心，眼睛不用去找。</li>
+          <li><b>为什么要纸底</b>：图片卡整张是照片，纯文字压在照片上读不出；白纸 + 阴影在任何底色上都成立。</li>
+          <li><b>13px 而不是 11px</b>：现在的 11px 是「说明」，新的是「确认」，字号要跨一档；再大就会盖住正文。</li>
+          <li><b>回弹用现有参数</b>：<code>jolt::Single</code> 的 AMP 3 / T 0.26 / φ −0.9 / DECAY 6.5 已经在「保存成功」上用着，这里只是把幅度压到 3px，两处手感一致。</li>
+          <li><b>光环不是装饰</b>：它把「刚刚发生了什么」推到余光里——用户看的是别处也能注意到卡片正中有东西落下。</li>
+          <li><b>收场用上收而不是淡出</b>：淡出会拖到 1s 之后，而且和「窗口收起」那套动效撞语义；上收 80ms 读作「这张票被抽走了」。</li>
+        </ul>
+      </div>
+      <div class="params">
+        <h3>S1 参数（逻辑像素 / 秒）</h3>
+        <table>
+          <tr><th>项</th><th>值</th></tr>
+          <tr><td>票尺寸</td><td>108 × 36 r6</td></tr>
+          <tr><td>位置</td><td>left 36 / top 84（正中 = 90,102）</td></tr>
+          <tr><td>纸面 / 边</td><td>#FFFDFB / 1px #E4DAD1</td></tr>
+          <tr><td>左缘</td><td>2px accent</td></tr>
+          <tr><td>阴影</td><td>0 2px 6px rgba(62,52,46,.18)</td></tr>
+          <tr><td>文字</td><td>✓ 11px + 已复制 13px/650</td></tr>
+          <tr><td>入场位移</td><td>dy −10 → 0 / 80ms</td></tr>
+          <tr><td>回弹</td><td>3px 单半波（AMP3 / T0.26 / φ−0.9 / 衰减6.5）</td></tr>
+          <tr><td>光环</td><td>spread 2→10 / 22%→0 / 180ms</td></tr>
+          <tr><td>驻留</td><td>900ms（沿用现有）</td></tr>
+          <tr><td>收场</td><td>dy 0→−8、高 36→12 / 80ms</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ 三、S2 洗衣章 ══════════ -->
+<section>
+  <h2 class="sec">三、S2 洗衣章（更强的一档，备选）</h2>
+  <div class="panel">
+    <div class="bar"><span class="lab">点卡片看 S2</span><button id="replay2">再放一次</button></div>
+    <div class="stage" id="stage2" style="height:300px">
+      <svg class="rope-svg" id="rope2"></svg>
+    </div>
+    <div class="plan-foot">
+      <div class="notes">
+        <h3>什么时候该用 S2</h3>
+        <ul>
+          <li><b>它更强</b>：88×88 圆章 + 双环 + 18px 字，占卡片面积 1/5，扫一眼就看见；「洗衣店盖号」这个隐喻也很贴题。</li>
+          <li><b>代价一</b>：红环 + 红字在深色主题下比 S1 重得多，图片卡上还容易和照片里的红色撞。</li>
+          <li><b>代价二</b>：88 高会盖住正文中段两行（S1 只盖一行），900ms 里读卡内容会有点碍。</li>
+          <li><b>推荐</b>：默认上 S1；如果实机上你觉得 S1 还不够「明显」，换 S2 只需要换这一块绘制，落章动效参数相同。</li>
+          <li><b>两档共用</b>：位置都居中、驻留都 900ms、都不碰角标、都不用透明度。</li>
+        </ul>
+      </div>
+      <div class="params">
+        <h3>S2 参数</h3>
+        <table>
+          <tr><th>项</th><th>值</th></tr>
+          <tr><td>尺寸</td><td>88 × 88（r44 圆）</td></tr>
+          <tr><td>位置</td><td>left 46 / top 58（正中 = 90,102）</td></tr>
+          <tr><td>外环</td><td>BoxShadow spread 2 · accent 70%</td></tr>
+          <tr><td>内环</td><td>78×78 · spread 1</td></tr>
+          <tr><td>字</td><td>✓ 13px + 已复制 18px/700 · accent</td></tr>
+          <tr><td>落章</td><td>尺寸 96→88 / 80ms + dy −6 → 0</td></tr>
+          <tr><td>光环</td><td>spread 2→12 / 180ms</td></tr>
+          <tr><td>收场</td><td>上移 10px / 80ms</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ 四、占位 ══════════ -->
+<section>
+  <h2 class="sec">四、居中之后和谁抢地方</h2>
+  <table class="grid">
+    <thead><tr><th style="width:190px">同屏元素</th><th style="width:210px">位置</th><th>结论</th></tr></thead>
+    <tbody>
+      <tr><td>编号徽标 18×18</td><td>top 8 / right 8</td><td class="yes">不相交（票在 y 84..120）</td></tr>
+      <tr><td>悬停 ✕ / ∠ 24×24</td><td>top 8 右 / bottom 4 左</td><td class="yes">不相交（原来的右下 11px 红字正是压在这一排上）</td></tr>
+      <tr><td>多选吊牌 40×24</td><td>left 136 / top −30（卡外）</td><td class="yes">不相交</td></tr>
+      <tr><td>备注便签 / 票根</td><td>纸内底部 / 卡下方</td><td class="no">便签条贴卡底（y≈180..202），票到 120 为止，不相交；票根在卡外</td></tr>
+      <tr><td>分类色带 3px</td><td>纸顶</td><td class="yes">不相交</td></tr>
+      <tr><td>正文</td><td>y 40..170</td><td class="no">票会盖住正中那 1~2 行 900ms——这是「确认反馈」应付的代价，S1 已把它压到 1 行</td></tr>
+      <tr><td>预览/稿纸/菜单浮层</td><td>居中浮动</td><td class="yes">浮层开着时卡片本来就不接鼠标，点不到就不会有票</td></tr>
+    </tbody>
+  </table>
+  <p class="callout red"><b>一个必须写死的顺序：</b>把「已复制」从右下角挪走之后，<b>不要</b>再给右下角补任何文字——那里是 ☆ / ✎ / ∠ 三个角标的地盘。票只出现在正中。</p>
+</section>
+
+<!-- ══════════ 五、交接 ══════════ -->
+<section>
+  <h2 class="sec">五、交接：落在哪、怎么验</h2>
+  <table class="grid">
+    <thead><tr><th style="width:230px">位置</th><th>做什么</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>line/cards.rs</code></td>
+        <td>删掉 <code>bottom(9).right(10)</code> 那行，改成居中的票：<code>.absolute().left(36).top(84).w(108).h(36)</code> + 纸底/边/左 accent/阴影/`✓ 已复制`；票要 <code>overflow_hidden</code>（收场靠收高度）。顶部中心再挂一层 108×36 的 <code>BoxShadow(spread)</code> 光环，spread 与 alpha 由动画参数给。</td>
+      </tr>
+      <tr>
+        <td><code>line/mod.rs</code></td>
+        <td><code>copied: Option&lt;u64&gt;</code> → 加一个时刻：<code>copied_at: Option&lt;Instant&gt;</code>（或 <code>copied: Option&lt;(u64, Instant)&gt;</code>）；复制成功时同时置位；现有 900ms 定时器改成「900ms 后开始收场、980ms 清状态」。</td>
+      </tr>
+      <tr>
+        <td><code>line/render.rs</code></td>
+        <td>照 <code>jolt</code> / <code>preview</code> 的写法加一段 <code>on_next_frame</code>：入场 220ms 内有帧，之后停帧（900ms 驻留期间<b>不要</b>一直刷）；收场 80ms 再刷。传参把 <code>(dy, h, ring_spread, ring_alpha)</code> 四个值给 <code>cards.rs</code>。</td>
+      </tr>
+      <tr>
+        <td>数值来源</td>
+        <td>入场 <code>dy = −10·(1−ease_out(p))</code>；回弹直接用 <code>jolt</code> 的单半波（AMP 3 / T 0.26 / φ −0.9 / 衰减 6.5）；光环 <code>spread = 2 + 8p</code>、<code>alpha = 0.22·(1−p)</code>，180ms。</td>
+      </tr>
+      <tr>
+        <td>i18n</td>
+        <td><code>copied</code>（「已复制」）保留；新增 <code>copied_check</code>（「✓」或直接用字形）；英文用「Copied」。</td>
+      </tr>
+      <tr>
+        <td>单测</td>
+        <td>① 票的几何：left 36 / top 84 / 108×36（中心 = 90,102）；② <code>dy(t)</code> 在 t=0 为 −10、t≥80ms 回到 0±0.2、t≥220ms 幅度 &lt;0.5；③ 收场后高度归 0 且状态清空（不留脏帧）；④ 连续点两张只保留后一张。</td>
+      </tr>
+      <tr>
+        <td>验收（用户实机）</td>
+        <td>① 点卡片：正中出现小票、落下时轻轻一顿、外圈闪一道光；② 900ms 后上收消失，右下角标全程不被遮；③ 点图片卡：白票在照片上仍读得出；④ 连点两张：只有后点的卡有票；⑤ 动完看任务管理器 CPU 归 0（说明没有一直刷帧）；⑥ 打开「减少动效」：只出现/消失，不回弹不散环。</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="callout"><b>减少动效口径</b>：<code>reduced_motion</code> 时票直接出现在原位（dy 0）、高度就是 36、不散环、不闪；收场直接清（不做上收）。和风动/落绳/保存回弹同一套开关。</p>
+</section>
+
+<!-- ══════════ 六、未验 / 可选 ══════════ -->
+<section>
+  <h2 class="sec">未验</h2>
+  <table class="grid">
+    <tbody>
+      <tr><td style="width:180px">白票压深色主题</td><td>深色（石墨）主题下 #FFFDFB 票底会很亮——是不是该跟着主题换纸色（#2E2A2C + 1px #4A4E56），要真机看。</td></tr>
+      <tr><td>图片卡上的可读性</td><td>照片本身很花时，13px 黑字 + 白票底够不够；必要时加 1px 边（已有）+ 阴影加深一档。</td></tr>
+      <tr><td>130ms 双击窗口的错觉</td><td>点了到票出现最多差 300ms（双击判定），这个延迟是既有设计，不属本次；但用户会不会觉得「票来得慢」要实机感受。</td></tr>
+      <tr><td>连续点同一张</td><td>同一张再点一次：票应该重新播放（时刻重置）而不是续上，需实现里显式比较 <code>id</code> 与时刻。</td></tr>
+    </tbody>
+  </table>
+
+  <h2 class="sec" style="margin-top:24px">可选（不做也不影响任务）</h2>
+  <table class="grid">
+    <tbody>
+      <tr><td style="width:180px">票上带「第 N 次」</td><td>复用 <code>bump_paste</code> 的次数，票尾小字「第 3 次」——有点用但会加宽度。</td></tr>
+      <tr><td>票落定后再点一次卡</td><td>连点时票「跳一下继续」而不是重播，读作「又复制了一次」。</td></tr>
+      <tr><td>快捷键复制也给票</td><td>Enter/空格复制的卡不经过鼠标，票的位置同样居中即可。</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<footer>
+  <b>本稿状态：</b>方案，未实装。页面只做静态可交互演示（不联网、无外部资源、无图片素材），尺寸 1:1；
+  动画只用 <code>top / 高度 / BoxShadow</code>，不用透明度做进出场。<br>
+  点卡片看 S1，下面另有一块 S2 的舞台；「对照」按钮切回现在的右下角红字。
+</footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const PITCH = 200, EDGE_PAD = 10, CARD_W = 180;
+  // 评审截图用：加 ?hold 让票多停 8s（模拟逐帧检查，不影响真实时长口径）
+  const HOLD = new URLSearchParams(location.search).has('hold') ? 8000 : 0;
+  const CARDS = [
+    { t: '文字', b: '下周迭代计划：先修导入、再补分类管理', s: 'Notion' },
+    { t: '链接', b: 'github.com/zed-industries/zed', s: 'chrome' },
+    { t: '文字', b: 'SELECT id, kind, ts FROM item LIMIT 200;', s: 'DataGrip' }
+  ];
+
+  function ropeY(x, w) {
+    const sag = Math.min(w * 0.018, 30);
+    const f = Math.max(0, Math.min(1, x / w));
+    return 86 + 4 * sag * f * (1 - f);
+  }
+
+  function buildStage(stage, svg, mode) {
+    const w = stage.clientWidth || 1040;
+    const cards = [];
+    CARDS.forEach((c, i) => {
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      const left = EDGE_PAD + i * PITCH + (w < 700 ? 0 : (w - (CARDS.length * PITCH)) / 2);
+      slot.style.left = left + 'px';
+      const y = ropeY(left + CARD_W / 2, w) - 2;
+      slot.style.top = y + 'px';
+      slot.innerHTML =
+        '<div class="peg"></div>' +
+        '<div class="card">' +
+          '<div class="type">' + c.t + '</div>' +
+          '<div class="body">' + c.b + '</div>' +
+          '<div class="src"><i></i>' + c.s + '</div>' +
+          '<div class="idx">' + (i + 1) + '</div>' +
+        '</div>';
+      stage.appendChild(slot);
+      cards.push({ el: slot.querySelector('.card'), y });
+    });
+    const pts = [];
+    for (let i = 0; i <= 32; i++) {
+      const x = w * i / 32;
+      pts.push('L' + x.toFixed(1) + ' ' + ropeY(x, w).toFixed(1));
+    }
+    svg.setAttribute('viewBox', '0 0 ' + w + ' 330');
+    svg.innerHTML = '<path d="M0 86' + pts.join(' ') + '" fill="none" stroke="#CEC2C0" stroke-width="4" opacity=".55"/>' +
+                    '<path d="M0 86' + pts.join(' ') + '" fill="none" stroke="#AC9E9D" stroke-width="2"/>';
+    return { w: w, cards: cards };
+  }
+
+  /* S1 */
+  const stage = document.getElementById('stage');
+  const s1 = buildStage(stage, document.getElementById('rope'), 's1');
+  const state = { t0: null, slow: false, old: false };
+
+  function spawnTicket(cardEl) {
+    const old = cardEl.querySelector('.ticket, .stamp, .old-tip');
+    if (old) old.remove();
+    if (state.old) {
+      const tip = document.createElement('div');
+      tip.className = 'old-tip';
+      tip.textContent = '已复制';
+      cardEl.appendChild(tip);
+      return;
+    }
+    const ring = document.createElement('div');
+    ring.style.cssText = 'position:absolute;left:36px;top:84px;width:108px;height:36px;border-radius:6px;pointer-events:none;box-shadow:0 0 0 2px rgba(192,53,43,.22);transition:box-shadow .18s ease-out;';
+    const t = document.createElement('div');
+    t.className = 'ticket';
+    t.innerHTML = '<span class="ck">✓</span><span class="tx">已复制</span>';
+    t.style.top = '74px';
+    cardEl.appendChild(ring);
+    cardEl.appendChild(t);
+    // 入场：dy −10 → 0（80ms），落定 3px 回弹
+    requestAnimationFrame(() => {
+      t.style.transition = 'top .08s ease-out';
+      t.style.top = '84px';
+      ring.style.boxShadow = '0 0 0 10px rgba(192,53,43,0)';
+    });
+    setTimeout(() => {
+      // 回弹：3px 单半波
+      const start = performance.now();
+      const dur = 140 * (state.slow ? 4 : 1);
+      (function bounce() {
+        const p = (performance.now() - start) / dur;
+        if (p >= 1) { t.style.top = '84px'; t.style.transition = 'none'; t.style.boxShadow = '0 2px 6px rgba(62,52,46,.18)'; return; }
+        const tm = p * dur / 1000;
+        const dy = 3 * Math.exp(-6.5 * tm) * Math.sin(2 * Math.PI * tm / 0.26 - 0.9);
+        t.style.top = (84 + dy).toFixed(2) + 'px';
+        requestAnimationFrame(bounce);
+      })();
+    }, 80 * (state.slow ? 4 : 1));
+    // 收场 900ms：上收 8px + 收高度
+    setTimeout(() => {
+      t.style.transition = 'top .08s ease-in, height .08s ease-in';
+      t.style.top = '76px';
+      t.style.height = '12px';
+      ring.style.opacity = '0';
+    }, 900 * (state.slow ? 4 : 1) + HOLD);
+    setTimeout(() => { t.remove(); ring.remove(); }, 1000 * (state.slow ? 4 : 1) + HOLD);
+  }
+
+  s1.cards.forEach(c => c.el.addEventListener('click', () => spawnTicket(c.el)));
+
+  /* S2 */
+  const stage2 = document.getElementById('stage2');
+  const s2 = buildStage(stage2, document.getElementById('rope2'), 's2');
+  function spawnStamp(cardEl) {
+    const old = cardEl.querySelector('.stamp, .ticket, .old-tip');
+    if (old) old.remove();
+    const ring = document.createElement('div');
+    ring.style.cssText = 'position:absolute;left:46px;top:58px;width:88px;height:88px;border-radius:50%;pointer-events:none;box-shadow:0 0 0 2px rgba(192,53,43,.35), inset 0 0 0 2px rgba(192,53,43,.7);transition:box-shadow .18s ease-out;';
+    const st = document.createElement('div');
+    st.className = 'stamp';
+    st.style.boxShadow = 'inset 0 0 0 2px rgba(192,53,43,.7)';
+    st.innerHTML = '<div class="ring2" style="box-shadow:inset 0 0 0 1px rgba(192,53,43,.5)"></div><span class="ck2">✓</span><span class="tx2">已复制</span>';
+    st.style.top = '52px';
+    cardEl.appendChild(ring);
+    cardEl.appendChild(st);
+    requestAnimationFrame(() => { st.style.transition = 'top .08s ease-out'; st.style.top = '58px'; ring.style.boxShadow = '0 0 0 12px rgba(192,53,43,0), inset 0 0 0 2px rgba(192,53,43,.7)'; });
+    setTimeout(() => { st.style.transition = 'top .08s ease-in'; st.style.top = '48px'; ring.style.opacity = '0'; }, 900 + HOLD);
+    setTimeout(() => { st.remove(); ring.remove(); }, 1000 + HOLD);
+  }
+  s2.cards.forEach(c => c.el.addEventListener('click', () => spawnStamp(c.el)));
+
+  document.getElementById('replay').addEventListener('click', () => { const c = s1.cards[1].el; c.querySelectorAll('.ticket,.old-tip').forEach(e => e.remove()); spawnTicket(c); });
+  document.getElementById('replay2').addEventListener('click', () => { const c = s2.cards[1].el; c.querySelectorAll('.stamp').forEach(e => e.remove()); spawnStamp(c); });
+  document.getElementById('show-old').addEventListener('click', function () {
+    state.old = !state.old;
+    this.classList.toggle('on', state.old);
+    this.textContent = state.old ? '对照：现在的右下角红字（开）' : '对照：现在的右下角红字';
+    stage.querySelectorAll('.ticket, .old-tip').forEach(e => e.remove());
+    spawnTicket(s1.cards[1].el);
+  });
+  document.getElementById('slow').addEventListener('click', function () {
+    state.slow = !state.slow;
+    this.classList.toggle('on', state.slow);
+    this.textContent = state.slow ? '1/4 速（开）' : '1/4 速';
+  });
+})();
+</script>
+</body>
+</html>
