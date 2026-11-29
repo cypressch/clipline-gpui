@@ -17,9 +17,9 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    GetCursorPos, GetMessageW, IsWindowVisible, LoadIconW, RegisterClassW, SetForegroundWindow,
-    ShowWindow, TrackPopupMenu, TranslateMessage, IDI_APPLICATION, MF_STRING, SW_HIDE,
-    SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD, WM_APP, WM_COMMAND, WM_LBUTTONUP,
+    GetCursorPos, GetMessageW, LoadIconW, RegisterClassW, SetForegroundWindow,
+    TrackPopupMenu, TranslateMessage, IDI_APPLICATION, MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD,
+    WM_APP, WM_COMMAND, WM_LBUTTONUP,
     WM_RBUTTONUP, WNDCLASSW,
 };
 
@@ -59,12 +59,10 @@ fn toggle_rope() {
         return;
     }
     let hwnd = HWND(raw as *mut core::ffi::c_void);
-    unsafe {
-        if IsWindowVisible(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_HIDE);
-        } else {
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        }
+    if crate::platform::win_frame::rope_intent_shown() {
+        crate::platform::win_frame::hide_rope(hwnd);
+    } else {
+        crate::platform::win_frame::show_rope(hwnd);
     }
 }
 

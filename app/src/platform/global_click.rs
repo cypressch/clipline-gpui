@@ -7,8 +7,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, GetWindowRect, GetWindowThreadProcessId,
-    IsWindowVisible, SetWindowsHookExW, ShowWindow, TranslateMessage, WindowFromPoint,
-    MSLLHOOKSTRUCT, MSG, SW_HIDE, WH_MOUSE_LL, WM_LBUTTONDOWN,
+    IsWindowVisible, SetWindowsHookExW, TranslateMessage, WindowFromPoint,
+    MSLLHOOKSTRUCT, MSG, WH_MOUSE_LL, WM_LBUTTONDOWN,
 };
 
 use crate::platform::hotkey;
@@ -42,8 +42,8 @@ fn handle_click(point: POINT) {
         if pid == windows::Win32::System::Threading::GetCurrentProcessId() {
             return;
         }
-        // 其余情况视为点到了绳子之外的空白/其它程序，收起绳子。
-        let _ = ShowWindow(hwnd, SW_HIDE);
+        // 其余情况视为点到了绳子之外的空白/其它程序，收起绳子（走同一段上收动画）。
+        crate::platform::win_frame::hide_rope(hwnd);
     }
 }
 

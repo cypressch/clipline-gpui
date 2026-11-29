@@ -13,7 +13,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, IsWindowVisible, SetWindowsHookExW,
-    ShowWindow, TranslateMessage, WindowFromPoint, KBDLLHOOKSTRUCT, MSG, SW_HIDE, WH_KEYBOARD_LL,
+    TranslateMessage, WindowFromPoint, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL,
     WM_KEYDOWN,
 };
 
@@ -88,7 +88,8 @@ fn hide_rope_if_visible() -> bool {
         if !IsWindowVisible(hwnd).as_bool() {
             return false;
         }
-        let _ = ShowWindow(hwnd, SW_HIDE);
+        // 收起也走同一段动画（往上收），滑完才真正隐藏。
+        crate::platform::win_frame::hide_rope(hwnd);
         true
     }
 }

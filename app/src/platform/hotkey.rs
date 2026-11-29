@@ -12,8 +12,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, IsWindowVisible, PostMessageW,
-    RegisterClassW, ShowWindow, TranslateMessage, HWND_MESSAGE, MSG, SW_HIDE, SW_SHOWNOACTIVATE,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostMessageW,
+    RegisterClassW, TranslateMessage, HWND_MESSAGE, MSG,
     WNDCLASSW, WM_APP, WM_HOTKEY, WS_EX_TOOLWINDOW,
 };
 
@@ -98,20 +98,19 @@ fn toggle_line() {
         return;
     }
     let hwnd = HWND(raw as *mut core::ffi::c_void);
-    unsafe {
-        if IsWindowVisible(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_HIDE);
-        } else {
-            // 跟随鼠标模式：每次呼出都挪到鼠标所在显示器的顶部。
-            if crate::storage::load_settings().0.line_display == "cursor" {
-                if let Err(err) = crate::platform::win_frame::place_on_cursor_monitor(hwnd, 427.0) {
-                    eprintln!("移动绳子窗口失败：{err}");
-                }
+    // 用「界面层认为开着没有」判断，不看 IsWindowVisible：显示/收起动画期间窗口
+    // 本身还是可见的，拿可见性做开关会在动画途中把第二次按键变成「再收一次」。
+    if crate::platform::win_frame::rope_intent_shown() {
+        crate::platform::win_frame::hide_rope(hwnd);
+    } else {
+        // 跟随鼠标模式：每次呼出都挪到鼠标所在显示器的顶部。
+        if crate::storage::load_settings().0.line_display == "cursor" {
+            if let Err(err) = crate::platform::win_frame::place_on_cursor_monitor(hwnd, 427.0) {
+                eprintln!("移动绳子窗口失败：{err}");
             }
-            // 只显示、不重排 z 序：窗口创建时就是置顶样式，反复 SetWindowPos
-            // 会把它抬到其它置顶窗口（例如设置窗口）之上。
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
+        // show_rope 内部按 SW_SHOWNOACTIVATE 显示，并且只移动位置、不重排 z 序。
+        crate::platform::win_frame::show_rope(hwnd);
     }
 }
 

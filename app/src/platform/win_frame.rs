@@ -19,6 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow,
     SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, HWND_NOTOPMOST, HWND_TOPMOST,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SW_SHOWNOACTIVATE,
 };
 
 /// 把当前进程设为 Per-Monitor V2 DPI 感知，避免 Windows 对窗口做位图缩放（会导致画面发虚）。
@@ -104,6 +105,192 @@ fn fit_hwnd_to_monitor(hwnd: HWND, monitor: HMONITOR, client_height: f32) -> Res
     }
     Ok(())
 }
+/// 绳子「落下来」的入场时长（毫秒）。
+const DROP_MS: u64 = 260;
+/// 绳子「收上去」的退场时长：比入场快一点，收比放利落。
+const PULL_MS: u64 = 150;
+/// 一帧的目标间隔：1000/60 ≈ 16.67ms，用微秒算，不要用 16ms（见 wait_until）。
+const SLIDE_FRAME_US: u64 = 16_667;
+
+/// 等到指定时刻：先睡到「差一点」，再自旋收尾。
+///
+/// 为什么不能只用 `thread::sleep(16ms)`：Windows 默认计时器粒度是 15.625ms，
+/// `sleep(16)` 实际会睡 17~22ms（实测），一帧差 1~6ms —— 动画只有 50 帧上下而且每帧不等长，
+/// 看着就是「卡」。睡前减 2ms、剩下用 `spin_loop` 顶（一帧最多烧 2ms 自旋，整段动画 ≤260ms）。
+fn wait_until(deadline: std::time::Instant) {
+    loop {
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return;
+        }
+        let left = deadline - now;
+        if left > std::time::Duration::from_millis(2) {
+            std::thread::sleep(left - std::time::Duration::from_millis(2));
+        } else {
+            std::hint::spin_loop();
+        }
+    }
+}
+
+/// 当前「界面层认为绳子是开着的」：显示/隐藏动画期间窗口本身仍可见，
+/// 所以呼出快捷键不能拿 IsWindowVisible 当开关依据，否则动画途中再按一次会变成连按收起。
+static ROPE_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 动画代次：新动画一开就把旧动画顶掉（连按快捷键时不会两段动画抢同一个窗口）。
+static SLIDE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 界面层认为绳子是否打开（呼出快捷键据此切换，不看 IsWindowVisible）。
+pub fn rope_intent_shown() -> bool {
+    ROPE_SHOWN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 窗口当前外框矩形（屏幕物理像素）。
+fn window_rect(hwnd: HWND) -> Result<windows::Win32::Foundation::RECT, String> {
+    unsafe {
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        GetWindowRect(hwnd, &mut rect).map_err(|err| format!("读取窗口位置失败：{err}"))?;
+        Ok(rect)
+    }
+}
+
+/// ease-out cubic：起手快、收尾慢 —— 绳子掉下来后「挂住」。
+fn ease_out_cubic(p: f32) -> f32 {
+    1.0 - (1.0 - p).powi(3)
+}
+
+/// ease-in cubic：越拉越快的收绳。
+fn ease_in_cubic(p: f32) -> f32 {
+    p * p * p
+}
+
+/// 逐帧把窗口纵向滑到目标位置；hide_at_end 为真时，最后一帧后隐藏窗口并把位置还原。
+///
+/// 为什么在 platform 做窗口位移、而不是在 GPUI 里做元素位移：呼出/收起全靠
+/// ShowWindow 直接切，GPUI 那一侧不知道「自己被显示了」，做不了入场动画；
+/// 而整窗下滑 = 绳子和卡片一起从屏幕上方垂下来，正是晾衣绳的语义。
+fn slide_window(
+    hwnd_value: usize,
+    from_y: i32,
+    to_y: i32,
+    x: i32,
+    ms: u64,
+    ease: fn(f32) -> f32,
+    hide_at_end: bool,
+    home_y: i32,
+) {
+    let generation = SLIDE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    std::thread::spawn(move || {
+        use std::sync::atomic::Ordering;
+        // HWND 是 Win32 不透明句柄（内部就是个指针），跨线程用 usize 传；
+        // 窗口归主线程所有，这里只对它调 SetWindowPos/ShowWindow 这两个线程安全的接口。
+        let hwnd = HWND(hwnd_value as *mut core::ffi::c_void);
+        // 帧数按 60Hz 栅格取最近值：260ms → 16 帧（16.25ms/帧）、150ms → 9 帧。
+        let total_us = ms * 1000;
+        let frames = ((total_us + SLIDE_FRAME_US / 2) / SLIDE_FRAME_US).max(1);
+        let start = std::time::Instant::now();
+        for frame in 0..=frames {
+            if SLIDE_GEN.load(Ordering::Relaxed) != generation {
+                return; // 被更新的动画顶掉了
+            }
+            // 帧拍在固定时刻上，位置按「真实过了多少时间」算：
+            // 某一帧被 UI 线程拖慢时直接跳过那一段，整段动画不会跟着变长（旧实现按帧号算，
+            // sleep 一超时整段就慢 20%，速度还越走越不一致）。
+            if frame > 0 {
+                wait_until(start + std::time::Duration::from_micros(frame * total_us / frames));
+            }
+            let elapsed = start.elapsed().as_micros() as u64;
+            let progress = elapsed.min(total_us) as f32 / total_us as f32;
+            let y = from_y + ((to_y - from_y) as f32 * ease(progress)).round() as i32;
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    x,
+                    y,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+                );
+            }
+        }
+        if hide_at_end {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            // 隐藏后把位置还原：下一次呼出从「家里」往下落，而不是从屏幕外某个残值开始。
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    x,
+                    home_y,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+                );
+            }
+        }
+    });
+}
+
+/// 显示绳子：先摆到屏幕上方屏外，再显示，然后整窗滑到位（看起来就是绳子和卡片垂下来）。
+pub fn show_rope(hwnd: HWND) {
+    ROPE_SHOWN.store(true, std::sync::atomic::Ordering::Relaxed);
+    let Ok(home) = window_rect(hwnd) else {
+        // 量不到位置就退回「直接显示」，宁可没动画也别不显示。
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        return;
+    };
+    let height = home.bottom - home.top;
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            home.left,
+            home.top - height,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+        );
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+    slide_window(
+        hwnd.0 as usize,
+        home.top - height,
+        home.top,
+        home.left,
+        DROP_MS,
+        ease_out_cubic,
+        false,
+        home.top,
+    );
+}
+
+/// 收起绳子：整窗往上滑出屏幕，滑完才真正隐藏并把位置还原。
+///
+/// 页面里所有收起路径（快捷键 / Esc / 点空白 / 托盘）都走这里，所以「怎么收的」只有一份实现。
+pub fn hide_rope(hwnd: HWND) {
+    ROPE_SHOWN.store(false, std::sync::atomic::Ordering::Relaxed);
+    let Ok(current) = window_rect(hwnd) else {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+        return;
+    };
+    let height = current.bottom - current.top;
+    slide_window(
+        hwnd.0 as usize,
+        current.top,
+        current.top - height,
+        current.left,
+        PULL_MS,
+        ease_in_cubic,
+        true,
+        current.top,
+    );
+}
+
 /// 把窗口隐藏起来（不销毁），之后可以用快捷键重新显示。
 pub fn hide_window(window: &Window) -> Result<(), String> {
     let hwnd = hwnd_of(window)?;
