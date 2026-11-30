@@ -147,3 +147,4 @@ scripts\release.bat                :: 构建 release 并复制到 dist\
 - 运行时的数据目录是便携式的，按这个顺序找：`CLIPLINE_DATA_DIR` 环境变量 → exe 同级的 `ClipLineData\` → `%LOCALAPPDATA%`。首次启动会建库并写默认 `settings.json`。
 - `dist/`、`target/`、设计稿目录里的临时截图都不入库。
 - 架构与分层规范见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)，改代码前先读；技术验证结论见 [`docs/SPIKE.md`](docs/SPIKE.md)。
+- 文档分工：可行性论证在 [`docs/FEASIBILITY.md`](docs/FEASIBILITY.md)，每个功能怎么落地 / 踩过什么坑在 [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md)，还没做与未验在 [`docs/BACKLOG.md`](docs/BACKLOG.md)。

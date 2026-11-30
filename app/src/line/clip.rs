@@ -1,6 +1,6 @@
 //! 卡片夹与回形针：五款卡片夹造型、预览卡专属夹（B 铜环皮舌）、回形针路径与配色。
 //!
-//! 造型唯一真源是 design/clipline-rope/clips.css，落地口径见 docs/FEASIBILITY.md §16.10。
+//! 造型唯一真源是 design/clipline-rope/clips.css，落地口径见 docs/IMPLEMENTATION.md 16.10。
 //!
 //! 约定（与设计稿交接表一致）：
 //! - 五款卡片夹包围盒统一 17×34，卡片上仍是 left 81.5 · top −15，风动反补偿不动；
@@ -167,7 +167,7 @@ pub(super) struct ClipPen {
 }
 
 impl ClipPen {
-    /// 右键菜单那枚 14×22：2.5 / 2.9 / 2.0（§16.5 定稿，别动）。
+    /// 右键菜单那枚 14×22：2.5 / 2.9 / 2.0（IMPLEMENTATION 16.5 定稿，别动）。
     pub(super) const MENU: ClipPen = ClipPen {
         shadow: 2.5,
         ink: 2.9,

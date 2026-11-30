@@ -122,7 +122,7 @@ app → platform（窗口置顶/托盘）单向
 - 同一份状态只允许一个归属：例如卡片列表只在 line::LineView 的内存副本与 clipboard::STORE 之间同步，不允许在别的模块再存一份。
 - 覆盖层与独立窗的**鼠标滚轮 / 拖拽 / 缩放键**一律走 platform 的低级钩子（`global_click` 转交 `preview::queue_wheel/queue_pan`、`esc_hook` 转交缩放键），
   不挂在元素监听上：绳窗是 `WS_EX_NOACTIVATE`、预览窗常拿不到焦点，Windows 只把滚轮发给焦点窗，gpui 的 `on_mouse_down` 也收不到；
-  `.occlude()` 还会把祖先根的 hitbox 从命中列表里摘掉。详见 FEASIBILITY 16.34–16.38。
+  `.occlude()` 还会把祖先根的 hitbox 从命中列表里摘掉。详见 IMPLEMENTATION 16.34–16.38（待办与未验在 BACKLOG.md）。
 
 ## 5. 模块路径变化（本次唯一接口层面的影响）
 
@@ -199,11 +199,11 @@ main.rs 里用 `use crate::shell::{app_state, settings, theme};` 引进来，业
 - [ ] **交互必须有反馈**：hover / 按下 / 开关 / 弹窗都要有动效或状态变化，禁止“死跳转”；新增界面必须同时设计 hover、focus、打开/关闭动效（GPUI 里可用 .hover()/.cursor_pointer()/动画状态帧）。
 - [ ] **任何卡片/浮层/胶囊都要考虑自适应**：长文字（来源名、标题、路径、URL）要截断或省略，不能压住右侧图标/按钮；宽度按可用空间算，不写死；设计稿阶段同样要按最长的真实内容自检一遍。
 - [ ] 函数带中文注释；不改无关代码、不做无关格式化、不引入无关依赖。
-- [ ] 同步更新 docs/FEASIBILITY.md 第 16 节（进度/结构表）与本文（若目录规则变了）。
+- [ ] 同步更新本文（若目录规则变了）、docs/IMPLEMENTATION.md 的实现记录与 docs/BACKLOG.md 的待办。
 
 ## 10. 待确认 / 假设
 
-- 假设：本次不引入新依赖、不改 Cargo.toml；模块路径重排已在 FEASIBILITY 16.2 与本文记录，如有外部脚本引用旧路径需同步（当前仓库内无外部引用）。
+- 假设：本次不引入新依赖、不改 Cargo.toml；模块路径重排已在本文记录，如有外部脚本引用旧路径需同步（当前仓库内无外部引用）。
 - 待确认：是否需要把 line 内部项（cards::card 等）提升为 pub(crate) 供未来跨模块复用；当前保持 pub(super) 最小暴露。
 - 已清：main.rs 里的 --spike / --ime / --ime-normal / --bench 测试视图（SpikeView / ImeView / BenchView 约 300 行）随 M0 spike 收工一并删除，入口只留正式流程与 --settings。spike 结论见 docs/SPIKE.md。
 - 暂缓：clipboard 与 line/render 的进一步拆分（理由见第 6 节），等对应功能扩张时再做。

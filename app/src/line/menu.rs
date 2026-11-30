@@ -1,6 +1,6 @@
 //! 卡片右键菜单（方案 C：一叠便签 + 卡通回形针）。
 //!
-//! 稿与数值出处：design/clipline-rope/menu.html、docs/FEASIBILITY.md 的「卡片右键菜单」一节。
+//! 稿与数值出处：design/clipline-rope/menu.html、docs/IMPLEMENTATION.md 的 16.5「卡片右键菜单」。
 //! 这个文件只管菜单的模型、几何与绘制；点下去做什么由 line::LineView 的 run_menu_action 执行。
 
 use super::*;
