@@ -13,6 +13,8 @@ app/build.rs            构建脚本：用 SDK 的 rc.exe 把图标与版本信�
 app/assets/*.ico        窗口/任务栏图标源文件（默认 icon.ico，其余为各主题色）
 app/src/
 ├── main.rs              入口：DPI、单实例、设置加载、窗口创建、各层组装（GUI 子系统，无控制台）
+├── preview/             无边框单图预览卡（独立窗口：屏幕居中、图内左上角信息面板、可缩放，大图才露系统看图器）
+│   └── mod.rs           预览卡状态/渲染/缩放/关窗，Target（进卡要的元数据）
 ├── shell/               壳层：跨窗口状态、设置窗、主题、文案、自启动
 │   ├── mod.rs
 │   ├── app_state.rs
@@ -45,6 +47,7 @@ app/src/
 │   ├── note.rs          备注常驻展示（纸底便签 / 卡下票根）+ 备注弹窗（P3）
 │   ├── jolt.rs          换一批 / 改一张的卡片反馈动效（A 整排拨动、B 单卡捏一下）
 │   ├── overlays.rs      预览与编辑浮层
+│   ├── peekimg.rs       预览/大图的按显示尺寸解码 + 有预算的自持图片缓存（内存）
 │   └── menu.rs          卡片右键菜单（方案 C：一叠便签 + 卡通回形针）、菜单几何与键盘
 ├── clipboard/           剪贴板域
 │   ├── mod.rs           监听、解析、去重/上限/保留期、落库、复制写回
@@ -59,7 +62,7 @@ app/src/
 │   │   ├── item.rs      item / item_file / item_note 读写与淘汰
 │   │   ├── source_app.rs 来源应用维表（每程序一行，图标挂这里）
 │   │   ├── category.rs   分类增删改/排序/颜色 + 备注读写（P3）
-│   │   ├── asset.rs     图片/图标内容寻址落盘 + asset 元数据
+│   │   ├── asset.rs     图片/图标内容寻址落盘（保留原扩展名）+ asset 元数据
 │   │   └── schema.sql   建表脚本（6 张表 8 个索引，无外键）
 │   └── timefmt.rs       本地日期分组与时间文案
 ├── migrate/             旧数据迁移
@@ -117,6 +120,9 @@ app → platform（窗口置顶/托盘）单向
   - 旧数据兼容 → migrate；
   - 跨窗口广播、主题、文案、设置窗 → app。
 - 同一份状态只允许一个归属：例如卡片列表只在 line::LineView 的内存副本与 clipboard::STORE 之间同步，不允许在别的模块再存一份。
+- 覆盖层与独立窗的**鼠标滚轮 / 拖拽 / 缩放键**一律走 platform 的低级钩子（`global_click` 转交 `preview::queue_wheel/queue_pan`、`esc_hook` 转交缩放键），
+  不挂在元素监听上：绳窗是 `WS_EX_NOACTIVATE`、预览窗常拿不到焦点，Windows 只把滚轮发给焦点窗，gpui 的 `on_mouse_down` 也收不到；
+  `.occlude()` 还会把祖先根的 hitbox 从命中列表里摘掉。详见 FEASIBILITY 16.34–16.38。
 
 ## 5. 模块路径变化（本次唯一接口层面的影响）
 
