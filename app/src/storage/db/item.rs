@@ -739,7 +739,7 @@ mod item_tests {
         let (root, mut db) = temp_db("refs");
         let bytes = b"png-bytes-here";
         let asset = db
-            .store_asset(&root, AssetKind::Image, "data/images", bytes, 4, 4)
+            .store_asset(&root, AssetKind::Image, "data/images", bytes, 4, 4, "png")
             .unwrap();
         // 登记资源本身不计引用，插入卡片算一次引用。
         let mut item = ClipItem::fresh(
@@ -821,10 +821,10 @@ mod item_tests {
     fn thumb_path_roundtrip_and_refs() {
         let (root, mut db) = temp_db("thumb");
         let image = db
-            .store_asset(&root, AssetKind::Image, "data/images", b"fake-png", 800, 600)
+            .store_asset(&root, AssetKind::Image, "data/images", b"fake-png", 800, 600, "png")
             .unwrap();
         let thumb = db
-            .store_asset(&root, AssetKind::Thumb, "data/images/thumb", b"fake-thumb", 300, 225)
+            .store_asset(&root, AssetKind::Thumb, "data/images/thumb", b"fake-thumb", 300, 225, "png")
             .unwrap();
         let mut item = ClipItem::fresh(
             9,

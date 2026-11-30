@@ -611,7 +611,7 @@ fn import_image(
             .map(|image| (image.width(), image.height()))
             .unwrap_or((0, 0));
         if let Some(asset) = crate::storage::db::with(|db| {
-            db.store_asset(&root, AssetKind::Image, "data/images", &bytes, width, height)
+            db.store_asset(&root, AssetKind::Image, "data/images", &bytes, width, height, "png")
         })
         .flatten()
         {
@@ -631,7 +631,7 @@ fn import_asset_file(
 ) -> Option<(PathBuf, String)> {
     let bytes = std::fs::read(source).ok()?;
     let (width, height) = image::image_dimensions(source).unwrap_or((0, 0));
-    let asset = db.store_asset(root, AssetKind::Image, "data/images", &bytes, width, height)?;
+    let asset = db.store_asset(root, AssetKind::Image, "data/images", &bytes, width, height, "png")?;
     let path = root.join(asset.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
     Some((path, asset.uid))
 }

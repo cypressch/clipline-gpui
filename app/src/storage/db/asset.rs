@@ -103,13 +103,30 @@ pub fn make_thumbnail(
         &png.into_inner(),
         thumb_width,
         thumb_height,
+        "png",
     )?;
     Some((asset.uid, asset.rel_path))
+}
+
+/// 落盘路径 / 表里的 mime 按扩展名走（图片保留原格式，不再一律 PNG）。
+fn mime_of(ext: &str) -> String {
+    match ext.to_ascii_lowercase().as_str() {
+        "png" => "image/png".to_string(),
+        "jpg" | "jpeg" => "image/jpeg".to_string(),
+        "webp" => "image/webp".to_string(),
+        "gif" => "image/gif".to_string(),
+        "bmp" => "image/bmp".to_string(),
+        "ico" => "image/x-icon".to_string(),
+        other => format!("image/{other}"),
+    }
 }
 
 impl Db {
     /// 把一份图片字节登记成资源，返回它的 uid 与相对路径。
     ///
+    /// - `ext`：落盘扩展名（小写、不含点）。图片保留原格式时传 `jpg` / `webp` 之类；
+    ///   缩略图、图标、旧数据都是 `png`。**老库里已经写成 .png 的行不受影响**：
+    ///   路径存在 `asset.rel_path` 里，读的时候不重新拼。
     /// - `root`：数据根目录（测试可传临时目录）；
     /// - `bucket`：相对子目录，如 `data/images` / `data/icons`；
     /// - 文件已存在就不再写（内容寻址，同名即同内容）；
@@ -124,12 +141,13 @@ impl Db {
         bytes: &[u8],
         width: u32,
         height: u32,
+        ext: &str,
     ) -> Option<Asset> {
         let sha = sha256_hex(bytes);
         // 图标量少且按进程复用，直接平铺；图片按前两位分 256 个桶，避免单目录上万文件。
         let rel_path = match kind {
-            AssetKind::Icon => format!("{bucket}/{sha}.png"),
-            _ => format!("{bucket}/{}/{sha}.png", &sha[..2]),
+            AssetKind::Icon => format!("{bucket}/{sha}.{ext}"),
+            _ => format!("{bucket}/{}/{sha}.{ext}", &sha[..2]),
         };
         let absolute = root.join(rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
         if !absolute.exists() {
@@ -137,7 +155,7 @@ impl Db {
                 std::fs::create_dir_all(parent).ok()?;
             }
             // 先写 .tmp 再改名：中途断电不会留半张图。
-            let tmp = absolute.with_extension("png.tmp");
+            let tmp = absolute.with_extension(format!("{ext}.tmp"));
             std::fs::write(&tmp, bytes).ok()?;
             std::fs::rename(&tmp, &absolute).ok()?;
         }
@@ -168,12 +186,13 @@ impl Db {
 
         let uid = super::new_uid();
         let now = now_ms();
+        let mime = mime_of(ext);
         self.conn
             .execute(
                 "INSERT INTO asset(uid, sha256, kind, rel_path, mime, width, height, bytes, ref_count,
                                    created_at, updated_at)
-                 VALUES(?1, ?2, ?3, ?4, 'image/png', ?5, ?6, ?7, 0, ?8, ?8)",
-                rusqlite::params![uid, sha, code, rel_path, width, height, bytes.len() as i64, now],
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?9)",
+                rusqlite::params![uid, sha, code, rel_path, mime, width, height, bytes.len() as i64, now],
             )
             .ok()?;
         Some(Asset {
@@ -247,10 +266,10 @@ mod asset_tests {
         let mut db = Db::open_at(&db_path).unwrap();
         let bytes = b"\x89PNG\r\n\x1a\nfake-png-payload";
         let first = db
-            .store_asset(&root, AssetKind::Image, "data/images", bytes, 10, 20)
+            .store_asset(&root, AssetKind::Image, "data/images", bytes, 10, 20, "png")
             .expect("首次登记");
         let second = db
-            .store_asset(&root, AssetKind::Image, "data/images", bytes, 10, 20)
+            .store_asset(&root, AssetKind::Image, "data/images", bytes, 10, 20, "png")
             .expect("再次登记");
         assert_eq!(first.uid, second.uid, "同内容必须复用同一条记录");
         assert_eq!(first.rel_path, second.rel_path);
@@ -279,7 +298,7 @@ mod asset_tests {
         let mut png = std::io::Cursor::new(Vec::new());
         image.write_to(&mut png, image::ImageFormat::Png).unwrap();
         let original = db
-            .store_asset(&root, AssetKind::Image, "data/images", &png.into_inner(), 800, 600)
+            .store_asset(&root, AssetKind::Image, "data/images", &png.into_inner(), 800, 600, "png")
             .unwrap();
         let (thumb_uid, thumb_rel) = make_thumbnail(&mut db, &root, &original.uid).expect("应能出缩略图");
         assert!(thumb_rel.contains("data/images/thumb/"), "落点：{thumb_rel}");
@@ -298,7 +317,7 @@ mod asset_tests {
         let db_path = root.join("t.sqlite3");
         let mut db = Db::open_at(&db_path).unwrap();
         let asset = db
-            .store_asset(&root, AssetKind::Icon, "data/icons", b"icon-bytes", 32, 32)
+            .store_asset(&root, AssetKind::Icon, "data/icons", b"icon-bytes", 32, 32, "png")
             .unwrap();
         db.bump_asset(&asset.uid, -1);
         db.bump_asset(&asset.uid, -1);
@@ -313,10 +332,10 @@ mod asset_tests {
         let db_path = root.join("t.sqlite3");
         let mut db = Db::open_at(&db_path).unwrap();
         let a = db
-            .store_asset(&root, AssetKind::Image, "data/images", b"aaaa", 1, 1)
+            .store_asset(&root, AssetKind::Image, "data/images", b"aaaa", 1, 1, "png")
             .unwrap();
         let b = db
-            .store_asset(&root, AssetKind::Image, "data/images", b"bbbb", 1, 1)
+            .store_asset(&root, AssetKind::Image, "data/images", b"bbbb", 1, 1, "png")
             .unwrap();
         assert_ne!(a.uid, b.uid);
         assert_ne!(a.rel_path, b.rel_path);

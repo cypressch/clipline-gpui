@@ -134,9 +134,9 @@ impl Watcher {
                     // 卡片仍是文件卡（要留全部路径与计数），渲染时「首张铺满 + 堆叠」。
                     let first_image = read_image_file(&files[..1]);
                     let (source, source_icon, icon_uid) = source_for_item();
-                    if let (1, Some((rgba, width, height, sig))) = (files.len(), first_image.clone()) {
-                        // 单选图片文件：老行为不变，就是一张图片卡。
-                        self.hang_image(&rgba, width, height, sig);
+                    if let (1, Some((payload, width, height, sig))) = (files.len(), first_image.clone()) {
+                        // 单选图片文件：老行为不变，就是一张图片卡；落盘保留原格式。
+                        self.hang_image(payload, width, height, sig);
                     } else {
                         let mut item = ClipItem::fresh(
                             next_id(),
@@ -149,8 +149,8 @@ impl Watcher {
                             None,
                         );
                         // 多选图片：首张解码成缩略图挂到这张文件卡上（失败就退成普通文件卡）。
-                        if let Some((rgba, width, height, sig)) = first_image {
-                            self.attach_image(&mut item, &rgba, width, height);
+                        if let Some((payload, width, height, sig)) = first_image {
+                            self.attach_image(&mut item, &payload, width, height);
                             self.last_image_sig = sig;
                         }
                         attach_source(&mut item, source, source_icon, icon_uid);
@@ -162,7 +162,11 @@ impl Watcher {
                 if consume_suppressed(&format!("img:{sig}")) {
                     self.last_image_sig = sig;
                 } else if sig != self.last_image_sig {
-                    self.hang_image(&rgba, width, height, sig);
+                    // 位图没有原格式，编成 PNG 落盘（名字：剪贴板图片.png）。
+                    match RawImage::from_rgba(&rgba, width, height) {
+                        Ok(payload) => self.hang_image(payload, width, height, sig),
+                        Err(err) => eprintln!("截图编码 PNG 失败：{err}"),
+                    }
                 }
             } else if let Some(text) = read_text() {
                 if !text.trim().is_empty() {
@@ -188,21 +192,25 @@ impl Watcher {
             }
         }
 
-    /// 把一帧 RGBA 落盘并挂成图片卡；剪贴板位图与图片文件两个入口共用。
-    fn hang_image(&mut self, rgba: &[u8], width: u32, height: u32, sig: u64) {
+    /// 把一张图落盘并挂成图片卡；剪贴板位图与图片文件两个入口共用。
+    ///
+    /// `payload` 里带着**原文件字节**与名字：`item.text` 就写名字（如 `xxx.jpg`），
+    /// 这样它能参与现有的 `instr(lower(text))` 搜索。图片去重只看像素哈希，
+    /// 不看 text（见 `push_item` 里的 `kind != Kind::Image` 分支），所以改 text 不影响去重。
+    fn hang_image(&mut self, payload: RawImage, width: u32, height: u32, sig: u64) {
         self.last_image_sig = sig;
         let (source, source_icon, icon_uid) = source_for_item();
         let mut item = ClipItem::fresh(
             next_id(),
             Kind::Image,
-            String::new(),
+            payload.name.clone(),
             None,
             Vec::new(),
             now_ms(),
             None,
             None,
         );
-        self.attach_image(&mut item, rgba, width, height);
+        self.attach_image(&mut item, &payload, width, height);
         attach_source(&mut item, source, source_icon, icon_uid);
         push_item(item);
     }
@@ -211,8 +219,8 @@ impl Watcher {
     ///
     /// 图片卡和「多选首张是图片的文件卡」共用这一段：后者虽然 kind 是 File，
     /// 也要有 image_uid / thumb_uid，渲染层才能铺那张缩略图。落盘失败时静默（卡变成无图卡）。
-    fn attach_image(&mut self, item: &mut ClipItem, rgba: &[u8], width: u32, height: u32) {
-        match save_image(rgba, width, height) {
+    fn attach_image(&mut self, item: &mut ClipItem, payload: &RawImage, width: u32, height: u32) {
+        match save_image(payload, width, height) {
             Ok((path, image_uid, thumb)) => {
                 item.image_path = Some(path);
                 item.image_uid = image_uid;
@@ -494,11 +502,63 @@ fn read_files() -> Option<Vec<PathBuf>> {
     }
 }
 
-/// 读取「图片文件」（资源管理器里复制的图片、截图工具导出的临时 png）：解码成 RGBA。
+/// 一张要落盘的图片：**原始编码字节** + 扩展名 + 给搜索用的名字。
 ///
-/// 这类内容在剪贴板里只有 CF_HDROP、没有 CF_DIB，必须自己读文件解码，
+/// 为什么留字节：主人要求「图片落盘保留原格式」。
+/// - 剪贴板里是文件（CF_HDROP）→ 直接存原文件字节，jpg 还是 jpg；
+/// - 剪贴板里只有位图（CF_DIB / CF_BITMAP，截图、复制像素）→ **没有原格式可留**，
+///   编码成 PNG（无损，比存原始 DIB 小一个量级），名字叫「剪贴板图片.png」。
+#[derive(Clone)]
+pub struct RawImage {
+    /// 落盘用的字节。
+    pub bytes: Vec<u8>,
+    /// 扩展名（小写、不带点）。
+    pub ext: String,
+    /// 卡片正文（`item.text` / `preview`）：文件名带扩展名，例如 `xxx.jpg`。
+    pub name: String,
+}
+
+impl RawImage {
+    /// 用法：剪贴板给了一个图片文件——保留原字节，扩展名跟文件名走。
+    ///
+    /// 扩展名不认（或没有）时用 `image::guess_format` 嗅一下，再不行当 png 处理。
+    pub fn from_file(path: &std::path::Path, bytes: Vec<u8>) -> Self {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "剪贴板图片.png".to_string());
+        let ext = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .filter(|ext| crate::clipboard::is_image_ext(ext))
+            .or_else(|| {
+                image::guess_format(&bytes).ok().and_then(|format| {
+                    format.extensions_str().first().map(|ext| ext.to_string())
+                })
+            })
+            .unwrap_or_else(|| "png".to_string());
+        Self { bytes, ext, name }
+    }
+
+    /// 用法：剪贴板只给了位图（截图 / 复制像素）——编成 PNG，名字固定为「剪贴板图片.png」。
+    pub fn from_rgba(rgba: &[u8], width: u32, height: u32) -> Result<Self, String> {
+        let bytes = encode_png(rgba, width, height)?;
+        Ok(Self {
+            bytes,
+            ext: "png".to_string(),
+            name: "剪贴板图片.png".to_string(),
+        })
+    }
+}
+
+/// 读取「图片文件」（资源管理器里复制的图片、截图工具导出的临时 png）。
+///
+/// 这类内容在剪贴板里只有 CF_HDROP、没有 CF_DIB，必须自己读文件，
 /// 否则一张图会被当成文件卡，绳上只剩文件名。
-fn read_image_file(files: &[PathBuf]) -> Option<(Vec<u8>, u32, u32, u64)> {
+/// 返回（要落盘的原始字节，宽，高，像素哈希）——像素哈希给去重用。
+fn read_image_file(files: &[PathBuf]) -> Option<(RawImage, u32, u32, u64)> {
     if files.len() != 1 || !is_image_path(&files[0]) {
         return None;
     }
@@ -510,7 +570,8 @@ fn read_image_file(files: &[PathBuf]) -> Option<(Vec<u8>, u32, u32, u64)> {
     }
     let rgba = decoded.into_raw();
     let signature = hash_image(&rgba);
-    Some((rgba, width, height, signature))
+    // 去重用像素哈希，但落盘的是**原文件字节**（jpg 还是 jpg）。
+    Some((RawImage::from_file(&files[0], bytes), width, height, signature))
 }
 
 /// 按扩展名先筛一遍，免得把几百 MB 的视频当图片读进内存。
@@ -518,7 +579,15 @@ fn is_image_path(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .map(|ext| ext.to_ascii_lowercase())
-        .is_some_and(|ext| matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "bmp" | "gif" | "webp"))
+        .is_some_and(|ext| is_image_ext(&ext))
+}
+
+/// 这个扩展名是不是当图片处理（前后两处共用一份清单）。
+fn is_image_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "png" | "jpg" | "jpeg" | "bmp" | "gif" | "webp" | "jfif" | "avif"
+    )
 }
 
 /// 读取剪贴板图片（CF_DIB，仅支持 BI_RGB 的 24/32 位），返回 RGBA 像素与尺寸。
@@ -698,20 +767,28 @@ fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
     Ok(bytes.into_inner())
 }
 
-/// 把一张剪贴板图片存成内容寻址文件，返回 (绝对路径, asset.uid)。
+/// 把一张图片存成内容寻址文件（**原格式字节**），返回 (绝对路径, asset.uid, 缩略图)。
 ///
 /// 同一张图复制两次落到同一个文件（sha256 命名），表里也只占一条记录。
 fn save_image(
-    rgba: &[u8],
+    payload: &RawImage,
     width: u32,
     height: u32,
 ) -> Result<(PathBuf, String, Option<(String, String)>), String> {
-    let bytes = encode_png(rgba, width, height)?;
+    let bytes = &payload.bytes;
     let root = storage::data_dir();
     // 原图与缩略图在同一次拿锁里落盘：卡片只读缩略图，4K 截图的纹理内存
     // 从几十 MB 降到几百 KB。
     let registered = db::with(|db| {
-        let asset = db.store_asset(&root, AssetKind::Image, "data/images", &bytes, width, height)?;
+        let asset = db.store_asset(
+            &root,
+            AssetKind::Image,
+            "data/images",
+            bytes,
+            width,
+            height,
+            &payload.ext,
+        )?;
         let thumb = crate::storage::db::asset::make_thumbnail(db, &root, &asset.uid);
         Some((asset, thumb))
     })
@@ -1029,16 +1106,58 @@ mod tests {
         path
     }
 
-    /// 复制一张图片文件（资源管理器 / 截图工具）：应该解出像素，按图片上绳。
+    /// 复制一张图片文件（资源管理器 / 截图工具）：应该解出像素，按图片上绳；
+    /// 落盘字节是**原文件**（不再统一转 PNG），名字带扩展名给搜索用。
     #[test]
     fn reads_single_image_file() {
         let rgba = vec![10u8, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255];
         let png = encode_png(&rgba, 2, 2).unwrap();
         let path = temp_file("shot.png", &png);
-        let (out, width, height, _sig) = read_image_file(&[path]).expect("图片文件应能解码");
+        let (payload, width, height, _sig) = read_image_file(&[path]).expect("图片文件应能解码");
         assert_eq!((width, height), (2, 2));
-        assert_eq!(out.len(), 16);
-        assert_eq!(&out[..4], &[10, 20, 30, 255]);
+        assert_eq!(payload.bytes, png, "落盘字节必须还是原文件，不能重编码");
+        assert_eq!(payload.ext, "png");
+        assert_eq!(payload.name, "shot.png");
+    }
+
+    /// jpg 文件落盘还是 jpg：扩展名/名字/字节都跟原文件走（这是「保留原格式」的关键一条）。
+    #[test]
+    fn keeps_jpeg_bytes_and_extension() {
+        // 一张 1×1 的 jpeg（手写最小字节，避开编码器差异）。
+        let jpeg: Vec<u8> = vec![
+            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01, 0x00,
+            0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xFF, 0xDB, 0x00, 0x43, 0x00, 0x08, 0x06, 0x06,
+            0x07, 0x06, 0x05, 0x08, 0x07, 0x07, 0x07, 0x09, 0x09, 0x08, 0x0A, 0x0C, 0x14, 0x0D,
+            0x0C, 0x0B, 0x0B, 0x0C, 0x19, 0x12, 0x13, 0x0F, 0x14, 0x1D, 0x1A, 0x1F, 0x1E, 0x1D,
+            0x1A, 0x1C, 0x1C, 0x20, 0x24, 0x2E, 0x27, 0x20, 0x22, 0x2C, 0x23, 0x1C, 0x1C, 0x28,
+            0x37, 0x29, 0x2C, 0x30, 0x31, 0x34, 0x34, 0x34, 0x1F, 0x27, 0x39, 0x3D, 0x38, 0x32,
+            0x3C, 0x2E, 0x33, 0x34, 0x32, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x01, 0x00, 0x01,
+            0x01, 0x01, 0x11, 0x00, 0xFF, 0xC4, 0x00, 0x1F, 0x00, 0x00, 0x01, 0x05, 0x01, 0x01,
+            0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02,
+            0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0xFF, 0xDA, 0x00, 0x08, 0x01,
+            0x01, 0x00, 0x00, 0x3F, 0x00, 0x37, 0xFF, 0xD9,
+        ];
+        let path = temp_file("wallpaper.JPG", &jpeg);
+        // 内容坏了解不出像素时按文件卡走（这里只验扩展名/字节的保留不被重编码）。
+        if let Some((payload, _, _, _)) = read_image_file(&[path.clone()]) {
+            assert_eq!(payload.bytes, jpeg, "jpg 落盘必须原字节");
+            assert_eq!(payload.ext, "jpg", "扩展名小写化但保留 jpg");
+            assert_eq!(payload.name, "wallpaper.JPG", "名字用原文件名");
+        } else {
+            // 手写 jpeg 解不出来也能验名字/扩展名两件事。
+            let payload = RawImage::from_file(&path, jpeg.clone());
+            assert_eq!(payload.ext, "jpg");
+            assert_eq!(payload.name, "wallpaper.JPG");
+        }
+    }
+
+    /// 位图（CF_DIB / 截图）没有原格式：编成 PNG，名字叫「剪贴板图片.png」。
+    #[test]
+    fn bitmap_becomes_png_named_clipboard_image() {
+        let payload = RawImage::from_rgba(&[1u8, 2, 3, 255], 1, 1).expect("应能编成 PNG");
+        assert_eq!(payload.ext, "png");
+        assert_eq!(payload.name, "剪贴板图片.png");
+        assert_eq!(&payload.bytes[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
     }
 
     /// 非图片文件、多选文件都按文件卡走，别把文件列表也去解码。
@@ -1064,8 +1183,8 @@ mod tests {
         let rgba = vec![200u8; (width * height * 4) as usize];
         let png = encode_png(&rgba, width, height).unwrap();
         let path = temp_file("wallpaper.png", &png);
-        let (out, w, h, _sig) = read_image_file(&[path]).expect("大图应能解码");
+        let (payload, w, h, _sig) = read_image_file(&[path]).expect("大图应能解码");
         assert_eq!((w, h), (width, height));
-        assert_eq!(out.len(), rgba.len());
+        assert_eq!(payload.bytes.len(), png.len(), "落盘字节就是原 PNG");
     }
 }

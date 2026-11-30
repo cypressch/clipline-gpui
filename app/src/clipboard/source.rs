@@ -103,7 +103,7 @@ fn source_icon_png(exe: &std::path::Path, stem: &str) -> Option<(PathBuf, String
     let _ = std::fs::remove_file(&temp);
     let root = storage::data_dir();
     let asset = db::with(|db| {
-        db.store_asset(&root, AssetKind::Icon, "data/icons", &bytes, 0, 0)
+        db.store_asset(&root, AssetKind::Icon, "data/icons", &bytes, 0, 0, "png")
     })
     .flatten()?;
     let path = root.join(asset.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));

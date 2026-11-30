@@ -164,7 +164,7 @@ pub(crate) fn register_file(
 ) -> Option<(PathBuf, String)> {
     let bytes = std::fs::read(source).ok()?;
     let (width, height) = image::image_dimensions(source).unwrap_or((0, 0));
-    let asset = db::with(|db| db.store_asset(root, kind, bucket, &bytes, width, height)).flatten()?;
+    let asset = db::with(|db| db.store_asset(root, kind, bucket, &bytes, width, height, "png")).flatten()?;
     let path = root.join(asset.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
     Some((path, asset.uid))
 }
