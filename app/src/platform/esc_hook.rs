@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VK_DELETE, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_SPACE, VK_UP,
+    VK_DELETE, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
+    VK_OEM_PLUS, VK_OEM_MINUS, VK_ADD, VK_SUBTRACT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, IsWindowVisible, SetWindowsHookExW,
@@ -29,6 +30,15 @@ static SEARCH_FOCUSED: AtomicBool = AtomicBool::new(false);
 static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 /// 菜单按键请求（虚拟键码，0 = 无）：钩子线程写入，界面线程在 render 里取走。
 static MENU_KEY: AtomicI32 = AtomicI32::new(0);
+
+/// 预览卡的缩放键请求（虚拟键码，0 = 无）：钩子线程写入，预览窗取走。
+static PREVIEW_KEY: AtomicI32 = AtomicI32::new(0);
+
+/// 取走一次预览卡的缩放键；没有就返回 None。
+pub fn take_preview_key() -> Option<i32> {
+    let key = PREVIEW_KEY.swap(0, Ordering::Relaxed);
+    (key != 0).then_some(key)
+}
 
 /// 界面线程同步右键菜单开关（钩子线程据此决定要不要拦上下/回车/删除）。
 pub fn set_menu_open(open: bool) {
@@ -126,6 +136,28 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                     }
                 }
             }
+        }
+    }
+    // 预览卡开着时：`=` / `-` / `0` 归它（缩放 / 回适应）。
+    //
+    // 预览窗不一定拿得到焦点（前台被别的程序占着时 Windows 不肯让它抢），
+    // 所以缩放键和 Esc / 空格一样走低级键盘钩子，由预览卡自己去取。
+    if code >= 0 && wparam.0 as u32 == WM_KEYDOWN && crate::preview::is_open() {
+        let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+        let vk = info.vkCode;
+        if vk == VK_OEM_PLUS.0 as u32
+            || vk == VK_ADD.0 as u32
+            || vk == VK_OEM_MINUS.0 as u32
+            || vk == VK_SUBTRACT.0 as u32
+            || vk == '0' as u32
+            // 方向键：放大后平移（键盘是这扇窗唯一能稳定收到的手势，鼠标要抢焦点）。
+            || vk == VK_LEFT.0 as u32
+            || vk == VK_RIGHT.0 as u32
+            || vk == VK_UP.0 as u32
+            || vk == VK_DOWN.0 as u32
+        {
+            PREVIEW_KEY.store(vk as i32, Ordering::Relaxed);
+            return LRESULT(1);
         }
     }
     // 右键菜单打开时：上下选行 / 回车执行 / Del 删除。

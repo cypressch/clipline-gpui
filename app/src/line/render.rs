@@ -318,12 +318,6 @@ impl Render for LineView {
                     // 这样卡片、按钮等会先设置 swallow_blank 的目标也不会挡住关闭；
                     // 点在预览卡片内部则保持预览与原有交互。
                     if this.preview.is_some() {
-                        // 大图（比预览还上一层）开着时，这一下只归它：预览先留着，
-                        // 不然一下点击会把大图和预览两层一起关掉，就不是「逐层关」了。
-                        if this.image_peek.is_some() {
-                            this.swallow_blank = true;
-                            return;
-                        }
                         let inside = this
                             .preview_bounds
                             .map(|bounds| bounds.contains(&event.position))

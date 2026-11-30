@@ -51,6 +51,8 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         "open_first" => ("打开第一个", "Open first"),
         "reveal" => ("在资源管理器中显示", "Show in Explorer"),
         "open_dir" => ("打开所在目录", "Open containing folder"),
+        // 大图浮层右下角：应用内怎么看都是缩小版，想看原尺寸就交给系统看图器。
+        "open_in_viewer" => ("用系统看图器打开", "Open in Photos"),
         "pics" => ("张", "pics"),
         "items" => ("项", "items"),
         "favorites" => ("收藏", "Favorites"),
@@ -58,6 +60,18 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         "undo" => ("撤销", "Undo"),
         "copy" => ("复制", "Copy"),
         "preview" => ("预览", "Preview"),
+        // 无边框预览卡左上角的信息面板（七行）。
+        "info_source" => ("来源", "Source"),
+        "info_format" => ("格式", "Format"),
+        "info_size" => ("大小", "Size"),
+        "info_zoom" => ("缩放", "Zoom"),
+        "info_name" => ("名称", "Name"),
+        "info_time" => ("最近复制", "Copied"),
+        "info_paste" => ("粘贴次数", "Pastes"),
+        // 预览卡：缩放=适应窗口那一档的注解、操作提示、读不出图片时的占位文案。
+        "fit_window" => ("适应窗口", "fit"),
+        "preview_hint" => ("滚轮缩放 · Esc 关闭", "Scroll to zoom · Esc to close"),
+        "cannot_preview" => ("无法预览这张图片", "Can't preview this image"),
         "pin" => ("收藏", "Pin"),
         "unpin" => ("取消收藏", "Unpin"),
         "edit_content" => ("编辑内容", "Edit"),

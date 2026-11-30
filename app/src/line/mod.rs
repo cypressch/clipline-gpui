@@ -18,6 +18,7 @@ mod jolt;
 mod menu;
 pub(crate) mod note;
 mod overlays;
+pub(crate) mod peekimg;
 mod render;
 mod wind;
 
@@ -98,8 +99,9 @@ pub struct LineView {
     page_size: usize,
     /// 正在预览的卡片 id。
     preview: Option<u64>,
-    /// 无边框大图：从预览里的图片格点开，路径 + 打开时刻（120ms 淡入）。
-    image_peek: Option<(std::path::PathBuf, Instant)>,
+    /// 无边框大图（已下线）：图片卡改成独立预览窗，见 `preview/mod.rs`。
+    /// 预览/大图用的图片缓存：按显示尺寸解码，有预算、关掉就扔（见 `peekimg.rs`）。
+    images: peekimg::ImageCache,
     /// 预览浮层在窗口内的范围，用于判断点击是否落在预览卡片内。
     preview_bounds: Option<Bounds<Pixels>>,
     /// 预览打开动画的起点（落回绳上 + 淡入）。
@@ -378,10 +380,9 @@ impl LineView {
                         } else if view.cat_pick.is_some() {
                             // 再下一层是「添加到分类」弹窗。
                             view.close_cat_pick(cx);
-                        } else if view.image_peek.is_some() {
-                            // 大图是最上层（比菜单、预览都上）：先关它。
-                            view.image_peek = None;
-                            cx.notify();
+                        } else if crate::preview::is_open() {
+                            // 无边框预览卡是独立窗口，比菜单/纸卡都上：先关它。
+                            crate::preview::close();
                         } else if view.menu.is_some() {
                             view.close_menu(cx);
                         } else if view.note_target.is_some() {
@@ -506,7 +507,7 @@ impl LineView {
             scroll_accum: 0.0,
             page_size: 8,
             preview: None,
-            image_peek: None,
+            images: peekimg::ImageCache::new(peekimg::DEFAULT_BUDGET),
             preview_bounds: None,
             preview_at: None,
             preview_closing: None,
@@ -705,8 +706,17 @@ impl LineView {
         self.scroll_anim_start = None;
     }
 
-    /// 打开预览：只记动画起点，帧由 render 里的 on_next_frame 逐帧预约。
+    /// 打开预览：图片卡直接开无边框预览窗（独立窗，可缩放），其它类型回纸卡浮层。
     fn open_preview(&mut self, id: u64, cx: &mut Context<Self>) {
+        // 图片卡：新窗口，纸卡预览不参与（多图网格点格子也走同一条路）。
+        if let Some(item) = self.items.iter().find(|item| item.id == id) {
+            if item.kind == clipboard::Kind::Image {
+                if let Some(target) = crate::preview::Target::of_item(item) {
+                    crate::preview::open(target, cx);
+                    return;
+                }
+            }
+        }
         self.preview = Some(id);
         self.preview_closing = None;
         self.preview_at = Some(Instant::now());
@@ -976,12 +986,6 @@ impl LineView {
         cx.notify();
     }
 
-    /// 打开无边框大图（点预览里的某张图片）：只记路径与时刻，帧由渲染层预约。
-    pub(super) fn open_peek(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
-        self.image_peek = Some((path, Instant::now()));
-        cx.notify();
-    }
-
     /// 打开编辑浮层（稿纸卡），正文由数据层取全文。
     ///
     /// 卡片列表里只剩 preview 摘要（≤160 字），所以三个入口（双击 / 右键「编辑内容」/
@@ -1214,19 +1218,19 @@ static TEXT_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::
 static RADIUS_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
 
 /// 按当前字号百分比缩放一个像素值。
-pub(super) fn fs(value: f32) -> gpui_kit::Pixels {
+pub(crate) fn fs(value: f32) -> gpui_kit::Pixels {
     let scale = TEXT_SCALE.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
     gpui_kit::px(value * scale)
 }
 
 /// 按当前圆角百分比缩放一个像素值。
-pub(super) fn rs(value: f32) -> gpui_kit::Pixels {
+pub(crate) fn rs(value: f32) -> gpui_kit::Pixels {
     let scale = RADIUS_SCALE.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
     gpui_kit::px(value * scale)
 }
 
 /// 渲染前同步缩放系数（钳制到设置允许范围）。
-pub(super) fn set_scales(font_scale: u8, radius_scale: u8) {
+pub(crate) fn set_scales(font_scale: u8, radius_scale: u8) {
     TEXT_SCALE.store(font_scale.clamp(90, 130) as u32, std::sync::atomic::Ordering::Relaxed);
     RADIUS_SCALE.store(radius_scale.clamp(50, 200) as u32, std::sync::atomic::Ordering::Relaxed);
 }

@@ -3,18 +3,47 @@
 //! 用 WH_MOUSE_LL 低级鼠标钩子（独立线程 + 消息循环）。只在绳子可见时生效，
 //! 并且会跳过落在本进程其它窗口（例如设置窗口）上的点击，避免误关。
 
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, VK_CONTROL};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, GetWindowRect, GetWindowThreadProcessId,
     IsWindowVisible, SetWindowsHookExW, TranslateMessage, WindowFromPoint,
-    MSLLHOOKSTRUCT, MSG, WH_MOUSE_LL, WM_LBUTTONDOWN,
+    MSLLHOOKSTRUCT, MSG, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
 };
 
 use crate::platform::hotkey;
 
+/// 「点绳子外面就收起绳子」的临时豁免截止时刻。
+///
+/// 用在「用系统看图器打开大图」这类把前台立刻交给别的程序的动作用上：
+/// 看图器一弹出来，用户下一步就是去点它 —— 那一下不该被当成「点空白收绳子」。
+static KEEP_OPEN_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// 接下来 `ms` 毫秒内忽略「点绳子外面收起绳子」。
+pub fn keep_open_for(ms: u64) {
+    if let Ok(mut slot) = KEEP_OPEN_UNTIL.lock() {
+        *slot = Some(Instant::now() + Duration::from_millis(ms));
+    }
+}
+
+/// 当前是否处于豁免窗口内。
+fn keep_open_active() -> bool {
+    KEEP_OPEN_UNTIL
+        .lock()
+        .ok()
+        .and_then(|slot| *slot)
+        .is_some_and(|until| Instant::now() < until)
+}
+
 /// 处理一次全局左键按下：判断是否点在绳子窗口之外。
 fn handle_click(point: POINT) {
+    // 刚把前台交给看图器：这几下的点外不算「换桌面了」，绳子留着。
+    if keep_open_active() {
+        return;
+    }
     let raw = hotkey::line_hwnd();
     if raw == 0 {
         return;
@@ -35,7 +64,8 @@ fn handle_click(point: POINT) {
         {
             return;
         }
-        // 点在本进程的其它窗口（设置窗口等）上：保持绳子打开。
+        // 点在本进程的其它窗口（设置窗口、无边框预览卡）上：保持绳子打开。
+        // 预览卡是独立窗口但跟我们同进程，所以这里已经覆盖了「点预览卡不收绳子」。
         let target = WindowFromPoint(point);
         let mut pid = 0u32;
         let _ = GetWindowThreadProcessId(target, Some(&mut pid));
@@ -61,13 +91,83 @@ fn clamp_double_click(raw: u64) -> u64 {
     raw.clamp(120, 300)
 }
 
-/// 低级鼠标钩子回调：只关心左键按下，其余一律放行。
+/// 低级鼠标钩子回调：左键（收绳子）与滚轮（预览卡缩放），其余一律放行。
 unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 && wparam.0 as u32 == WM_LBUTTONDOWN {
+    if code >= 0 {
         let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-        handle_click(info.pt);
+        match wparam.0 as u32 {
+            WM_LBUTTONDOWN => {
+                // 点在预览卡里这一下同时开启一次拖拽平移（与滚轮同理，不能靠窗口自己收）。
+                let inside = preview_rect().map(|rect| contains(rect, info.pt)).unwrap_or(false);
+                if inside {
+                    crate::preview::queue_pan(crate::preview::PanEvent::Start(
+                        info.pt.x as f32,
+                        info.pt.y as f32,
+                    ));
+                }
+                handle_click(info.pt)
+            }
+            WM_MOUSEMOVE => {
+                if crate::preview::is_open()
+                    && preview_rect().map(|rect| contains(rect, info.pt)).unwrap_or(false)
+                {
+                    crate::preview::queue_pan(crate::preview::PanEvent::Move(
+                        info.pt.x as f32,
+                        info.pt.y as f32,
+                    ));
+                }
+            }
+            WM_LBUTTONUP => {
+                if crate::preview::is_open() {
+                    crate::preview::queue_pan(crate::preview::PanEvent::End);
+                }
+            }
+            WM_MOUSEWHEEL => {
+                // 滚轮归预览卡：焦点不在它身上时 Windows 根本不会把 WM_MOUSEWHEEL 发给它
+                // （与绳窗收不到滚轮是同一个坑），所以在这里截住转交给它，并吞掉这次滚动。
+                if handle_wheel(info) {
+                    return LRESULT(1);
+                }
+            }
+            _ => {}
+        }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// 预览窗当前的屏幕矩形（物理像素）；没开时 None。
+fn preview_rect() -> Option<(i32, i32, i32, i32)> {
+    let raw = crate::preview::open_hwnd()?;
+    crate::platform::win_frame::window_rect_raw(raw)
+}
+
+/// 点在矩形里（右/下边界开区间，与 Win32 的命中习惯一致）。
+fn contains(rect: (i32, i32, i32, i32), point: POINT) -> bool {
+    point.x >= rect.0 && point.x < rect.2 && point.y >= rect.1 && point.y < rect.3
+}
+
+/// 把光标处的滚轮转给预览卡；返回 true 表示这次滚动已经被预览卡吃掉。
+///
+/// 只看「预览卡开着 && 光标在它矩形内」两件事：光标在哪就缩放哪，不依赖焦点。
+fn handle_wheel(info: &MSLLHOOKSTRUCT) -> bool {
+    let Some(raw) = crate::preview::open_hwnd() else {
+        return false;
+    };
+    let Some((left, top, right, bottom)) = crate::platform::win_frame::window_rect_raw(raw) else {
+        return false;
+    };
+    let point = info.pt;
+    if point.x < left || point.x >= right || point.y < top || point.y >= bottom {
+        return false;
+    }
+    // 滚轮增量在 mouseData 的高 16 位（有符号），正 = 往上滚 = 放大。
+    let delta = ((info.mouseData >> 16) as i16) as f32;
+    if delta == 0.0 {
+        return false;
+    }
+    let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0;
+    crate::preview::queue_wheel(delta, ctrl);
+    true
 }
 
 /// 在后台线程安装全局鼠标钩子并跑消息循环；安装失败只打印日志。
@@ -89,7 +189,18 @@ pub fn install() {
 
 #[cfg(test)]
 mod tests {
-    use super::clamp_double_click;
+    use super::{clamp_double_click, keep_open_active, keep_open_for};
+
+    /// 豁免窗口：开 0ms 立刻过期，开一段则在窗口内生效。
+    #[test]
+    fn keep_open_window_expires() {
+        keep_open_for(0);
+        assert!(!keep_open_active(), "0ms 应当马上过期");
+        keep_open_for(300);
+        assert!(keep_open_active(), "300ms 内应当仍在豁免窗口");
+        keep_open_for(0);
+        assert!(!keep_open_active(), "收尾把窗口关掉，不影响后续用例");
+    }
 
     /// 系统双击间隔必须被钳制到 [120, 300]：太小双击会连出两次复制，太大单击像卡住。
     #[test]

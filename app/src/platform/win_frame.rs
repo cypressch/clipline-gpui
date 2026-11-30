@@ -17,9 +17,9 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow,
-    SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, HWND_NOTOPMOST, HWND_TOPMOST,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SW_SHOWNOACTIVATE,
+    PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, HWND_NOTOPMOST,
+    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE,
+    SW_SHOW, SW_SHOWNOACTIVATE, WM_CLOSE,
 };
 
 /// 把当前进程设为 Per-Monitor V2 DPI 感知，避免 Windows 对窗口做位图缩放（会导致画面发虚）。
@@ -265,6 +265,11 @@ pub fn show_rope(hwnd: HWND) {
         false,
         home.top,
     );
+    // 预览卡开着时，绳子上来不能盖住它：两个都是置顶窗，谁后抬谁在上，
+    // 这里把预览再抬一次（用户点开的那张图应当压住绳子）。
+    if let Some(raw) = crate::preview::open_hwnd() {
+        set_topmost_raw(raw);
+    }
 }
 
 /// 收起绳子：整窗往上滑出屏幕，滑完才真正隐藏并把位置还原。
@@ -438,6 +443,21 @@ pub fn disable_window_edge_shadow(window: &Window) -> Result<(), String> {
 }
 
 /// 把窗口提升到置顶层级，用于让设置窗口不被置顶的绳子压住。
+/// 按原生句柄置顶（两个置顶窗之间重新排先后时用）。
+pub fn set_topmost_raw(raw: isize) {
+    unsafe {
+        let _ = SetWindowPos(
+            HWND(raw as *mut core::ffi::c_void),
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
 pub fn set_topmost(window: &Window) -> Result<(), String> {
     let hwnd = hwnd_of(window)?;
     unsafe {
@@ -700,6 +720,24 @@ pub fn demote_main_window() {
     }
 }
 
+/// 用 `WM_CLOSE` 关掉一扇自己的窗口（预览卡的 Esc 链从界面线程过来）。
+///
+/// 走 `WM_CLOSE` 而不是 `DestroyWindow`：GPUI 会按正常流程收窗口，
+/// 图片纹理随该窗口的 atlas 一起释放。
+pub fn close_window(raw: isize) {
+    if !is_own_window_alive(raw) {
+        return;
+    }
+    unsafe {
+        let _ = PostMessageW(
+            Some(HWND(raw as *mut core::ffi::c_void)),
+            WM_CLOSE,
+            WPARAM(0),
+            LPARAM(0),
+        );
+    }
+}
+
 /// 设置窗关闭后把主窗恢复置顶。
 pub fn restore_main_window() {
     if let Some(main) = find_main_window(HWND::default()) {
@@ -747,4 +785,30 @@ pub fn restore_window(raw: isize) -> Result<(), String> {
         let _ = SetForegroundWindow(hwnd);
     }
     Ok(())
+}
+
+/// 主显示器工作区（逻辑像素，已按系统 DPI 折算）。
+///
+/// 预览卡「适配」与「居中」都用这一份尺寸：以前适配乘 `display.bounds()`（整屏）、
+/// 居中用 `rcWork`，两个框不一致，任务栏高的机器上卡会偏上（评审实测）。
+pub fn primary_work_area_logical() -> (f32, f32) {
+    match primary_work_area() {
+        Ok((work, dpi)) => (
+            (work.right - work.left) as f32 * 96.0 / dpi,
+            (work.bottom - work.top) as f32 * 96.0 / dpi,
+        ),
+        Err(_) => (1920.0, 1080.0),
+    }
+}
+
+/// 这个原生句柄的屏幕矩形（物理像素）；句柄无效时返回 None。
+///
+/// 预览卡的滚轮转交要用它：低级鼠标钩子只能拿到屏幕坐标，得自己判断落没落在卡里。
+pub fn window_rect_raw(raw: isize) -> Option<(i32, i32, i32, i32)> {
+    if !is_own_window_alive(raw) {
+        return None;
+    }
+    let mut rect = RECT::default();
+    let ok = unsafe { GetWindowRect(HWND(raw as *mut core::ffi::c_void), &mut rect) }.is_ok();
+    ok.then_some((rect.left, rect.top, rect.right, rect.bottom))
 }

@@ -14,6 +14,7 @@ mod shell;
 mod clipboard;
 mod line;
 mod migrate;
+mod preview;
 mod platform;
 mod storage;
 

@@ -34,11 +34,22 @@ impl LineView {
         } else {
             None
         };
+        // 预览/大图都关了 → 把解码缓存整块扔掉，内存回到基线。
+        // 关闭动画还在跑时先留着，否则收尾那一帧会突然空白；被淘汰/清掉的纹理
+        // 统一交给 window 回收 atlas（不回收就是显存只增不减）。
+        if self.preview.is_none() && self.preview_closing.is_none() {
+            self.images.clear();
+        }
+        for data in self.images.take_dropped() {
+            let _ = window.drop_image(data);
+        }
         // 打开与「正在淡出」共用同一段渲染：关掉也要有 140ms 收尾，不能啪一下没了。
         let closing_start = self.preview_closing.map(|(_, start)| start);
         let preview_id = self.preview.or(self.preview_closing.map(|(id, _)| id));
         if let Some(preview_id) = preview_id {
-            if let Some(item) = self.items.iter().find(|item| item.id == preview_id) {
+            // 拷一份再动 self：下面要按目标尺寸解码图片（`image_at` 要 &mut self），
+            // 隔着 `self.items` 的借用没法调。预览是静态画面，只在重绘时拷一次。
+            if let Some(item) = self.items.iter().find(|item| item.id == preview_id).cloned() {
                 // 列表里只有 160 字摘要：预览要看全文，按需从库里取一次。
                 let body = clipboard::full_text(item.id).unwrap_or_else(|| item.text.clone());
                 // 多选的两种形态：全是图片（有缩略图）→ 图片网格；否则文件/文件夹列表。
@@ -101,21 +112,16 @@ impl LineView {
                                 .child(body.clone()),
                         )
                         .into_any_element(),
-                    clipboard::Kind::Image => match item.image_path.clone() {
-                        Some(path) => img(path)
-                            .w_full()
-                            .h(px(300.))
-                            .object_fit(ObjectFit::Contain)
-                            .into_any_element(),
-                        None => div().into_any_element(),
-                    },
+                    // 图片卡不进纸卡：`open_preview` 直接开无边框预览窗（可缩放）。
+                    // 这里留一个占位，防止将来有人又把它接回纸卡。
+                    clipboard::Kind::Image => div().into_any_element(),
                     clipboard::Kind::File => {
                         if multi_images {
                             // 多选图片：3×2 网格，首屏 6 张，超出的合成「＋N 张」。
-                            self.preview_grid(item, palette, cx)
+                            self.preview_grid(&item, palette, cx)
                         } else if multi {
                             // 文件 / 文件夹多选：32 高列表，顺序 = 粘贴顺序（pos）。
-                            preview_rows(item, lang, palette)
+                            preview_rows(&item, lang, palette)
                         } else {
                             // 单选保持原样：一个名字 + 一条路径。
                             let name = item
@@ -691,11 +697,6 @@ impl LineView {
             }
         }
 
-        // 大图查看（点预览里的图片格打开）：最后画，盖在所有浮层之上；它无边框、无白底。
-        if let Some(peek) = self.render_image_peek(window, width, height, cx) {
-            out.push(peek);
-        }
-
         out.into_iter()
             .map(|element| element.into_any_element())
             .collect()
@@ -1092,10 +1093,55 @@ fn grid_rows(total: usize) -> usize {
     total.min(MAX_GRID).div_ceil(3)
 }
 
+/// 网格格位里图本身的尺寸：格 190 宽 × 图 96 高（见 `preview_grid`）。
+const GRID_IMG_W: f32 = 190.0;
+/// 网格图高（格位高 118 − 名称行约 22）。
+const GRID_IMG_H: f32 = 96.0;
+/// 给 150%/200% 缩放留的余量：解码尺寸 = 显示尺寸 × 这个倍数。
+const PIXEL_RATIO: f32 = 2.0;
+/// 网格图的解码目标宽（190 × 2）。
+const GRID_IMG_PX_W: u32 = (GRID_IMG_W * PIXEL_RATIO) as u32;
+/// 网格图的解码目标高（96 × 2）。
+const GRID_IMG_PX_H: u32 = (GRID_IMG_H * PIXEL_RATIO) as u32;
+
+/// 有图就画图，没图就留一块同尺寸的占位。
+///
+/// 解码在后台线程，打开预览的第一帧通常还没好；占位保持尺寸，
+/// 图到了再替上去，布局不会跳。
+fn image_el(data: Option<std::sync::Arc<RenderImage>>, width: f32, height: f32, radius: f32) -> AnyElement {
+    match data {
+        Some(data) => img(data)
+            .w(px(width))
+            .h(px(height))
+            .object_fit(ObjectFit::Contain)
+            .rounded(rs(radius))
+            .into_any_element(),
+        None => div().w(px(width)).h(px(height)).into_any_element(),
+    }
+}
+
+impl LineView {
+    /// 取一张「按目标尺寸解好」的图；没解好就派一次后台解码，本帧先返回 None。
+    ///
+    /// 关键点：不走 gpui 的 `img(路径)`——它的解码结果进了 `App.loading_assets`
+    /// 就再也不会释放，20 张原图的网格实测常驻 259MB。
+    pub(super) fn image_at(
+        &mut self,
+        path: &std::path::Path,
+        max_w: u32,
+        max_h: u32,
+        cx: &mut Context<Self>,
+    ) -> Option<std::sync::Arc<RenderImage>> {
+        let key: peekimg::Key = (path.to_path_buf(), max_w, max_h);
+        self.images
+            .render_get(key, |view: &mut Self| &mut view.images, cx)
+    }
+}
+
 impl LineView {
 /// 图片多选：3 列网格（格 190×118，间隙 8），画到 `MAX_GRID` 为止，其余靠正文滚动。
 fn preview_grid(
-    &self,
+    &mut self,
     item: &clipboard::ClipItem,
     palette: Palette,
     cx: &mut Context<Self>,
@@ -1110,16 +1156,19 @@ fn preview_grid(
                 .file_name()
                 .map(|name| name.to_string_lossy().to_string())
                 .unwrap_or_default();
-            // 首格用已落盘的缩略图，其余交给 gpui 的图片缓存异步解码原文件。
+            // 解码目标就是格位尺寸×2（190×96 → 380×192），**不碰原图全尺寸**：
+            // 以前这里是 `img(原文件路径)`，20 张图一铺就常驻 259MB。
+            // 首格优先用已落盘的 300px 缩略图（小、解得快），它比目标还小，不会放大。
             let source = if index == 0 {
-                item.thumb_path
-                    .clone()
-                    .or_else(|| item.image_path.clone())
-                    .unwrap_or_else(|| path.clone())
+                item.thumb_path.as_deref().unwrap_or(&path)
             } else {
-                path.clone()
+                path.as_path()
             };
+            let data = self.image_at(source, GRID_IMG_PX_W, GRID_IMG_PX_H, cx);
+            // 点格子的回调要带着「这张卡的元数据」（来源/时间/粘贴次数），
+            // 所以先把卡片 id 记下，点击时再从内存列表里取一份（列表可能已经刷新）。
             let open_path = path.clone();
+            let card_id = item.id;
             cells = cells.child(
                 div()
                     .id(ElementId::Name(format!("preview-cell-{index}").into()))
@@ -1129,9 +1178,21 @@ fn preview_grid(
                     .flex_col()
                     .gap(px(4.))
                     .cursor_pointer()
-                    // 点格子 = 看大图（图本身没有边框，像直接摊在桌面上）。
+                    // 点格子 = 进无边框预览卡（独立窗口，可缩放）。
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_peek(open_path.clone(), cx);
+                        let cell = open_path.clone();
+                        let target = match this.items.iter().find(|item| item.id == card_id) {
+                            Some(item) => crate::preview::Target::of_cell(item, cell),
+                            // 卡片已经被删：只剩文件路径也照样能看。
+                            None => crate::preview::Target {
+                                path: cell,
+                                name: String::new(),
+                                source: None,
+                                ts: crate::storage::db::now_ms(),
+                                paste_count: 0,
+                            },
+                        };
+                        crate::preview::open(target, cx);
                     }))
                     .child(
                         div()
@@ -1147,11 +1208,7 @@ fn preview_grid(
                             .child(
                                 // 尺寸写死 + Contain：Cover 会让位图溢出格子，
                                 // gpui 的 overflow_hidden 只按矩形裁，溢出方向那两角会被裁成直角。
-                                img(source)
-                                    .w(px(GRID_CELL_W))
-                                    .h(px(96.))
-                                    .object_fit(ObjectFit::Contain)
-                                    .rounded(rs(8.)),
+                                image_el(data, GRID_IMG_W, GRID_IMG_H, 8.),
                             ),
                     )
                     .child(
@@ -1260,63 +1317,3 @@ mod tests {
     }
 }
 
-impl LineView {
-    /// 无边框大图：点预览里的图片格弹出，图片直接摊在桌面上（没有白纸条、没有标题栏）。
-    ///
-    /// 出现时 120ms 淡入；点任意处或 Esc 关闭。渲染层最后画，所以盖在预览之上。
-    pub(super) fn render_image_peek(
-        &mut self,
-        window: &mut Window,
-        width: Pixels,
-        height: Pixels,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let (path, at) = self.image_peek.clone()?;
-        // 90% 视口内等比容纳：不改原图比例，也不让图撑出窗口。
-        let box_w = width.as_f32() * 0.9;
-        let box_h = height.as_f32() * 0.9;
-        let alpha = (at.elapsed().as_secs_f32() / 0.12).clamp(0.0, 1.0);
-        if alpha < 1.0 {
-            // 淡入期间逐帧预约；120ms 后自己停（静态零重绘）。
-            let weak = cx.weak_entity();
-            window.on_next_frame(move |_window, app| {
-                let _ = weak.update(app, |_view, cx| cx.notify());
-            });
-        }
-        Some(
-            div()
-                .id(ElementId::Name("image-peek".into()))
-                .absolute()
-                .left(px(0.))
-                .top(px(0.))
-                .w_full()
-                .h_full()
-                .opacity(alpha)
-                // 半透明压暗：图还是那张图，不加白纸底、不加边框。
-                .bg(rgba(0x14121066))
-                // 点任意处关闭；这一下归我，别让根层把它当成点空白（那会收起绳子）。
-                // occlude：大图是最上层，它要把下面的预览遮罩与卡片全挡住，
-                // 否则一下点击会连预览一起关掉（没有 “逐层关”）。
-                .occlude()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _event, _window, cx| {
-                        this.swallow_blank = true;
-                        this.image_peek = None;
-                        cx.notify();
-                    }),
-                )
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    img(path)
-                        .w(px(box_w))
-                        .h(px(box_h))
-                        .object_fit(ObjectFit::Contain)
-                        .rounded(rs(8.)),
-                )
-                .into_any_element(),
-        )
-    }
-}
