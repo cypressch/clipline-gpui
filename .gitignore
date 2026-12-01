@@ -9,6 +9,9 @@
 # 代理留下的临时补丁脚本
 .patch-*.js
 
+# 本机验证用的 PowerShell 脚本（不随仓库分发，只留 scripts/build.bat 与 release.bat 两个构建入口）
+/scripts/ps1/
+
 # spike 临时截图与日志
 .spike/
 
@@ -25,3 +28,8 @@ design/**/_shot_*.png
 design/**/shots/
 design/**/shot-*.png
 design/**/refs/
+
+# 本机 PowerShell 辅助脚本（注入鼠标键盘 / 截图 / 查窗口 / 造数据）不入库，只在本地用
+# 全家在 scripts/ps1/；要跑构建只认 scripts/build.bat 与 scripts/release.bat（.bat 才入库）
+*.ps1
+scripts/ps1/

@@ -144,7 +144,8 @@ scripts\release.bat                :: 构建 release 并复制到 dist\
 ### 说明
 
 - 所有构建脚本内部先调 `vcvars64.bat` 再转给 cargo。直接在普通终端裸跑 `cargo build` 很可能报找不到 `link.exe` / SDK，那是环境没进，不是代码问题。
+- `scripts/` 下只有 `build.bat` / `release.bat` 入库；本机的 PowerShell 辅助脚本（注入、截图、查窗口、造数据）全部在 `scripts/ps1/`，已被 `.gitignore` 忽略，不随仓库分发。
 - 运行时的数据目录是便携式的，按这个顺序找：`CLIPLINE_DATA_DIR` 环境变量 → exe 同级的 `ClipLineData\` → `%LOCALAPPDATA%`。首次启动会建库并写默认 `settings.json`。
-- `dist/`、`target/`、设计稿目录里的临时截图都不入库。
+- `dist/`、`target/`、设计稿目录里的临时截图、`scripts/ps1/` 都不入库。
 - 架构与分层规范见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)，改代码前先读；技术验证结论见 [`docs/SPIKE.md`](docs/SPIKE.md)。
 - 文档分工：可行性论证在 [`docs/FEASIBILITY.md`](docs/FEASIBILITY.md)，每个功能怎么落地 / 踩过什么坑在 [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md)，还没做与未验在 [`docs/BACKLOG.md`](docs/BACKLOG.md)。

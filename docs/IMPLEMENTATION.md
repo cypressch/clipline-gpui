@@ -1442,3 +1442,17 @@ rows_that_fit(avail_h) = ((avail_h − 16 − CHROME [− PAGE_BAR]) / ROW_H).fl
 - `check` 0 告警、`test` 129 过。
 
 **未验**：真鼠标手感（1:1 跟手是否有滞后）；触摸板/触控笔；高 DPI 下物理→逻辑换算（按 scale_factor 折，本机 125% 实测位移正确）。
+
+### 16.40 本机 PowerShell 辅助脚本挪出仓库（2026-12-01）
+
+**为什么要改**：`scripts/` 里 24 个 `.ps1` 全是我本机的干活工具——注入鼠标键盘、截全屏、枚举窗口、往剪贴板塞测试图、造种子条目。它们只对这台机器、这套屏幕坐标有意义，却一直跟着仓库提交，谁 clone 都得拖一份用不上的东西，还得跟着改。构建真正只认 `build.bat` 和 `release.bat`，两个都是 `.bat`。
+
+**改法**
+
+- 24 个脚本全部挪进 `scripts/ps1/`，`.gitignore` 加 `*.ps1` 与 `scripts/ps1/`，并从索引里摘掉（工作区文件留着，只是不再跟踪）；
+- 过期的一律删掉，不留「备查」：`wininfo.ps1`（并入 `list-windows.ps1`）、`win-visible.ps1`（只看可见性，被 list-windows 覆盖）、`post-hotkey.ps1`（`FindWindowW("ClipLineHotkey")` 是旧 Tauri 版的热键窗，现在的窗类名是 `Zed::Window`）、`test-event-listener.ps1`（读 `%APPDATA%\clipline.chenclub.top\data.json` 的 `items`，早就换成 SQLite v4）、`sim-drag.ps1`（硬编码坐标，已参数化的 `sim-drag2.ps1` 取代）、`sim-hotkey.ps1`（`keybd_event` 版，SendInput 版取代）、`sim-sendkeys.ps1`（`SendKeys` 打不出中文）；
+- 留下的按现行踩坑口径修：`list-windows.ps1` 加回 `exstyle` 与客户区（判 NOACTIVATE / TOPMOST / TOOLWINDOW 全靠它）；`sim-move`、`sim-drag2`、`sim-drag-capture`、`sim-drop-explorer` 的位移从 `SetCursorPos` 换成 `mouse_event(MOVE|ABSOLUTE)` 并按屏幕尺寸归一化到 0..65535——`SetCursorPos` 只挪光标、不产生输入事件，低级钩子与拖放都收不到，这是 16.38 用真事件验出来之后的新口径；`sim-type` 从 `keybd_event` 换成员换成 SendInput + `KEYEVENTF_UNICODE`，中文和标点才打得进去。
+
+**结果**：`scripts/` 只剩 `build.bat`、`release.bat`、空目录 `ps1/`；17 个脚本的 PowerShell 语法逐个过 `Parser::ParseFile` 全 ok。README 补了两行说明（`scripts/` 只收 `.bat`，`ps1/` 已忽略）。
+
+**没验**：改写过的注入脚本没真跑（一跑就要抢鼠标，没去打断正在用的实例）。`sim-drag2` 的绝对坐标归一化在 125% 单屏下按 `GetSystemMetrics` 物理宽取，多显示器仍未验。
