@@ -1443,6 +1443,40 @@ rows_that_fit(avail_h) = ((avail_h − 16 − CHROME [− PAGE_BAR]) / ROW_H).fl
 
 **未验**：真鼠标手感（1:1 跟手是否有滞后）；触摸板/触控笔；高 DPI 下物理→逻辑换算（按 scale_factor 折，本机 125% 实测位移正确）。
 
+### 16.39 gpui-kit 0.9.1 → 0.12.0 升版（2026-12-01）
+
+**为什么要升**：一是被点名升级；二是 0.10–0.12 三个版本里有几处直接对症我一串旧账——`.occlude()` / 无焦点首击 / 钩子轮询的邻近区域、输入法候选行、文本框无障碍、`PopupMenuItem` 的危险项，以及一直挂着的「编辑纸卡光标与减字」体验。0.9.1 是 2026-11-09 的版本，落了三周多，跨了三个 minor。
+
+**先撞墙的一步**：0.12.0 的 `gpui-pre-macros` 用了 `str::trim_prefix`（rust-lang/rust#142312，**Rust 1.100.0 才稳定**），本机 1.99.1 直接 `error[E0658]: use of unstable library feature`。所以这一版不是纯依赖号改动，还带一个工具链前提：
+
+- 仓库根新增 `rust-toolchain.toml` 钉 `1.100.1`（minimal profile），`cargo` 进目录自动用它；
+- 工作区 `rust-version` 1.92 → 1.100，README 前提条件同步；
+- 装的是并行工具链（`rustup toolchain install 1.100.1`），**没改全局默认**，其他工程仍走 1.99.1。
+
+**真正的代码断点只有一处**：gpui-pre 0.3.13 起 `Path` 不再是泛型（0.11 release note 明写）。`line/clip.rs` 的 `paperclip_path` 返回 `Option<Path<Pixels>>` → `Option<Path>`，回形针路径几何一个像素没动。其余编译面（`WindowOptions`、`paint_path`、`PathBuilder`、`Input`/`Textarea`/`InputEvent::PressEnter secondary`、`Sizable`、`.occlude()`）按 0.3.15 原样可用，无第二处改动。
+
+**验证**：`check` **0 告警**、`test` **129 过 0 失败**（与升级前同数，未放宽任何断言）；`build --release` 通过，产物 33,928,704 B（旧 31,448,064 B，+2.4MB 主要来自 harfrust / jiff / resvg 0.49 换血）。
+**没跑实机**：本机已有一个实例占着 `Local\ClipLineGPUI.SingleInstance`，没去 kill 别人的进程，界面表现留给我自己上手。
+
+**这一版值得看的**（挑跟我相关或有隐患的）
+- 输入侧：`Textarea` 支持文本装饰、`set_tokens`、`InputBaseState::is_composing`、输入框无障碍文本按光标邻域截取、IME 失焦即结束组合、按字形簇移动与删除、`Ctrl+Delete` 停在空白或换行；**次 Enter 不再插换行**（正好是编辑纸卡 Ctrl+Enter 保存想要的口径）。
+- 菜单/浮层：`PopupMenuItem::danger`、`accessibility_label`、Shift+F10 开右键菜单、空菜单的右键交给外层、`Popover::boundary` 夹在面板内、长标签省略号、适配宽度的 `tooltip` 折行。
+- 编辑器（当前没用到 editor 组件，串一下备查）：行装饰（行背景 + 侧栏图标）、`gutter_side`/`gutter_order`、spacer 行、`hit_test`/`context_menu_hit`、`ShowHover`。
+- 渲染/动效：全局 RTL、显式减弱动效偏好、`WindowBorder` 只在边框内投阴影、窗口控制底色收进圆角。
+- 新增依赖坑：`gpui-pre` 引 `harfrust` 0.12（字体整形换实现）、`resvg`/`usvg` 0.49、`windows` 0.62、`notify` 9；上游 0.11 还把 `chrono` 换成 `jiff`（我只直接依赖 `serde`/`rusqlite`/`image`，没被扫到）。
+
+**0.12 的 breaking 备忘**（现在没踩，将来开特性会撞）
+- `gpui-pre` 变成默认特性：将来要 `default-features = false` 必须显式 `features = ["gpui-pre"]`；
+- `web-threads` 是新的默认特性，wasm 关默认要自己加；
+- WebView 从 `lb-wry` 换回上游 `wry` 0.57.3（`build_async` 系列没了）；
+- `PopupMenuItem::ElementItem` 多 `accessibility_label`、`Item` 多 `danger`（结构体字面量必须补字段或写 `..`）；
+- `<InputMode as InputModeKind>::Extras` 变 `TextareaExtras`。
+
+**风险与未验**
+- 字体整形换 `harfrust` 后，字号/行高/度量可能位移，**首当其冲是编辑纸卡那 22px 横格与 13px 正文的对齐**（16.6 的硬约束），只能肉眼看；
+- 预览卡、绳窗、绳结这些自绘件的像素位置全部未复核，`.occlude()` 与无焦点首击的现行绕法在 0.3.15 下也没再实测（`div.rs` 的 hitbox 相关代码没动，但仍算未验）；
+- 125% DPI 之外没量，150%/200% 依旧空着。
+
 ### 16.40 本机 PowerShell 辅助脚本挪出仓库（2026-12-01）
 
 **为什么要改**：`scripts/` 里 24 个 `.ps1` 全是我本机的干活工具——注入鼠标键盘、截全屏、枚举窗口、往剪贴板塞测试图、造种子条目。它们只对这台机器、这套屏幕坐标有意义，却一直跟着仓库提交，谁 clone 都得拖一份用不上的东西，还得跟着改。构建真正只认 `build.bat` 和 `release.bat`，两个都是 `.bat`。

@@ -17,14 +17,14 @@ Windows 剪贴板历史工具。复制的文字、链接、颜色、图片、文
 <p align="center">
   <img alt="version" src="https://img.shields.io/badge/version-0.1.0-8A5A87">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-edition%202024-CE422B?logo=rust&logoColor=white">
-  <img alt="GPUI" src="https://img.shields.io/badge/GPUI-0.3.12-C0352B">
-  <img alt="gpui-kit" src="https://img.shields.io/badge/gpui--kit-0.9.1-2B6CB0">
+  <img alt="GPUI" src="https://img.shields.io/badge/GPUI-0.3.15-C0352B">
+  <img alt="gpui-kit" src="https://img.shields.io/badge/gpui--kit-0.12.0-2B6CB0">
   <img alt="SQLite" src="https://img.shields.io/badge/SQLite-schema%20v4-003B57?logo=sqlite&logoColor=white">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4?logo=windows&logoColor=white">
   <img alt="License" src="https://img.shields.io/badge/License-Apache--2.0-4A7C59">
 </p>
 
-技术栈一句话：Rust 2024 + GPUI 0.3.12（配 gpui-kit 0.9.1）负责界面，SQLite（rusqlite bundled）负责数据，Win32 只碰 GPUI 不给的那部分（透明置顶窗、全局热键、托盘、拖拽、DPI）。
+技术栈一句话：Rust 2024 + GPUI 0.3.15（配 gpui-kit 0.12.0）负责界面，SQLite（rusqlite bundled）负责数据，Win32 只碰 GPUI 不给的那部分（透明置顶窗、全局热键、托盘、拖拽、DPI）。
 
 ## 为什么是 GPUI，不是 Tauri
 
@@ -123,7 +123,7 @@ Windows 剪贴板历史工具。复制的文字、链接、颜色、图片、文
 |---|---|
 | Windows 10 / 11 x64 | 只支持 Windows，Win32 相关代码没有跨平台分支 |
 | Visual Studio 2022 | 装「使用 C++ 的桌面开发」工作负载，需要其中的 `vcvars64.bat`、`cl.exe` 和 Windows SDK |
-| Rust | stable ≥ **1.92**（工程用 edition 2024），工具链 `x86_64-pc-windows-msvc` |
+| Rust | stable ≥ **1.100**（工程用 edition 2024）；仓库根的 `rust-toolchain.toml` 钉住 1.100.1，容器/CI 照它装即可，工具链 `x86_64-pc-windows-msvc` |
 | 磁盘空间 | 构建产物默认写到 `D:\SDK\cargo-target\clipline-gpui`（见 `.cargo/config.toml` 的 `target-dir`），可以改成自己的盘 |
 
 不需要预装 SQLite：`rusqlite` 用 `bundled` 特性自带源码编译，但要靠上面的 MSVC 工具链来编。

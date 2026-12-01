@@ -191,7 +191,7 @@ pub(super) fn paperclip_path(
     width: f32,
     height: f32,
     stroke: Pixels,
-) -> Option<Path<Pixels>> {
+) -> Option<Path> {
     // inset 按 14 宽时的 0.95 等比缩放（14 → 0.95、16 → 1.086）。
     let inset = width * 0.0679;
     let step = (width - inset * 2.) / 3.;

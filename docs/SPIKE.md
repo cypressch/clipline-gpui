@@ -17,7 +17,7 @@
 ## 二、工程状态
 
 - 工作区：Cargo workspace，成员仅 app（clipline-gpui 0.1.0，edition 2024）。
-- 依赖：gpui-kit 0.9.1（锁定 gpui-pre 0.3.12，见 FEASIBILITY 6.2 / P-08）。
+- 依赖：gpui-kit 0.12.0（锁定 gpui-pre 0.3.15，见 FEASIBILITY 6.2 / P-08）。
 - 首次构建 2 分 25 秒；增量约 8–10 秒；release 首次 3 分 46 秒。
 - 代码约定：每个函数都有中文注释。
 

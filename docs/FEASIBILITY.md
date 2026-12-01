@@ -36,7 +36,7 @@
 | **Q5** | 本期功能取舍 | **跨界粘贴、多选批量进 P1；钉桌面浮窗进 P2** | 见第 11 节功能表（分组已按此固定） |
 | **Q6** | 数据路径 | **2026-11-26 改为便携版：<exe 同级>\ClipLineData（clipline.sqlite3 + settings.json + data\{images,icons} + log）** | 不再默认写 %APPDATA%；旧目录只作迁移源，只读一次；见 IMPLEMENTATION 16.11 |
 | **Q7** | 缩略图存储 | **按建议：改为按需读文件，不再 base64 内联进 data.json** | 数据层重构；保留旧数据导入能力 |
-| **Q8** | 组件库 | **按推荐：gpui-kit 单库为基座，仅在硬缺口时局部引入 elygpui** | 依赖锁定 gpui-kit 0.9.1 + gpui-pre 0.3.12 |
+| **Q8** | 组件库 | **按推荐：gpui-kit 单库为基座，仅在硬缺口时局部引入 elygpui** | 依赖锁定 gpui-kit 0.12.0 + gpui-pre 0.3.15（2026-12-01 升级，见 IMPLEMENTATION 16.39） |
 | **Q9** | 像素级降级清单 | **接受** D 类降级（倾斜/风摆/径向渐变/3D 翻页等） | D 类作为「已声明降级」单列豁免，不计为缺陷 |
 | **Q10** | 是否先 spike | **同意**：初始化后先做 3–5 天技术验证，再 go/no-go | M0 前置关卡，未通过不得进入 M1 |
 
@@ -104,7 +104,7 @@
 | **R3** | 视觉原语缺口 | 仅 2 色标线性渐变；无元素级 blur；无 mask-image；多层 inset 阴影受限 | 质感下降 | 双层 quad 叠阴影；径向高光改 2 段线性或位图；渐隐改逐卡 alpha |
 | **R4** | 中文 IME | zed #59193（open）、#61724（open） | 搜索框、链接备注、编辑器输入体验受损 | spike S3 覆盖；必要时局部引入 elygpui 的 TextInput（完整 EntityInputHandler） |
 | **R5** | OLE 拖出 / 拖入 | 现有实现全自研（winx.rs 787 行）；GPUI 无公开 HWND | 拖文件上绳、拖卡到资源管理器/聊天窗的核心体验 | 先「拖出」后「拖入」；拖入失败提供「粘贴路径」兜底 |
-| **R6** | 版本锁定 | gpui-kit 0.9.1 精钉 gpui-pre=0.3.12；ely 钉 0.3.11；GPUI 自称 pre-1.0 | 升级受制于组件库；混搭需回退 | 单库 + 锁版本；升级按季度评估；**不 fork 上游**（P-06 / P-08 已确认不授权） |
+| **R6** | 版本锁定 | gpui-kit 0.12.0 精钉 gpui-pre=0.3.15；ely 钉 0.3.11；GPUI 自称 pre-1.0 | 升级受制于组件库；混搭需回退 | 单库 + 锁版本；升级按季度评估；**不 fork 上游**（P-06 / P-08 已确认不授权） |
 | **R7** | 性能 | 4K@2x 全宽透明窗约 7680×800 px，逐像素 alpha + 整窗重绘 | 掉帧、发热 | 动画上限 60fps；静态零重绘；只渲染可见卡；纹理 LRU |
 | **R8** | Windows 后端成熟度 | Zed 已在 Windows 发稳定版，但视觉回归仅 macOS 有 capture；#9662 多显示器/次级窗口（open，508 反应） | 像素细节需自行回归 | 自建截图 diff 流水线 |
 | **R9** | 无 DevTools / 无 DOM | 前端从「改 CSS 秒见」变成「改 Rust 重编译」 | 像素打磨效率显著下降（隐性大成本） | token 全代码化 + 截图基线对比 + 保留一个热重载示例 |
@@ -120,7 +120,7 @@
 
 | 维度 | gpui-kit | elygpui |
 |---|---|---|
-| 版本 / 依赖 | 0.9.1（2026-11-09），gpui-pre=0.3.12，crates.io 可依赖 | 无 crates.io 发布，需 git 依赖；gpui-pre=0.3.11 硬钉 |
+| 版本 / 依赖 | 0.12.0（2026-11-30），gpui-pre=0.3.15，crates.io 可依赖 | 无 crates.io 发布，需 git 依赖；gpui-pre=0.3.11 硬钉 |
 | 规模 | 80 组件 + 49 个无样式原语 | 44 章 / 624 story；ely-core 15 模块 |
 | 动画 | transition / spring（保速度、跟手）/ keyframes / Presence / Sequence / Stagger / MotionReveal；自动遵从减弱动效 | 21 个 motion 组件（Transition/Stagger/Flip/Reorder/Confetti）；无跟手/惯性抽象 |
 | 主题 | JSON 主题，111 color token，支持 linear-gradient token，可局部覆盖 | 36 个具名色 + radius/elevation；换 accent 即整站变粉 |
@@ -138,7 +138,9 @@
 2. 动画层是两者中唯一覆盖「弹簧 + 时序 + 交错 + Presence + 减弱动效」的，直接对应「丝滑、贴合主题」；
 3. 主题是可程序化覆盖的 JSON token，「粉色默认 + 多主题」实现成本最低；
 4. 两库都不解决核心问题——绳子、卡片、夹子、日期叠本来就要自绘；组件库真正负责的是设置页表单、输入框、菜单、Toast、虚拟列表、窗口壳；
-5. 混搭代价明确：0.9.1 钉 0.3.12、ely 钉 0.3.11，**当前版本无法直接共存**（需回退 gpui-kit 0.9.0），且两套主题与浮层根节点需各自初始化。
+5. 混搭代价明确：0.9.1 钉 0.3.12、ely 钉 0.3.11，**当时版本无法直接共存**（需回退 gpui-kit 0.9.0），且两套主题与浮层根节点需各自初始化。
+
+> 现状（2026-12-01）：已升到 gpui-kit 0.12.0 / gpui-pre 0.3.15，与 ely 的 0.3.11 仍然不能共存，结论不变，见 IMPLEMENTATION 16.39。
 
 **局部引入 elygpui 的触发条件**（任一成立才考虑，且只取单组件）：
 
