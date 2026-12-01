@@ -62,8 +62,10 @@ app/src/
 │   │   ├── item.rs      item / item_file / item_note 读写与淘汰
 │   │   ├── source_app.rs 来源应用维表（每程序一行，图标挂这里）
 │   │   ├── category.rs   分类增删改/排序/颜色 + 备注读写（P3）
-│   │   ├── asset.rs     图片/图标内容寻址落盘（保留原扩展名）+ asset 元数据
-│   │   └── schema.sql   建表脚本（6 张表 8 个索引，无外键）
+│   │   ├── asset.rs     图片/图标内容寻址落盘 + asset 元数据 + 换字节（重压）
+│   │   └── schema.sql   建表脚本（6 张表 9 个索引，无外键）
+│   ├── compress.rs      入库重编码：档位判定 + WebP 编码 + 16bit/动图识别
+│   ├── repack.rs        存量重压后台任务（进度、取消、失败跳过）
 │   └── timefmt.rs       本地日期分组与时间文案
 ├── migrate/             旧数据迁移
 │   ├── mod.rs           Tauri 旧 schema 映射、三策略、来源汇总
@@ -120,6 +122,7 @@ app → platform（窗口置顶/托盘）单向
   - 旧数据兼容 → migrate；
   - 跨窗口广播、主题、文案、设置窗 → app。
 - 同一份状态只允许一个归属：例如卡片列表只在 line::LineView 的内存副本与 clipboard::STORE 之间同步，不允许在别的模块再存一份。
+- 图片**落盘前**按档位重编码（`storage::compress`，档位在 `settings.image_compress`），**落盘后**一律按显示尺寸解码（`line/peekimg.rs`）。两条铁律：`sha256` 取压缩后的字节（同步靠它判对端缺不缺）；单张重编码超过 1600 万像素就不压，直接留原字节——40.5MP 实测有损编码峰值 615MB，这条闸门是内存硬指标的一部分。
 - 覆盖层与独立窗的**鼠标滚轮 / 拖拽 / 缩放键**一律走 platform 的低级钩子（`global_click` 转交 `preview::queue_wheel/queue_pan`、`esc_hook` 转交缩放键），
   不挂在元素监听上：绳窗是 `WS_EX_NOACTIVATE`、预览窗常拿不到焦点，Windows 只把滚轮发给焦点窗，gpui 的 `on_mouse_down` 也收不到；
   `.occlude()` 还会把祖先根的 hitbox 从命中列表里摘掉。详见 IMPLEMENTATION 16.34–16.38（待办与未验在 BACKLOG.md）。
@@ -163,8 +166,10 @@ main.rs 里用 `use crate::shell::{app_state, settings, theme};` 引进来，业
 | storage/db/source_app.rs | 168 | 来源应用维表读写（upsert/装载），职责单一 |
 | storage/db/category.rs | 300 | 分类 CRUD/排序/颜色 + 备注读写；界面接线前暂挂 allow(dead_code)，接完删掉 |
 | storage/db/upgrade_tests.rs | 200 | v1 快照 + 升级/幂等单测，只测试用 |
-| storage/db/asset.rs | 242 | 内容寻址落盘 + 引用计数 |
-| storage/mod.rs | 259 | 设置 + 便携目录解析（CLIPLINE_DATA_DIR → exe 同级 → %LOCALAPPDATA%） |
+| storage/db/asset.rs | 560 | 内容寻址落盘 + 引用计数 + 替换字节（重压用） |
+| storage/compress.rs | 430 | 入库重编码：档位判定、WebP 编解码、16bit/动图识别 |
+| storage/repack.rs | 200 | 存量图片按当前档位重压的后台任务（进度、取消、单张事务） |
+| storage/mod.rs | 300 | 设置 + 便携目录解析（CLIPLINE_DATA_DIR → exe 同级 → %LOCALAPPDATA%）+ 压缩档位的进程内副本 |
 | line/render.rs | 1940 | 纯渲染实现，已超 1000：「继续拆需要把 render 函数切成多个方法，borrow 关系复杂、回归风险高」这条依然成立，暂缓（已把浮层拆到 overlays.rs、右键菜单拆到 menu.rs）；下次动这里优先抽「卡片网格」与「底栏」两个方法 |
 | line/mod.rs | 1079 | 状态 + 业务方法（菜单、编辑浮层、复制、分页、滚动都在这里）；已超 1000，理由是这些状态共享借用关系，再拆要先抽出独立的交互状态机，本轮不做，记录在此 |
 | line/clip.rs | 718 | 夹子造型库：五款卡片夹 + 预览夹 B + 回形针路径/配色，全是纯绘制函数，只依赖 palette 与尺寸参数；单文件职责单一（夹子），未超 800 |

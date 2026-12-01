@@ -203,6 +203,10 @@ CREATE TABLE IF NOT EXISTS asset (
   height     INTEGER NOT NULL DEFAULT 0,      -- 像素高
   bytes      INTEGER NOT NULL DEFAULT 0,      -- 文件字节数
   ref_count  INTEGER NOT NULL DEFAULT 1,      -- 【冗余】被引用次数：图标 = 多少个应用用，原图 = 多少张卡片用
+  codec      TEXT    NOT NULL DEFAULT 'kept', -- kept 原字节 / lossless WebP 无损 / lossy WebP 有损
+  orig_bytes INTEGER NOT NULL DEFAULT 0,      -- 压缩前的字节数（没压为 0）
+  orig_ext   TEXT    NOT NULL DEFAULT '',     -- 压缩前的扩展名（没压为空）
+  repack_tier TEXT   NOT NULL DEFAULT '',     -- 上次按哪个档位评估过；与当前档位相同就跳过重压
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   rev        INTEGER NOT NULL DEFAULT 1,
@@ -226,6 +230,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_category_uid ON category(uid);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_category_name ON category(name) WHERE deleted_at IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_sha ON asset(sha256, kind, width);
 CREATE INDEX IF NOT EXISTS idx_asset_gc ON asset(ref_count) WHERE deleted_at IS NULL;
+-- 存量重压：只找还没按当前档位评估过的原图
+CREATE INDEX IF NOT EXISTS idx_asset_repack ON asset(repack_tier) WHERE deleted_at IS NULL AND kind = 1;
 ```
 
 关联一览（全部由代码维护，无外键）：
@@ -257,11 +263,28 @@ CREATE INDEX IF NOT EXISTS idx_asset_gc ON asset(ref_count) WHERE deleted_at IS 
 
 目录见 §2。写入、读取、回收：
 
+- **入库压缩**：落盘前按档位重编码（见 §7.1）。`sha256` 取的是**压缩后**的字节，路径扩展名跟着变（一般就是 `.webp`），`asset.mime` 由扩展名派生；`item.text` 仍是用户看到的原名，搜索不受影响。
 - **写入**（一次剪贴板事件内）：拿到的字节先算 sha256 → 查 `asset(sha256, kind, width)`：命中则 `ref_count += 1` 复用；未命中写同目录 `.tmp` 再 `rename`（原子，不留半张图）→ 生成缩略图（宽 ≤300）同样落盘 → 同事务写 `item_image(image_uid, thumb_uid)`。
   同一张图复制两次只落一份文件（内容寻址天然去重）；来源图标按 exe 抽一次大图标，同名只导一次。
 - **读取**：卡片渲染缩略图，预览浮层/另存原图；纹理进 GPUI 前过 LRU（≤64MB 硬指标）。表里没有二进制，`img()` 直接吃文件路径。
 - **为什么不塞 BLOB**：① 撑大 db 与 WAL，一次 checkpoint 要搬几 MB 大块，写延迟抖；② 读 BLOB 要在内存里再拷一份；③ 删卡想回收空间必须 `VACUUM` 整库，文件删掉即释放；④ 同步时图片按 sha256 按需传，db 保持小。
 - **GC**：启动后台线程扫 `ref_count = 0` 且 `created_at` 超 7 天的 `asset` → 删文件 + 删行（同一事务）。删卡时三个引用点各减一。
+
+### 7.1 入库压缩
+
+体积上限属于外部约束（WebDAV 单文件与单次上传都有天花板），图片原样落盘等于把上限交给剪贴板。所以入库前先按档位重编码：
+
+| 档位 | 行为 |
+| --- | --- |
+| 无损（默认） | PNG / BMP / 静态 GIF → WebP 无损，编完回读逐像素比对；JPEG、16bit PNG、动图、AVIF、超过 1600 万像素的一律留原字节 |
+| 高保真 | 同上，但走 WebP q90；JPEG 与 WebP 也重编码 |
+| 更小 | 同上，走 WebP q80 |
+
+- 编完没比原件小、解码失败、像素缓冲区对不上：一律保留原字节，`codec` 记 `kept`。
+- 内存：解码后的 RGBA 复用摄取路径本来就要算像素哈希的那一份，不重复解码；1600 万像素上限是照 40.5MP 实测（有损 615MB、无损 403MB）反推的闸门，超过就干脆不解。
+- 存量图片不跟随档位自动变，靠设置页的「重压」后台任务逐张评估（可中断、失败跳过、单张独立事务）；评估过的图记 `repack_tier`，同档位不再重扫，切档位才会重新排队。
+- 换字节的顺序是「写新文件 → 改行 → 删旧文件」，旧文件仍有存活行共享同一个 `sha256` 时不删。
+
 - **安全**：文件名只由 hex/数字组成；`rel_path` 拼绝对路径前校验只允许 `[0-9a-f/.\-]` 且不含 `..`。便携版尤其要防「U 盘里被塞了 `..\..\Windows\...` 的路径」。
 
 ## 8｜同步（不在本期实现，表结构先留位）

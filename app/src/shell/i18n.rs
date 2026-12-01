@@ -163,6 +163,22 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         "scroll_mode" => ("滚动方式", "Scroll"),
         "scroll_pages" => ("翻页", "By page"),
         "scroll_smooth" => ("平滑滚动", "Smooth"),
+        // 图片入库压缩（档位只管新图，已有图靠重压按钮）。
+        "compress_tier" => ("图片压缩", "Image compression"),
+        "compress_tier_desc" => (
+            "无损逐像素相同；高保真（q90）与更小（q80）会丢细节，不可逆。jpg 与超大图保持原样，档位只管新图。",
+            "Lossless keeps every pixel; High (q90) and Smaller (q80) lose detail for good. JPEGs and very large images stay as they are. Applies to new images only.",
+        ),
+        "compress_lossless" => ("无损", "Lossless"),
+        "compress_high" => ("高保真", "High"),
+        "compress_small" => ("更小", "Smaller"),
+        "repack" => ("重压已有图片", "Recompress stored images"),
+        "repack_desc" => (
+            "按当前档位重做存量图片（同档位已处理过的会跳过），失败的单张跳过、原图不动。",
+            "Recompress stored images with the current setting. Images already done at this level are skipped; failures keep the original.",
+        ),
+        "repack_start" => ("开始重压", "Start"),
+        "repack_cancel" => ("停", "Stop"),
         "hotkey" => ("呼出快捷键", "Shortcut"),
         "rebind" => ("改键", "Change"),
         "capturing" => ("请按下新的组合键…", "Press the new shortcut…"),

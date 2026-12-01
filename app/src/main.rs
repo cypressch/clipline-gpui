@@ -91,6 +91,8 @@ fn run_app() {
     if let Err(err) = storage::prepare_dirs() {
         eprintln!("准备数据目录失败：{err}");
     }
+    // 上次交给系统看图器的临时 PNG 已经没用了（WebP 解码出的副本）。
+    platform::shell_open::clean_decoded_copies();
     // 先声明 DPI 感知，再创建窗口，否则 Windows 会按 150% 位图缩放我们的画面。
     win_frame::enable_per_monitor_dpi();
     // 单实例：已有进程在跑时直接退出，避免两个实例抢同一个全局快捷键。

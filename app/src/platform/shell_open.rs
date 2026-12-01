@@ -41,6 +41,60 @@ pub fn open_path(path: &Path) -> Result<(), String> {
     }
 }
 
+/// 用系统看图器打开一张图片。
+///
+/// 压缩后落盘的是 WebP，而老系统的「照片」可能不认。所以 WebP 先解成 PNG
+/// 落到临时目录再交给外壳——看图是只读行为，临时文件下次启动顺手清。
+pub fn open_image(path: &Path) -> Result<(), String> {
+    let ext = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "webp" {
+        return open_path(path);
+    }
+    let target = decodable_copy(path)?;
+    open_path(&target)
+}
+
+/// 清掉上次看图时解出来的临时 PNG（启动时调一次；正在用的那份删不掉也无所谓）。
+pub fn clean_decoded_copies() {
+    let dir = std::env::temp_dir().join("clipline-open");
+    if dir.is_dir() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// 把 WebP 解成 PNG 放到临时目录，返回那份 PNG 的路径。
+///
+/// 失败（读不出来、写不进去）就退回原文件：能不能打开交给外壳。
+fn decodable_copy(path: &Path) -> Result<std::path::PathBuf, String> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return Ok(path.to_path_buf());
+    };
+    let Ok(image) = image::load_from_memory(&bytes) else {
+        return Ok(path.to_path_buf());
+    };
+    let dir = std::env::temp_dir().join("clipline-open");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return Ok(path.to_path_buf());
+    }
+    // 名字带内容指纹：同一张图反复打开不必重复解码写盘。
+    let stem = crate::storage::db::asset::sha256_hex(&bytes);
+    let target = dir.join(format!("{}.png", &stem[..16]));
+    if !target.exists() {
+        let mut buffer = std::io::Cursor::new(Vec::new());
+        if image.write_to(&mut buffer, image::ImageFormat::Png).is_err() {
+            return Ok(path.to_path_buf());
+        }
+        if std::fs::write(&target, buffer.into_inner()).is_err() {
+            return Ok(path.to_path_buf());
+        }
+    }
+    Ok(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

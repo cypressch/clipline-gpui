@@ -33,7 +33,7 @@ use std::os::windows::ffi::OsStrExt;
 
 use crate::storage;
 use crate::storage::db;
-use crate::storage::db::asset::AssetKind;
+use crate::storage::db::asset::{AssetKind, NewAsset};
 
 mod organize;
 mod source;
@@ -162,9 +162,12 @@ impl Watcher {
                 if consume_suppressed(&format!("img:{sig}")) {
                     self.last_image_sig = sig;
                 } else if sig != self.last_image_sig {
-                    // 位图没有原格式，编成 PNG 落盘（名字：剪贴板图片.png）。
+                    // 位图没有原格式，先编成 PNG 作为「原件」，再按档位压。
                     match RawImage::from_rgba(&rgba, width, height) {
-                        Ok(payload) => self.hang_image(payload, width, height, sig),
+                        Ok(mut payload) => {
+                            payload.compress(&rgba, width, height, false, false);
+                            self.hang_image(payload, width, height, sig)
+                        }
                         Err(err) => eprintln!("截图编码 PNG 失败：{err}"),
                     }
                 }
@@ -502,12 +505,15 @@ fn read_files() -> Option<Vec<PathBuf>> {
     }
 }
 
-/// 一张要落盘的图片：**原始编码字节** + 扩展名 + 给搜索用的名字。
+/// 一张要落盘的图片：**字节** + 扩展名 + 给搜索用的名字。
 ///
 /// 为什么留字节：主人要求「图片落盘保留原格式」。
-/// - 剪贴板里是文件（CF_HDROP）→ 直接存原文件字节，jpg 还是 jpg；
+/// - 剪贴板里是文件（CF_HDROP）→ 读原文件字节，jpg 还是 jpg；
 /// - 剪贴板里只有位图（CF_DIB / CF_BITMAP，截图、复制像素）→ **没有原格式可留**，
-///   编码成 PNG（无损，比存原始 DIB 小一个量级），名字叫「剪贴板图片.png」。
+///   编码成 PNG，名字叫「剪贴板图片.png」。
+///
+/// 落盘前会按设置里的档位重编码（见 `storage::compress`）：能压小的换 WebP，
+/// 压不动的保留原字节。`name` 始终是用户看到的名字，跟实际落盘格式无关。
 #[derive(Clone)]
 pub struct RawImage {
     /// 落盘用的字节。
@@ -516,6 +522,12 @@ pub struct RawImage {
     pub ext: String,
     /// 卡片正文（`item.text` / `preview`）：文件名带扩展名，例如 `xxx.jpg`。
     pub name: String,
+    /// 压缩态：kept / lossless / lossy。
+    pub codec: String,
+    /// 压缩前的字节数（没压 org 0）。
+    pub orig_bytes: u64,
+    /// 压缩前的扩展名（没压为空）。
+    pub orig_ext: String,
 }
 
 impl RawImage {
@@ -539,7 +551,14 @@ impl RawImage {
                 })
             })
             .unwrap_or_else(|| "png".to_string());
-        Self { bytes, ext, name }
+        Self {
+            bytes,
+            ext,
+            name,
+            codec: storage::compress::Codec::Kept.key().to_string(),
+            orig_bytes: 0,
+            orig_ext: String::new(),
+        }
     }
 
     /// 用法：剪贴板只给了位图（截图 / 复制像素）——编成 PNG，名字固定为「剪贴板图片.png」。
@@ -549,7 +568,42 @@ impl RawImage {
             bytes,
             ext: "png".to_string(),
             name: "剪贴板图片.png".to_string(),
+            codec: storage::compress::Codec::Kept.key().to_string(),
+            orig_bytes: 0,
+            orig_ext: String::new(),
         })
+    }
+
+    /// 按当前档位就地重编码；用不上就保持原样（只把压缩态记成 kept）。
+    ///
+    /// `rgba` 是已解码像素，`animated` 只对 GIF 有意义。名字不改——卡片上还是用户
+    /// 原来看见的那串文件名，格式行另按实际落盘格式显示。
+    fn compress(&mut self, rgba: &[u8], width: u32, height: u32, sixteen_bit: bool, animated: bool) {
+        const KNOWN: [&str; 7] = ["png", "bmp", "gif", "jpg", "jpeg", "jfif", "webp"];
+        let Some(ext) = KNOWN.iter().copied().find(|known| *known == self.ext) else {
+            return;
+        };
+        let tier = storage::image_compress();
+        let Some(out) = storage::compress::compress(
+            rgba,
+            width,
+            height,
+            ext,
+            &self.bytes,
+            tier,
+            sixteen_bit,
+            animated,
+        ) else {
+            self.codec = storage::compress::Codec::Kept.key().to_string();
+            self.orig_bytes = 0;
+            self.orig_ext.clear();
+            return;
+        };
+        self.orig_bytes = self.bytes.len() as u64;
+        self.orig_ext = std::mem::take(&mut self.ext);
+        self.bytes = out.bytes;
+        self.ext = out.ext.to_string();
+        self.codec = out.codec.key().to_string();
     }
 }
 
@@ -557,21 +611,37 @@ impl RawImage {
 ///
 /// 这类内容在剪贴板里只有 CF_HDROP、没有 CF_DIB，必须自己读文件，
 /// 否则一张图会被当成文件卡，绳上只剩文件名。
-/// 返回（要落盘的原始字节，宽，高，像素哈希）——像素哈希给去重用。
+/// 返回（要落盘的图片、宽、高、像素哈希）——像素哈希给去重用。
 fn read_image_file(files: &[PathBuf]) -> Option<(RawImage, u32, u32, u64)> {
     if files.len() != 1 || !is_image_path(&files[0]) {
         return None;
     }
     let bytes = std::fs::read(&files[0]).ok()?;
-    let decoded = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let decoded = image::load_from_memory(&bytes).ok()?;
+    let sixteen_bit = is_sixteen_bit(decoded.color());
+    let decoded = decoded.to_rgba8();
     let (width, height) = decoded.dimensions();
     if width == 0 || height == 0 {
         return None;
     }
     let rgba = decoded.into_raw();
     let signature = hash_image(&rgba);
-    // 去重用像素哈希，但落盘的是**原文件字节**（jpg 还是 jpg）。
-    Some((RawImage::from_file(&files[0], bytes), width, height, signature))
+    // 去重照旧按像素哈希；落盘字节按档位压过（JPEG 在无损档仍然原样存）。
+    let mut payload = RawImage::from_file(&files[0], bytes);
+    let animated = payload.ext == "gif" && storage::compress::gif_is_animated(&payload.bytes);
+    payload.compress(&rgba, width, height, sixteen_bit, animated);
+    Some((payload, width, height, signature))
+}
+
+/// 这个颜色类型是不是超过 8bit（转 WebP 会掉色深）。
+fn is_sixteen_bit(color: image::ColorType) -> bool {
+    matches!(
+        color,
+        image::ColorType::L16
+            | image::ColorType::La16
+            | image::ColorType::Rgb16
+            | image::ColorType::Rgba16
+    )
 }
 
 /// 按扩展名先筛一遍，免得把几百 MB 的视频当图片读进内存。
@@ -755,19 +825,14 @@ fn decode_dib(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     Some((rgba, width as u32, height.unsigned_abs()))
 }
 
-/// 把 RGBA 图片保存成 PNG，返回落盘路径。
 /// 把 RGBA 编码成 PNG 字节（按内容指纹落盘前先拿到字节）。
+///
+/// 实际实现在 `storage::compress`：压缩器与摄取两处共用一份编码参数。
 fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
-    let buffer = image::RgbaImage::from_raw(width, height, rgba.to_vec())
-        .ok_or_else(|| "图片尺寸与像素数据不匹配".to_string())?;
-    let mut bytes = std::io::Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(buffer)
-        .write_to(&mut bytes, image::ImageFormat::Png)
-        .map_err(|e| format!("编码 PNG 失败：{e}"))?;
-    Ok(bytes.into_inner())
+    storage::compress::encode_png(rgba, width, height)
 }
 
-/// 把一张图片存成内容寻址文件（**原格式字节**），返回 (绝对路径, asset.uid, 缩略图)。
+/// 把一张图片存成内容寻址文件，返回 (绝对路径, asset.uid, 缩略图)。
 ///
 /// 同一张图复制两次落到同一个文件（sha256 命名），表里也只占一条记录。
 fn save_image(
@@ -777,17 +842,24 @@ fn save_image(
 ) -> Result<(PathBuf, String, Option<(String, String)>), String> {
     let bytes = &payload.bytes;
     let root = storage::data_dir();
+    let tier = storage::image_compress().key();
     // 原图与缩略图在同一次拿锁里落盘：卡片只读缩略图，4K 截图的纹理内存
     // 从几十 MB 降到几百 KB。
     let registered = db::with(|db| {
         let asset = db.store_asset(
             &root,
-            AssetKind::Image,
-            "data/images",
-            bytes,
-            width,
-            height,
-            &payload.ext,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes,
+                width,
+                height,
+                ext: &payload.ext,
+                codec: &payload.codec,
+                orig_bytes: payload.orig_bytes,
+                orig_ext: &payload.orig_ext,
+                tier,
+            },
         )?;
         let thumb = crate::storage::db::asset::make_thumbnail(db, &root, &asset.uid);
         Some((asset, thumb))
@@ -921,7 +993,7 @@ pub fn copy_files(paths: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
-/// 把图片写回剪贴板（点击图片卡）：从落盘 PNG 读回，编码成 CF_DIB。
+/// 把图片写回剪贴板（点击图片卡）：从落盘文件读回（PNG / JPEG / WebP 都认），编码成 CF_DIB。
 pub fn copy_image(path: &std::path::Path) -> Result<(), String> {
     let image = image::open(path)
         .map_err(|err| format!("读取图片失败：{err}"))?
@@ -1110,19 +1182,27 @@ mod tests {
     /// 落盘字节是**原文件**（不再统一转 PNG），名字带扩展名给搜索用。
     #[test]
     fn reads_single_image_file() {
+        storage::set_image_compress_for_test(storage::compress::Tier::Lossless);
         let rgba = vec![10u8, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255];
         let png = encode_png(&rgba, 2, 2).unwrap();
         let path = temp_file("shot.png", &png);
         let (payload, width, height, _sig) = read_image_file(&[path]).expect("图片文件应能解码");
         assert_eq!((width, height), (2, 2));
-        assert_eq!(payload.bytes, png, "落盘字节必须还是原文件，不能重编码");
-        assert_eq!(payload.ext, "png");
+        // 默认无损档：PNG 会被压成 WebP，像素一点不差，名字还是用户那个。
+        assert_eq!(payload.ext, "webp", "无损档 PNG 转 WebP");
+        assert_eq!(payload.codec, "lossless");
+        assert_eq!(payload.orig_ext, "png");
         assert_eq!(payload.name, "shot.png");
+        let back = image::load_from_memory(&payload.bytes)
+            .expect("落盘字节应能解码")
+            .to_rgba8();
+        assert_eq!(back.as_raw(), &rgba, "无损档必须逐点相同");
     }
 
     /// jpg 文件落盘还是 jpg：扩展名/名字/字节都跟原文件走（这是「保留原格式」的关键一条）。
     #[test]
     fn keeps_jpeg_bytes_and_extension() {
+        storage::set_image_compress_for_test(storage::compress::Tier::Lossless);
         // 一张 1×1 的 jpeg（手写最小字节，避开编码器差异）。
         let jpeg: Vec<u8> = vec![
             0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01, 0x00,
@@ -1179,12 +1259,16 @@ mod tests {
     /// 壁纸级大图（2000×1300，报告里那张就是这尺寸）也要能一次解出来。
     #[test]
     fn reads_wallpaper_sized_png() {
+        storage::set_image_compress_for_test(storage::compress::Tier::Lossless);
         let (width, height) = (2000u32, 1300u32);
         let rgba = vec![200u8; (width * height * 4) as usize];
         let png = encode_png(&rgba, width, height).unwrap();
         let path = temp_file("wallpaper.png", &png);
         let (payload, w, h, _sig) = read_image_file(&[path]).expect("大图应能解码");
         assert_eq!((w, h), (width, height));
-        assert_eq!(payload.bytes.len(), png.len(), "落盘字节就是原 PNG");
+        // 纯色大图压得很狠，但像素得对得上（无损档的硬条件）。
+        assert!(payload.bytes.len() < png.len(), "纯色大图应该压小");
+        let back = image::load_from_memory(&payload.bytes).unwrap().to_rgba8();
+        assert_eq!(back.as_raw(), &rgba, "无损档必须逐点相同");
     }
 }

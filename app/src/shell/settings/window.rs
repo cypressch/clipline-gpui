@@ -171,6 +171,27 @@ impl Render for SettingsView {
             Page::General => self.page_general(content, &settings, lang, palette, cx),
         };
 
+        // 重压进度：跑着的时候每 250ms 刷一帧，跑完自己退。
+        if !self.repack_watching && crate::storage::repack::progress().running {
+            self.repack_watching = true;
+            cx.spawn(async move |this, cx| loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+                let keep = this.update(cx, |view, cx| {
+                    let running = crate::storage::repack::progress().running;
+                    if !running {
+                        view.repack_watching = false;
+                    }
+                    cx.notify();
+                    running
+                });
+                if !matches!(keep, Ok(true)) {
+                    break;
+                }
+            })
+            .detach();
+        }
         let page_title = current_page.title(lang);
         let subtitle = match lang {
             Lang::Zh => "改完点保存生效；取消会还原本次修改。",

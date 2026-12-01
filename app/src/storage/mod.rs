@@ -5,12 +5,14 @@
 //! 一级写不进去就退下一级（只读盘/Program Files 里也不能打不开程序）。
 //! 详细布局见 docs/STORAGE_SQLITE.md §2。
 
+pub mod compress;
 pub mod db;
 pub mod model;
+pub mod repack;
 pub mod timefmt;
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{atomic, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +67,9 @@ pub struct Settings {
     /// 老 settings.json 没这个键时必须回落木夹，所以单给一个函数做默认值。
     #[serde(default = "default_clip_style")]
     pub clip_style: String,
+    /// 图片入库压缩档位：lossless（默认）/ high（q90）/ small（q80）。
+    #[serde(default = "default_image_compress")]
+    pub image_compress: String,
 }
 
 /// `clip_style` 的默认值：木夹（与设计稿定稿一致）。
@@ -92,6 +97,11 @@ fn default_show_source() -> bool {
 /// 分类标记默认「顶部色带」。
 fn default_category_card_style() -> String {
     "band".to_string()
+}
+
+/// 图片压缩档位默认「无损」（不动作质，谁要同步谁自己改）。
+fn default_image_compress() -> String {
+    "lossless".to_string()
 }
 
 /// 备注常驻展示默认「纸底便签」。
@@ -134,6 +144,7 @@ impl Default for Settings {
             wind_gusts: false,
             reduced_motion: false,
             clip_style: default_clip_style(),
+            image_compress: default_image_compress(),
         }
     }
 }
@@ -151,6 +162,30 @@ fn cache_show_source(settings: &Settings) {
     SHOW_SOURCE.store(settings.show_source, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// 采购侧开关的进程内副本跟着设置走；图片压缩档位也一样（剪贴板线程每张图都要读）。
+static IMAGE_COMPRESS: OnceLock<atomic::AtomicU8> = OnceLock::new();
+
+/// 当前压缩档位（内存副本，读写设置时同步刷新）。
+pub fn image_compress() -> compress::Tier {
+    let slot = IMAGE_COMPRESS.get_or_init(|| atomic::AtomicU8::new(0));
+    compress::Tier::from_index(slot.load(atomic::Ordering::Relaxed))
+}
+
+/// 单测里钉死档位（默认进程内副本，不读 settings.json）。
+#[cfg(test)]
+pub fn set_image_compress_for_test(tier: compress::Tier) {
+    let slot = IMAGE_COMPRESS.get_or_init(|| atomic::AtomicU8::new(0));
+    slot.store(tier.index(), atomic::Ordering::Relaxed);
+}
+
+/// 把档位同步到内存副本。
+fn cache_image_compress(settings: &Settings) {
+    let slot = IMAGE_COMPRESS.get_or_init(|| atomic::AtomicU8::new(0));
+    slot.store(
+        compress::Tier::from_key(&settings.image_compress).index(),
+        atomic::Ordering::Relaxed,
+    );
+}
 /// 进程内缓存的数据根目录（只会探测一次，避免每次取路径都碰磁盘）。
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -242,6 +277,7 @@ pub fn load_settings() -> (Settings, Option<String>) {
         Ok(text) => match serde_json::from_str::<Settings>(&text) {
             Ok(settings) => {
                 cache_show_source(&settings);
+                cache_image_compress(&settings);
                 (settings, None)
             }
             Err(err) => (Settings::default(), Some(format!("settings.json 解析失败：{err}"))),
@@ -258,6 +294,7 @@ pub fn save_settings(settings: &Settings) -> Result<(), String> {
     let result = std::fs::write(settings_path(), text).map_err(|e| format!("写入 settings.json 失败：{e}"));
     if result.is_ok() {
         cache_show_source(settings);
+        cache_image_compress(settings);
     }
     result
 }

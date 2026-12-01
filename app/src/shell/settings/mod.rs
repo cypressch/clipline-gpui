@@ -81,6 +81,8 @@ pub struct SettingsView {
     font_page: usize,
     /// 正在拖边框改大小的状态（None 表示没在拖）。
     resize: Option<resize::ResizeDrag>,
+    /// 是否已经开过重压进度刷新循环（只在跑的时候刷，跑完自己退）。
+    repack_watching: bool,
 }
 
 impl SettingsView {
@@ -115,6 +117,7 @@ impl SettingsView {
             _font_sub,
             font_page: 0,
             resize: None,
+            repack_watching: false,
         }
     }
 

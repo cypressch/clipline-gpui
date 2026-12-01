@@ -573,6 +573,7 @@ fn content_hash_for_id(db: &Db, id: u64, text: &str) -> u64 {
 #[cfg(test)]
 mod item_tests {
     use super::*;
+    use crate::storage::db::asset::NewAsset;
     use crate::storage::db::asset::AssetKind;
 
     /// 每个用例一个临时目录，库文件与图片都落在里面。
@@ -739,7 +740,21 @@ mod item_tests {
         let (root, mut db) = temp_db("refs");
         let bytes = b"png-bytes-here";
         let asset = db
-            .store_asset(&root, AssetKind::Image, "data/images", bytes, 4, 4, "png")
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes: bytes,
+                width: 4,
+                height: 4,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
             .unwrap();
         // 登记资源本身不计引用，插入卡片算一次引用。
         let mut item = ClipItem::fresh(
@@ -821,10 +836,38 @@ mod item_tests {
     fn thumb_path_roundtrip_and_refs() {
         let (root, mut db) = temp_db("thumb");
         let image = db
-            .store_asset(&root, AssetKind::Image, "data/images", b"fake-png", 800, 600, "png")
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes: b"fake-png",
+                width: 800,
+                height: 600,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
             .unwrap();
         let thumb = db
-            .store_asset(&root, AssetKind::Thumb, "data/images/thumb", b"fake-thumb", 300, 225, "png")
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Thumb,
+                bucket: "data/images/thumb",
+                bytes: b"fake-thumb",
+                width: 300,
+                height: 225,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
             .unwrap();
         let mut item = ClipItem::fresh(
             9,

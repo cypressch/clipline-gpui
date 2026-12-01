@@ -94,6 +94,8 @@ impl Db {
     /// 判断依据是列而不是版本号：v1 建的库一定有 `item.source`，v2 没有。
     /// 升级前先 `VACUUM INTO` 一份整库快照留底（迁移动的是表结构，出错就换回来）。
     fn upgrade(&mut self, path: &Path) -> rusqlite::Result<()> {
+        // 补列：只加不搬数据，不用留底。
+        self.add_missing_columns();
         // v2 → v3：分类加「预设色板序号」一列（表结构升级，同样先留底）。
         if self.has_column("category", "name") && !self.has_column("category", "color") {
             self.backup_before_upgrade(path);
@@ -270,6 +272,25 @@ impl Db {
             return false;
         };
         rows.flatten().any(|name| name == column)
+    }
+
+    /// 图片压缩相关的四列：只加不搬数据，失败也不阻断启动（当成没这几列就是了）。
+    fn add_missing_columns(&self) {
+        let columns = [
+            ("asset", "codec", "TEXT NOT NULL DEFAULT 'kept'"),
+            ("asset", "orig_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            ("asset", "orig_ext", "TEXT NOT NULL DEFAULT ''"),
+            ("asset", "repack_tier", "TEXT NOT NULL DEFAULT ''"),
+        ];
+        for (table, column, decl) in columns {
+            if self.has_column(table, column) {
+                continue;
+            }
+            let sql = format!("ALTER TABLE {table} ADD COLUMN {column} {decl};");
+            if let Err(err) = self.conn.execute_batch(&sql) {
+                eprintln!("补列 {table}.{column} 失败：{err}");
+            }
+        }
     }
 
     /// 当前连接的 journal_mode，验收和排查用（WAL / delete）。

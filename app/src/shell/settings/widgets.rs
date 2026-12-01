@@ -117,8 +117,9 @@ pub(crate) fn row_desc_with_hint(
         .child(control)
 }
 
-pub(crate) fn row_desc(label: &str, desc: &str, control: impl IntoElement) -> impl IntoElement {
+pub(crate) fn row_desc(label: &str, desc: impl Into<String>, control: impl IntoElement) -> impl IntoElement {
     let palette = current_palette();
+    let desc: String = desc.into();
     div()
         .flex()
         .items_center()
@@ -135,10 +136,36 @@ pub(crate) fn row_desc(label: &str, desc: &str, control: impl IntoElement) -> im
                     div()
                         .text_size(px(11.5))
                         .text_color(palette.ink_soft)
-                        .child(desc.to_string()),
+                        .child(desc),
                 ),
         )
         .child(control)
+}
+
+/// 设置页的小按钮：强调色实底胶囊，用在「重压」这类一次性动作上。
+pub(crate) fn button(
+    id: &str,
+    label: &str,
+    palette: Palette,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(ElementId::Name(id.into()))
+        .h(px(26.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .bg(palette.accent)
+        .text_color(rgb(0xFFFFFF))
+        .text_size(px(12.))
+        .rounded_tl(px(999.))
+        .rounded_tr(px(999.))
+        .rounded_bl(px(999.))
+        .rounded_br(px(999.))
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.9))
+        .on_click(move |event, window, cx| on_click(event, window, cx))
+        .child(label.to_string())
 }
 
 /// 简单的分段按钮组：选中项高亮。

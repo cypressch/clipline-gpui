@@ -102,6 +102,10 @@ CREATE TABLE IF NOT EXISTS asset (
   height     INTEGER NOT NULL DEFAULT 0,      -- 像素高
   bytes      INTEGER NOT NULL DEFAULT 0,      -- 文件字节数
   ref_count  INTEGER NOT NULL DEFAULT 1,      -- 【冗余】被引用次数：图标 = 多少个应用用，原图 = 多少张卡片用
+  codec      TEXT    NOT NULL DEFAULT 'kept', -- kept 原字节 / lossless WebP 无损 / lossy WebP 有损
+  orig_bytes INTEGER NOT NULL DEFAULT 0,      -- 压缩前的字节数（未压则为 0，卡片上展示节省量用）
+  orig_ext   TEXT    NOT NULL DEFAULT '',     -- 压缩前的扩展名
+  repack_tier TEXT   NOT NULL DEFAULT '',     -- 上次按哪个档位评估过；与当前档位相同就不重扫
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   rev        INTEGER NOT NULL DEFAULT 1,
@@ -119,6 +123,8 @@ CREATE INDEX IF NOT EXISTS idx_item_dedupe   ON item(kind, content_hash) WHERE d
 CREATE INDEX IF NOT EXISTS idx_item_category ON item(category_id, ts DESC) WHERE deleted_at IS NULL;
 -- 同步拉水位
 CREATE INDEX IF NOT EXISTS idx_item_sync     ON item(updated_at);
+-- 存量重压：按档位找还没评估过的原图（只扫存活行）
+CREATE INDEX IF NOT EXISTS idx_asset_repack  ON asset(repack_tier) WHERE deleted_at IS NULL AND kind = 1;
 -- 来源应用按名字去重（upsert 靠它）
 CREATE UNIQUE INDEX IF NOT EXISTS idx_source_app_name ON source_app(name);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_source_app_uid  ON source_app(uid);

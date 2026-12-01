@@ -25,7 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PWSTR;
 
 use crate::storage;
-use crate::storage::db::{self, asset::AssetKind};
+use crate::storage::db::{self, asset::{AssetKind, NewAsset}};
 
 pub(super) fn clipboard_source() -> (Option<String>, Option<PathBuf>, String) {
     unsafe {
@@ -103,7 +103,21 @@ fn source_icon_png(exe: &std::path::Path, stem: &str) -> Option<(PathBuf, String
     let _ = std::fs::remove_file(&temp);
     let root = storage::data_dir();
     let asset = db::with(|db| {
-        db.store_asset(&root, AssetKind::Icon, "data/icons", &bytes, 0, 0, "png")
+        db.store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Icon,
+                bucket: "data/icons",
+                bytes: &bytes,
+                width: 0,
+                height: 0,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
     })
     .flatten()?;
     let path = root.join(asset.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));

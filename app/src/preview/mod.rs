@@ -295,10 +295,19 @@ impl PreviewCard {
         } else {
             target.name.clone()
         };
-        let format = std::path::Path::new(&name)
+        // 格式行按**实际落盘格式**显示：压过的图卡片名还是原名（截图仍是
+        // 「剪贴板图片.png」），但磁盘上已经是 WebP，这里要说真话。
+        let format = target
+            .path
             .extension()
             .and_then(|ext| ext.to_str())
             .map(|ext| ext.to_ascii_uppercase())
+            .or_else(|| {
+                std::path::Path::new(&name)
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| ext.to_ascii_uppercase())
+            })
             .unwrap_or_else(|| "—".to_string());
         // 适配与居中都用同一份工作区（逻辑像素）。
         let base = card_size((width, height), crate::platform::win_frame::primary_work_area_logical());
@@ -970,7 +979,7 @@ impl Render for PreviewCard {
                     .on_click(cx.listener(move |_this, _event, _window, _cx| {
                         // 看图器立刻抢前台，用户下一步就是点它：这几下不算「点绳子外面」。
                         crate::platform::global_click::keep_open_for(1500);
-                        if let Err(err) = crate::platform::shell_open::open_path(&path) {
+                        if let Err(err) = crate::platform::shell_open::open_image(&path) {
                             eprintln!("用系统看图器打开失败：{err}");
                         }
                     })),

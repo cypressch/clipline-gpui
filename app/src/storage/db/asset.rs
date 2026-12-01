@@ -52,6 +52,48 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 
+/// 要登记的一份资源。
+///
+/// 平铺成字段而不是九个位置参数：多了压缩相关的三四个之后已经读不动了。
+pub struct NewAsset<'a> {
+    /// 资源种类。
+    pub kind: AssetKind,
+    /// 相对子目录，如 `data/images` / `data/icons`。
+    pub bucket: &'a str,
+    /// 文件字节。
+    pub bytes: &'a [u8],
+    /// 像素宽。
+    pub width: u32,
+    /// 像素高。
+    pub height: u32,
+    /// 落盘扩展名。
+    pub ext: &'a str,
+    /// `kept` / `lossless` / `lossy`（见 `storage::compress::Codec`）。
+    pub codec: &'a str,
+    /// 压缩前的字节数；没压就是 0。
+    pub orig_bytes: u64,
+    /// 压缩前的扩展名；没压就是空串。
+    pub orig_ext: &'a str,
+    /// 登记时的档案档位，记进 `repack_tier`，重压任务据此跳过。
+    pub tier: &'a str,
+}
+
+/// 一张待重压的原图。
+pub struct RepackRow {
+    /// 资源 uid。
+    pub uid: String,
+    /// 相对路径。
+    pub rel_path: String,
+    /// 内容指纹。
+    pub sha256: String,
+    /// 当前扩展名。
+    pub ext: String,
+    /// 像素宽。
+    pub width: u32,
+    /// 像素高。
+    pub height: u32,
+}
+
 /// 缩略图最大宽度：卡片只有一百多像素宽，300 足够 2 倍屏用。
 pub const THUMB_WIDTH: u32 = 300;
 
@@ -98,12 +140,18 @@ pub fn make_thumbnail(
     // 3) 登记成资源（kind = 2），同一张缩略图只落一份
     let asset = db.store_asset(
         root,
-        AssetKind::Thumb,
-        "data/images/thumb",
-        &png.into_inner(),
-        thumb_width,
-        thumb_height,
-        "png",
+        NewAsset {
+            kind: AssetKind::Thumb,
+            bucket: "data/images/thumb",
+            bytes: &png.into_inner(),
+            width: thumb_width,
+            height: thumb_height,
+            ext: "png",
+            codec: "kept",
+            orig_bytes: 0,
+            orig_ext: "",
+            tier: "",
+        },
     )?;
     Some((asset.uid, asset.rel_path))
 }
@@ -124,25 +172,94 @@ fn mime_of(ext: &str) -> String {
 impl Db {
     /// 把一份图片字节登记成资源，返回它的 uid 与相对路径。
     ///
-    /// - `ext`：落盘扩展名（小写、不含点）。图片保留原格式时传 `jpg` / `webp` 之类；
-    ///   缩略图、图标、旧数据都是 `png`。**老库里已经写成 .png 的行不受影响**：
-    ///   路径存在 `asset.rel_path` 里，读的时候不重新拼。
+    /// - `ext`：落盘扩展名（小写、不含点）。压缩后是 `webp`，保留原格式时是
+    ///   `jpg` / `png` 之类；缩略图、图标、旧数据都是 `png`。**老库里已经写成
+    ///   `.png` 的行不受影响**：路径存在 `asset.rel_path` 里，读的时候不重新拼。
     /// - `root`：数据根目录（测试可传临时目录）；
-    /// - `bucket`：相对子目录，如 `data/images` / `data/icons`；
     /// - 文件已存在就不再写（内容寻址，同名即同内容）；
     /// - 同一份内容再次登记时复用同一条记录；
     /// - `ref_count` 的语义是「有多少张卡片在引用它」，所以登记本身**不计**引用，
     ///   由 `insert_item` 加一、删卡减一——这样 GC 的判据（== 0）才准。
-    pub fn store_asset(
-        &mut self,
+    pub fn store_asset(&mut self, root: &Path, input: NewAsset) -> Option<Asset> {
+        let NewAsset {
+            kind,
+            bucket,
+            bytes,
+            width,
+            height,
+            ext,
+            codec,
+            orig_bytes,
+            orig_ext,
+            tier,
+        } = input;
+        let (rel_path, sha) = self.write_blob(root, kind, bucket, bytes, ext)?;
+        let code = kind.code();
+        let width = width as i64;
+        let height = height as i64;
+        // 同内容同尺寸同种类 → 复用旧记录（压缩态与档位跟着最新一次走）。
+        let existing: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT uid FROM asset WHERE sha256 = ?1 AND kind = ?2 AND width = ?3 AND deleted_at IS NULL",
+                rusqlite::params![sha, code, width],
+                |row| row.get(0),
+            )
+            .ok();
+        if let Some(uid) = existing {
+            let _ = self.conn.execute(
+                "UPDATE asset SET updated_at = ?1, codec = ?2, orig_bytes = ?3, orig_ext = ?4, repack_tier = ?5
+                 WHERE uid = ?6 AND deleted_at IS NULL",
+                rusqlite::params![now_ms(), codec, orig_bytes as i64, orig_ext, tier, uid],
+            );
+            return Some(Asset {
+                uid,
+                rel_path,
+                sha256: sha,
+            });
+        }
+
+        let uid = super::new_uid();
+        let now = now_ms();
+        let mime = mime_of(ext);
+        self.conn
+            .execute(
+                "INSERT INTO asset(uid, sha256, kind, rel_path, mime, width, height, bytes, ref_count,
+                                   codec, orig_bytes, orig_ext, repack_tier, created_at, updated_at)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10, ?11, ?12, ?13, ?13)",
+                rusqlite::params![
+                    uid,
+                    sha,
+                    code,
+                    rel_path,
+                    mime,
+                    width,
+                    height,
+                    bytes.len() as i64,
+                    codec,
+                    orig_bytes as i64,
+                    orig_ext,
+                    tier,
+                    now
+                ],
+            )
+            .ok()?;
+        Some(Asset {
+            uid,
+            rel_path,
+            sha256: sha,
+        })
+    }
+
+    /// 把字节写进内容寻址目录，返回 (相对路径, 指纹)。文件已存在就不重写。
+    fn write_blob(
+        &self,
         root: &Path,
         kind: AssetKind,
         bucket: &str,
         bytes: &[u8],
-        width: u32,
-        height: u32,
         ext: &str,
-    ) -> Option<Asset> {
+    ) -> Option<(String, String)> {
         let sha = sha256_hex(bytes);
         // 图标量少且按进程复用，直接平铺；图片按前两位分 256 个桶，避免单目录上万文件。
         let rel_path = match kind {
@@ -159,47 +276,138 @@ impl Db {
             std::fs::write(&tmp, bytes).ok()?;
             std::fs::rename(&tmp, &absolute).ok()?;
         }
+        Some((rel_path, sha))
+    }
 
-        let code = kind.code();
-        let width = width as i64;
-        let height = height as i64;
-        // 同内容同尺寸同种类 → 复用旧记录。
-        let existing: Option<String> = self
+    /// 相对路径里的扩展名（小写、不含点）；读不出来就是空串。
+    fn ext_of_rel_path(rel_path: &str) -> String {
+        rel_path
+            .rsplit_once('.')
+            .map(|(_, ext)| ext.to_ascii_lowercase())
+            .unwrap_or_default()
+    }
+
+    /// 按当前档位找出还没评估过的原图，大图排前面（先省大的）。
+    ///
+    /// 只扫存活行；`kind = 1` 只要原图，图标与缩略图不压。
+    pub fn assets_to_repack(&self, tier: &str) -> Vec<RepackRow> {
+        let mut rows = Vec::new();
+        let Ok(mut statement) = self.conn.prepare(
+            "SELECT uid, rel_path, sha256, width, height FROM asset
+             WHERE kind = 1 AND deleted_at IS NULL AND repack_tier <> ?1
+             ORDER BY bytes DESC",
+        ) else {
+            return rows;
+        };
+        let Ok(mapped) = statement.query_map([tier], |row| {
+            Ok(RepackRow {
+                uid: row.get(0)?,
+                rel_path: row.get(1)?,
+                sha256: row.get(2)?,
+                ext: String::new(),
+                width: row.get::<_, i64>(3)?.max(0) as u32,
+                height: row.get::<_, i64>(4)?.max(0) as u32,
+            })
+        }) else {
+            return rows;
+        };
+        for mut row in mapped.flatten() {
+            row.ext = Self::ext_of_rel_path(&row.rel_path);
+            rows.push(row);
+        }
+        rows
+    }
+
+    /// 记一笔「这张图在当前档位下不用压」（已经是最优格式，或超出能力范围）。
+    pub fn mark_repack_skipped(&mut self, uid: &str, tier: &str) {
+        let _ = self.conn.execute(
+            "UPDATE asset SET repack_tier = ?1, updated_at = ?2 WHERE uid = ?3",
+            rusqlite::params![tier, now_ms(), uid],
+        );
+    }
+
+    /// 把一条资源换成压缩后的字节：写新文件 → 改行 → 删旧文件（没别人用才删）。
+    ///
+    /// 成功返回旧文件的相对路径；失败时数据库与磁盘都还是旧的。
+    #[allow(clippy::too_many_arguments)]
+    pub fn replace_asset_bytes(
+        &mut self,
+        root: &Path,
+        uid: &str,
+        bytes: &[u8],
+        ext: &str,
+        codec: &str,
+        orig_bytes: u64,
+        orig_ext: &str,
+        tier: &str,
+    ) -> Option<String> {
+        let (old_rel, old_sha, kind): (String, String, i64) = self
             .conn
             .query_row(
-                "SELECT uid FROM asset WHERE sha256 = ?1 AND kind = ?2 AND width = ?3 AND deleted_at IS NULL",
-                rusqlite::params![sha, code, width],
-                |row| row.get(0),
-            )
-            .ok();
-        if let Some(uid) = existing {
-            let _ = self.conn.execute(
-                "UPDATE asset SET updated_at = ?1 WHERE uid = ?2 AND deleted_at IS NULL",
-                rusqlite::params![now_ms(), uid],
-            );
-            return Some(Asset {
-                uid,
-                rel_path,
-                sha256: sha,
-            });
-        }
-
-        let uid = super::new_uid();
-        let now = now_ms();
-        let mime = mime_of(ext);
-        self.conn
-            .execute(
-                "INSERT INTO asset(uid, sha256, kind, rel_path, mime, width, height, bytes, ref_count,
-                                   created_at, updated_at)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?9)",
-                rusqlite::params![uid, sha, code, rel_path, mime, width, height, bytes.len() as i64, now],
+                "SELECT rel_path, sha256, kind FROM asset WHERE uid = ?1",
+                [uid],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .ok()?;
-        Some(Asset {
-            uid,
-            rel_path,
-            sha256: sha,
-        })
+        let (kind, bucket) = match kind {
+            0 => (AssetKind::Icon, "data/icons"),
+            2 => (AssetKind::Thumb, "data/images/thumb"),
+            _ => (AssetKind::Image, "data/images"),
+        };
+        let (rel_path, sha) = self.write_blob(root, kind, bucket, bytes, ext)?;
+        let changed = match self
+            .conn
+            .execute(
+                "UPDATE asset SET rel_path = ?1, sha256 = ?2, mime = ?3, bytes = ?4,
+                        codec = ?5, orig_bytes = ?6, orig_ext = ?7, repack_tier = ?8, updated_at = ?9
+                 WHERE uid = ?10",
+                rusqlite::params![
+                    rel_path,
+                    sha,
+                    mime_of(ext),
+                    bytes.len() as i64,
+                    codec,
+                    orig_bytes as i64,
+                    orig_ext,
+                    tier,
+                    now_ms(),
+                    uid
+                ],
+            ) {
+            Ok(changed) => changed,
+            Err(err) => {
+                eprintln!("换资源字节失败（{uid}）：{err}");
+                return None;
+            }
+        };
+        if changed == 0 {
+            eprintln!("换资源字节没命中任何行（{uid}）");
+            return None;
+        }
+        // 旧文件：没有别的存活行还在用才删（同内容多行共享一份文件）。
+        if old_rel != rel_path && !self.sha_in_use(&old_sha, &old_rel) {
+            self.remove_blob(root, &old_rel);
+        }
+        Some(old_rel)
+    }
+
+    /// 这个指纹（或这个路径）还有没有存活行在用。
+    fn sha_in_use(&self, sha: &str, rel_path: &str) -> bool {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*) FROM asset
+                 WHERE deleted_at IS NULL AND (sha256 = ?1 OR rel_path = ?2)",
+                rusqlite::params![sha, rel_path],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+            > 0
+    }
+
+    /// 删掉一份没人引用的文件（失败就算了，留个孤儿文件不影响正确性）。
+    fn remove_blob(&self, root: &Path, rel_path: &str) {
+        let absolute = root.join(rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let _ = std::fs::remove_file(absolute);
     }
 
     /// 给一条已存在的资源加减引用计数（删卡时用 -1）。
@@ -266,10 +474,38 @@ mod asset_tests {
         let mut db = Db::open_at(&db_path).unwrap();
         let bytes = b"\x89PNG\r\n\x1a\nfake-png-payload";
         let first = db
-            .store_asset(&root, AssetKind::Image, "data/images", bytes, 10, 20, "png")
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes: bytes,
+                width: 10,
+                height: 20,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
             .expect("首次登记");
         let second = db
-            .store_asset(&root, AssetKind::Image, "data/images", bytes, 10, 20, "png")
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes: bytes,
+                width: 10,
+                height: 20,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
             .expect("再次登记");
         assert_eq!(first.uid, second.uid, "同内容必须复用同一条记录");
         assert_eq!(first.rel_path, second.rel_path);
@@ -298,7 +534,21 @@ mod asset_tests {
         let mut png = std::io::Cursor::new(Vec::new());
         image.write_to(&mut png, image::ImageFormat::Png).unwrap();
         let original = db
-            .store_asset(&root, AssetKind::Image, "data/images", &png.into_inner(), 800, 600, "png")
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes: &png.into_inner(),
+                width: 800,
+                height: 600,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
             .unwrap();
         let (thumb_uid, thumb_rel) = make_thumbnail(&mut db, &root, &original.uid).expect("应能出缩略图");
         assert!(thumb_rel.contains("data/images/thumb/"), "落点：{thumb_rel}");
@@ -317,7 +567,21 @@ mod asset_tests {
         let db_path = root.join("t.sqlite3");
         let mut db = Db::open_at(&db_path).unwrap();
         let asset = db
-            .store_asset(&root, AssetKind::Icon, "data/icons", b"icon-bytes", 32, 32, "png")
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Icon,
+                bucket: "data/icons",
+                bytes: b"icon-bytes",
+                width: 32,
+                height: 32,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
             .unwrap();
         db.bump_asset(&asset.uid, -1);
         db.bump_asset(&asset.uid, -1);
@@ -332,13 +596,254 @@ mod asset_tests {
         let db_path = root.join("t.sqlite3");
         let mut db = Db::open_at(&db_path).unwrap();
         let a = db
-            .store_asset(&root, AssetKind::Image, "data/images", b"aaaa", 1, 1, "png")
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes: b"aaaa",
+                width: 1,
+                height: 1,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
             .unwrap();
         let b = db
-            .store_asset(&root, AssetKind::Image, "data/images", b"bbbb", 1, 1, "png")
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes: b"bbbb",
+                width: 1,
+                height: 1,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
             .unwrap();
         assert_ne!(a.uid, b.uid);
         assert_ne!(a.rel_path, b.rel_path);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    /// 重压换字节：新文件落盘、行改成新路径、旧文件没人用就删掉。
+    #[test]
+    fn replace_asset_bytes_swaps_path_and_drops_old_file() {
+        let root = temp_root("repack");
+        let db_path = root.join("t.sqlite3");
+        let mut db = Db::open_at(&db_path).unwrap();
+        let old = b"old-png-bytes";
+        let asset = db
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes: old,
+                width: 4,
+                height: 4,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
+            .unwrap();
+        let old_file = root.join(asset.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        assert!(old_file.exists());
+        let new = b"new-webp-bytes";
+        let removed = db
+            .replace_asset_bytes(&root, &asset.uid, new, "webp", "lossless", old.len() as u64, "png", "lossless")
+            .expect("替换应成功");
+        assert_eq!(removed, asset.rel_path);
+        assert!(!old_file.exists(), "旧文件应被删掉");
+        let (rel, codec, ext, orig): (String, String, String, i64) = db
+            .conn
+            .query_row(
+                "SELECT rel_path, codec, orig_ext, orig_bytes FROM asset WHERE uid = ?1",
+                [&asset.uid],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert!(rel.ends_with(".webp"), "落点：{rel}");
+        assert_eq!(codec, "lossless");
+        assert_eq!(orig, old.len() as i64);
+        assert!(ext == "png");
+        let new_file = root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        assert!(new_file.exists(), "新文件应在");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 两张卡片共用同一份文件时，换其中一张不能把另一张还在用的文件删掉。
+    #[test]
+    fn replace_keeps_file_other_rows_still_use() {
+        let root = temp_root("repack-shared");
+        let db_path = root.join("t.sqlite3");
+        let mut db = Db::open_at(&db_path).unwrap();
+        let bytes = b"shared-bytes";
+        let mut uids = Vec::new();
+        // 同内容同种类同宽会复用同一条记录：换个宽度才能拿到两条指向同一份文件的记录。
+        for width in [4u32, 5] {
+            let asset = db
+                .store_asset(
+                &root,
+                NewAsset {
+                    kind: AssetKind::Image,
+                    bucket: "data/images",
+                    bytes,
+                    width,
+                    height: 6,
+                    ext: "png",
+                    codec: "kept",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "",
+                },
+            )
+                .unwrap();
+            uids.push(asset);
+        }
+        let first = &uids[0];
+        let file = root.join(first.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        assert!(file.exists());
+        db.replace_asset_bytes(&root, &first.uid, b"recompressed", "webp", "lossless", 12, "png", "lossless")
+            .expect("替换应成功");
+        assert!(file.exists(), "另一条记录还在用这份文件，不能删");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 按档位挑待重压的图：评估过的跳过，换了档位才再进来。
+    #[test]
+    fn assets_to_repack_respects_tier() {
+        let root = temp_root("repack-list");
+        let db_path = root.join("t.sqlite3");
+        let mut db = Db::open_at(&db_path).unwrap();
+        db.store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes: b"bigger-image-bytes",
+                width: 10,
+                height: 10,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "lossless",
+            },
+        )
+        .unwrap();
+        assert!(
+            db.assets_to_repack("lossless").is_empty(),
+            "同档位已评估过，不再排队"
+        );
+        assert_eq!(db.assets_to_repack("high").len(), 1, "换档位要重新排队");
+        let rows = db.assets_to_repack("high");
+        assert_eq!(rows[0].ext, "png", "扩展名从 rel_path 里读");
+        assert_eq!((rows[0].width, rows[0].height), (10, 10));
+        // 标过之后同档位也不再来。
+        db.mark_repack_skipped(&rows[0].uid, "high");
+        assert!(db.assets_to_repack("high").is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    /// 老库（没有压缩四列）打开时自动补列，已有行的 codec 落默认 kept、repack_tier 为空。
+    #[test]
+    fn opens_old_db_and_adds_compress_columns() {
+        let root = temp_root("upgrade-compress");
+        let db_path = root.join("t.sqlite3");
+        {
+            let mut db = Db::open_at(&db_path).unwrap();
+            db.store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes: b"old-row",
+                width: 3,
+                height: 3,
+                ext: "png",
+                codec: "lossless",
+                orig_bytes: 8,
+                orig_ext: "png",
+                tier: "lossless",
+            },
+        )
+            .unwrap();
+            // 模拟上一版库：先摘索引，再去掉这四列。
+            db.conn
+                .execute_batch("DROP INDEX IF EXISTS idx_asset_repack;")
+                .unwrap();
+            for column in ["codec", "orig_bytes", "orig_ext", "repack_tier"] {
+                db.conn
+                    .execute_batch(&format!("ALTER TABLE asset DROP COLUMN {column};"))
+                    .unwrap();
+            }
+        }
+        let db = Db::open_at(&db_path).expect("老库应能打开");
+        let (codec, orig, tier): (String, i64, String) = db
+            .conn
+            .query_row("SELECT codec, orig_bytes, repack_tier FROM asset", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .unwrap();
+        assert_eq!(codec, "kept", "老行按原字节算");
+        assert_eq!(orig, 0);
+        assert_eq!(tier, "", "空档位 = 还没评估过");
+        assert_eq!(db.assets_to_repack("lossless").len(), 1, "会被重压任务捡到");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    /// 同一份字节再「换」一次（q90 重编码结果与原件一模一样）不能把文件删掉。
+    #[test]
+    fn replace_with_identical_bytes_keeps_file() {
+        let root = temp_root("repack-identical");
+        let db_path = root.join("t.sqlite3");
+        let mut db = Db::open_at(&db_path).unwrap();
+        let bytes = b"identical-webp-bytes";
+        let asset = db
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes,
+                width: 4,
+                height: 4,
+                ext: "webp",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
+            .unwrap();
+        let file = root.join(asset.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        assert!(file.exists());
+        let replaced = db.replace_asset_bytes(
+            &root,
+            &asset.uid,
+            bytes,
+            "webp",
+            "lossy",
+            bytes.len() as u64,
+            "webp",
+            "high",
+        );
+        assert_eq!(replaced.as_deref(), Some(asset.rel_path.as_str()), "同一路径应回旧路径");
+        assert!(file.exists(), "字节没变时不能把文件删掉");
+        let rel: String = db
+            .conn
+            .query_row("SELECT rel_path FROM asset WHERE uid = ?1", [&asset.uid], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rel, asset.rel_path);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

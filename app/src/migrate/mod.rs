@@ -449,6 +449,12 @@ fn merge_settings(current: &Settings, old: &Settings) -> Settings {
         } else {
             current.clip_style.clone()
         },
+        // 图片压缩档位是本轮新增，旧数据没有，按当前值（默认无损）走。
+        image_compress: pick(
+            &current.image_compress,
+            &old.image_compress,
+            &defaults.image_compress,
+        ),
     }
 }
 
@@ -467,6 +473,7 @@ fn same_settings(left: &Settings, right: &Settings) -> bool {
         && left.wind_gusts == right.wind_gusts
         && left.reduced_motion == right.reduced_motion
         && left.clip_style == right.clip_style
+        && left.image_compress == right.image_compress
         && left.max_items == right.max_items
 }
 
@@ -611,7 +618,22 @@ fn import_image(
             .map(|image| (image.width(), image.height()))
             .unwrap_or((0, 0));
         if let Some(asset) = crate::storage::db::with(|db| {
-            db.store_asset(&root, AssetKind::Image, "data/images", &bytes, width, height, "png")
+            db.store_asset(
+                &root,
+                crate::storage::db::asset::NewAsset {
+                    kind: AssetKind::Image,
+                    bucket: "data/images",
+                    bytes: &bytes,
+                    width,
+                    height,
+                    ext: "png",
+                    // 迁移不在这里解码，档位留空：交给后台重压任务按当前档位处理。
+                    codec: "kept",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "",
+                },
+            )
         })
         .flatten()
         {
@@ -631,7 +653,21 @@ fn import_asset_file(
 ) -> Option<(PathBuf, String)> {
     let bytes = std::fs::read(source).ok()?;
     let (width, height) = image::image_dimensions(source).unwrap_or((0, 0));
-    let asset = db.store_asset(root, AssetKind::Image, "data/images", &bytes, width, height, "png")?;
+    let asset = db.store_asset(
+        root,
+        crate::storage::db::asset::NewAsset {
+            kind: AssetKind::Image,
+            bucket: "data/images",
+            bytes: &bytes,
+            width,
+            height,
+            ext: "png",
+            codec: "kept",
+            orig_bytes: 0,
+            orig_ext: "",
+            tier: "",
+        },
+    )?;
     let path = root.join(asset.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
     Some((path, asset.uid))
 }

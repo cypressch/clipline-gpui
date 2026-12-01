@@ -104,6 +104,7 @@ impl Db {
 #[cfg(test)]
 mod source_app_tests {
     use super::*;
+    use crate::storage::db::asset::NewAsset;
 
     /// 每个用例一个临时目录。
     fn temp_db(name: &str) -> (std::path::PathBuf, Db) {
@@ -119,7 +120,21 @@ mod source_app_tests {
     fn upsert_reuses_one_row_per_app() {
         let (root, mut db) = temp_db("upsert");
         let icon = db
-            .store_asset(&root, super::super::asset::AssetKind::Icon, "data/icons", b"icon-bytes", 0, 0, "png")
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: super::super::asset::AssetKind::Icon,
+                bucket: "data/icons",
+                bytes: b"icon-bytes",
+                width: 0,
+                height: 0,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
             .unwrap();
         let first = db.source_app_upsert("Code", &icon.uid).expect("第一次");
         let second = db.source_app_upsert("Code", &icon.uid).expect("第二次");
@@ -136,7 +151,21 @@ mod source_app_tests {
         assert!(db.source_app_upsert("   ", "").is_none(), "空名字不该建行");
         let id = db.source_app_upsert("Pulse", "").unwrap();
         let icon = db
-            .store_asset(&root, super::super::asset::AssetKind::Icon, "data/icons", b"pulse-icon", 0, 0, "png")
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: super::super::asset::AssetKind::Icon,
+                bucket: "data/icons",
+                bytes: b"pulse-icon",
+                width: 0,
+                height: 0,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
             .unwrap();
         assert_eq!(db.source_app_upsert("Pulse", &icon.uid), Some(id));
         let map = db.source_apps();
