@@ -391,6 +391,97 @@ impl Db {
         Some(old_rel)
     }
 
+    /// 清掉没人再引用的资源行与文件，返回（删行数、删文件数、释放字节）。
+    ///
+    /// 判据是硬检查而不是只看 `ref_count`：`ref_count = 0` 但还被 `item_image` 或
+    /// `source_app` 引用的（含中途崩过留下的状态）一律留着。删文件前再看一次同内容的
+    /// 存活行，还有行在用就不删。
+    pub fn sweep_orphans(&mut self, root: &Path) -> (usize, usize, u64) {
+        let mut candidates = Vec::new();
+        if let Ok(mut statement) = self.conn.prepare(
+            "SELECT uid, rel_path, sha256, bytes FROM asset a
+             WHERE deleted_at IS NULL AND ref_count <= 0
+               AND NOT EXISTS (SELECT 1 FROM item_image i
+                               WHERE i.image_uid = a.uid OR i.thumb_uid = a.uid)
+               AND NOT EXISTS (SELECT 1 FROM source_app s WHERE s.icon_uid = a.uid)",
+        ) {
+            if let Ok(mapped) = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            }) {
+                candidates.extend(mapped.flatten());
+            }
+        }
+
+        let (mut rows, mut files, mut freed) = (0usize, 0usize, 0u64);
+        for (uid, rel_path, sha, bytes) in candidates {
+            let _ = self.conn.execute("DELETE FROM asset WHERE uid = ?1", [&uid]);
+            rows += 1;
+            if !self.sha_in_use(&sha, &rel_path) {
+                self.remove_blob(root, &rel_path);
+                files += 1;
+                freed += bytes.max(0) as u64;
+            }
+        }
+
+        // 盘上没人认领的文件：写了一半的 .tmp、行已经删掉的残留。
+        for rel_path in self.loose_files(root) {
+            if rel_path.ends_with(".tmp") {
+                self.remove_blob(root, &rel_path);
+                files += 1;
+                continue;
+            }
+            let sha = rel_path
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .to_string();
+            if !self.blob_in_use(&sha) {
+                self.remove_blob(root, &rel_path);
+                files += 1;
+            }
+        }
+        (rows, files, freed)
+    }
+
+    /// 列出数据目录里所有的图片文件（相对路径，`/` 分隔）。
+    fn loose_files(&self, root: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.join("data").join("images"), root.join("data").join("icons")];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if let Ok(rel) = path.strip_prefix(root) {
+                    out.push(rel.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"));
+                }
+            }
+        }
+        out
+    }
+    /// 这个指纹还有没有存活行在用（重压失败后回收新文件前用）。
+    pub fn blob_in_use(&self, sha: &str) -> bool {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*) FROM asset WHERE deleted_at IS NULL AND sha256 = ?1",
+                [sha],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap_or(1)
+            > 0
+    }
+
     /// 这个指纹（或这个路径）还有没有存活行在用。
     fn sha_in_use(&self, sha: &str, rel_path: &str) -> bool {
         self.conn
@@ -844,6 +935,101 @@ mod asset_tests {
             .query_row("SELECT rel_path FROM asset WHERE uid = ?1", [&asset.uid], |row| row.get(0))
             .unwrap();
         assert_eq!(rel, asset.rel_path);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 孤儿清理：没人引用的行与文件都删掉，还被卡片引用的一个不能动。
+    #[test]
+    fn sweep_orphans_removes_unreferenced_blobs_only() {
+        let root = temp_root("sweep");
+        let db_path = root.join("t.sqlite3");
+        let mut db = Db::open_at(&db_path).unwrap();
+        // 一张没人引用的（ref_count 保持 0）
+        let orphan = db
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes: b"orphan-image",
+                width: 4,
+                height: 4,
+                ext: "webp",
+                codec: "lossless",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "lossless",
+            },
+        )
+            .unwrap();
+        let orphan_file = root.join(orphan.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        assert!(orphan_file.exists());
+        // 一张被卡片引用的（ref_count 1）
+        let kept = db
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes: b"used-image",
+                width: 5,
+                height: 5,
+                ext: "webp",
+                codec: "lossless",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "lossless",
+            },
+        )
+            .unwrap();
+        db.bump_asset(&kept.uid, 1);
+        let kept_file = root.join(kept.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        // 盘上一个认不出来的残留文件名（没有任何行）与一个写了一半的 .tmp
+        let loose = root.join("data").join("images").join("zz");
+        std::fs::create_dir_all(&loose).unwrap();
+        let loose_file = loose.join(format!("{}.webp", "a".repeat(64)));
+        std::fs::write(&loose_file, b"loose").unwrap();
+        let tmp_file = loose.join(format!("{}.png.tmp", "b".repeat(64)));
+        std::fs::write(&tmp_file, b"half").unwrap();
+
+        let (rows, files, _freed) = db.sweep_orphans(&root);
+        assert_eq!(rows, 1, "只删那一行没人引用的");
+        assert!(!orphan_file.exists(), "孤儿的文件要删掉");
+        assert!(kept_file.exists(), "还被卡片使用的文件不能删");
+        assert!(!loose_file.exists(), "盘上没人认领的文件要删掉");
+        assert!(!tmp_file.exists(), "写了一半的 .tmp 要删掉");
+        assert!(files >= 3, "至少删了孤儿、残留、临时文件：{files}");
+        // 再跑一次：没有可删的了（幂等）
+        let (rows_again, files_again, _) = db.sweep_orphans(&root);
+        assert_eq!((rows_again, files_again), (0, 0), "第二次不该再删东西");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 同一份内容还有存活行在用 → 文件不算孤儿。
+    #[test]
+    fn blob_in_use_sees_live_rows() {
+        let root = temp_root("blob-in-use");
+        let db_path = root.join("t.sqlite3");
+        let mut db = Db::open_at(&db_path).unwrap();
+        let asset = db
+            .store_asset(
+            &root,
+            NewAsset {
+                kind: AssetKind::Image,
+                bucket: "data/images",
+                bytes: b"in-use-bytes",
+                width: 3,
+                height: 3,
+                ext: "webp",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
+            .unwrap();
+        assert!(db.blob_in_use(&asset.sha256));
+        assert!(!db.blob_in_use(&"0".repeat(64)));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

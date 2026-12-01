@@ -123,6 +123,8 @@ app → platform（窗口置顶/托盘）单向
   - 跨窗口广播、主题、文案、设置窗 → app。
 - 同一份状态只允许一个归属：例如卡片列表只在 line::LineView 的内存副本与 clipboard::STORE 之间同步，不允许在别的模块再存一份。
 - 图片**落盘前**按档位重编码（`storage::compress`，档位在 `settings.image_compress`），**落盘后**一律按显示尺寸解码（`line/peekimg.rs`）。两条铁律：`sha256` 取压缩后的字节（同步靠它判对端缺不缺）；单张重编码超过 1600 万像素就不压，直接留原字节——40.5MP 实测有损编码峰值 615MB，这条闸门是内存硬指标的一部分。
+- 判断「这个文件还是不是图片」只看文件头 12 字节的格式魔数（PNG / JPEG / GIF / BMP / RIFF…WEBP），不解码：`item_invalid` 每帧都在跑，只认 PNG 会把压过的图全判失效，「整理」就会把好卡删掉。
+- 图片文件的生命周期靠三条：换文件的人负责刷新内存路径（`clipboard::asset_epoch` + `refresh_asset_paths`）；回收文件前先问 `blob_in_use`；启动时后台跑 `db::sweep_orphans`，只清「`ref_count <= 0` 且没有任何引用」的行与盘上没人认领的文件。
 - 覆盖层与独立窗的**鼠标滚轮 / 拖拽 / 缩放键**一律走 platform 的低级钩子（`global_click` 转交 `preview::queue_wheel/queue_pan`、`esc_hook` 转交缩放键），
   不挂在元素监听上：绳窗是 `WS_EX_NOACTIVATE`、预览窗常拿不到焦点，Windows 只把滚轮发给焦点窗，gpui 的 `on_mouse_down` 也收不到；
   `.occlude()` 还会把祖先根的 hitbox 从命中列表里摘掉。详见 IMPLEMENTATION 16.34–16.38（待办与未验在 BACKLOG.md）。

@@ -78,6 +78,40 @@ pub fn store() -> &'static Arc<Mutex<Vec<ClipItem>>> {
     STORE.get_or_init(|| Arc::new(Mutex::new(Vec::new())))
 }
 
+/// 图片路径代数：重压换过落盘文件后 +1，绳子窗口靠它发现「路径得重解」。
+static ASSET_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 当前路径代数。
+pub fn asset_epoch() -> u64 {
+    ASSET_EPOCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 按 `asset` 表把内存里的图片路径重解一遍（重压换文件后调）。
+///
+/// 重压在后台改的是 `asset.rel_path`，内存里还挂着旧路径：不重解的话卡片会指向
+/// 刚被删掉的文件（显示失效、预览也打不开），得重启才对得上。
+pub fn refresh_asset_paths() {
+    let root = storage::data_dir();
+    let Some(map) = db::with(|db| db.asset_paths()) else {
+        return;
+    };
+    let mut list = store().lock().unwrap();
+    for item in list.iter_mut() {
+        if !item.image_uid.is_empty() {
+            item.image_path = map
+                .get(&item.image_uid)
+                .map(|rel| root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)));
+        }
+        if !item.thumb_uid.is_empty() {
+            item.thumb_path = map
+                .get(&item.thumb_uid)
+                .map(|rel| root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)));
+        }
+    }
+    drop(list);
+    ASSET_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// 生成一个唯一 id。
 fn next_id() -> u64 {
     let mut seq = SEQ.lock().unwrap();

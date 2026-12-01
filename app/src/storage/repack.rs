@@ -113,6 +113,8 @@ fn run(tier: Tier) {
             }
         }
     }
+    // 文件被换过路径了：把界面内存里的路径重解一遍，否则卡片会指向旧文件。
+    crate::clipboard::refresh_asset_paths();
     if let Ok(mut guard) = job().lock() {
         guard.progress.running = false;
         guard.progress.cancelled = guard.cancel.load(Ordering::Relaxed);
@@ -196,11 +198,15 @@ fn repack_one(
     match replaced {
         Some(_) => Ok(saved),
         None => {
-            // 写库失败：把刚写的新文件清掉（它还没被任何行引用）。
+            // 改库失败：新文件没人用才清掉。重编码结果与原件一模一样时（同一份 sha）
+            // 新文件就是旧文件本身，删了会让卡片指空。
             eprintln!("重压后改库失败：{}（原指纹 {}）", row.uid, &row.sha256);
             let sha = crate::storage::db::asset::sha256_hex(&out.bytes);
-            let orphan = root.join(format!("data/images/{}/{}.{}", &sha[..2], sha, out.ext));
-            let _ = std::fs::remove_file(orphan);
+            let in_use = crate::storage::db::with(|db| db.blob_in_use(&sha)).unwrap_or(true);
+            if !in_use {
+                let orphan = root.join(format!("data/images/{}/{}.{}", &sha[..2], sha, out.ext));
+                let _ = std::fs::remove_file(orphan);
+            }
             Err(())
         }
     }

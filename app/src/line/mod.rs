@@ -61,6 +61,8 @@ pub struct LineView {
     dragged: bool,
     /// 类型筛选；None 表示全部。
     filter: Option<clipboard::Kind>,
+    /// 图片路径代数（`clipboard::asset_epoch`）：重压换过文件就跟着重解路径。
+    asset_epoch: u64,
     /// 全文搜索命中的卡片 id（库里全文扫出来的；None = 还没算出来，先在摘要上过滤）。
     search_hits: Option<std::collections::HashSet<u64>>,
     /// 搜索代数：每次输入自增，晚到的旧结果丢掉，避免回滚成上个关键字的命中。
@@ -442,9 +444,13 @@ impl LineView {
                 }
                 let updated = this.update(cx, |view, cx| {
                     let snapshot = clipboard::store().lock().unwrap().clone();
+                    // 图片卡正文恒空、指纹恒同，换过落盘文件只能靠代数发现。
+                    let epoch = clipboard::asset_epoch();
                     let changed = snapshot.len() != view.items.len()
+                        || epoch != view.asset_epoch
                         || snapshot.first().map(|item| item.content_hash)
                             != view.items.first().map(|item| item.content_hash);
+                    view.asset_epoch = epoch;
                     if changed {
                         // 最前面换了 id 说明来了新卡片，触发落绳动画。
                         let front = snapshot.first().map(|item| item.id);
@@ -490,6 +496,7 @@ impl LineView {
             filter: None,
             search_hits: None,
             search_epoch: 0,
+            asset_epoch: clipboard::asset_epoch(),
             editing_original: String::new(),
             favorites_only: false,
             search,

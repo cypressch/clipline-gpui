@@ -93,6 +93,19 @@ fn run_app() {
     }
     // 上次交给系统看图器的临时 PNG 已经没用了（WebP 解码出的副本）。
     platform::shell_open::clean_decoded_copies();
+    // 后台清掉没人引用的图片文件（整理留下的孤儿、写了一半的 .tmp），不挡首帧。
+    std::thread::Builder::new()
+        .name("clipline-sweep".to_string())
+        .spawn(|| {
+            let root = storage::data_dir();
+            let swept = storage::db::with(|db| db.sweep_orphans(&root));
+            if let Some((rows, files, freed)) = swept {
+                if rows > 0 || files > 0 {
+                    println!("清理孤儿资源：删 {rows} 行 / {files} 个文件 / {freed} 字节");
+                }
+            }
+        })
+        .ok();
     // 先声明 DPI 感知，再创建窗口，否则 Windows 会按 150% 位图缩放我们的画面。
     win_frame::enable_per_monitor_dpi();
     // 单实例：已有进程在跑时直接退出，避免两个实例抢同一个全局快捷键。
