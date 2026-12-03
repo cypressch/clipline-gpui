@@ -5,6 +5,7 @@
 
 use super::wind::{slot_of, PITCH};
 use super::*;
+use crate::line::cards::item_invalid;
 use crate::shell::theme;
 use crate::shell::theme::with_alpha;
 use gpui_kit::component::Sizable;

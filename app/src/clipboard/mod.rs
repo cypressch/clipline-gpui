@@ -425,10 +425,12 @@ fn push_item(mut item: ClipItem) {
         cache_text(item.id, &full_text);
     }
     list.insert(0, item);
-    // 保留期清理 + 上限淘汰：库与内存同步减。
+    // 保留期清理 + 上限淘汰：库与内存同步减（0 = 不限制，两种情况都不删）。
     let settings = storage::load_settings().0;
     let mut removed = db::with(|db| db.prune(settings.retention_days)).unwrap_or_default();
-    removed.extend(db::with(|db| db.trim(settings.max_items())).unwrap_or_default());
+    if let Some(limit) = settings.max_items() {
+        removed.extend(db::with(|db| db.trim(limit)).unwrap_or_default());
+    }
     if !removed.is_empty() {
         list.retain(|existing| !removed.contains(&existing.id));
     }
@@ -496,13 +498,6 @@ fn items_footprint(items: &[ClipItem]) -> usize {
 pub fn reload_from_disk() {
     let loaded = load_items();
     *store().lock().unwrap() = loaded;
-}
-
-/// 旧 data.json 的结构（只用于迁移读取，不再是存储格式）。
-#[derive(serde::Serialize, serde::Deserialize, Default)]
-pub struct LegacyDataFile {
-    #[serde(default)]
-    pub items: Vec<ClipItem>,
 }
 
 /// 读取文件列表（CF_HDROP）；没有文件时返回 None。

@@ -20,6 +20,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Div {
         let language = segmented(
+            "lang",
             vec![
                 ("auto".into(), i18n::t(lang, "lang_auto").to_string()),
                 ("zh".into(), i18n::t(lang, "lang_zh").to_string()),
@@ -34,6 +35,7 @@ impl SettingsView {
             },
         );
         let display = segmented(
+            "line-display",
             vec![
                 ("cursor".into(), i18n::t(lang, "display_cursor").to_string()),
                 ("top".into(), i18n::t(lang, "display_top").to_string()),
@@ -114,13 +116,5 @@ impl SettingsView {
                 Some(status) => div().text_sm().child(status.clone()),
                 None => div(),
             })
-    }
-
-    /// 保留天数按钮的文案：中文带「天」，英文带「days」。
-    pub(crate) fn retention_label(&self, days: u32, lang: Lang) -> String {
-        match lang {
-            Lang::Zh => format!("{days} 天"),
-            Lang::En => format!("{days} days"),
-        }
     }
 }

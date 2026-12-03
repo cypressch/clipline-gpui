@@ -202,7 +202,14 @@ pub fn has_pending() -> bool {
 ///
 /// 两种来源可能同时存在：先导 Tauri 旧版，再导上一代 data.json；
 /// 任一来源不存在就跳过，不算失败。
-pub fn import(conflict: Conflict) -> Result<Report, String> {
+///
+/// `legacy_file` 是用户在提示窗里自己选的一份 `data.json`：给了就只导它，
+/// 不再去三个候选位置找（选文件本来就是「我知道旧数据在哪」的意思）。
+pub fn import(conflict: Conflict, legacy_file: Option<PathBuf>) -> Result<Report, String> {
+    // 用户自己选了一份 data.json：他说了用这份，就只导这份，不再去旧目录找。
+    if let Some(path) = legacy_file {
+        return import_file(conflict, &path);
+    }
     let mut report = Report::default();
     if has_old_data() {
         if let Some(root) = old_dir() {
@@ -215,15 +222,64 @@ pub fn import(conflict: Conflict) -> Result<Report, String> {
             report.images_copied += one.images_copied;
         }
     }
-    if legacy_json::pending().is_some() {
-        let (added, skipped, images) = legacy_json::import()?;
-        report.items_added += added;
-        report.items_skipped += skipped;
-        report.images_copied += images;
+    if let Some(path) = legacy_json::pending() {
+        let one = import_file(conflict, &path)?;
+        report.items_added += one.items_added;
+        report.items_skipped += one.items_skipped;
+        report.images_copied += one.images_copied;
     }
     if report.items_added == 0 && !report.settings_written && report.items_skipped == 0 {
         return Err("没有可导入的数据".to_string());
     }
+    Ok(report)
+}
+
+/// 统计某个 `data.json` 的规模（提示窗里用户自己选的那份）。
+///
+/// 与自动检测同走一份解析：顶层键是 `clips`，每条 id 是「毫秒-随机数」字符串；
+/// 解成 `ClipItem` 拿不到条数（就算字段齐全也是 0）。
+pub fn preview_file(file: &Path) -> Option<legacy_json::Preview> {
+    if !file.is_file() {
+        return None;
+    }
+    let clips = read_old_data_file(file).clips.len();
+    let images = file
+        .parent()
+        .map(|dir| count_files(&dir.join("images")))
+        .unwrap_or(0);
+    Some(legacy_json::Preview {
+        images,
+        clips,
+        path: file.to_path_buf(),
+    })
+}
+
+/// 导入指定的一份 `data.json`（提示窗里手选的那份，也包括自动找到的那份）。
+///
+/// 图片从同一个文件旁边的 `images/` 找；导入成功后原文件改名 `.bak-时间戳` 留底。
+pub fn import_file(conflict: Conflict, file: &Path) -> Result<Report, String> {
+    let data = read_old_data_file(file);
+    if data.clips.is_empty() {
+        return Err("这个 data.json 里没有卡片".to_string());
+    }
+    let new_root = storage::data_dir();
+    std::fs::create_dir_all(&new_root).map_err(|err| format!("创建新目录失败：{err}"))?;
+    let old_data_dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut report = Report::default();
+    crate::storage::db::with(|db| {
+        merge_clips(db, &data.clips, &old_data_dir, &new_root, conflict, &mut report)
+    })
+    .ok_or("数据库不可用")??;
+    // 留底：改名不删，随时能退回去。用户自选的文件就落在它自己那个目录里。
+    let stamp = crate::storage::timefmt::day_and_time(crate::storage::db::now_ms());
+    let safe_stamp = stamp.replace([' ', ':', '/', '\\'], "-");
+    let name = file
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "data.json".to_string());
+    let backup = file.with_file_name(format!("{name}.bak-{safe_stamp}"));
+    std::fs::rename(file, &backup)
+        .map_err(|err| format!("导入成功但改名留底失败（原文件仍可读）：{err}"))?;
     Ok(report)
 }
 
@@ -252,76 +308,95 @@ pub fn import_into(
     import_settings(old_root, new_root, conflict, &mut report)?;
 
     if !old_data.clips.is_empty() {
-        let existing = db.load_items_in(new_root);
-        let mut used: HashSet<u64> = existing.iter().map(|item| item.id).collect();
-        let mut converted: Vec<ClipItem> = Vec::new();
-        // 先按策略过滤冲突，再转换；转换时顺带把图片落到新目录。
-        for clip in &old_data.clips {
-            let base = map_id(&clip.id, clip.ts);
-            // 合并 / 跳过：同类型同内容已经在库里（或本批已导过）就不重复上绳。
-            // id 撞号不等于重复——两个旧数据源其实是同一份历史，撞号恰恰说明这条已经有了；
-            // 覆盖要的是替换，不做内容过滤。
-            if conflict != Conflict::Overwrite
-                && existing
-                    .iter()
-                    .chain(converted.iter())
-                    .any(|item| same_content(item, clip))
-            {
-                report.items_skipped += 1;
-                continue;
-            }
-            // 覆盖：同 id 时用旧条目替换新条目；其余策略遇到撞号一律顺延，绝不丢卡片。
-            let reuse = conflict == Conflict::Overwrite && used.contains(&base);
-            let id = if reuse { base } else { free_id(base, &mut used) };
-            match convert_clip(db, clip, &old_data_dir, new_root, id, &mut report) {
-                // 图片卡没有正文，按内容寻址的资源 uid 判重（同一张图 = 同一个 sha256）。
-                Some(item)
-                    if item.kind == Kind::Image
-                        && !item.image_uid.is_empty()
-                        && existing
-                            .iter()
-                            .chain(converted.iter())
-                            .any(|kept| kept.image_uid == item.image_uid) =>
-                {
-                    used.remove(&id);
-                    report.items_skipped += 1;
-                    // 图片已在库里，这不算复制成功（文件是内容寻址，本就没重写）。
-                    report.images_copied = report.images_copied.saturating_sub(1);
-                }
-                Some(item) => converted.push(item),
-                None => {
-                    used.remove(&id);
-                    report.items_skipped += 1;
-                }
-            }
-        }
-        report.items_added = converted.len() as u32;
-        let old_ids: HashSet<u64> = converted.iter().map(|item| item.id).collect();
-        let mut merged = match conflict {
-            // 覆盖：旧卡片在前，新卡片里没有冲突的追加在后。
-            Conflict::Overwrite => {
-                let mut list = converted;
-                list.extend(existing.into_iter().filter(|item| !old_ids.contains(&item.id)));
-                list
-            }
-            // 合并 / 跳过：新卡片在前，导入的旧卡片追加在后（同 id 已被过滤）。
-            _ => {
-                let mut list = existing;
-                list.extend(converted);
-                list
-            }
-        };
-        merged.sort_by(|left, right| right.ts.cmp(&left.ts));
-        // 上限跟设置里的 max_items 一致（与 push_item 的淘汰口径相同），不是旧版的 300。
-        merged.truncate(
-            read_settings(new_root)
-                .as_ref()
-                .map_or_else(|| Settings::default().max_items(), Settings::max_items),
-        );
-        db.replace_all(&merged);
+        merge_clips(db, &old_data.clips, &old_data_dir, new_root, conflict, &mut report)?;
     }
 
     Ok(report)
+}
+
+/// 把旧卡片按策略合进新库。
+///
+/// 自动找到的旧目录与用户手选的一份 `data.json` 共用这一段，
+/// 免得两条路各写一份去重 / 撞号 / 图片落盘逻辑又跑偏。
+fn merge_clips(
+    db: &mut crate::storage::db::Db,
+    clips: &[OldClip],
+    old_data_dir: &Path,
+    new_root: &Path,
+    conflict: Conflict,
+    report: &mut Report,
+) -> Result<(), String> {
+    let existing = db.load_items_in(new_root);
+    let mut used: HashSet<u64> = existing.iter().map(|item| item.id).collect();
+    let mut converted: Vec<ClipItem> = Vec::new();
+    // 先按策略过滤冲突，再转换；转换时顺带把图片落到新目录。
+    for clip in clips {
+        let base = map_id(&clip.id, clip.ts);
+        // 合并 / 跳过：同类型同内容已经在库里（或本批已导过）就不重复上绳。
+        // id 撞号不等于重复——两个旧数据源其实是同一份历史，撞号恰恰说明这条已经有了；
+        // 覆盖要的是替换，不做内容过滤。
+        if conflict != Conflict::Overwrite
+            && existing
+                .iter()
+                .chain(converted.iter())
+                .any(|item| same_content(item, clip))
+        {
+            report.items_skipped += 1;
+            continue;
+        }
+        // 覆盖：同 id 时用旧条目替换新条目；其余策略遇到撞号一律顺延，绝不丢卡片。
+        let reuse = conflict == Conflict::Overwrite && used.contains(&base);
+        let id = if reuse { base } else { free_id(base, &mut used) };
+        match convert_clip(db, clip, old_data_dir, new_root, id, report) {
+            // 图片卡没有正文，按内容寻址的资源 uid 判重（同一张图 = 同一个 sha256）。
+            Some(item)
+                if item.kind == Kind::Image
+                    && !item.image_uid.is_empty()
+                    && existing
+                        .iter()
+                        .chain(converted.iter())
+                        .any(|kept| kept.image_uid == item.image_uid) =>
+            {
+                used.remove(&id);
+                report.items_skipped += 1;
+                // 图片已在库里，这不算复制成功（文件是内容寻址，本就没重写）。
+                report.images_copied = report.images_copied.saturating_sub(1);
+            }
+            Some(item) => converted.push(item),
+            None => {
+                used.remove(&id);
+                report.items_skipped += 1;
+            }
+        }
+    }
+    report.items_added = converted.len() as u32;
+    let old_ids: HashSet<u64> = converted.iter().map(|item| item.id).collect();
+    let mut merged = match conflict {
+        // 覆盖：旧卡片在前，新卡片里没有冲突的追加在后。
+        Conflict::Overwrite => {
+            let mut list = converted;
+            list.extend(existing.into_iter().filter(|item| !old_ids.contains(&item.id)));
+            list
+        }
+        // 合并 / 跳过：新卡片在前，导入的旧卡片追加在后（同 id 已被过滤）。
+        _ => {
+            let mut list = existing;
+            list.extend(converted);
+            list
+        }
+    };
+    merged.sort_by(|left, right| right.ts.cmp(&left.ts));
+    // 上限跟设置里的 max_items 一致（与 push_item 的淘汰口径相同），不是旧版的 300；
+    // 0 = 不限制，就不截。
+    let limit = read_settings(new_root)
+        .as_ref()
+        .and_then(Settings::max_items)
+        .or_else(|| Settings::default().max_items());
+    if let Some(limit) = limit {
+        merged.truncate(limit);
+    }
+    db.replace_all(&merged);
+    Ok(())
 }
 
 /// 按策略导入设置；合并时「新值等于默认值」才采用旧值（用户没改过才算）。
@@ -455,6 +530,12 @@ fn merge_settings(current: &Settings, old: &Settings) -> Settings {
             &old.image_compress,
             &defaults.image_compress,
         ),
+        // 启动时自动检测旧版：旧数据没有这个键，按当前值（默认开）走。
+        detect_legacy: if current.detect_legacy == defaults.detect_legacy {
+            old.detect_legacy
+        } else {
+            current.detect_legacy
+        },
     }
 }
 
@@ -735,7 +816,15 @@ fn read_old_settings(root: &Path) -> Option<OldSettings> {
 
 /// 读取旧数据；文件不存在或损坏时返回空数据。
 fn read_old_data(data_dir: &Path) -> OldData {
-    std::fs::read_to_string(data_dir.join("data.json"))
+    read_old_data_file(&data_dir.join("data.json"))
+}
+
+/// 读取指定的 `data.json`（用户在提示窗里自己选的那份也走这里）。
+///
+/// 顶层键是 `clips`，不是 `items`；旧版每条的 id 是「毫秒-随机数」字符串，
+/// 所以要解成 `OldData` 这份形状，不能直接解成 `ClipItem`。
+fn read_old_data_file(file: &Path) -> OldData {
+    std::fs::read_to_string(file)
         .ok()
         .and_then(|text| serde_json::from_str::<OldData>(&text).ok())
         .unwrap_or_default()
@@ -803,6 +892,28 @@ mod tests {
         .unwrap();
         std::fs::write(root.join("data.json"), clips).unwrap();
         std::fs::create_dir_all(root.join("images")).unwrap();
+    }
+
+    /// 手选的 data.json 要能读出条数：顶层键是 `clips`、每条 id 是字符串。
+    ///
+    /// 早前这里按 `ClipItem` 解（键名还是 `items`），每份都被解成 0 条。
+    #[test]
+    fn preview_file_reads_the_clips_key() {
+        let root = temp_dir("preview-file");
+        let file = root.join("data.json");
+        std::fs::write(
+            &file,
+            r#"{"clips":[
+                {"id":"1700000000123-1","kind":"text","vis":"text","text":"一","ts":1700000000123,"pinned":false},
+                {"id":"1700000000124-2","kind":"text","vis":"text","text":"二","ts":1700000000124,"pinned":true}
+            ]}"#,
+        )
+        .unwrap();
+        let preview = preview_file(&file).expect("能读出条数");
+        assert_eq!(preview.clips, 2);
+        assert_eq!(preview.path, file);
+        // 读不了的文件不给预览，界面据此报「不是能读的 data.json」。
+        assert!(preview_file(&root.join("nope.json")).is_none());
     }
 
     /// 合并：默认值字段采用旧值，用户改过的字段保留新值。

@@ -563,6 +563,7 @@ impl SettingsView {
             .child(row_desc(font_label, font_desc, font_control));
         // 分类与备注：四行分段（P3）
         let card_style = segmented(
+            "category-card-style",
             vec![
                 ("band".into(), i18n::t(lang, "category_style_band").to_string()),
                 ("label".into(), i18n::t(lang, "category_style_label").to_string()),
@@ -575,6 +576,7 @@ impl SettingsView {
             },
         );
         let note_style = segmented(
+            "note-card-style",
             vec![
                 ("strip".into(), i18n::t(lang, "note_style_strip").to_string()),
                 ("ticket".into(), i18n::t(lang, "note_style_ticket").to_string()),
@@ -593,6 +595,7 @@ impl SettingsView {
             },
         );
         let note_editor = segmented(
+            "note-editor",
             vec![
                 ("paper".into(), i18n::t(lang, "note_editor_paper").to_string()),
                 ("receipt".into(), i18n::t(lang, "note_editor_receipt").to_string()),

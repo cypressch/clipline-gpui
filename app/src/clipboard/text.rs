@@ -78,7 +78,8 @@ pub fn search_ids(query: &str) -> Vec<u64> {
     if query.trim().is_empty() {
         return Vec::new();
     }
-    let limit = storage::load_settings().0.max_items();
+    // 上限不限制时用 `usize::MAX`：搜索不该因为「不限制」而返回空。
+    let limit = storage::load_settings().0.max_items().unwrap_or(usize::MAX);
     db::with(|db| db.search_ids(query, limit)).unwrap_or_default()
 }
 

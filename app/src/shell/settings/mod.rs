@@ -31,12 +31,14 @@ enum Page {
     Clipboard,
     /// 外观。
     Look,
+    /// 数据管理。
+    Data,
 }
 
 impl Page {
     /// 左侧栏展示的全部页面。
-    fn all() -> [Page; 4] {
-        [Page::General, Page::Invoke, Page::Clipboard, Page::Look]
+    fn all() -> [Page; 5] {
+        [Page::General, Page::Invoke, Page::Clipboard, Page::Look, Page::Data]
     }
 
     /// 页面的本地化名称。
@@ -46,6 +48,7 @@ impl Page {
             Page::Invoke => i18n::t(lang, "invoke"),
             Page::Clipboard => i18n::t(lang, "clipboard"),
             Page::Look => i18n::t(lang, "look"),
+            Page::Data => i18n::t(lang, "data"),
         }
     }
 }
@@ -83,6 +86,21 @@ pub struct SettingsView {
     resize: Option<resize::ResizeDrag>,
     /// 是否已经开过重压进度刷新循环（只在跑的时候刷，跑完自己退）。
     repack_watching: bool,
+    /// 数据管理页的状态（概览、保留规则、旧版数据、危险动作）。
+    data: pages::data::DataPage,
+    /// 鼠标正悬在哪颗交通点上（决定画不画 ✕ / − / +）。
+    hovered_dot: Option<TrafficDot>,
+}
+
+/// 标题栏三颗交通灯。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TrafficDot {
+    /// 红点：关闭设置窗。
+    Close,
+    /// 黄点：最小化到任务栏。
+    Min,
+    /// 绿点：最大化 / 还原。
+    Zoom,
 }
 
 impl SettingsView {
@@ -118,12 +136,34 @@ impl SettingsView {
             font_page: 0,
             resize: None,
             repack_watching: false,
+            data: pages::data::DataPage::default(),
+            hovered_dot: None,
         }
     }
 
     /// 订阅全局设置，语言 / 主题改动后立刻重绘。
     fn watch(&mut self, cx: &mut Context<Self>) {
         self._sub = Some(cx.observe_global::<app_state::AppState>(|_this, cx| cx.notify()));
+    }
+
+    /// 交通灯悬停态变化：只在真的换了点才重绘，鼠标在窗内滑动不引起多余重绘。
+    pub(crate) fn set_dot_hover(
+        &mut self,
+        dot: TrafficDot,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let next = if hovered {
+            Some(dot)
+        } else if self.hovered_dot == Some(dot) {
+            None
+        } else {
+            self.hovered_dot
+        };
+        if self.hovered_dot != next {
+            self.hovered_dot = next;
+            cx.notify();
+        }
     }
 
     /// 开始抓取新的组合键，并用定时任务轮询结果。

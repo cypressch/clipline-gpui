@@ -10,7 +10,7 @@ use crate::shell::theme;
 use crate::storage;
 
 use super::widgets::set_current_palette;
-use super::{Page, SettingsView};
+use super::{Page, SettingsView, TrafficDot};
 
 impl Render for SettingsView {
     /// 渲染设置窗口：左侧页面栏 + 右侧对应页面。
@@ -113,6 +113,7 @@ impl Render for SettingsView {
                                         Page::Invoke => "⌘",
                                         Page::Clipboard => "▤",
                                         Page::Look => "◐",
+                                        Page::Data => "⛁",
                                     }),
                             ),
                     )
@@ -167,6 +168,7 @@ impl Render for SettingsView {
         content = match current_page {
             Page::Look => self.page_look(content, &settings, lang, palette, theme_now, cx),
             Page::Clipboard => self.page_clipboard(content, &settings, lang),
+            Page::Data => self.page_data(content, &settings, lang, palette, cx),
             Page::Invoke => self.page_invoke(content, &settings, lang, palette, cx),
             Page::General => self.page_general(content, &settings, lang, palette, cx),
         };
@@ -222,14 +224,22 @@ impl Render for SettingsView {
                             .id(ElementId::Name("traffic-close".into()))
                             .w(px(12.))
                             .h(px(12.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .bg(rgb(0xFF5F57))
                             .rounded_tl(px(999.))
                             .rounded_tr(px(999.))
                             .rounded_bl(px(999.))
                             .rounded_br(px(999.))
+                            .group("traffic-close")
+                            .child(dot_glyph("✕", 0x4C0000, self.hovered_dot == Some(TrafficDot::Close)))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(0xFF4A41)))
                             .active(|s| s.opacity(0.7))
+                            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                                this.set_dot_hover(TrafficDot::Close, *hovered, cx);
+                            }))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(|_, window, _| {
                                 crate::platform::win_frame::restore_main_window();
@@ -242,14 +252,22 @@ impl Render for SettingsView {
                             .id(ElementId::Name("traffic-min".into()))
                             .w(px(12.))
                             .h(px(12.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .bg(rgb(0xFEBC2E))
                             .rounded_tl(px(999.))
                             .rounded_tr(px(999.))
                             .rounded_bl(px(999.))
                             .rounded_br(px(999.))
+                            .group("traffic-min")
+                            .child(dot_glyph("−", 0x985712, self.hovered_dot == Some(TrafficDot::Min)))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(0xF0A81E)))
                             .active(|s| s.opacity(0.7))
+                            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                                this.set_dot_hover(TrafficDot::Min, *hovered, cx);
+                            }))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(|_, window, _| window.minimize_window()),
                     )
@@ -259,14 +277,22 @@ impl Render for SettingsView {
                             .id(ElementId::Name("traffic-zoom".into()))
                             .w(px(12.))
                             .h(px(12.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .bg(rgb(0x28C840))
                             .rounded_tl(px(999.))
                             .rounded_tr(px(999.))
                             .rounded_bl(px(999.))
                             .rounded_br(px(999.))
+                            .group("traffic-zoom")
+                            .child(dot_glyph("+", 0x0B650D, self.hovered_dot == Some(TrafficDot::Zoom)))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(0x1FAF35)))
                             .active(|s| s.opacity(0.7))
+                            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                                this.set_dot_hover(TrafficDot::Zoom, *hovered, cx);
+                            }))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(|_, window, _| {
                                 if window.is_maximized() {
@@ -473,4 +499,16 @@ impl Render for SettingsView {
         }
         root
     }
+}
+
+/// 交通灯圆点里的图形：鼠标移进这颗点才显出来。
+///
+/// 用视图状态（`hovered_dot`）而不是 `group_hover`：后者在本项目的透明弹窗里实测不触发，
+/// 图形一直是透明的，看起来就是「没有图标」。
+fn dot_glyph(glyph: &'static str, ink: u32, visible: bool) -> Div {
+    div()
+        .text_size(px(9.))
+        .text_color(rgb(ink))
+        .opacity(if visible { 1.0 } else { 0.0 })
+        .child(glyph)
 }

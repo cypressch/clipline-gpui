@@ -9,25 +9,10 @@ use crate::storage::repack;
 use crate::storage::Settings;
 
 impl SettingsView {
-    /// 剪贴板页：保留天数、滚动方式、来源开关、图片压缩档位与存量重压。
+    /// 剪贴板页：滚动方式、来源开关、图片压缩档位与存量重压（保留规则搬到数据管理页了）。
     pub(crate) fn page_clipboard(&mut self, content: Div, settings: &Settings, lang: Lang) -> Div {
-        let retention = segmented(
-            vec![
-                ("7".into(), self.retention_label(7, lang)),
-                ("14".into(), self.retention_label(14, lang)),
-                ("30".into(), self.retention_label(30, lang)),
-                ("90".into(), self.retention_label(90, lang)),
-            ],
-            settings.retention_days.to_string(),
-            |value, _window, cx| {
-                let days = value.parse::<u32>().unwrap_or(30);
-                let updated = app_state::set_clip_prefs(cx, Some(days), None);
-                if let Err(err) = storage::save_settings(&updated) {
-                    eprintln!("保存保留天数失败：{err}");
-                }
-            },
-        );
         let scroll = segmented(
+            "scroll",
             vec![
                 ("pages".into(), i18n::t(lang, "scroll_pages").to_string()),
                 ("smooth".into(), i18n::t(lang, "scroll_smooth").to_string()),
@@ -50,7 +35,6 @@ impl SettingsView {
             }
         });
         content
-            .child(row(i18n::t(lang, "retention"), retention))
             .child(row(i18n::t(lang, "scroll_mode"), scroll))
             .child(row_desc(
                 i18n::t(lang, "show_source"),
@@ -64,6 +48,7 @@ impl SettingsView {
     /// 图片压缩档位：无损 / 高保真 / 更小。
     fn image_compress_row(&self, settings: &Settings, lang: Lang) -> impl IntoElement {
         let tiers = segmented(
+            "compress-tier",
             vec![
                 (
                     "lossless".into(),

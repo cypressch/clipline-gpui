@@ -7,6 +7,7 @@
 
 pub mod compress;
 pub mod db;
+pub mod maintenance;
 pub mod model;
 pub mod repack;
 pub mod timefmt;
@@ -27,9 +28,9 @@ pub struct Settings {
     pub accent: String,
     /// 滚动方式：pages 或 smooth（P-02 默认 smooth）。
     pub scroll_mode: String,
-    /// 剪贴板卡片保留天数。
+    /// 剪贴板卡片保留天数（0 = 不限制）。
     pub retention_days: u32,
-    /// 卡片上限（超出后按时间从旧到新淘汰，收藏卡永不淘汰）。
+    /// 卡片上限（超出后按时间从旧到新淘汰，收藏卡永不淘汰；0 = 不限制）。
     #[serde(default = "default_max_items")]
     pub max_items: u32,
     /// 是否显示来源信息（默认开）。关掉 = 不采集来源/图标、卡片不画徽标；
@@ -70,6 +71,9 @@ pub struct Settings {
     /// 图片入库压缩档位：lossless（默认）/ high（q90）/ small（q80）。
     #[serde(default = "default_image_compress")]
     pub image_compress: String,
+    /// 启动时自动检测旧版数据（默认开）。关掉就不再弹迁移窗，只在数据管理页留手动入口。
+    #[serde(default = "default_detect_legacy")]
+    pub detect_legacy: bool,
 }
 
 /// `clip_style` 的默认值：木夹（与设计稿定稿一致）。
@@ -77,16 +81,21 @@ fn default_clip_style() -> String {
     "wood".to_string()
 }
 
-/// 卡片上限的默认值与允许区间：1w 是拍板值，下限防止手滑设成 0 把历史全删。
-pub const MAX_ITEMS_DEFAULT: u32 = 10_000;
-/// 卡片上限下限。
-pub const MAX_ITEMS_MIN: u32 = 1_000;
-/// 卡片上限上限。
+/// 卡片上限的默认值：`0` = 不限制（早期版本默认 1w 条，现在默认谁都不删）。
+///
+/// 下限只管「非零值」：`0` 是「不限制」，不参与钳制，否则「不限制」会被抬成 100。
+pub const MAX_ITEMS_DEFAULT: u32 = 0;
+pub const MAX_ITEMS_MIN: u32 = 100;
 pub const MAX_ITEMS_MAX: u32 = 200_000;
 
-/// `max_items` 的默认值：1w 条。
+/// `max_items` 的默认值：0 = 不限制。
 fn default_max_items() -> u32 {
     MAX_ITEMS_DEFAULT
+}
+
+/// `detect_legacy` 的默认值：开。
+fn default_detect_legacy() -> bool {
+    true
 }
 
 /// `show_source` 的默认值：开（老 settings.json 没这个键也要能看见徽标）。
@@ -115,14 +124,18 @@ fn default_note_editor() -> String {
 }
 
 impl Settings {
-    /// 卡片上限（钳到合法区间，坏值一律按默认处理）。
-    pub fn max_items(&self) -> usize {
-        self.max_items.clamp(MAX_ITEMS_MIN, MAX_ITEMS_MAX) as usize
+    /// 卡片上限：`0` 表示不限制，返回 `None`；非零值钳到合法区间。
+    pub fn max_items(&self) -> Option<usize> {
+        if self.max_items == 0 {
+            None
+        } else {
+            Some(self.max_items.clamp(MAX_ITEMS_MIN, MAX_ITEMS_MAX) as usize)
+        }
     }
 }
 
 impl Default for Settings {
-    /// 默认值：粉色主题、平滑滚动、保留 30 天、1w 条上限、Ctrl+Alt+F9 呼出。
+    /// 默认值：粉色主题、平滑滚动、保留 30 天、条数不限制、Ctrl+Alt+F9 呼出。
     fn default() -> Self {
         Self {
             theme: "pink".to_string(),
@@ -145,6 +158,7 @@ impl Default for Settings {
             reduced_motion: false,
             clip_style: default_clip_style(),
             image_compress: default_image_compress(),
+            detect_legacy: default_detect_legacy(),
         }
     }
 }
@@ -194,7 +208,7 @@ pub fn data_dir() -> PathBuf {
     DATA_DIR.get_or_init(resolve_data_dir).clone()
 }
 
-/// 解析数据根目录：环境变量优先，其次按 §2 的候选顺序找一个能写的。
+/// 解析数据根目录：环境变量优先，其次用户指定的目录（指针文件），再按 §2 的候选顺序找一个能写的。
 fn resolve_data_dir() -> PathBuf {
     if let Some(custom) = std::env::var_os("CLIPLINE_DATA_DIR").filter(|value| !value.is_empty()) {
         let path = PathBuf::from(custom);
@@ -202,6 +216,13 @@ fn resolve_data_dir() -> PathBuf {
             eprintln!("CLIPLINE_DATA_DIR 建不出来（{err}）：{}", path.display());
         }
         return path;
+    }
+    // 用户在「数据管理」里搬过数据目录：按指针走，搬走的盘不在了就继续往下找。
+    if let Some(moved) = read_data_dir_pointer() {
+        if writable_for_data(&moved) {
+            return moved;
+        }
+        eprintln!("指定的数据目录不可用，改用下一处：{}", moved.display());
     }
     // 候选：exe 同级 → %LOCALAPPDATA% → 临时目录（最后一级基本一定能写）。
     let candidates = [
@@ -218,6 +239,44 @@ fn resolve_data_dir() -> PathBuf {
         eprintln!("数据目录不可写，改用下一处：{}", candidate.display());
     }
     std::env::temp_dir()
+}
+
+/// 数据目录指针文件：记「用户把数据搬到哪了」。
+///
+/// 不能放在数据目录里（那样等于写在要搬的东西里面），所以固定放 `%LOCALAPPDATA%\ClipLine\`。
+/// 没有 LOCALAPPDATA 时退 `%APPDATA%`，再退 exe 同级。
+pub fn data_dir_pointer_path() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
+        .or_else(|| std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)))
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("ClipLine").join("data-dir.txt")
+}
+
+/// 读指针文件；没写过、空文件或读不出来都算「没指定」。
+fn read_data_dir_pointer() -> Option<PathBuf> {
+    let text = std::fs::read_to_string(data_dir_pointer_path()).ok()?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(trimmed))
+}
+
+/// 写指针文件：下次启动就按这个目录找数据。
+pub fn write_data_dir_pointer(dir: &Path) -> Result<(), String> {
+    let path = data_dir_pointer_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("建指针目录失败：{e}"))?;
+    }
+    std::fs::write(&path, dir.display().to_string()).map_err(|e| format!("写数据目录指针失败：{e}"))
+}
+
+/// 清掉指针文件：数据目录回到默认探测顺序。
+#[allow(dead_code)]
+pub fn clear_data_dir_pointer() {
+    let _ = std::fs::remove_file(data_dir_pointer_path());
 }
 
 /// 目录能不能真的用：建得出来 + 写一个探针文件再删掉。
@@ -319,25 +378,27 @@ mod storage_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 上限钳制：太小抬到下限、太大压到上限、正常值原样。
+    /// 上限钳制：0 是不限制（也是默认值）、太小抬到下限、太大压到上限、正常值原样。
     #[test]
     fn max_items_is_clamped() {
         let mut settings = Settings::default();
-        assert_eq!(settings.max_items(), 10_000);
+        assert_eq!(settings.max_items(), None);
         settings.max_items = 0;
-        assert_eq!(settings.max_items(), MAX_ITEMS_MIN as usize);
+        assert_eq!(settings.max_items(), None);
+        settings.max_items = 5;
+        assert_eq!(settings.max_items(), Some(MAX_ITEMS_MIN as usize));
         settings.max_items = 999_999;
-        assert_eq!(settings.max_items(), MAX_ITEMS_MAX as usize);
+        assert_eq!(settings.max_items(), Some(MAX_ITEMS_MAX as usize));
         settings.max_items = 20_000;
-        assert_eq!(settings.max_items(), 20_000);
+        assert_eq!(settings.max_items(), Some(20_000));
     }
 
-    /// 老 settings.json（没有 max_items 键）要回落 1w。
+    /// 老 settings.json（没有 max_items 键）要回落默认值：不限制。
     #[test]
     fn old_settings_fall_back_to_default_max_items() {
         let json = r#"{"theme":"soft","accent":"theme","scroll_mode":"smooth","retention_days":90,"hotkey_clip":"Alt+V"}"#;
         let settings: Settings = serde_json::from_str(json).unwrap();
-        assert_eq!(settings.max_items, 10_000);
+        assert_eq!(settings.max_items, 0);
         assert_eq!(settings.retention_days, 90);
     }
 

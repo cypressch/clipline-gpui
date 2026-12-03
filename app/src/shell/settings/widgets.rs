@@ -168,8 +168,90 @@ pub(crate) fn button(
         .child(label.to_string())
 }
 
+/// 设置页的次要按钮：灰底胶囊（「扫描」「重新检测」这类只读动作）。
+pub(crate) fn button_ghost(
+    id: &str,
+    label: &str,
+    palette: Palette,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(ElementId::Name(id.into()))
+        .h(px(26.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .bg(theme::with_alpha(palette.ink_soft, 22))
+        .text_color(palette.ink)
+        .text_size(px(12.))
+        .rounded_tl(px(999.))
+        .rounded_tr(px(999.))
+        .rounded_bl(px(999.))
+        .rounded_br(px(999.))
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::with_alpha(palette.ink_soft, 32)))
+        .on_click(move |event, window, cx| on_click(event, window, cx))
+        .child(label.to_string())
+}
+
+/// 危险动作的「常态」按钮：描边强调色 + 文字强调色，比实底收敛。
+pub(crate) fn button_danger(
+    id: &str,
+    label: &str,
+    palette: Palette,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(ElementId::Name(id.into()))
+        .h(px(26.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .border_1()
+        .border_color(palette.accent)
+        .text_color(palette.accent)
+        .text_size(px(12.))
+        .rounded_tl(px(999.))
+        .rounded_tr(px(999.))
+        .rounded_bl(px(999.))
+        .rounded_br(px(999.))
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::with_alpha(palette.accent, 24)))
+        .on_click(move |event, window, cx| on_click(event, window, cx))
+        .child(label.to_string())
+}
+
+/// 危险动作的「已上膛」按钮：实底强调色，点下去就真删。
+pub(crate) fn button_danger_armed(
+    id: &str,
+    label: &str,
+    palette: Palette,
+    on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(ElementId::Name(id.into()))
+        .h(px(26.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .bg(palette.accent)
+        .text_color(rgb(0xFFFFFF))
+        .text_size(px(12.))
+        .rounded_tl(px(999.))
+        .rounded_tr(px(999.))
+        .rounded_bl(px(999.))
+        .rounded_br(px(999.))
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.9))
+        .on_click(move |event, window, cx| on_click(event, window, cx))
+        .child(label.to_string())
+}
+
 /// 简单的分段按钮组：选中项高亮。
+/// `key` 是这一组分段在页面里的唯一前缀：多组分段有同名选项（比如两处都有 `0`），
+/// 只用 `seg-{value}` 会撞 id，点了格子却派发到别的一组去。
 pub(crate) fn segmented(
+    key: &str,
     options: Vec<(String, String)>,
     current: String,
     on_pick: impl Fn(String, &mut Window, &mut App) + 'static,
@@ -189,9 +271,10 @@ pub(crate) fn segmented(
         let selected = value == current;
         let pick = on_pick.clone();
         let value_for_click = value.clone();
+        let id = format!("seg-{key}-{value}");
         group = group.child(
             div()
-                .id(ElementId::Name(format!("seg-{value}").into()))
+                .id(ElementId::Name(id.into()))
                 .h(px(26.))
                 .px(px(12.))
                 .flex()

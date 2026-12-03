@@ -257,7 +257,9 @@ impl Db {
         ) else {
             return Vec::new();
         };
-        if let Ok(rows) = statement.query_map(rusqlite::params![needle, limit as i64], |row| {
+        // 上限放开（不限制）时传 `usize::MAX`，这里聚到 SQLite 能接受的整数范围。
+        let limit = limit.min(i64::MAX as usize) as i64;
+        if let Ok(rows) = statement.query_map(rusqlite::params![needle, limit], |row| {
             row.get::<_, i64>(0)
         }) {
             ids.extend(rows.flatten().map(|id| id as u64));
@@ -392,8 +394,13 @@ impl Db {
     }
 
     /// 保留期清理：删掉超期且未收藏的卡片，返回被删的 id（内存列表要同步减）。
+    ///
+    /// `retention_days = 0` 是「不限制」：一条都不删。
     pub fn prune(&mut self, retention_days: u32) -> Vec<u64> {
-        let days = retention_days.max(1) as i64;
+        if retention_days == 0 {
+            return Vec::new();
+        }
+        let days = retention_days as i64;
         let cutoff = now_ms() - days * 86_400_000;
         let mut ids = Vec::new();
         if let Ok(mut statement) = self.conn.prepare(
@@ -408,7 +415,12 @@ impl Db {
     }
 
     /// 上限淘汰：超出 `max_items` 时按时间从旧到新删，**收藏卡永不淘汰**。
+    ///
+    /// `max_items = 0` 是「不限制」：一条都不删。
     pub fn trim(&mut self, max_items: usize) -> Vec<u64> {
+        if max_items == 0 {
+            return Vec::new();
+        }
         let total = self.count_items();
         if total <= max_items {
             return Vec::new();

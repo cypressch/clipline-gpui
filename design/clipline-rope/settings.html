@@ -187,6 +187,8 @@
     display: inline-flex; align-items: center;
   }
   .seg.active { background: var(--primary); color: #fff; box-shadow: 0 1px 3px rgba(192, 53, 43, .35); }
+  /* 六档 Retention 行：数字多，字略小、内距收一点，一行放得下 */
+  .seg.tight { padding: 0 9px; font-size: 11.5px; }
   .segmented.disabled { pointer-events: none; background: #F1EDEA; }
   .segmented.disabled .seg { color: var(--muted); }
   .segmented.disabled .seg.active { color: #fff; }
@@ -195,6 +197,99 @@
   .opt-label { font-size: 12px; color: var(--ink-2); min-width: 92px; }
   .opt-hint { font-size: 11px; color: var(--muted); }
         .opt-static { font-size: 12.5px; color: var(--primary-deep); font-weight: 600; min-width: 120px; }
+
+  /* ── 数据管理页 ───────────────────────────────────── */
+  .data-page { margin-top: 4px; }
+  .data-sec { margin-top: 22px; }
+  .data-sec:first-child { margin-top: 6px; }
+  .data-sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+  .data-sec-title { font-size: 13px; font-weight: 600; letter-spacing: -.005em; }
+  .data-sec-note { margin-top: 4px; font-size: 12px; line-height: 1.65; color: var(--muted); max-width: 460px; }
+  .data-rescan {
+    flex: 0 0 auto; height: 24px; padding: 0 10px;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    font-size: var(--fs-11); color: var(--ink-2);
+    transition: transform .14s ease, border-color .14s ease, color .14s ease;
+  }
+  .data-rescan:hover { transform: translateY(-1px); border-color: var(--rope); color: var(--ink); }
+  .data-rescan.busy { color: var(--muted); pointer-events: none; }
+
+  /* 概览：两块一行，随内容区宽度伸缩 */
+  .stat-grid { margin-top: 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .stat-card {
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--surface);
+    padding: 12px 14px 13px;
+    box-shadow: var(--shadow-soft);
+  }
+  .stat-title { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; font-weight: 600; }
+  .stat-total { font-family: var(--mono); font-size: 12px; color: var(--primary-deep); font-weight: 600; }
+  .stat-rows { margin-top: 9px; display: flex; flex-direction: column; gap: 7px; }
+  .stat-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink-2); }
+  .stat-row .k { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stat-row .v { flex: 0 0 auto; font-family: var(--mono); font-size: 11px; color: var(--ink); }
+  .stat-row .bar { flex: 0 0 56px; height: 4px; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .stat-row .bar > i { display: block; height: 100%; min-width: 3px; background: var(--primary); border-radius: 999px; }
+  .stat-row.muted .v { color: var(--muted); }
+  .stat-foot { margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--line-strong); font-size: 11px; color: var(--muted); }
+  .stat-foot b { font-family: var(--mono); color: var(--ink); font-weight: 600; }
+  /* 宽块：存储分布 / 内存占用 跨两列 */
+  .stat-card.wide { grid-column: span 2; }
+  .stat-split { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-top: 10px; }
+  .stat-cell .cell-k { font-size: 11px; color: var(--muted); }
+  .stat-cell .cell-v { margin-top: 3px; font-family: var(--mono); font-size: 13px; font-weight: 600; }
+  .stat-cell .cell-v small { margin-left: 3px; font-size: 10.5px; font-weight: 400; color: var(--muted); }
+
+  /* 数据操作：危险按钮 */
+  .danger {
+    flex: 0 0 auto; height: 28px; padding: 0 12px;
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid rgba(192, 53, 43, .40);
+    border-radius: var(--r-xs);
+    background: var(--surface);
+    color: var(--primary-deep);
+    font-size: var(--fs-12);
+    transition: transform .14s ease, background-color .14s ease, box-shadow .14s ease;
+  }
+  .danger:hover { transform: translateY(-1px); background: #FFFBF9; box-shadow: 0 3px 8px rgba(62, 52, 46, .10); }
+  .danger:active { transform: translateY(1px); box-shadow: none; }
+  .danger.armed { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .danger.armed:hover { background: var(--primary-deep); border-color: var(--primary-deep); }
+  .danger:disabled { opacity: .45; pointer-events: none; }
+  .data-act-note { margin-top: 4px; font-size: 11.5px; color: var(--muted); }
+  .data-act-note.ok { color: var(--green); }
+  /* 数据位置：等宽路径 + 打开文件夹 */
+  .path-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .path-value {
+    flex: 1 1 auto; min-width: 0;
+    height: 30px; display: flex; align-items: center;
+    padding: 0 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-xs);
+    background: var(--surface-2);
+    font-family: var(--mono); font-size: 11px; color: var(--ink-2);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    user-select: all;
+  }
+  .path-open {
+    flex: 0 0 auto; height: 30px; padding: 0 12px;
+    border: 1px solid var(--line-strong); border-radius: var(--r-xs);
+    background: var(--surface); font-size: 12px; color: var(--ink);
+    box-shadow: 0 1px 2px rgba(62, 52, 46, .06);
+  }
+  .path-open:hover { transform: translateY(-1px); border-color: var(--rope); }
+  /* 导入…：本页唯一的主操作 */
+  .path-open.primary {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: #fff;
+    box-shadow: 0 1px 3px rgba(192, 53, 43, .28);
+  }
+  .path-open.primary:hover { background: var(--primary-deep); border-color: var(--primary-deep); }
 
   /* 底部按钮 */
   [hidden] { display: none !important; }
@@ -648,6 +743,10 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><circle cx="9" cy="9" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="9" r="1" fill="currentColor" stroke="none"/><circle cx="9.5" cy="15" r="1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="15" r="1" fill="currentColor" stroke="none"/></svg>
           外观
         </div>
+        <div class="nav-item" data-page="data">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>
+          数据管理
+        </div>
         <div class="nav-item disabled">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
           关于
@@ -939,6 +1038,195 @@
         </div>
       </div>
 
+      <div class="data-page" id="pageData" hidden>
+        <div class="data-sec">
+          <div class="data-sec-head">
+            <div>
+              <div class="data-sec-title">数据概览</div>
+              <div class="data-sec-note">打开本页时算一次，不自动刷新；量目录时会吃一点 CPU。</div>
+            </div>
+            <button class="data-rescan" id="statRescan">刷新</button>
+          </div>
+
+          <div class="stat-grid">
+            <div class="stat-card">
+              <div class="stat-title"><span>剪切板条目构成</span><span class="stat-total" id="statTotal">208</span></div>
+              <div class="stat-rows">
+                <div class="stat-row"><span class="k">收藏</span><span class="v">12</span><span class="bar"><i style="width:6%"></i></span></div>
+                <div class="stat-row"><span class="k">已分类</span><span class="v">37</span><span class="bar"><i style="width:18%"></i></span></div>
+                <div class="stat-row muted"><span class="k">等待回收的数据</span><span class="v">3</span><span class="bar"><i style="width:2%"></i></span></div>
+              </div>
+              <div class="stat-foot">总计 <b>208</b> 条卡片</div>
+            </div>
+
+            <div class="stat-card">
+              <div class="stat-title"><span>条目类型分布</span><span class="stat-total">208</span></div>
+              <div class="stat-rows">
+                <div class="stat-row"><span class="k">文字</span><span class="v">121</span><span class="bar"><i style="width:58%"></i></span></div>
+                <div class="stat-row"><span class="k">链接</span><span class="v">34</span><span class="bar"><i style="width:16%"></i></span></div>
+                <div class="stat-row"><span class="k">颜色</span><span class="v">7</span><span class="bar"><i style="width:4%"></i></span></div>
+                <div class="stat-row"><span class="k">图片</span><span class="v">41</span><span class="bar"><i style="width:20%"></i></span></div>
+                <div class="stat-row"><span class="k">文件</span><span class="v">5</span><span class="bar"><i style="width:3%"></i></span></div>
+              </div>
+            </div>
+
+            <div class="stat-card wide">
+              <div class="stat-title"><span>存储空间分布</span><span class="stat-total">96.4 MB</span></div>
+              <div class="stat-split">
+                <div class="stat-cell"><div class="cell-k">数据库</div><div class="cell-v">7.8 MB<small>+24 MB WAL</small></div></div>
+                <div class="stat-cell"><div class="cell-k">图片原图</div><div class="cell-v">62.4 MB</div></div>
+                <div class="stat-cell"><div class="cell-k">缩略图</div><div class="cell-v">1.9 MB</div></div>
+                <div class="stat-cell"><div class="cell-k">其它数据</div><div class="cell-v">0.3 MB</div></div>
+              </div>
+            </div>
+
+            <div class="stat-card">
+              <div class="stat-title"><span>应用来源分布</span><span class="stat-total">前 8</span></div>
+              <div class="stat-rows">
+                <div class="stat-row"><span class="k">Code.exe</span><span class="v">48</span><span class="bar"><i style="width:41%"></i></span></div>
+                <div class="stat-row"><span class="k">chrome.exe</span><span class="v">31</span><span class="bar"><i style="width:26%"></i></span></div>
+                <div class="stat-row"><span class="k">ClipLineData</span><span class="v">22</span><span class="bar"><i style="width:19%"></i></span></div>
+                <div class="stat-row"><span class="k">Weixin.exe</span><span class="v">9</span><span class="bar"><i style="width:8%"></i></span></div>
+                <div class="stat-row muted"><span class="k">其它（3 个应用）</span><span class="v">7</span><span class="bar"><i style="width:6%"></i></span></div>
+              </div>
+            </div>
+
+            <div class="stat-card">
+              <div class="stat-title"><span>分类类型分布</span><span class="stat-total">37</span></div>
+              <div class="stat-rows">
+                <div class="stat-row"><span class="k">工作</span><span class="v">19</span><span class="bar"><i style="width:51%"></i></span></div>
+                <div class="stat-row"><span class="k">素材</span><span class="v">11</span><span class="bar"><i style="width:30%"></i></span></div>
+                <div class="stat-row"><span class="k">待办</span><span class="v">7</span><span class="bar"><i style="width:19%"></i></span></div>
+                <div class="stat-row muted"><span class="k">未分类</span><span class="v">171</span><span class="bar"><i style="width:100%"></i></span></div>
+              </div>
+            </div>
+
+            <div class="stat-card wide">
+              <div class="stat-title"><span>内存占用</span><span class="stat-total" id="memNow">86.2 MB</span></div>
+              <div class="stat-split">
+                <div class="stat-cell"><div class="cell-k">进程工作集</div><div class="cell-v">86.2 MB</div></div>
+                <div class="stat-cell"><div class="cell-k">进程私用</div><div class="cell-v">41.7 MB</div></div>
+                <div class="stat-cell"><div class="cell-k">图片解码缓存</div><div class="cell-v">3.4 MB<small>/ 12 MB</small></div></div>
+                <div class="stat-cell"><div class="cell-k">硬指标</div><div class="cell-v">50 MB<small>上限</small></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="data-sec">
+          <div class="data-sec-title">历史保留</div>
+          <div class="data-sec-note">收藏的卡片不受这两条限制；改完不立刻删，点一次「立即清理」再确认才动手。</div>
+          <div class="rows" style="margin-top:4px">
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">保留时间</div>
+                <div class="row-desc">超过这个时间的卡片会被清掉，收藏的永远留着。</div>
+              </div>
+              <div class="row-control">
+                <div class="segmented">
+                  <button class="seg tight">7 天</button>
+                  <button class="seg tight">14 天</button>
+                  <button class="seg tight active">30 天</button>
+                  <button class="seg tight">90 天</button>
+                  <button class="seg tight">180 天</button>
+                  <button class="seg tight">不限制</button>
+                </div>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">保留上限</div>
+                <div class="row-desc">条数超了就按时间从旧到新删，默认不限制。</div>
+              </div>
+              <div class="row-control">
+                <div class="segmented">
+                  <button class="seg tight">100</button>
+                  <button class="seg tight">500</button>
+                  <button class="seg tight">1000</button>
+                  <button class="seg tight">5000</button>
+                  <button class="seg tight selected">不限制</button>
+                </div>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">按新规则清一次</div>
+                <div class="row-desc">点一下变「确定清理」，6 秒不点就收回；收藏的卡片不动。</div>
+              </div>
+              <div class="row-control"><button class="danger" id="pruneBtn" data-armed-label="确定清理">立即清理</button></div>
+            </div>
+          </div>
+          <div class="data-act-note ok" id="pruneNote">已按新规则清理 46 条</div>
+        </div>
+
+        <div class="data-sec">
+          <div class="data-sec-title">旧版数据</div>
+          <div class="data-sec-note">导入只往新目录写，旧目录不动；重复的卡片会跳过。</div>
+          <div class="rows" style="margin-top:4px">
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">从旧版 ClipLine 迁移</div>
+                <div class="row-desc" id="migDesc">在 <code>%APPDATA%\com.clipline.app</code> 找到 214 条卡片、63 张图片</div>
+              </div>
+              <div class="row-control" style="display:flex;gap:8px">
+                <button class="data-rescan" id="migRescan">重新检测</button>
+                <button class="path-open primary" id="migOpen">导入…</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">启动时自动检测</div>
+                <div class="row-desc">每次启动扫一遍旧版目录，找到就弹提示窗；关掉只留本行手动导入。</div>
+              </div>
+              <div class="row-control"><span class="toggle" role="switch" aria-checked="true" tabindex="0" aria-label="启动时自动检测"></span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="data-sec">
+          <div class="data-sec-title">数据操作</div>
+          <div class="data-sec-note">先后两步：先扫出到底有多少，再点一次才真删。</div>
+          <div class="rows" style="margin-top:4px">
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">清理失效文件</div>
+                <div class="row-desc">源文件已经不在了的文件卡、文件坏了的图片卡，以及没人引用的图片与残留文件。</div>
+                <div class="data-act-note" id="sweepNote">上次扫到 9 张失效卡、24 个孤儿文件，可释放 1.2 MB</div>
+              </div>
+              <div class="row-control"><button class="path-open" id="sweepBtn">扫描</button></div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">清空所有剪切板历史数据</div>
+                <div class="row-desc">删光所有卡片与图片文件；设置、分类、来源图标留着。</div>
+              </div>
+              <div class="row-control"><button class="danger" id="wipeBtn" data-armed-label="确定清空?">清空历史</button></div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">重置应用程序</div>
+                <div class="row-desc">两级确认，第二级点下就不可回退：设置、分类、历史全清，<b>不留备份</b>。</div>
+              </div>
+              <div class="row-control"><button class="danger" id="resetBtn" data-armed-label="确定重置?">重置应用</button></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="data-sec">
+          <div class="data-sec-title">数据位置</div>
+          <div class="data-sec-note">能把数据搬到别的盘或目录：只复制不移动，旧目录原样留着，重启后生效。备份与同步还没做。</div>
+          <div class="path-row">
+            <div class="path-value" title="D:\ClipLine\ClipLineData">D:\ClipLine\ClipLineData</div>
+            <div style="display:flex;gap:8px">
+              <button class="path-open">打开文件夹</button>
+              <button class="path-open primary" id="moveBtn">迁移…</button>
+            </div>
+          </div>
+          <div class="data-act-note" id="moveNote">已复制到 E:\ClipLineData（96.4 MB），重启后生效</div>
+          <div class="data-act-note"><button class="path-open primary" style="height:24px;font-size:11px">现在重启</button></div>
+        </div>
+      </div>
+
       <div class="page-placeholder" id="pagePlaceholder" hidden>
         <div class="placeholder-title">该页内容待设计</div>
         <div class="placeholder-note">先定下设置面板的整体框架，其余分页会按同一套「标题 + 说明 + 控件」规范补齐。</div>
@@ -984,12 +1272,14 @@
       look: '主题、强调色、字体与整体缩放，改完点保存生效。',
       invoke: '呼出快捷键改完立即生效；其余偏好点右下角保存。',
       clipboard: '剪贴板保留与滚动方式，改完点保存生效。',
+      data: '看一眼数据长什么样，定保留规则，删掉不再需要的东西。',
     };
     const rowsEl = document.getElementById('pageRows');
     const placeholder = document.getElementById('pagePlaceholder');
     const lookEl = document.getElementById('pageLook');
     const invokeEl = document.getElementById('pageInvoke');
-    const names = { general: '常规', invoke: '呼出与快捷键', clipboard: '剪贴板', look: '外观' };
+    const dataEl = document.getElementById('pageData');
+    const names = { general: '常规', invoke: '呼出与快捷键', clipboard: '剪贴板', look: '外观', data: '数据管理' };
     navItems.forEach((item) => {
       item.addEventListener('click', () => {
         const page = item.dataset.page;
@@ -1000,11 +1290,13 @@
         const isGeneral = page === 'general';
         const isLook = page === 'look';
         const isInvoke = page === 'invoke';
+        const isData = page === 'data';
         rowsEl.hidden = !isGeneral;
         lookEl.hidden = !isLook;
         invokeEl.hidden = !isInvoke;
-        placeholder.hidden = isGeneral || isLook || isInvoke;
-        if (!isGeneral && !isLook && !isInvoke) {
+        dataEl.hidden = !isData;
+        placeholder.hidden = isGeneral || isLook || isInvoke || isData;
+        if (!isGeneral && !isLook && !isInvoke && !isData) {
           placeholder.querySelector('.placeholder-title').textContent = names[page] + ' · 内容待设计';
         }
       });
@@ -1347,6 +1639,125 @@
     });
       paint();
     })();
+
+    // 数据管理页演示：刷新、扫描→清理两步、危险按钮 3 秒自回落
+    const rescan = document.getElementById('statRescan');
+    const memNow = document.getElementById('memNow');
+    const MEM = ['86.2 MB', '78.4 MB', '91.6 MB', '88.0 MB'];
+    let memTurn = 0;
+    rescan.addEventListener('click', () => {
+      rescan.classList.add('busy');
+      rescan.textContent = '统计中…';
+      window.setTimeout(() => {
+        memTurn = (memTurn + 1) % MEM.length;
+        memNow.textContent = MEM[memTurn];
+        rescan.classList.remove('busy');
+        rescan.textContent = '刷新';
+      }, 900);
+    });
+
+    const sweepBtn = document.getElementById('sweepBtn');
+    const sweepNote = document.getElementById('sweepNote');
+    let sweepArmed = false;
+    let sweepTimer = 0;
+    const resetSweep = () => {
+      sweepArmed = false;
+      window.clearTimeout(sweepTimer);
+      sweepBtn.textContent = '扫描';
+    };
+    sweepBtn.addEventListener('click', () => {
+      if (!sweepArmed) {
+        sweepBtn.textContent = '扫描中…';
+        sweepBtn.disabled = true;
+        window.setTimeout(() => {
+          sweepBtn.disabled = false;
+          sweepArmed = true;
+          sweepBtn.textContent = '清理';
+          sweepBtn.classList.add('armed');
+          sweepNote.textContent = '扫到 9 张失效卡、24 个孤儿文件，可释放 1.2 MB；10 秒内不点就收回';
+          sweepTimer = window.setTimeout(resetSweep, 10000);
+        }, 700);
+        return;
+      }
+      window.clearTimeout(sweepTimer);
+      sweepBtn.textContent = '清理中…';
+      sweepBtn.disabled = true;
+      window.setTimeout(() => {
+        sweepBtn.disabled = false;
+        resetSweep();
+        sweepBtn.classList.remove('armed');
+        sweepNote.classList.add('ok');
+        sweepNote.textContent = '已清理 9 张失效卡、24 个文件，释放 1.2 MB';
+      }, 900);
+    });
+
+    // 危险按钮：点一下变「确定?」，3 秒内再点才执行，超时自回落
+    document.querySelectorAll('.danger[data-armed-label]:not(#resetBtn)').forEach((btn) => {
+      const label = btn.dataset.armedLabel;
+      const original = btn.textContent;
+      let armed = false;
+      let timer = 0;
+      const fall = () => {
+        armed = false;
+        window.clearTimeout(timer);
+        btn.classList.remove('armed');
+        btn.textContent = original;
+      };
+      btn.addEventListener('click', () => {
+        if (!armed) {
+          armed = true;
+          btn.classList.add('armed');
+          btn.textContent = label;
+          timer = window.setTimeout(fall, 3000);
+          return;
+        }
+        fall();
+        btn.textContent = '已执行';
+        window.setTimeout(() => { btn.textContent = original; }, 1400);
+      });
+    });
+
+    // 重置：两级确认，第二级点下就不可回退
+    const resetBtn = document.getElementById('resetBtn');
+    let resetStage = 0;
+    let resetTimer = 0;
+    const resetFall = () => {
+      resetStage = 0;
+      window.clearTimeout(resetTimer);
+      resetBtn.classList.remove('armed');
+      resetBtn.textContent = '重置应用';
+    };
+    resetBtn.addEventListener('click', () => {
+      window.clearTimeout(resetTimer);
+      if (resetStage === 0) {
+        resetStage = 1;
+        resetBtn.classList.add('armed');
+        resetBtn.textContent = '确定重置?';
+        resetTimer = window.setTimeout(resetFall, 6000);
+        return;
+      }
+      if (resetStage === 1) {
+        resetStage = 2;
+        resetBtn.textContent = '再点一次，确认重置';
+        resetTimer = window.setTimeout(resetFall, 10000);
+        return;
+      }
+      resetFall();
+      resetBtn.textContent = '已重置';
+      window.setTimeout(() => { resetBtn.textContent = '重置应用'; }, 1400);
+    });
+
+    const migRescan = document.getElementById('migRescan');
+    const migDesc = document.getElementById('migDesc');
+    migRescan.addEventListener('click', () => {
+      migRescan.classList.add('busy');
+      migRescan.textContent = '检测中…';
+      window.setTimeout(() => {
+        migRescan.classList.remove('busy');
+        migRescan.textContent = '重新检测';
+        migDesc.textContent = '在 %APPDATA%\\com.clipline.app 找到 214 条卡片、63 张图片';
+      }, 700);
+    });
   </script>
 </body>
 </html>

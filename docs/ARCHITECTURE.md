@@ -31,6 +31,7 @@ app/src/
 │           ├── general.rs     常规页
 │           ├── clipboard.rs   剪贴板页
 │           ├── look.rs        外观页
+│           ├── data.rs        数据管理页（概览 / 保留 / 旧版数据 / 操作 / 位置）
 │           └── invoke/        呼出与快捷键页
 │               ├── mod.rs     页面结构与状态
 │               ├── keycap.rs  键帽 / 木夹 / 键帽组
@@ -63,9 +64,11 @@ app/src/
 │   │   ├── source_app.rs 来源应用维表（每程序一行，图标挂这里）
 │   │   ├── category.rs   分类增删改/排序/颜色 + 备注读写（P3）
 │   │   ├── asset.rs     图片/图标内容寻址落盘 + asset 元数据 + 换字节（重压）
+│   │   ├── stats.rs     数据概览统计、孤儿盘点、清空历史与重置清理
 │   │   └── schema.sql   建表脚本（6 张表 9 个索引，无外键）
 │   ├── compress.rs      入库重编码：档位判定 + WebP 编码 + 16bit/动图识别
 │   ├── repack.rs        存量重压后台任务（进度、取消、失败跳过）
+│   ├── maintenance.rs   数据管理：概览统计、失效扫描/清理、清空、重置、数据目录迁移
 │   └── timefmt.rs       本地日期分组与时间文案
 ├── migrate/             旧数据迁移
 │   ├── mod.rs           Tauri 旧 schema 映射、三策略、来源汇总
@@ -125,6 +128,10 @@ app → platform（窗口置顶/托盘）单向
 - 图片**落盘前**按档位重编码（`storage::compress`，档位在 `settings.image_compress`），**落盘后**一律按显示尺寸解码（`line/peekimg.rs`）。两条铁律：`sha256` 取压缩后的字节（同步靠它判对端缺不缺）；单张重编码超过 1600 万像素就不压，直接留原字节——40.5MP 实测有损编码峰值 615MB，这条闸门是内存硬指标的一部分。
 - 判断「这个文件还是不是图片」只看文件头 12 字节的格式魔数（PNG / JPEG / GIF / BMP / RIFF…WEBP），不解码：`item_invalid` 每帧都在跑，只认 PNG 会把压过的图全判失效，「整理」就会把好卡删掉。
 - 图片文件的生命周期靠三条：换文件的人负责刷新内存路径（`clipboard::asset_epoch` + `refresh_asset_paths`）；回收文件前先问 `blob_in_use`；启动时后台跑 `db::sweep_orphans`，只清「`ref_count <= 0` 且没有任何引用」的行与盘上没人认领的文件。
+- **内存硬指标 50MB**（2026-12-02 改口径，原 250MB）：看板读数取 `maintenance::MEMORY_BUDGET`，Architecture 与看板、验收阈值三处同一个数，改一处必须同改三处。超了就在看板那格标出超出量，不静默。
+- **保留规则的 `0` = 不限制**：`settings.retention_days` / `settings.max_items` 传 0 时 `db::prune` / `db::trim` 直接返回空，不把 0 当 1 用；上限下限只管非零值（`MAX_ITEMS_MIN = 100`）。
+- **删数据的入口都在数据管理页**，且一律「先数后删」：扫描/统计是只读的，真删必须再点一次确认；重置不留 bak、两级确认。
+- **数据目录可以搬**：指针文件 `%LOCALAPPDATA%\ClipLine\data-dir.txt` 在解析顺序里紧跟 `CLIPLINE_DATA_DIR`；迁移只复制不移动，因为数据目录是进程启动时定死的（`OnceLock`），换目录必须重启。
 - 覆盖层与独立窗的**鼠标滚轮 / 拖拽 / 缩放键**一律走 platform 的低级钩子（`global_click` 转交 `preview::queue_wheel/queue_pan`、`esc_hook` 转交缩放键），
   不挂在元素监听上：绳窗是 `WS_EX_NOACTIVATE`、预览窗常拿不到焦点，Windows 只把滚轮发给焦点窗，gpui 的 `on_mouse_down` 也收不到；
   `.occlude()` 还会把祖先根的 hitbox 从命中列表里摘掉。详见 IMPLEMENTATION 16.34–16.38（待办与未验在 BACKLOG.md）。
@@ -171,7 +178,7 @@ main.rs 里用 `use crate::shell::{app_state, settings, theme};` 引进来，业
 | storage/db/asset.rs | 560 | 内容寻址落盘 + 引用计数 + 替换字节（重压用） |
 | storage/compress.rs | 430 | 入库重编码：档位判定、WebP 编解码、16bit/动图识别 |
 | storage/repack.rs | 200 | 存量图片按当前档位重压的后台任务（进度、取消、单张事务） |
-| storage/mod.rs | 300 | 设置 + 便携目录解析（CLIPLINE_DATA_DIR → exe 同级 → %LOCALAPPDATA%）+ 压缩档位的进程内副本 |
+| storage/mod.rs | 400 | 设置 + 便携目录与指针文件解析（CLIPLINE_DATA_DIR → 指针 → exe 同级 → %LOCALAPPDATA%）+ 压缩档位的进程内副本 |
 | line/render.rs | 1940 | 纯渲染实现，已超 1000：「继续拆需要把 render 函数切成多个方法，borrow 关系复杂、回归风险高」这条依然成立，暂缓（已把浮层拆到 overlays.rs、右键菜单拆到 menu.rs）；下次动这里优先抽「卡片网格」与「底栏」两个方法 |
 | line/mod.rs | 1079 | 状态 + 业务方法（菜单、编辑浮层、复制、分页、滚动都在这里）；已超 1000，理由是这些状态共享借用关系，再拆要先抽出独立的交互状态机，本轮不做，记录在此 |
 | line/clip.rs | 718 | 夹子造型库：五款卡片夹 + 预览夹 B + 回形针路径/配色，全是纯绘制函数，只依赖 palette 与尺寸参数；单文件职责单一（夹子），未超 800 |

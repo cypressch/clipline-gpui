@@ -10,6 +10,7 @@ pub mod asset;
 pub mod category;
 pub mod item;
 pub mod source_app;
+pub mod stats;
 
 #[cfg(test)]
 mod upgrade_tests;

@@ -11,7 +11,7 @@
 3. 分类**单选**：`item.category_id` 一个代理键指向 `category.id`，不做映射表；分类名渲染时查内存 map，不冗余列。
 4. 来源走**维表** `source_app`：卡片只存 `item.source_app_id`（可空整数），图标挂在应用行上、每个应用只登记一次。
 4. 图片与图标**不进表**：内容寻址文件放在 `ClipLineData\data\{images,icons}` + `asset` 表只存元数据与引用计数。
-5. 上限 **`max_items` 可配、默认 10000**（`settings.json`，`#[serde(default)]`），列表走 keyset 分页，写入走单行增量。
+5. 上限 **`max_items` 可配、默认 `0`（不限制）**（`settings.json`，`#[serde(default)]`），列表走 keyset 分页，写入走单行增量。
 6. 数据根目录改为 **exe 同级 `ClipLineData`**（便携），不再默认写 `%APPDATA%`；旧数据只作迁移源，读一次、不写。
 7. 同步走「行级 `uid` + `rev` + `updated_at` + 墓碑」，图片按 sha256 按需补传，不整文件传。
 8. 分 4 期落地：**P1 落库已完成** → P2 内存瘦身 → P3 备注/分类/粘贴次数 → P4 同步。每期单独验收、单独回退。
@@ -62,12 +62,13 @@
 要点：
 
 - **落点**：`std::env::current_exe()` 的父目录 + `ClipLineData`。已实测：中文 + 空格路径正常，`cwd` 在别处（如 `%TEMP%`）时仍精确落到 exe 目录——快捷方式、开机自启、拖到别的盘都不会跑偏。
-- **回落**：便携盘可能是只读（exe 放在 `Program Files`、只读 U 盘、光盘镜像）。建目录或写文件失败时回落 `%LOCALAPPDATA%\ClipLineData`，启动日志与托盘提示各一次；**不允许因为写不了数据目录就打不开程序**。优先级：`CLIPLINE_DATA_DIR` 环境变量 → exe 同级 → `%LOCALAPPDATA%`。
+- **回落**：便携盘可能是只读（exe 放在 `Program Files`、只读 U 盘、光盘镜像）。建目录或写文件失败时回落 `%LOCALAPPDATA%\ClipLineData`，启动日志与托盘提示各一次；**不允许因为写不了数据目录就打不开程序**。优先级：`CLIPLINE_DATA_DIR` 环境变量 → 指针文件 → exe 同级 → `%LOCALAPPDATA%`。
+- **指针文件（数据目录迁移）**：我在「数据管理 → 数据位置」点「迁移…」后，整目录复制到新位置，并写 `%LOCALAPPDATA%\ClipLine\data-dir.txt`（一行绝对路径）。启动时按它找数据，指针指向的盘不在了就继续往下回落。只复制不移动，旧目录原样留着；要改回去就删掉指针文件。数据目录是进程启动时定死的（`OnceLock`），所以迁移后必须重启才生效。
 - **沙箱**：现在测试靠改 `APPDATA`，改便携后那招就失效了（数据不再跟 APPDATA 走）。新的沙箱开关是 `CLIPLINE_DATA_DIR=<临时目录>`，验收脚本与单测统一用它，禁止对真实 exe 目录跑测试。
 - **日志**：沿用现有 `platform/log_file.rs`（`SetStdHandle` 接管 stdout/stderr，`println!` 不用改），只把路径换成 `ClipLineData\log\clipline.log`，2MB 滚成 `.1`。日志沿用现有约定：只记类型与规模，不落剪贴板原文。
 - **WAL 与可移动介质**：WAL 依赖共享内存，网络盘/部分 FAT32 U 盘上 `journal_mode=WAL` 会设置失败。**失败不算错**：读回实际 journal_mode，若降级为 `delete`，把 `synchronous` 提到 `FULL`（少几次写的性能，换掉电安全），日志记一行。
 - **多实例**：已有 `single_instance`，正常只跑一个；真出现第二个进程时靠 `busy_timeout=3000` 排队，不会互相损坏。
-- **换 exe 位置** = 换一套数据（每个目录独立）。托盘已有「打开数据目录」，设置页补同一入口；不做自动搬数据（要搬就整目录拷 `ClipLineData`）。
+- **换 exe 位置** = 默认换一套数据（每个目录独立）。托盘已有「打开数据目录」，设置页的「数据管理 → 数据位置」是同一个入口，旁边多了「迁移…」（复制到新目录 + 写指针）。
 - **便携≠同步**：U 盘插到另一台机器 = 另一台机器的数据；跨机同步仍走 §8。
 
 ## 3｜驱动与连接口径
@@ -82,10 +83,10 @@
   PRAGMA foreign_keys = OFF;      -- 本方案不用外键，打开只是白付检查开销
   PRAGMA busy_timeout = 3000;     -- 写锁排队 3s，不直接报 SQLITE_BUSY
   PRAGMA temp_store = MEMORY;
-  PRAGMA cache_size = -16384;     -- 页缓存 16MB（算进 250MB 预算）
+  PRAGMA cache_size = -16384;     -- 页缓存 16MB（算进 50MB 预算）
   PRAGMA mmap_size = 67108864;    -- 64MB 映射（U 盘上设不进去就算了，不影响正确性）
   ```
-- 内存账：页缓存 16MB + 索引层 ~3MB（1w）/ ~30MB（10w）+ 图片纹理 LRU ≤64MB，稳在 250MB 内。
+- 内存账：页缓存 16MB + 索引层 ~3MB（1w）+ 图片解码缓存 ≤12MB + 基础运行，硬指标 **50MB**（`maintenance::MEMORY_BUDGET`）。实测空库工作集 74–86MB，看板超出时会自己标出超出量。
 - 落盘节奏：一次剪贴板事件 = 一个事务（插 `item` + `item_file` + `asset` 引用计数），不做全库重写。
 - 位置：`app/src/storage/db/`（`mod.rs` 连接与 PRAGMA，`schema.sql` 用 `include_str!`，`item.rs`/`category.rs`/`asset.rs`/`sync.rs` 分表）。`clipboard` 只调 `storage::db::*`，不直接见 `rusqlite` 类型。
 
@@ -319,7 +320,7 @@ CREATE INDEX IF NOT EXISTS idx_asset_repack ON asset(repack_tier) WHERE deleted_
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `max_items` | `10000` | 卡片上限，范围 1000–200000；`#[serde(default = "default_max_items")]` |
+| `max_items` | `0` | 卡片上限，`0` = 不限制，非零范围 100–200000；`#[serde(default = "default_max_items")]` |
 | （不需要）`data_dir` | — | 便携版自动取 exe 同级，不提供手填；`CLIPLINE_DATA_DIR` 只给开发/测试用 |
 
 ## 10｜分阶段实施与验收
@@ -363,7 +364,7 @@ P1 额外的三件必做验证（血的教训，漏了就是静默丢数据）�
 
 ## 12｜风险与未验
 
-- **未验**：app 内 bench（上面都是独立 spike）；150% DPI 下缩略图清晰度；`taskkill` 后 WAL 恢复；`mmap_size` 在 250MB 预算里的真实占用；U 盘（FAT32）上的 WAL 降级实测；不可写目录的回落实测。
+- **未验**：app 内 bench（上面都是独立 spike）；150% DPI 下缩略图清晰度；`taskkill` 后 WAL 恢复；`mmap_size` 在 50MB 预算里的真实占用；U 盘（FAT32）上的 WAL 降级实测；不可写目录的回落实测。
 - **风险 1**：P1 是全量落库，`clipboard/mod.rs` 的读写点有 8 处，漏改一处就是「改了 UI 不落库」→ 按 §10 的写后查库校验兜住。
 - **风险 2**：便携目录 = 数据在 exe 旁边，用户把 exe 拖到别处就「换了套数据」。缓解：设置页/托盘「打开数据目录」+ 首次启动提示数据位置；不做自动搬。
 - **风险 3**：`exists_flag` 过期会让置灰滞后，启动后补一次后台校验。
@@ -464,7 +465,7 @@ P1 额外的三件必做验证（血的教训，漏了就是静默丢数据）�
 已定（本轮拍板）：
 
 1. 分类**单选**，`item.category_uid` 单值，不做映射表。
-2. 上限 `max_items` **可配、默认 10000**。
+2. 上限 `max_items` **可配、默认 `0`（不限制）**。
 3. 迁移**提示一次、用户点确认才迁、旧 `data.json` 改名留底**。
 4. 数据根目录 **便携 `ClipLineData`**（`clipline.sqlite3` + `settings.json` + `data\{images,icons}` + `log\`）。
 

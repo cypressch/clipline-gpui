@@ -80,7 +80,7 @@ fn looks_like_image(head: &[u8]) -> bool {
 
 
 /// 卡片是否失效：文件卡源文件全没了；图片卡文件缺失、为空或不是认得的图片（缩略图缺失也算）。
-pub(super) fn item_invalid(item: &clipboard::ClipItem) -> bool {
+pub(crate) fn item_invalid(item: &clipboard::ClipItem) -> bool {
     match item.kind {
         clipboard::Kind::File => !item.files.is_empty() && item.files.iter().all(|path| !path.exists()),
         clipboard::Kind::Image => item

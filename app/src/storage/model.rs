@@ -45,6 +45,11 @@ impl Kind {
             _ => Kind::Text,
         }
     }
+
+    /// 五个类型按库里的编码顺序列出（概览的类型分布按这个顺序排列）。
+    pub fn all() -> [Kind; 5] {
+        [Kind::Text, Kind::Link, Kind::Color, Kind::Image, Kind::File]
+    }
 }
 
 /// 一个自定义分类（名字 + 预设色板序号 + 排序）。

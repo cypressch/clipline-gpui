@@ -8,7 +8,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::*;
 
-mod cards;
+pub(crate) mod cards;
 pub(crate) mod category;
 mod catpick;
 pub(crate) mod clip;
@@ -22,7 +22,7 @@ pub(crate) mod peekimg;
 mod render;
 mod wind;
 
-use cards::{card, item_invalid, item_missing, parse_hex_color, temp_text_file};
+use cards::{card, item_missing, parse_hex_color, temp_text_file};
 use clip::peg;
 use menu::{CardMenu, MenuAction};
 use wind::{slots_for, Wind, PITCH};

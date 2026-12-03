@@ -1505,7 +1505,7 @@ rows_that_fit(avail_h) = ((avail_h − 16 − CHROME [− PAGE_BAR]) / ROW_H).fl
 | JPEG → WebP q90 / q80 | 26.8 MB → 12.8 / 8.06 MB（PSNR 33.5 / 32.1 dB） | 做成可选档 |
 | 截图 PNG → WebP q90 | 14.7 MB → 119 KB（−99%，PSNR 47.6 dB） | 有损档对截图近乎无痛 |
 
-整库模拟：88.5 MB → 74.1 MB（无损档）。想再低只能开有损，或者缩边长——主人明确不做缩边长，所以体积下限就到这里。
+整库模拟：88.5 MB → 74.1 MB（无损档）。想再低只能开有损，或者缩边长——我明确不做缩边长，所以体积下限就到这里。
 
 **内存这道闸**（单次编码实测峰值工作集）
 
@@ -1571,3 +1571,81 @@ rows_that_fit(avail_h) = ((avail_h − 16 − CHROME [− PAGE_BAR]) / ROW_H).fl
 **结果**：真实库启动一次，`清理孤儿资源：删 28 行 / 24 个文件 / 381610 字节`；之后 18 张图片卡全部有引用且文件都在，38 个图片文件过失效判定 0 误判。`check` 0 告警、`test` 148 过 0 失败（比上轮多 4 条：多格式魔数、同一字节替换不删文件、孤儿清理只删没人用的、`blob_in_use`）。
 
 **没验**：重压运行中实机看着卡片从旧路径换成新路径（只有代码路径与代数逻辑，没肉眼看过）；孤儿清理对「软删行」只清 `deleted_at IS NULL` 的，墓碑行不动；预览窗当时开着的图片仍握旧路径，得重开预览卡。
+
+### 16.43 数据管理页：保留规则、概览、迁移与不可逆操作（2026-12-02）
+
+我把「会删数据、会看数据」的东西收到设置的一页：概览、保留规则、旧版数据、数据操作、数据位置。稿子是 `design/clipline-rope/data-manage.md` 加 `settings.html` 的 `pageData` 段，实现按稿，但几处按我的裁定改了。
+
+**裁定落点**
+
+- **`0` = 不限制**：`settings.retention_days` 与 `settings.max_items` 都能填 0。`prune` / `trim` 拿到 0 直接返回空，不再把 0 当 1 用；`Settings::max_items()` 改成返回 `Option<usize>`（0 → `None`），调用点四处跟着改（`push_item`、`text::search_ids`、两处迁移截断）。上限下限 `MAX_ITEMS_MIN` 从 1000 降到 100，且只钳非零值——不钳「不限制」。
+- **改完不立刻删**：切完只是存下规则，行下多一块「立即清理」，点它变「确定清理」，6 秒不点自回落，再点才跑 `prune`/`trim` 并回报条数。原因是选规则的人往往还在接着调另一条，自动清会把刚想留的卡删掉。
+- **重置不留备份、两级确认**：`reset()` 清历史与资源、清分类与来源、设置回落默认并落盘，顺带删掉 `clipline.sqlite3.bak-*` 与 `.migrate.json`。界面第一级「确定重置?」→ 第二级「再点一次，确认重置」并写明不可回退。
+- **数据目录迁移真做了**：只复制不移动，跳过 `.tmp`，写指针文件 `%LOCALAPPDATA%\ClipLine\data-dir.txt`，回一句「重启后生效」加「现在重启」。数据目录是进程启动时定死的（`OnceLock`），迁完必须重启；目标非空、互为父子都直接拒。
+
+**措辞**
+
+- 「等待回收的坟碑」全文改成「等待回收的数据」，设计稿、界面文案一起改；技术文档里的「墓碑」保留它是 `deleted_at` 的行话，但界面上不再出现坟碑。
+- 内存硬指标 250MB → **50MB**：`maintenance::MEMORY_BUDGET` 一处常量，看板读它并显示，超了多一行「超出硬指标 X MB」；`ARCHITECTURE`、`FEASIBILITY`、`STORAGE_SQLITE`、`README`、频道指令同改。空库实测工作集 74–86MB，50MB 现在是个够不着的目标，看板如实标出超出量。
+
+**新增与改动**
+
+- `storage/maintenance.rs`（新）：`collect()` 概览统计、`scan()` 只读扫描、`clean()` 清理失效卡与孤儿、`wipe_history()`、`reset()`、`migrate_dir()`、`restart_app()`、`human_bytes()`、`MEMORY_BUDGET`。统计与复制都跑在后台线程，不挡首帧。
+- `storage/db/stats.rs`（新）：`overview_counts` / `kind_counts` / `source_counts` / `category_tally` / `orphan_tally` / `wipe_all_items` / `clear_categories` / `clear_source_apps`。统计一律 `COUNT(*)`，不装行；清空先取文件清单再删行。
+- `storage/mod.rs`：`detect_legacy` 设置项（默认开）、数据目录指针的读写与解析顺序（env → 指针 → exe 同级 → LOCALAPPDATA → 临时）。
+- `shell/settings/pages/data.rs`（新）：六块概览（构成 / 类型 / 存储 / 来源 / 分类 / 内存）、保留两行、旧版数据两行、操作三行、位置一段。上膛状态 `Armed` + 定时回落。
+- `migrate/view.rs` 整窗重做：纸卡 + 强调色胶囊 + 自绘红点关闭，段内用系统选择器挑 `data.json`；`legacy_json` 加 `preview_of(path)`，`migrate::import(conflict, legacy_file)` 接受指定文件。
+- `clipboard/mod.rs` 的漏斗跟上限走 `Option`；`line/cards.rs::item_invalid` 提为 `pub(crate)` 供扫描共用；`peekimg` 加进程级缓存合计 `cached_bytes()`（各缓存按差值登记）；`Cargo.toml` 开 `Win32_System_ProcessStatus` 取工作集与私用。
+- 剪贴板页删掉「卡片保留」整行，保留规则只留在数据管理页；启动检测加 `settings.detect_legacy &&` 前置。
+
+**门禁**
+
+- `scripts\build.bat check` 0 告警；`scripts\build.bat test` **152 过 0 失败**（新增 4 条：上限 0 不限制与钳制口径、概览只数存活行、清空留分类、复制目录跳过 `.tmp`）。
+
+**实机（沙箱库副本、`CLIPLINE_DATA_DIR`，214 张 767M 真数据）**
+
+- 六块概览的排版与数字对得上库：构成 214/收藏 52/已分类 25/等待回收 0、类型 128/38/4/15/29、存储 75.6 MB（320 KB 库 + 4.0 MB WAL / 64.9 MB 原图 / 1.5 MB 缩略图 / 4.9 MB 其它）、来源前 8 + 其它（20 个应用） 39、分类 5 项 + 未分类 189、内存 82.4 MB 工作集 + 超出硬指标 32.4 MB 一行。
+- 扫描 → 清理两步真跑通：扫到「0 张失效卡、1 个孤儿文件（0 个残留文件），可释放 3 KB」，点清理后日志出现 `内存列表 214 条`（`reload_from_disk`），下一轮启动的 `sweep_orphans` 只剩 1 行 1 个文件。
+- 立即清理 → 确认：日志 `数据管理：上膛 Prune` 两次，随后重算概览、行下回「按新规则没有要清的卡片」（90 天 + 1w 上限，214 条没东西可清）。
+- 迁移窗新皮肤实际打开过（`detect_legacy` 开启 + 无 `.migrate.json` 重启）：纸卡、自绘红点、两个来源卡（E:\ClipLine 258 张卡 / 11 张图 / 旧设置有 + 「三个候选位置里没有 data.json」）、三档冲突胶囊、单行提示、底栏三颗按钮均在位。
+- 操作三行与数据位置（只读路径 + 打开文件夹 + 迁移…）都渲染正常。
+
+**没验**
+
+- `导入…`、`迁移…`、`打开文件夹` 三颗按钮没点到（本机 125%，合成点击在这扇窗右侧列反复落空），所以系统文件/目录选择器与迁移复制本身没跑。
+- 清空历史 / 重置的两级确认没点（只有代码路径）：重置后是否真的等同首次打开、`bak` 是否真的不留、重置删掉 `.migrate.json` 后 `has_pending()` 会不会又叫「有旧数据」，都还没看。
+- 空库地板 74–86 MB 与 50 MB 硬指标的差距是既有事实，本轮没做内存优化，只把口径和看板改了。
+
+### 16.44 迁移窗与数据管理后续修整（2026-12-02）
+
+我验收 16.43 后补了几处修复，后半批修复与 16.43 合并在同一次提交里。
+
+**1. 迁移窗外面套着一圈透明框**
+
+窗体是 `Transparent` 背景，根视图上又留了 `.p(px(10.))` 给投影用，于是面板与窗口边之间空出 10px 透明带，看起来就是一圈透明框。改成面板 `size_full()` 直接铺满窗口，去掉外圈内边距与 `shadow_lg()`——投影本来也被窗口边裁掉了，留着只剩副作用。设置窗 16.42 就是这样改的（`shell/settings/mod.rs` 里有同一句注释）。
+
+**2. 旧版数据行右边多一颗「选择 data.json…」**
+
+和「导入…」打开的迁移窗里那颗重复。去掉这一颗、`DataPage.picked` 字段、`pick_legacy_json()`，以及它带出来的「导入这个文件」；旧版数据段只剩「重新检测 / 导入…」，选文件统一走迁移窗。段落说明改成「点『导入…』可以自己选一份 data.json」，没有来源时行下补一句同样的指引（新 key `legacy_pick_hint`）。
+
+**3. 保留上限选不了「不限制」，1 万条默认限制**
+
+两处：
+
+- 根本原因是分段控件用 `seg-{value}` 当元素 id，保留时间与保留上限两组都有 `0`，同名的 `seg-0` 撞在一起，点上限那格派发到了时间那组：`retention_days` 被写成 0、`max_items` 纹丝不动。`widgets::segmented` 加 `key: &str` 前缀参数，id 变成 `seg-{key}-{value}`，九个调用点各自传前缀（`scroll`、`compress-tier`、`lang`、`line-display`、`category-card-style`、`note-card-style`、`note-editor`、`retention-time`、`retention-limit`）。
+- 默认值 `MAX_ITEMS_DEFAULT` 从 10000 改成 0（不限制），老 `settings.json` 没有该键也回落 0；`Settings::default()` 的注释、`max_items_is_clamped` 与 `old_settings_fall_back_to_default_max_items` 两条测试同步。预设仍只有 100/500/1000/5000/不限制，手存的其它值照样不选中并写「当前 N 条（非预设）」。
+
+**4. 迁移窗红点关闭、交通灯悬停图标与手选 data.json 解析**
+
+- 迁移窗自绘标题栏的 `.on_mouse_down` 吞掉了红点的按下事件，在红点上加 `.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())` 后恢复点击关闭。
+- `group_hover` 在透明自绘窗里不触发交通灯内图标显形，设置窗与迁移窗改用视图悬停状态 `hovered_dot` / `close_hover` 控制 `dot_glyph`（`✕` / `−` / `+`，9px），并在设置窗通过 `set_dot_hover` 去重减少无谓重绘。
+- `legacy_json` 原来按 `LegacyDataFile`（`items` + `ClipItem`）解旧版 `data.json`，而旧文件顶层键是 `clips`、每条 `id` 为字符串，导致预览 0 条、导入报空；删除 `LegacyDataFile`，改由 `migrate::preview_file` / `migrate::import_file` 共用 `read_old_data_file`（`OldData`）与 `merge_clips`（按 `Settings::max_items()` 的 `Option<usize>` 截断，0 不截断），并新增 `preview_file_reads_the_clips_key` 单测。
+
+**门禁**：`check` 0 告警；`test` **152 过 0 失败**（含 `preview_file_reads_the_clips_key`，另清掉 `storage/db/stats.rs` 测试 helper 的 unused `Result` 告警）。
+
+**实机（沙箱库副本 `E:\tmp\cl-verify`，292 条卡片，`CLIPLINE_DATA_DIR`）与个人验收**
+
+- 上限行点「不限制」→ `settings.json` 的 `max_items` 落 0；再点时间行 90 天 → `retention_days` 落 30 且 `max_items` 仍为 0；回头再点上限「不限制」→ `retention_days` 仍为 30。两组不再互相写。
+- 旧版数据行只剩「重新检测 / 导入…」，两颗都在位。
+- 点「导入…」打开的迁移窗：面板顶到窗口四边，圆角外侧不再有透明带。
+- 其余行为（迁移窗红点关闭、手选 `data.json` 导入、数据管理等）已由我在 2026-12-03 自行实机验证确认通过，并合并为一次提交。

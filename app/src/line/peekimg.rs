@@ -13,6 +13,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui_kit::RenderImage;
 // 泛型的 `render_get` 要 `Context`，所以这里把 GPUI 的 prelude 拉进来一份。
@@ -23,6 +24,17 @@ pub type Key = (PathBuf, u32, u32);
 
 /// 默认预算：一场满格预览（48 格 × 约 0.28MB）+ 一张大图（约 3.5MB）还留零头。
 pub const DEFAULT_BUDGET: usize = 12 * 1024 * 1024;
+
+/// 进程内所有解码缓存合计占用的字节数。
+///
+/// 每份缓存（绳子窗、预览窗）只知道自己那份，数据管理页的内存看板要的是整个进程，
+/// 所以各自按「上次公布值 → 当前值」的差值登记到这里。
+static LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// 所有解码缓存当前合计占用多少字节（数据管理页读它）。
+pub fn cached_bytes() -> usize {
+    LIVE_BYTES.load(Ordering::Relaxed)
+}
 
 /// 「大图」的长边阈值（px）：2.5K 屏满宽都放不下，应用内只能缩着看。
 ///
@@ -112,6 +124,8 @@ pub struct ImageCache {
     failed: HashSet<Key>,
     /// 当前占用字节数。
     bytes: usize,
+    /// 上次向 [`LIVE_BYTES`] 公布过的字节数（算差值用）。
+    published: usize,
     /// 预算字节数。
     budget: usize,
     /// 被淘汰或清空、等渲染层拿 `Window` 回收纹理的图。
@@ -169,6 +183,18 @@ impl ImageCache {
                 self.dropped.push(image);
             }
         }
+        self.republish();
+    }
+
+    /// 把本缓存的占用差值登记到进程级合计（看板读的就是这个数）。
+    fn republish(&mut self) {
+        let now = self.bytes;
+        if now >= self.published {
+            LIVE_BYTES.fetch_add(now - self.published, Ordering::Relaxed);
+        } else {
+            LIVE_BYTES.fetch_sub(self.published - now, Ordering::Relaxed);
+        }
+        self.published = now;
     }
 
     /// 解码失败：记下来，别让渲染层每帧重试。
@@ -184,6 +210,7 @@ impl ImageCache {
         }
         self.order.clear();
         self.bytes = 0;
+        self.republish();
     }
 
     /// 取走待回收的纹理（渲染层拿到 `Window` 后调 `drop_image`）。
@@ -233,7 +260,6 @@ impl ImageCache {
     pub fn bytes(&self) -> usize {
         self.bytes
     }
-
     /// 缓存里有几张图（单测用）。
     #[cfg(test)]
     pub fn len(&self) -> usize {
