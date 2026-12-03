@@ -151,18 +151,31 @@ impl Render for LineView {
         let clip_style = crate::line::clip::ClipStyle::from_key(&app_state::read(cx).settings.clip_style);
         // 界面语言（设置页可切换，切换后订阅会触发重绘）。
         let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
-        // 各范围的实际条数：某段没卡片就不显示对应时间札。今日是底座，不列札。
+        // 先应用类型、分类、收藏与搜索，再按同一份结果分段。
+        let filtered = self.items.iter().filter(|item| self.card_passes_filters(item));
         let midnight = crate::platform::clock::local_midnight_ms();
+        let selected_date = self.selected_date;
         let mut range_counts = [0usize; 3];
-        let mut today_count = 0usize;
-        for item in &self.items {
-            match range_of_at(item.ts, midnight) {
-                Range::Today => today_count += 1,
+        let mut visible_items = Vec::new();
+        let mut has_filtered_items = false;
+        for item in filtered {
+            has_filtered_items = true;
+            if !self.date_fold {
+                visible_items.push(item);
+                continue;
+            }
+            let range = range_of_at(item.ts, midnight);
+            match range {
+                Range::Today => {}
                 Range::Recent => range_counts[0] += 1,
                 Range::Week => range_counts[1] += 1,
                 Range::Older => range_counts[2] += 1,
             }
+            if range == selected_date {
+                visible_items.push(item);
+            }
         }
+        self.rows_total = visible_items.len();
         // 右侧常驻时间札：只保留有卡片的范围，按日期开关控制显隐。
         let fold_ranges: Vec<(Range, usize)> = if self.date_fold {
             Range::all()
@@ -187,22 +200,11 @@ impl Render for LineView {
         let max_cards = ((stage_w / PITCH).floor() as usize).max(1).min(14);
         let filter = self.filter;
         let favorites_only = self.favorites_only;
-        let filtered: Vec<&clipboard::ClipItem> = self
-            .items
-            .iter()
-            // 类型筛选 / 搜索 / 分类筛选的口径收在 mod.rs 里，动效那边也用它判空列表。
-            .filter(|item| self.card_passes_filters(item))
-            .collect();
-        let visible_count = filtered.len();
-
-        // 按日期时只挂「选中那一段」的卡片（四段互斥单选）；关闭按日期时全量。
-        let selected_date = self.selected_date;
-        let visible_items: Vec<&clipboard::ClipItem> = filtered
-            .iter()
-            .copied()
-            .filter(|item| !self.date_fold || range_of_at(item.ts, midnight) == selected_date)
-            .collect();
-        self.rows_total = visible_items.len();
+        // Windows 的 WM_MOUSELEAVE 只刷新窗口，不一定派发元素离开事件。
+        if !window.is_window_hovered() {
+            self.hovered = None;
+        }
+        self.card_bounds.clear();
 
         // （切段时钟在卡片循环之前就算好，新那一排的落绳动效要用同一个值。）
         let switching = self.date_switch_at.and_then(|at| {
@@ -574,11 +576,8 @@ impl Render for LineView {
             let x = px(block_inset) + px(PITCH * index as f32) - px(offset) + px(wind_dx + jolt_dx);
             let center = px(row_start) + x + px(90.0);
             let row_y = px(rope_y(center.as_f32(), width.as_f32())) - px(2.0);
-            // 悬停上浮 + 新卡片落绳位移 + 风动上下飘 + 反馈动效微抬（dy 为负 = 被抬起来）。
+            // 新卡片落绳位移 + 风动上下飘 + 反馈动效微抬（dy 为负 = 被抬起来）。
             let mut y = row_y + px(self.wind.dy(wind_slot) + jolt_dy);
-            if self.hovered == Some(item.id) {
-                y = y - px(6.);
-            }
             // 右键菜单的目标：抬起 2px，配合同一帧传给 card 的强调色阴影环。
             let menu_target = self.menu.map(|menu| menu.id) == Some(item.id);
             if menu_target {
@@ -600,6 +599,12 @@ impl Render for LineView {
                 let progress = ((elapsed - delay) / 0.22).clamp(0.0, 1.0);
                 let eased = 1.0 - (1.0 - progress).powi(3);
                 y = y - px(36.0 * (1.0 - eased));
+            }
+            // 命中层覆盖上浮前后的范围，纸卡上移不会把贴着下沿的鼠标甩出去。
+            let hover_lift = px(6.);
+            let hover_top = y - hover_lift;
+            if self.hovered == Some(item.id) {
+                y = hover_top;
             }
             // 记下这张卡在窗口里的位置：备注弹窗要贴着它下方弹。
             self.card_bounds.insert(
@@ -684,11 +689,12 @@ impl Render for LineView {
                 // 真的开了菜单才报“这一下归我”，否则让根层去处理（比如预览开着时右键无效）。
                 this.swallow_blank = this.menu.is_some();
             });
-            let on_hover = cx.listener(move |this, hovered: &bool, _window, cx| {
-                // 悬停状态做成「粘住」的：移到卡片内的按钮上时父卡片的 hover 会失效，
-                // 若此时清空 hovered，按钮会在按下与松开之间被卸载，点击就丢了。
-                if *hovered && this.hovered != Some(hover_id) {
+            let on_hover = cx.listener(move |this, hovered: &bool, window, cx| {
+                if *hovered && window.is_window_hovered() && this.hovered != Some(hover_id) {
                     this.hovered = Some(hover_id);
+                    cx.notify();
+                } else if !*hovered && this.hovered == Some(hover_id) {
+                    this.hovered = None;
                     cx.notify();
                 }
             });
@@ -1205,13 +1211,13 @@ impl Render for LineView {
                         .child(mark),
                 );
             }
-            cards_surface = cards_surface.child(card(
+            let paper = card(
                 palette,
                 clip_style,
                 item.id,
                 index + 1,
-                x,
-                y,
+                px(0.),
+                y - hover_top,
                 body,
                 actions,
                 // 关掉「显示来源信息」时卡片不画来源（采集侧也不再记录）。
@@ -1237,14 +1243,32 @@ impl Render for LineView {
                 on_press,
                 on_right,
                 on_click,
-                on_hover,
                 // 抬起量（风动 + 反馈动效）：阴影跟着散开，卡片才像被抬离绳面。
                 (-(self.wind.dy(index) + jolt_dy)).max(0.0),
                 menu_target || drag_target,
                 category_mark,
                 // 便签条（Strip）走卡片子层；竖票 / 票根已经作为兄弟节点在上面画过了。
                 note_on_paper.then(|| note_mark_for_card.take()).flatten(),
-            ));
+            );
+            // 让悬停监听与纸卡点击分属两个元素，按四角按钮时不会丢掉悬停。
+            cards_surface = cards_surface.child(
+                div()
+                    .id(ElementId::Name(format!("card-hover-{hover_id}").into()))
+                    .absolute()
+                    .left(x)
+                    .top(hover_top)
+                    .w(px(180.))
+                    .h(px(204.) + hover_lift)
+                    .on_hover(on_hover)
+                    // 从窗口外回到原卡片时，GPUI 可能保留上次的元素命中状态。
+                    .on_mouse_move(cx.listener(move |this, _, window, cx| {
+                        if window.is_window_hovered() && this.hovered != Some(hover_id) {
+                            this.hovered = Some(hover_id);
+                            cx.notify();
+                        }
+                    }))
+                    .child(paper),
+            );
             // 计数吊牌：卡外右上方（left 136 / top −30），骑在卡片上沿外侧 ——
             // 卡里四个角全被占了（色带 / 编号 / 悬停 ✕ / 来源徽标），塞进去只能压正文。
             // 画在卡片之后：吊牌是「挂上去的」，必须压在卡边之上。
@@ -1299,6 +1323,9 @@ impl Render for LineView {
                         ),
                 );
             }
+        }
+        if self.hovered.is_some_and(|id| !self.card_bounds.contains_key(&id)) {
+            self.hovered = None;
         }
         layer = layer.child(cards_surface);
         // 消失边界的阴影：卡片滑到舞台边不是被硬切，而是「滑进影子里」。
@@ -1558,7 +1585,7 @@ impl Render for LineView {
             }
         }
         // 今日空态：选中今日但今天一条都没有——给一块虚线纸片，不空绳、不用灰卡。
-        if self.date_fold && selected_date == Range::Today && today_count == 0 {
+        if self.date_fold && selected_date == Range::Today && self.rows_total == 0 {
             let recent_count = range_counts[0];
             let mut paper = div()
                 // 同上：点空态纸片与「看三天内 →」不算点空白。
@@ -1884,7 +1911,7 @@ impl Render for LineView {
             }
         }
         // 没有内容时给一句提示，避免空窗口看起来像坏了。
-        if visible_count == 0 {
+        if !has_filtered_items {
             layer = layer.child(
                 div()
                     .absolute()
@@ -2372,10 +2399,11 @@ impl Render for LineView {
                     },
                 )));
         }
-        // 右端只留总数；设置按钮单独放在窗口右下角。
+        // 显示当前筛选与日期段的总数，不受分页影响。
+        let count = self.rows_total;
         let count_text = match lang {
-            crate::shell::i18n::Lang::Zh => format!("共 {} 条", self.items.len()),
-            crate::shell::i18n::Lang::En => format!("{} items", self.items.len()),
+            crate::shell::i18n::Lang::Zh => format!("共 {count} 条"),
+            crate::shell::i18n::Lang::En => format!("{count} items"),
         };
         bar_buttons = bar_buttons
             .child(div().flex_1())

@@ -54,15 +54,18 @@ impl MigrationView {
 
 /// 打开迁移提示窗口（无系统标题栏、纸张底、置顶）。
 pub fn open(cx: &mut App) {
+    const WIDTH: f32 = 620.0;
+    const HEIGHT: f32 = 560.0;
+    let (x, y) = crate::platform::win_frame::centered_origin(WIDTH, HEIGHT);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
-            // 避开顶部的绳窗，保证按钮都能点到。
-            origin: point(px(460.), px(240.)),
-            size: size(px(620.), px(560.)),
+            origin: point(px(x), px(y)),
+            size: size(px(WIDTH), px(HEIGHT)),
         })),
         titlebar: None,
-        focus: true,
-        show: true,
+        focus: false,
+        // 面板铺满窗口只解决稳态外观；透明 HWND 在首帧提交前可见仍会闪黑。
+        show: false,
         kind: WindowKind::PopUp,
         is_resizable: false,
         is_minimizable: false,
@@ -75,12 +78,32 @@ pub fn open(cx: &mut App) {
     });
     match result {
         Ok(handle) => {
-            // 绳子窗口是置顶的，提示框也提到置顶，避免被压住。
             let _ = handle.update(cx, |_root, window, _cx| {
-                let _ = crate::platform::win_frame::center_on_monitor(window, 620.0, 560.0);
+                let _ = crate::platform::win_frame::center_on_monitor(window, WIDTH, HEIGHT);
                 let _ = crate::platform::app_icon::set_window_icon(window);
                 let _ = crate::platform::win_frame::set_topmost(window);
-                window.activate_window();
+                let Ok(hwnd) = crate::platform::win_frame::hwnd_of(window) else {
+                    return;
+                };
+                // 隐藏的 HWND 不保证收到系统绘制消息，主动请求一帧。
+                use windows::Win32::{
+                    Foundation::{LPARAM, WPARAM},
+                    UI::WindowsAndMessaging::{PostMessageW, WM_PAINT},
+                };
+                if let Err(err) = unsafe { PostMessageW(Some(hwnd), WM_PAINT, WPARAM(0), LPARAM(0)) } {
+                    eprintln!("请求迁移窗口首帧失败：{err}");
+                    return;
+                }
+                window.on_next_frame(move |_window, cx| {
+                    // GPUI 在此回调之后提交画面；下一轮 UI 任务再显示 HWND。
+                    cx.spawn(async move |cx| {
+                        let _ = handle.update(cx, |_root, window, _cx| {
+                            let _ = crate::platform::win_frame::show_window(window);
+                            window.activate_window();
+                        });
+                    })
+                    .detach();
+                });
             });
         }
         Err(err) => eprintln!("打开迁移窗口失败：{err}"),

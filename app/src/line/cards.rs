@@ -171,7 +171,6 @@ pub(super) fn card(
     // 右键按下：开（或切换）这张卡的右键菜单。
     on_right: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
     // 风动抬起量（逻辑像素，0 = 静止）：抬起时给一层更深的阴影。
     wind_lift: f32,
     // 是否是右键菜单目标或正在拖拽的卡片：加 2px 强调色阴影环（不用 border，不占 1px 布局）。
@@ -188,7 +187,6 @@ pub(super) fn card(
         .on_mouse_down(MouseButton::Left, on_press)
         .on_mouse_down(MouseButton::Right, on_right)
         .on_click(on_click)
-        .on_hover(on_hover)
         .left(x)
         .top(y)
         .w(px(180.))
