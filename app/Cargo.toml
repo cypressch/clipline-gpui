@@ -18,6 +18,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 webp = "0.3"
 gpui-kit = { workspace = true }
 raw-window-handle = "0.6"
+async-channel = "2"
+rodio = { version = "0.21", default-features = false, features = ["playback", "wav", "vorbis", "flac"] }
+url = "2"
 # 与 windows 0.62 配套；#[implement] 宏生成代码会直接引用 ::windows_core
 windows-core = "0.62"
 windows = { version = "0.62", features = [

@@ -472,10 +472,12 @@ impl MigrationView {
                 ));
                 self.status_ok = true;
                 self.finished = true;
+                crate::notify::notice(crate::notify::Class::Status, "nt_imported", "");
             }
             Err(err) => {
                 self.status = Some(format!("导入失败：{err}"));
                 self.status_ok = false;
+                crate::notify::notice(crate::notify::Class::Error, "nt_import_error", "");
             }
         }
         cx.notify();

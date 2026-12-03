@@ -263,6 +263,7 @@ pub fn spawn(spec: &str) -> Result<(), String> {
             None,
         ) else {
             eprintln!("创建快捷键消息窗口失败");
+            crate::notify::notice(crate::notify::Class::Error, "nt_hotkey_error", "");
             return;
         };
         // 先挂出窗口句柄：之后无论初始组合键是否被别人占用，改键都能通知到这里。
@@ -276,6 +277,7 @@ pub fn spawn(spec: &str) -> Result<(), String> {
                     // 被占用也继续跑消息循环，让用户能在设置页换一个组合键。
                     let reason = format!("注册全局快捷键失败（{spec}）：{err}");
                     eprintln!("{reason}");
+                    crate::notify::notice(crate::notify::Class::Error, "nt_hotkey_error", spec.clone());
                     if let Ok(mut slot) = STARTUP_ERROR.lock() {
                         *slot = Some(reason);
                     }

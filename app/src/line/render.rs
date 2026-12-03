@@ -2305,7 +2305,9 @@ impl Render for LineView {
                     if !invalid_ids.is_empty() {
                         let before = this.items.clone();
                         let removed = invalid_ids.len();
+                        crate::notify::count(crate::notify::Class::Warning, "nt_invalid", removed);
                         clipboard::remove_items(&invalid_ids);
+                        crate::notify::count(crate::notify::Class::Result, "nt_organized", removed);
                         this.items.retain(|item| !invalid_ids.contains(&item.id));
                         // 选中的失效卡片一并从选择集里清掉。
                         this.selected.retain(|id| !invalid_ids.contains(id));
@@ -2374,6 +2376,7 @@ impl Render for LineView {
                     |this, _, _, cx| {
                         let ids: Vec<u64> = this.selected.iter().copied().collect();
                         clipboard::set_pinned_many(&ids, true);
+                        crate::notify::count(crate::notify::Class::Result, "nt_pinned", ids.len());
                         for item in this.items.iter_mut() {
                             if ids.contains(&item.id) {
                                 item.pinned = true;
@@ -2386,6 +2389,7 @@ impl Render for LineView {
                     |this, _, _, cx| {
                         let ids: Vec<u64> = this.selected.iter().copied().collect();
                         clipboard::remove_items(&ids);
+                        crate::notify::count(crate::notify::Class::Result, "nt_deleted", ids.len());
                         this.items.retain(|item| !ids.contains(&item.id));
                         this.selected.clear();
                         this.page = 0;
@@ -2518,6 +2522,7 @@ impl Render for LineView {
                                 .child(Button::new("toast-undo").label(crate::shell::i18n::t(lang, "undo")).on_click(
                                     cx.listener(move |this, _, _, cx| {
                                         clipboard::replace_items(restore.clone());
+                                        crate::notify::notice(crate::notify::Class::Result, "nt_undo", "");
                                         this.items = restore.clone();
                                         this.undo_toast = None;
                                         this.selected.clear();

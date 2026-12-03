@@ -5,3 +5,4 @@ pub(crate) mod data;
 pub(crate) mod general;
 pub(crate) mod invoke;
 pub(crate) mod look;
+pub(crate) mod notify;

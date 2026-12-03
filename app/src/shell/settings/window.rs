@@ -112,6 +112,7 @@ impl Render for SettingsView {
                                         Page::General => "⚙",
                                         Page::Invoke => "⌘",
                                         Page::Clipboard => "▤",
+                                        Page::Notify => "♪",
                                         Page::Look => "◐",
                                         Page::Data => "⛁",
                                     }),
@@ -168,6 +169,7 @@ impl Render for SettingsView {
         content = match current_page {
             Page::Look => self.page_look(content, &settings, lang, palette, theme_now, cx),
             Page::Clipboard => self.page_clipboard(content, &settings, lang),
+            Page::Notify => self.page_notify(content, &settings, lang, palette, cx),
             Page::Data => self.page_data(content, &settings, lang, palette, cx),
             Page::Invoke => self.page_invoke(content, &settings, lang, palette, cx),
             Page::General => self.page_general(content, &settings, lang, palette, cx),

@@ -9,18 +9,20 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_CONTROL, VK_INSERT, VK_MENU, VK_SHIFT, VK_V,
     VK_DELETE, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
     VK_OEM_PLUS, VK_OEM_MINUS, VK_ADD, VK_SUBTRACT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, IsWindowVisible, SetWindowsHookExW,
     TranslateMessage, WindowFromPoint, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL,
-    WM_KEYDOWN,
+    WM_KEYDOWN, WM_KEYUP,
 };
 
 use crate::platform::hotkey;
 
 /// 空格预览请求：钩子线程置位，界面线程 300ms 轮询消费。
+static PASTE_HELD: AtomicBool = AtomicBool::new(false);
 static SPACE_PREVIEW: AtomicBool = AtomicBool::new(false);
 /// Esc 请求：钩子线程只置位，由界面线程按图层从最上层开始关闭。
 static ESCAPE_PRESSED: AtomicBool = AtomicBool::new(false);
@@ -106,6 +108,20 @@ fn hide_rope_if_visible() -> bool {
 
 /// 低级键盘钩子：只处理 Esc 按下，其余放行。
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 && matches!(wparam.0 as u32, WM_KEYDOWN | WM_KEYUP) {
+        let key = (*(lparam.0 as *const KBDLLHOOKSTRUCT)).vkCode;
+        if key == u32::from(VK_V.0) || key == u32::from(VK_INSERT.0) {
+            if wparam.0 as u32 == WM_KEYUP {
+                PASTE_HELD.store(false, Ordering::Relaxed);
+            } else if GetAsyncKeyState(VK_MENU.0.into()) >= 0 &&
+                ((key == u32::from(VK_V.0) && GetAsyncKeyState(VK_CONTROL.0.into()) < 0)
+                || (key == u32::from(VK_INSERT.0) && GetAsyncKeyState(VK_SHIFT.0.into()) < 0))
+                && !PASTE_HELD.swap(true, Ordering::Relaxed) {
+                // 只回馈粘贴快捷键，不吞键，不观察目标应用的内容。
+                crate::notify::paste();
+            }
+        }
+    }
     if code >= 0 && wparam.0 as u32 == WM_KEYDOWN {
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         if info.vkCode == VK_ESCAPE.0 as u32 {

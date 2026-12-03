@@ -12,7 +12,7 @@ pub(crate) mod cards;
 pub(crate) mod category;
 mod catpick;
 pub(crate) mod clip;
-mod fileicon;
+pub(crate) mod fileicon;
 mod fold;
 mod jolt;
 mod menu;
@@ -950,15 +950,18 @@ impl LineView {
                 let full = clipboard::full_text(item.id).unwrap_or_else(|| item.text.clone());
                 clipboard::copy_text(&full)
             }
+            clipboard::Kind::File if item.files.is_empty() => Err("文件列表为空".into()),
             clipboard::Kind::File => clipboard::copy_files(&item.files),
             clipboard::Kind::Image => item
                 .image_path
                 .as_ref()
                 .map(|path| clipboard::copy_image(path))
-                .unwrap_or(Ok(())),
+                .unwrap_or_else(|| Err("图片路径不存在".into())),
         };
         match result {
             Ok(()) => {
+                // 自写剪贴板会被监听器去重，在成功回写后主动发一次通知。
+                crate::notify::copied(item, None);
                 // 粘贴次数：卡片被复制回剪贴板就算一次。
                 clipboard::bump_paste(item.id);
                 self.copied = Some((item.id, Instant::now()));

@@ -29,6 +29,7 @@ enum Page {
     Invoke,
     /// 剪贴板。
     Clipboard,
+    Notify,
     /// 外观。
     Look,
     /// 数据管理。
@@ -37,8 +38,8 @@ enum Page {
 
 impl Page {
     /// 左侧栏展示的全部页面。
-    fn all() -> [Page; 5] {
-        [Page::General, Page::Invoke, Page::Clipboard, Page::Look, Page::Data]
+    fn all() -> [Page; 6] {
+        [Page::General, Page::Invoke, Page::Clipboard, Page::Notify, Page::Look, Page::Data]
     }
 
     /// 页面的本地化名称。
@@ -47,6 +48,7 @@ impl Page {
             Page::General => i18n::t(lang, "general"),
             Page::Invoke => i18n::t(lang, "invoke"),
             Page::Clipboard => i18n::t(lang, "clipboard"),
+            Page::Notify => i18n::t(lang, "nt_page"),
             Page::Look => i18n::t(lang, "look"),
             Page::Data => i18n::t(lang, "data"),
         }
@@ -88,6 +90,7 @@ pub struct SettingsView {
     repack_watching: bool,
     /// 数据管理页的状态（概览、保留规则、旧版数据、危险动作）。
     data: pages::data::DataPage,
+    sound_files: pages::notify::SoundFiles,
     /// 鼠标正悬在哪颗交通点上（决定画不画 ✕ / − / +）。
     hovered_dot: Option<TrafficDot>,
 }
@@ -137,6 +140,7 @@ impl SettingsView {
             resize: None,
             repack_watching: false,
             data: pages::data::DataPage::default(),
+            sound_files: pages::notify::SoundFiles::default(),
             hovered_dot: None,
         }
     }

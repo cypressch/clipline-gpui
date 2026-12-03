@@ -536,6 +536,8 @@ fn merge_settings(current: &Settings, old: &Settings) -> Settings {
         } else {
             current.detect_legacy
         },
+        // 旧版没有通知与音效偏好，不覆盖当前设置。
+        ..current.clone()
     }
 }
 

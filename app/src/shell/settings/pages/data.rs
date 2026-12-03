@@ -430,6 +430,7 @@ impl SettingsView {
                 move |this, _, _, cx| {
                     let lang = i18n::resolve(&app_state::read(cx).settings.lang);
                     let cleaned = maintenance::clean();
+                    crate::notify::count(crate::notify::Class::Status, "nt_cleaned", cleaned.cards);
                     crate::clipboard::reload_from_disk();
                     this.data.scan = None;
                     this.data.sweep_note = Some(

@@ -188,7 +188,7 @@ impl Watcher {
                             self.last_image_sig = sig;
                         }
                         attach_source(&mut item, source, source_icon, icon_uid);
-                        push_item(item);
+                        push_item(item, true, None);
                     }
                 }
             } else if let Some((rgba, width, height, sig)) = read_image().or_else(read_bitmap) {
@@ -202,7 +202,10 @@ impl Watcher {
                             payload.compress(&rgba, width, height, false, false);
                             self.hang_image(payload, width, height, sig)
                         }
-                        Err(err) => eprintln!("截图编码 PNG 失败：{err}"),
+                        Err(err) => {
+                            eprintln!("截图编码 PNG 失败：{err}");
+                            crate::notify::notice(crate::notify::Class::Error, "nt_image_error", "");
+                        }
                     }
                 }
             } else if let Some(text) = read_text() {
@@ -223,7 +226,7 @@ impl Watcher {
                             None,
                         );
                         attach_source(&mut item, source, source_icon, icon_uid);
-                        push_item(item);
+                        push_item(item, true, None);
                     }
                 }
             }
@@ -249,7 +252,7 @@ impl Watcher {
         );
         self.attach_image(&mut item, &payload, width, height);
         attach_source(&mut item, source, source_icon, icon_uid);
-        push_item(item);
+        push_item(item, true, Some((width, height)));
     }
 
     /// 把一帧 RGBA 落盘（原图 + 缩略图），并把引用挂到给定卡片上。
@@ -269,7 +272,10 @@ impl Watcher {
                     );
                 }
             }
-            Err(err) => eprintln!("保存图片失败：{err}"),
+            Err(err) => {
+                eprintln!("保存图片失败：{err}");
+                crate::notify::notice(crate::notify::Class::Error, "nt_image_error", "");
+            }
         }
     }
 }
@@ -382,7 +388,7 @@ fn open_clipboard_retry() -> bool {
 
 
 /// 把一条记录插入列表：同类型同内容去重并置顶，上限按设置。
-fn push_item(mut item: ClipItem) {
+fn push_item(mut item: ClipItem, from_copy: bool, image_size: Option<(u32, u32)>) {
     let mut list = store().lock().unwrap();
     // 与最前面一条完全相同：什么都不做，避免重启后把同一内容重新插一遍。
     // 比指纹而不是比摘要：两条长文本可能前 160 字相同。
@@ -419,10 +425,13 @@ fn push_item(mut item: ClipItem) {
     // 先入库（id/uid 以库为准），再更新内存；入库失败就只用内存，别把卡片弄丢。
     // 全文只进库与缓存，内存列表拿摘要（P2 内存瘦身）。
     let full_text = item.text.clone();
-    if db::with(|db| db.insert_item(&mut item, &full_text)).is_none() {
-        eprintln!("卡片入库失败，仅保留在内存：{}", item.id);
-    } else {
+    let saved = matches!(db::with(|db| db.insert_item(&mut item, &full_text)), Some(Ok(())));
+    if saved {
         cache_text(item.id, &full_text);
+        if from_copy { crate::notify::copied(&item, image_size); }
+    } else {
+        eprintln!("卡片入库失败，仅保留在内存：{}", item.id);
+        crate::notify::notice(crate::notify::Class::Error, "nt_write_error", "");
     }
     list.insert(0, item);
     // 保留期清理 + 上限淘汰：库与内存同步减（0 = 不限制，两种情况都不删）。
@@ -1123,7 +1132,7 @@ pub fn add_files(paths: &[PathBuf]) -> bool {
         now_ms(),
         None,
         None,
-    ));
+    ), false, None);
     true
 }
 
@@ -1155,7 +1164,9 @@ pub fn replace_items(items: Vec<ClipItem>) {
 pub fn remove_item(id: u64) {
     db::with(|db| db.delete_ids(&[id]));
     let mut list = store().lock().unwrap();
+    let before = list.len();
     list.retain(|item| item.id != id);
+    if list.len() != before { crate::notify::count(crate::notify::Class::Result, "nt_deleted", 1); }
 }
 
 /// 切换某条记录的收藏状态并落库（悬停 ☆），返回切换后的状态。
@@ -1169,6 +1180,8 @@ pub fn toggle_pin(id: u64) -> bool {
         }
     }
     db::with(|db| db.set_pinned(&[id], pinned));
+    if pinned { crate::notify::count(crate::notify::Class::Result, "nt_pinned", 1); }
+    else { crate::notify::notice(crate::notify::Class::Result, "nt_unpinned", ""); }
     pinned
 }
 /// 读取剪贴板当前所有者窗口的进程名（去掉扩展名）和它的应用图标。

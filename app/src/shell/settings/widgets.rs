@@ -2,7 +2,7 @@
 //!
 //! 这里只放「跨页复用」的小控件；单页专用的东西留在各自页面文件里。
 
-use gpui_kit::*;
+use gpui_kit::{prelude::FluentBuilder, *};
 
 use crate::shell::theme::{self, Palette};
 
@@ -16,36 +16,7 @@ pub(crate) fn switch(
     palette: Palette,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> impl IntoElement {
-    div()
-        .id(ElementId::Name(id.into()))
-        .w(px(42.))
-        .h(px(24.))
-        .flex()
-        .items_center()
-        .justify_end()
-        .bg(if on {
-            palette.accent
-        } else {
-            theme::with_alpha(palette.ink_soft, 40)
-        })
-        .rounded_tl(px(999.))
-        .rounded_tr(px(999.))
-        .rounded_bl(px(999.))
-        .rounded_br(px(999.))
-        .p(px(2.))
-        .cursor_pointer()
-        .hover(|style| style.opacity(0.9))
-        .on_click(move |event, window, cx| on_click(event, window, cx))
-        .child(
-            div()
-                .w(px(20.))
-                .h(px(20.))
-                .bg(rgb(0xFFFFFF))
-                .rounded_tl(px(999.))
-                .rounded_tr(px(999.))
-                .rounded_bl(px(999.))
-                .rounded_br(px(999.)),
-        )
+    switch_track(id, on, palette).on_click(on_click)
 }
 
 pub(crate) fn row(label: &str, control: impl IntoElement) -> impl IntoElement {
@@ -262,7 +233,7 @@ pub(crate) fn segmented(
         .flex()
         .gap_1()
         .p(px(2.))
-        .bg(rgb(0xEDE9E5))
+        .bg(rgb(if palette.card.r < 0.45 { 0x252525 } else { 0xE9E9E9 }))
         .rounded_tl(px(8.))
         .rounded_tr(px(8.))
         .rounded_bl(px(8.))
@@ -284,24 +255,10 @@ pub(crate) fn segmented(
                 .rounded_bl(px(6.))
                 .rounded_br(px(6.))
                 .text_size(px(12.))
-                .bg(if selected {
-                    palette.accent
-                } else {
-                    rgba(0xFFFFFF00)
-                })
-                .text_color(if selected {
-                    rgb(0xFFFFFF)
-                } else {
-                    rgb(0x4C4844)
-                })
+                .text_color(palette.ink)
+                .when(selected, |s| s.bg(palette.accent).text_color(rgb(0xFFFFFF)))
                 .cursor_pointer()
-                .hover(move |s| {
-                    if selected {
-                        s.bg(palette.accent)
-                    } else {
-                        s.bg(rgb(0xFFFFFFBF))
-                    }
-                })
+                .when(!selected, |s| s.hover(|s| s.bg(rgba(0x80808026))))
                 .child(label)
                 .on_click(move |_, window, cx| {
                     pick(value_for_click.clone(), window, cx);
@@ -404,14 +361,15 @@ pub(crate) fn rope_slider(
 /// 设置页的小开关：42×24 药丸 + 20 白圆点，开时靠右并染强调色。
 ///
 /// 只画外观，点击回调由调用方挂（不同行的持久化方式不一样）。
-pub(super) fn switch_track(id: &'static str, on: bool, palette: Palette) -> Stateful<Div> {
+pub(super) fn switch_track(id: &str, on: bool, palette: Palette) -> Stateful<Div> {
     div()
         .id(ElementId::Name(id.into()))
         .w(px(42.))
         .h(px(24.))
         .flex()
         .items_center()
-        .justify_end()
+        .when(on, |s| s.justify_end())
+        .when(!on, |s| s.justify_start())
         .bg(if on {
             palette.accent
         } else {
@@ -432,8 +390,6 @@ pub(super) fn switch_track(id: &'static str, on: bool, palette: Palette) -> Stat
                 .rounded_tl(px(999.))
                 .rounded_tr(px(999.))
                 .rounded_bl(px(999.))
-                .rounded_br(px(999.))
-                // 关的时候圆点靠左：给右边留出 18px 把圆点顶回去。
-                .mr(if on { px(0.) } else { px(18.) }),
+                .rounded_br(px(999.)),
         )
 }

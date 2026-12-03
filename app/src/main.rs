@@ -14,6 +14,7 @@ mod shell;
 mod clipboard;
 mod line;
 mod migrate;
+mod notify;
 mod preview;
 mod platform;
 mod storage;
@@ -133,6 +134,7 @@ fn run_app() {
         let theme = theme::ThemeId::from_key(&settings.theme);
         // 安装跨窗口全局状态，供设置窗口读写。
         app_state::install(cx, settings.clone());
+        notify::install(cx, &settings);
         // 先启动剪贴板监听并加载已有数据，再创建窗口，保证首帧就能读到已有卡片。
         clipboard::start();
         // 先按主屏尺寸算出窗口参数，再创建窗口。
@@ -149,6 +151,7 @@ fn run_app() {
             esc_hook::install();
             if let Err(err) = hotkey::spawn(&settings.hotkey_clip) {
                 eprintln!("{err}");
+                notify::notice(notify::Class::Error, "nt_hotkey_error", err);
             }
         }
         // 窗口/任务栏图标（构建时嵌入的 icon.ico）。
@@ -170,6 +173,7 @@ fn run_app() {
         }
         // 托盘图标：左键显示/隐藏绳子，右键菜单可开设置或退出。
         tray::install("ClipLine");
+        notify::startup();
         // P-05：首次发现旧版数据时弹迁移提示；关掉启动检测或选过「不再提示」就不弹。
         // 放在窗口对齐之后：对齐会把绳子窗口重新提到 topmost，提示窗必须最后打开才能在上面。
         if settings.detect_legacy && migrate::has_pending() && !migrate::prompt_skipped() {

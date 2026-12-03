@@ -175,7 +175,7 @@
   .row-hint { margin-left: 6px; font-size: 10.5px; color: var(--muted); font-weight: 400; }
   .segmented {
     display: inline-flex; padding: 2px;
-    background: #EDE9E5;
+    background: #E9E9E9;
     border-radius: 8px;
     gap: 2px;
   }
@@ -186,6 +186,7 @@
     color: var(--ink-2);
     display: inline-flex; align-items: center;
   }
+  .seg:not(.active):hover { background: rgba(128, 128, 128, .15); }
   .seg.active { background: var(--primary); color: #fff; box-shadow: 0 1px 3px rgba(192, 53, 43, .35); }
   /* 六档 Retention 行：数字多，字略小、内距收一点，一行放得下 */
   .seg.tight { padding: 0 9px; font-size: 11.5px; }
@@ -258,6 +259,89 @@
   .danger:hover { transform: translateY(-1px); background: #FFFBF9; box-shadow: 0 3px 8px rgba(62, 52, 46, .10); }
   .danger:active { transform: translateY(1px); box-shadow: none; }
   .danger.armed { background: var(--primary); border-color: var(--primary); color: #fff; }
+
+  /* ── 通知与音效页 ─────────────────────────────────── */
+  .notify-page { margin-top: 4px; }
+  .notify-page .data-sec { margin-top: 20px; }
+  .notify-page .data-sec:first-child { margin-top: 6px; }
+  /* 位置九宫格：八档 + 中心「屏幕」；选中格红底白点，未选格虚线 */
+  .nl-pos {
+    display: grid;
+    grid-template-columns: repeat(3, 34px);
+    grid-template-rows: repeat(3, 26px);
+    gap: 5px;
+    padding: 5px;
+    background: var(--surface-2);
+    border-radius: 9px;
+  }
+  .nl-pos-cell {
+    border: 1px dashed var(--line-strong);
+    border-radius: 5px;
+    background: var(--surface);
+    position: relative;
+    transition: border-color .14s ease, background-color .14s ease, transform .14s ease;
+  }
+  .nl-pos-cell::after {
+    content: ""; position: absolute; left: 50%; top: 50%;
+    width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px;
+    border-radius: 2px; background: var(--line-strong);
+    transition: background-color .14s ease;
+  }
+  .nl-pos-cell:hover { border-color: var(--rope); transform: translateY(-1px); }
+  .nl-pos-cell.active { border-style: solid; border-color: var(--primary); background: var(--primary-soft); }
+  .nl-pos-cell.active::after { background: var(--primary); }
+  .nl-pos-hub {
+    display: grid; place-items: center;
+    border-radius: 5px;
+    background: #fff; border: 1px solid var(--line);
+    font-size: 9.5px; letter-spacing: .04em; color: var(--muted);
+  }
+  /* 音效行：下拉 + 试听 */
+  .nl-snd-ctl { display: flex; align-items: center; gap: 8px; padding-top: 0; }
+  .nl-try {
+    flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%;
+    display: grid; place-items: center;
+    background: var(--surface); border: 1px solid var(--line-strong);
+    color: var(--ink-2);
+    transition: transform .14s ease, border-color .14s ease, color .14s ease;
+  }
+  .nl-try:hover { transform: scale(1.06); border-color: var(--primary); color: var(--primary-deep); }
+  .nl-try:active { transform: scale(.96); }
+  /* 外部音效：只读路径 + 扫描结果 */
+  .nl-path {
+    margin-top: 10px;
+    display: flex; align-items: center; gap: 10px;
+    height: 34px; padding: 0 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .nl-path-label { flex: 0 0 auto; font-size: 11.5px; color: var(--muted); }
+  .nl-path-val { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); }
+  .nl-open {
+    flex: 0 0 auto; height: 22px; padding: 0 9px;
+    border-radius: var(--r-pill); border: 1px solid var(--line-strong);
+    background: var(--surface); font-size: var(--fs-11); color: var(--ink-2);
+  }
+  .nl-open:hover { border-color: var(--rope); color: var(--ink); }
+  .nl-scan { margin-top: 9px; font-size: 11.5px; color: var(--muted); }
+  .nl-scan b { font-family: var(--mono); font-size: 12px; color: var(--ink); font-weight: 600; }
+  .nl-scan-note { margin-left: 8px; font-size: 10.5px; }
+  .nl-chips { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .nl-chip {
+    height: 22px; padding: 0 9px;
+    display: inline-flex; align-items: center;
+    border-radius: var(--r-pill);
+    background: var(--surface-2); border: 1px solid var(--line);
+    font-family: var(--mono); font-size: 10.5px; color: var(--ink-2);
+  }
+  /* 总闸关：整段变灰，控件暂停响应 */
+  .notify-page [data-needs-notify].disabled { opacity: .45; }
+  .notify-page [data-needs-notify].disabled .nl-pos-cell,
+  .notify-page [data-needs-notify].disabled .seg,
+  .notify-page [data-needs-notify].disabled .rope-slider input,
+  .notify-page [data-needs-notify].disabled .select,
+  .notify-page [data-needs-notify].disabled .nl-try { pointer-events: none; }
   .danger.armed:hover { background: var(--primary-deep); border-color: var(--primary-deep); }
   .danger:disabled { opacity: .45; pointer-events: none; }
   .data-act-note { margin-top: 4px; font-size: 11.5px; color: var(--muted); }
@@ -733,6 +817,10 @@
         <div class="nav-item" data-page="clipboard">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M10 4V3h4v1M9 9h6M9 13h6M9 17h4"/></svg>
           剪贴板
+        </div>
+        <div class="nav-item" data-page="notify">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M18 9a6 6 0 1 0-12 0c0 5-2 6-2 6h16s-2-1-2-6z" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.5 20a2 2 0 0 0 3 0" stroke-linecap="round"/></svg>
+          通知与音效
         </div>
         <div class="nav-item disabled">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 4h9l4 4v12H6z"/><path d="M15 4v4h4M9 12h6M9 16h4"/></svg>
@@ -1227,6 +1315,183 @@
         </div>
       </div>
 
+      <div class="notify-page" id="pageNotify" hidden>
+        <div class="data-sec">
+          <div class="data-sec-title">通知</div>
+          <div class="data-sec-note">关掉总闸后，下面所有条目都不再弹出，也不会有声音。</div>
+          <div class="rows" style="margin-top:4px">
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">启用通知</div>
+                <div class="row-desc">复制、操作结果、警告与后台进度都可以用一张小票告诉你。</div>
+              </div>
+              <div class="row-control"><span class="toggle" role="switch" aria-checked="true" tabindex="0" data-toggle="notify-master" aria-label="启用通知"></span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="data-sec" data-needs-notify>
+          <div class="data-sec-title">通知偏好</div>
+          <div class="data-sec-note">位置取鼠标所在显示器的可用区域，不会被任务栏或底部胶囊挡住。</div>
+          <div class="rows" style="margin-top:4px">
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">显示位置</div>
+                <div class="row-desc">八档；同时来多条时沿这个方向堆叠，最多三张。</div>
+              </div>
+              <div class="row-control">
+                <div class="nl-pos" role="radiogroup" aria-label="通知显示位置">
+                  <button class="nl-pos-cell" data-pos="top-left" aria-pressed="false" aria-label="左上"></button>
+                  <button class="nl-pos-cell" data-pos="top" aria-pressed="false" aria-label="顶部"></button>
+                  <button class="nl-pos-cell active" data-pos="top-right" aria-pressed="true" aria-label="右上"></button>
+                  <button class="nl-pos-cell" data-pos="left" aria-pressed="false" aria-label="左侧"></button>
+                  <span class="nl-pos-hub">屏幕</span>
+                  <button class="nl-pos-cell" data-pos="right" aria-pressed="false" aria-label="右侧"></button>
+                  <button class="nl-pos-cell" data-pos="bottom-left" aria-pressed="false" aria-label="左下"></button>
+                  <button class="nl-pos-cell" data-pos="bottom" aria-pressed="false" aria-label="底部"></button>
+                  <button class="nl-pos-cell" data-pos="bottom-right" aria-pressed="false" aria-label="右下"></button>
+                </div>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">显示时长</div>
+                <div class="row-desc">鼠标停在票上会暂停计时；「常驻」只能手关。</div>
+              </div>
+              <div class="row-control">
+                <div class="segmented">
+                  <button class="seg tight">2 秒</button>
+                  <button class="seg tight active">3 秒</button>
+                  <button class="seg tight">5 秒</button>
+                  <button class="seg tight">常驻</button>
+                </div>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">启动提示</div>
+                <div class="row-desc">开机后第一张票，告诉你已在后台待命、呼出快捷键是什么。</div>
+              </div>
+              <div class="row-control"><span class="toggle" role="switch" aria-checked="true" tabindex="0" aria-label="启动提示"></span></div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">复制内容预览</div>
+                <div class="row-desc">正文最多两行 60 字；图片显示尺寸与体积，文件显示个数。</div>
+              </div>
+              <div class="row-control"><span class="toggle" role="switch" aria-checked="true" tabindex="0" aria-label="复制内容预览"></span></div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">功能状态提示</div>
+                <div class="row-desc">重压完成、清理完成、迁移完成这类后台进度。</div>
+              </div>
+              <div class="row-control"><span class="toggle" role="switch" aria-checked="true" tabindex="0" aria-label="功能状态提示"></span></div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">操作结果提示</div>
+                <div class="row-desc">收藏、删除、撤销、整理完成这类手一动就该有的回话。</div>
+              </div>
+              <div class="row-control"><span class="toggle" role="switch" aria-checked="true" tabindex="0" aria-label="操作结果提示"></span></div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">警告与错误提示</div>
+                <div class="row-desc">热键被占用、图片解不出来、库写不进去。建议一直开着。</div>
+              </div>
+              <div class="row-control"><span class="toggle" role="switch" aria-checked="true" tabindex="0" aria-label="警告与错误提示"></span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="data-sec" data-needs-notify>
+          <div class="data-sec-title">音效</div>
+          <div class="data-sec-note">默认全部关闭；音量左右拖，0 等同静音。</div>
+          <div class="rows" style="margin-top:4px">
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">启动音效</div>
+                <div class="row-desc">只在开机后第一次弹启动票时响一次。</div>
+              </div>
+              <div class="row-control nl-snd-ctl">
+                <span class="toggle off" role="switch" aria-checked="false" tabindex="0" aria-label="启动音效"></span>
+                <div class="select"><span>木夹轻响</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10l5 5 5-5"/></svg></div>
+                <button class="nl-try" aria-label="试听启动音效"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">复制音效</div>
+                <div class="row-desc">在任意应用里复制成功时响一下。</div>
+              </div>
+              <div class="row-control nl-snd-ctl">
+                <span class="toggle off" role="switch" aria-checked="false" tabindex="0" aria-label="复制音效"></span>
+                <div class="select"><span>纸页轻擦</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10l5 5 5-5"/></svg></div>
+                <button class="nl-try" aria-label="试听复制音效"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">复制音效音量</div>
+                <div class="row-desc">只作用于复制那一声。</div>
+              </div>
+              <div class="row-control">
+                <div class="rope-slider">
+                  <input type="range" min="0" max="100" step="5" value="60" id="copyVol" aria-label="复制音效音量">
+                  <span class="slider-val" id="copyVolVal">60%</span>
+                </div>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">粘贴音效</div>
+                <div class="row-desc">点卡片粘贴进当前窗口时响一下。</div>
+              </div>
+              <div class="row-control nl-snd-ctl">
+                <span class="toggle off" role="switch" aria-checked="false" tabindex="0" aria-label="粘贴音效"></span>
+                <div class="select"><span>纸页轻擦</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10l5 5 5-5"/></svg></div>
+                <button class="nl-try" aria-label="试听粘贴音效"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="row-main">
+                <div class="row-title">粘贴音效音量</div>
+                <div class="row-desc">只作用于粘贴那一声。</div>
+              </div>
+              <div class="row-control">
+                <div class="rope-slider">
+                  <input type="range" min="0" max="100" step="5" value="60" id="pasteVol" aria-label="粘贴音效音量">
+                  <span class="slider-val" id="pasteVolVal">60%</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="data-sec">
+          <div class="data-sec-head">
+            <div>
+              <div class="data-sec-title">加载外部音效</div>
+              <div class="data-sec-note">把 .wav / .ogg / .flac 丢进下面这个 sound 目录，回来点「重扫」；文件名就是下拉里的名字，同名以数据目录优先。</div>
+            </div>
+            <button class="data-rescan" id="soundRescan">重扫</button>
+          </div>
+          <div class="nl-path">
+            <span class="nl-path-label">音效目录</span>
+            <code class="nl-path-val">D:\ClipLine\ClipLineData\sound</code>
+            <button class="nl-open">打开文件夹</button>
+          </div>
+          <div class="nl-scan">已找到 <b>4</b> 个音效文件<span class="nl-scan-note">只读这一层，不进子目录</span></div>
+          <div class="nl-chips">
+            <span class="nl-chip">wood-clip</span>
+            <span class="nl-chip">paper-slide</span>
+            <span class="nl-chip">chime</span>
+            <span class="nl-chip">pop</span>
+          </div>
+        </div>
+      </div>
+
       <div class="page-placeholder" id="pagePlaceholder" hidden>
         <div class="placeholder-title">该页内容待设计</div>
         <div class="placeholder-note">先定下设置面板的整体框架，其余分页会按同一套「标题 + 说明 + 控件」规范补齐。</div>
@@ -1273,13 +1538,15 @@
       invoke: '呼出快捷键改完立即生效；其余偏好点右下角保存。',
       clipboard: '剪贴板保留与滚动方式，改完点保存生效。',
       data: '看一眼数据长什么样，定保留规则，删掉不再需要的东西。',
+      notify: '通知在哪弹、弹多久、要不要出声，都在这页。',
     };
     const rowsEl = document.getElementById('pageRows');
     const placeholder = document.getElementById('pagePlaceholder');
     const lookEl = document.getElementById('pageLook');
     const invokeEl = document.getElementById('pageInvoke');
     const dataEl = document.getElementById('pageData');
-    const names = { general: '常规', invoke: '呼出与快捷键', clipboard: '剪贴板', look: '外观', data: '数据管理' };
+    const notifyEl = document.getElementById('pageNotify');
+    const names = { general: '常规', invoke: '呼出与快捷键', clipboard: '剪贴板', look: '外观', data: '数据管理', notify: '通知与音效' };
     navItems.forEach((item) => {
       item.addEventListener('click', () => {
         const page = item.dataset.page;
@@ -1291,12 +1558,14 @@
         const isLook = page === 'look';
         const isInvoke = page === 'invoke';
         const isData = page === 'data';
+        const isNotify = page === 'notify';
         rowsEl.hidden = !isGeneral;
         lookEl.hidden = !isLook;
         invokeEl.hidden = !isInvoke;
         dataEl.hidden = !isData;
-        placeholder.hidden = isGeneral || isLook || isInvoke || isData;
-        if (!isGeneral && !isLook && !isInvoke && !isData) {
+        notifyEl.hidden = !isNotify;
+        placeholder.hidden = isGeneral || isLook || isInvoke || isData || isNotify;
+        if (!isGeneral && !isLook && !isInvoke && !isData && !isNotify) {
           placeholder.querySelector('.placeholder-title').textContent = names[page] + ' · 内容待设计';
         }
       });
@@ -1374,6 +1643,57 @@
     const dockOpacity = document.getElementById('dockOpacity');
     const dockOpacityVal = document.getElementById('dockOpacityVal');
     dockOpacity.addEventListener('input', () => { dockOpacityVal.textContent = dockOpacity.value + '%'; });
+
+    // 通知与音效页（仅演示）：位置九宫格、开关、音量、重扫。
+    const notifyPage = document.getElementById('pageNotify');
+    const notifyRows = Array.from(notifyPage.querySelectorAll('[data-needs-notify]'));
+    const masterToggle = notifyPage.querySelector('[data-toggle="notify-master"]');
+    function syncNotifyRows() {
+      const on = !masterToggle.classList.contains('off');
+      masterToggle.setAttribute('aria-checked', on ? 'true' : 'false');
+      notifyRows.forEach((row) => row.classList.toggle('disabled', !on));
+      notifyPage.querySelectorAll('.toggle').forEach((el) => {
+        if (el !== masterToggle) el.setAttribute('aria-disabled', on ? 'false' : 'true');
+      });
+    }
+    notifyPage.querySelectorAll('.toggle').forEach((el) => {
+      const flip = () => {
+        if (el !== masterToggle && masterToggle.classList.contains('off')) return;
+        el.classList.toggle('off');
+        el.setAttribute('aria-checked', el.classList.contains('off') ? 'false' : 'true');
+        syncNotifyRows();
+      };
+      el.addEventListener('click', flip);
+      el.addEventListener('keydown', (event) => {
+        if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); flip(); }
+      });
+    });
+    syncNotifyRows();
+    notifyPage.querySelectorAll('.nl-pos-cell').forEach((cell) => {
+      cell.addEventListener('click', () => {
+        notifyPage.querySelectorAll('.nl-pos-cell').forEach((c) => {
+          c.classList.remove('active');
+          c.setAttribute('aria-pressed', 'false');
+        });
+        cell.classList.add('active');
+        cell.setAttribute('aria-pressed', 'true');
+      });
+    });
+    const copyVol = document.getElementById('copyVol');
+    const copyVolVal = document.getElementById('copyVolVal');
+    copyVol.addEventListener('input', () => { copyVolVal.textContent = copyVol.value + '%'; });
+    const pasteVol = document.getElementById('pasteVol');
+    const pasteVolVal = document.getElementById('pasteVolVal');
+    pasteVol.addEventListener('input', () => { pasteVolVal.textContent = pasteVol.value + '%'; });
+    const soundRescan = document.getElementById('soundRescan');
+    soundRescan.addEventListener('click', () => {
+      soundRescan.classList.add('busy');
+      soundRescan.textContent = '扫描中…';
+      window.setTimeout(() => {
+        soundRescan.classList.remove('busy');
+        soundRescan.textContent = '重扫';
+      }, 900);
+    });
 
     // 风与动效：只做两态演示——「减少动效」是总闸，开时阵风行变灰且点不动。
     const gustToggle = document.getElementById('toggleGust');

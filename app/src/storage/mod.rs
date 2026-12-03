@@ -74,6 +74,23 @@ pub struct Settings {
     /// 启动时自动检测旧版数据（默认开）。关掉就不再弹迁移窗，只在数据管理页留手动入口。
     #[serde(default = "default_detect_legacy")]
     pub detect_legacy: bool,
+    /// 通知总闸同时控制票和音效；单项偏好不随总闸重置。
+    pub notify_enabled: bool,
+    pub notify_position: String,
+    pub notify_duration_ms: u32,
+    pub notify_startup: bool,
+    pub notify_copy_preview: bool,
+    pub notify_status: bool,
+    pub notify_result: bool,
+    pub notify_error: bool,
+    pub sound_startup: bool,
+    pub sound_copy: bool,
+    pub sound_copy_volume: u8,
+    pub sound_paste: bool,
+    pub sound_paste_volume: u8,
+    pub sound_startup_file: String,
+    pub sound_copy_file: String,
+    pub sound_paste_file: String,
 }
 
 /// `clip_style` 的默认值：木夹（与设计稿定稿一致）。
@@ -159,6 +176,22 @@ impl Default for Settings {
             clip_style: default_clip_style(),
             image_compress: default_image_compress(),
             detect_legacy: default_detect_legacy(),
+            notify_enabled: true,
+            notify_position: "top-right".into(),
+            notify_duration_ms: 3000,
+            notify_startup: true,
+            notify_copy_preview: true,
+            notify_status: true,
+            notify_result: true,
+            notify_error: true,
+            sound_startup: false,
+            sound_copy: false,
+            sound_copy_volume: 60,
+            sound_paste: false,
+            sound_paste_volume: 60,
+            sound_startup_file: String::new(),
+            sound_copy_file: String::new(),
+            sound_paste_file: String::new(),
         }
     }
 }
