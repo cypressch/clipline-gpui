@@ -20,13 +20,7 @@ pub(crate) fn switch(
 }
 
 pub(crate) fn row(label: &str, control: impl IntoElement) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .py_3()
-        .child(div().text_sm().child(label.to_string()))
-        .child(control)
+    settings_row(div().text_sm().child(label.to_string()), control)
 }
 
 thread_local! {
@@ -50,12 +44,12 @@ pub(crate) fn current_palette() -> crate::shell::theme::Palette {
 pub(crate) fn row_desc_with_hint(
     label: &str,
     hint: Option<&str>,
-    desc: &str,
+    desc: impl Into<String>,
     control: impl IntoElement,
     dimmed: bool,
-) -> impl IntoElement {
+) -> Div {
     let palette = current_palette();
-    let mut title = div().flex().items_center().child(div().text_sm().child(label.to_string()));
+    let mut title = div().flex().flex_wrap().items_center().child(div().min_w(px(0.)).text_sm().child(label.to_string()));
     if let Some(hint) = hint {
         title = title.child(
             div()
@@ -65,52 +59,30 @@ pub(crate) fn row_desc_with_hint(
                 .child(hint.to_string()),
         );
     }
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .py_3()
-        .opacity(if dimmed { 0.5 } else { 1.0 })
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(title)
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(palette.ink_soft)
-                        .child(desc.to_string()),
-                ),
-        )
-        .child(control)
+    settings_row(
+        div().flex().flex_col().gap_1().child(title).child(
+            div().text_size(px(11.5)).text_color(palette.ink_soft).child(desc.into()),
+        ),
+        control,
+    ).opacity(if dimmed { 0.5 } else { 1.0 })
 }
 
 pub(crate) fn row_desc(label: &str, desc: impl Into<String>, control: impl IntoElement) -> impl IntoElement {
-    let palette = current_palette();
-    let desc: String = desc.into();
+    row_desc_with_hint(label, None, desc, control, false)
+}
+
+/// 说明可换行；控件按实际内容占宽，余量不够就另起一行靠右，不把文字挤出框。
+pub(super) fn settings_row(text: Div, control: impl IntoElement) -> Div {
     div()
         .flex()
+        .flex_wrap()
         .items_center()
-        .justify_between()
-        .gap_4()
+        .justify_end()
+        .gap_x_4()
+        .gap_y_2()
         .py_3()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().text_sm().child(label.to_string()))
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(palette.ink_soft)
-                        .child(desc),
-                ),
-        )
-        .child(control)
+        .child(text.flex_basis(px(180.)).flex_grow(1.).min_w(px(0.)).whitespace_normal())
+        .child(div().flex().justify_end().min_w(px(0.)).max_w_full().child(control))
 }
 
 /// 设置页的小按钮：强调色实底胶囊，用在「重压」这类一次性动作上。
@@ -231,6 +203,9 @@ pub(crate) fn segmented(
     let on_pick = std::rc::Rc::new(on_pick);
     let mut group = div()
         .flex()
+        .flex_wrap()
+        .min_w(px(0.))
+        .max_w_full()
         .gap_1()
         .p(px(2.))
         .bg(rgb(if palette.card.r < 0.45 { 0x252525 } else { 0xE9E9E9 }))

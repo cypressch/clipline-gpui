@@ -17,7 +17,7 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow,
-    PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, HWND_NOTOPMOST,
+    PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST,
     HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE,
     SW_SHOW, SW_SHOWNOACTIVATE, WM_CLOSE,
 };
@@ -362,7 +362,20 @@ pub fn apply_window_frame_raw(raw: isize, frame: WindowFrame) -> Result<(), Stri
     if !is_own_window_alive(raw) {
         return Err("窗口已经不在了".to_string());
     }
-    apply_frame(HWND(raw as *mut core::ffi::c_void), frame)
+    let hwnd = HWND(raw as *mut core::ffi::c_void);
+    apply_frame(hwnd, frame)
+}
+
+/// 透明窗没有系统背景擦除，主动排队一次绘制。
+pub fn request_paint(window: &Window) {
+    if let Ok(hwnd) = hwnd_of(window) {
+        post_paint(hwnd);
+    }
+}
+
+fn post_paint(hwnd: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::WM_PAINT;
+    unsafe { let _ = PostMessageW(Some(hwnd), WM_PAINT, WPARAM(0), LPARAM(0)); }
 }
 
 /// 设一扇窗口的外框位置与尺寸（物理像素）。
@@ -467,17 +480,26 @@ pub fn set_topmost(window: &Window) -> Result<(), String> {
     Ok(())
 }
 
-/// 当前客户区的逻辑尺寸（拖出来的尺寸要记住，绿灯最大值还原时用）。
-pub fn client_logical_size(window: &Window) -> Result<(f32, f32), String> {
-    let hwnd = hwnd_of(window)?;
+/// 设置窗无系统边框，可以直接用当前显示器的工作区作为窗口外框。
+pub fn monitor_work_frame(window: &Window) -> Result<WindowFrame, String> {
+    work_frame_for_hwnd(hwnd_of(window)?)
+}
+
+fn work_frame_for_hwnd(hwnd: HWND) -> Result<WindowFrame, String> {
     unsafe {
-        let mut cr = RECT::default();
-        GetClientRect(hwnd, &mut cr).map_err(|err| format!("读取客户区矩形失败：{err}"))?;
-        let dpi = GetDpiForWindow(hwnd).max(96) as f32;
-        Ok((
-            (cr.right - cr.left) as f32 * 96.0 / dpi,
-            (cr.bottom - cr.top) as f32 * 96.0 / dpi,
-        ))
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return Err("读取显示器工作区失败".into());
+        }
+        let (width, height) = (info.rcWork.right - info.rcWork.left, info.rcWork.bottom - info.rcWork.top);
+        Ok(WindowFrame {
+            x: info.rcWork.left, y: info.rcWork.top, width, height,
+            client_width: width, client_height: height,
+        })
     }
 }
 
@@ -544,6 +566,42 @@ fn primary_work_area() -> Result<(RECT, f32), String> {
     }
 }
 
+#[cfg(test)]
+mod settings_frame_tests {
+    use super::{HWND, apply_window_frame_raw, measure_frame, primary_work_area, work_frame_for_hwnd};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
+    };
+    use windows::core::w;
+
+    #[test]
+    fn frameless_window_repeatedly_fills_work_area_and_restores_exact_rect() {
+        struct HiddenWindow(HWND);
+        impl Drop for HiddenWindow {
+            fn drop(&mut self) {
+                unsafe { let _ = DestroyWindow(self.0); }
+            }
+        }
+
+        let (work, _) = primary_work_area().unwrap();
+        let hwnd = HiddenWindow(unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WS_POPUP,
+                work.left + 35, work.top + 25, 480, 320, None, None, None, None,
+            ).unwrap()
+        });
+        let raw = hwnd.0.0 as isize;
+        let normal = measure_frame(hwnd.0).unwrap();
+        let rect = |f: super::WindowFrame| (f.x, f.y, f.x + f.width, f.y + f.height);
+        for _ in 0..3 {
+            apply_window_frame_raw(raw, work_frame_for_hwnd(hwnd.0).unwrap()).unwrap();
+            assert_eq!(rect(measure_frame(hwnd.0).unwrap()), (work.left, work.top, work.right, work.bottom));
+            apply_window_frame_raw(raw, normal).unwrap();
+            assert_eq!(rect(measure_frame(hwnd.0).unwrap()), rect(normal));
+        }
+    }
+}
+
 /// 在窗口创建前算出居中原点（逻辑像素），避免先出现在左上角再跳过去。
 pub fn centered_origin(client_width: f32, client_height: f32) -> (f32, f32) {
     match primary_work_area() {
@@ -561,16 +619,6 @@ pub fn centered_origin(client_width: f32, client_height: f32) -> (f32, f32) {
 }
 
 /// 显示窗口（配合 show:false 使用，避免创建时的黑框闪一下）。
-/// 取消最大化并回到指定客户区尺寸（设置窗绿灯「还原」用）。
-pub fn restore_windowed(window: &mut Window, client_width: f32, client_height: f32) -> Result<(), String> {
-    let hwnd = hwnd_of(window)?;
-    unsafe {
-        let _ = ShowWindowAsync(hwnd, SW_RESTORE);
-    }
-    window.resize(gpui_kit::size(gpui_kit::px(client_width), gpui_kit::px(client_height)));
-    center_on_monitor(window, client_width, client_height)
-}
-
 pub fn show_window(window: &Window) -> Result<(), String> {
     let hwnd = hwnd_of(window)?;
     unsafe {
@@ -604,62 +652,20 @@ pub fn begin_window_drag(window: &Window) -> Result<(), String> {
 }
 
 
-/// 把设置窗设为进程内主窗（晾衣绳）的「从属窗口」：Windows 会把 owned 窗口
-/// 始终显示在 owner 之上，避免两个窗口都置顶时设置窗被绳子窗口盖住。
-pub fn own_by_main_window(window: &Window) -> Result<(), String> {
-    use windows::Win32::System::Threading::GetCurrentProcessId;
+/// 设置窗是独立任务栏窗口：保留系统菜单和最小化能力，但不留系统边框。
+pub fn configure_settings_frame(window: &Window) -> Result<(), String> {
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, SetWindowLongPtrW, GWLP_HWNDPARENT,
+        GWL_STYLE, SWP_FRAMECHANGED, SetWindowLongPtrW, WS_MINIMIZEBOX,
+        WS_POPUP, WS_SYSMENU,
     };
-
-    struct Search {
-        pid: u32,
-        skip: HWND,
-        best: HWND,
-        best_area: i64,
-    }
-
-    extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
-        unsafe {
-            let state = &mut *(lparam.0 as *mut Search);
-            if hwnd == state.skip || !IsWindowVisible(hwnd).as_bool() {
-                return windows::core::BOOL(1);
-            }
-            let mut pid = 0u32;
-            let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid != state.pid {
-                return windows::core::BOOL(1);
-            }
-            let mut rc = RECT::default();
-            if GetClientRect(hwnd, &mut rc).is_ok() {
-                let area = (rc.right - rc.left) as i64 * (rc.bottom - rc.top) as i64;
-                if area > state.best_area {
-                    state.best_area = area;
-                    state.best = hwnd;
-                }
-            }
-            windows::core::BOOL(1)
-        }
-    }
-
     let hwnd = hwnd_of(window)?;
-    let mut state = Search {
-        pid: unsafe { GetCurrentProcessId() },
-        skip: hwnd,
-        best: HWND::default(),
-        best_area: 0,
-    };
     unsafe {
-        let _ = EnumWindows(
-            Some(visit),
-            LPARAM(&mut state as *mut Search as isize),
-        );
-        if state.best.is_invalid() {
-            return Err("找不到主窗口".to_string());
-        }
-        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, state.best.0 as isize);
+        let style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style.0 as isize);
+        SetWindowPos(hwnd, None, 0, 0, 0, 0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+            .map_err(|err| format!("设置窗口边框失败：{err}"))
     }
-    Ok(())
 }
 
 
@@ -739,8 +745,9 @@ pub fn close_window(raw: isize) {
 }
 
 /// 设置窗关闭后把主窗恢复置顶。
-pub fn restore_main_window() {
-    if let Some(main) = find_main_window(HWND::default()) {
+pub fn restore_main_window(settings_window: &Window) {
+    let Ok(settings_hwnd) = hwnd_of(settings_window) else { return; };
+    if let Some(main) = find_main_window(settings_hwnd) {
         unsafe {
             let _ = SetWindowPos(main, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
@@ -769,8 +776,7 @@ pub fn is_own_window_alive(raw: isize) -> bool {
 
 /// 把窗口从最小化 / 隐藏状态还原并置前；句柄已失效时返回错误，由调用方决定重新创建。
 ///
-/// 设置窗是 `WindowKind::PopUp`（`WS_EX_TOOLWINDOW`），没有任务栏按钮也不进 Alt+Tab，
-/// 被最小化后只能靠托盘「设置…」或绳子上的齿轮按钮回来——这两条路都走这里。
+/// 托盘「设置…」和绳子上的齿轮用同一个句柄恢复现有设置窗。
 pub fn restore_window(raw: isize) -> Result<(), String> {
     if !is_own_window_alive(raw) {
         return Err("窗口已经不在了".to_string());

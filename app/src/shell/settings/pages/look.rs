@@ -421,9 +421,11 @@ impl SettingsView {
                     .text_size(px(12.))
                     .text_color(palette.ink)
                     .cursor_pointer()
-                    .child(current_font)
+                    .gap_2()
+                    .child(div().min_w(px(0.)).flex_1().truncate().child(current_font))
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_size(px(12.))
                             .text_color(palette.ink_soft)
                             .child("⌄"),

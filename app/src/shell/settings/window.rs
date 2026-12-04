@@ -38,11 +38,10 @@ impl Render for SettingsView {
             .detach();
         }
         let enter = self.enter;
+        let maximized = self.restore_frame.is_some();
+        let corner = px(if maximized { 0. } else { 14. });
         let current_page = self.page;
         let settings = app_state::read(cx).settings.clone();
-        if self.snapshot.is_none() {
-            self.snapshot = Some(settings.clone());
-        }
         let lang = i18n::resolve(&settings.lang);
         let theme_now = app_state::read(cx).theme;
         let palette = theme::palette_with_accent(theme_now, &settings.accent);
@@ -61,6 +60,7 @@ impl Render for SettingsView {
             .pt(px(24.))
             .px_2()
             .bg(palette.card)
+            .rounded_bl(corner)
             .border_r_1();
         for page in Page::all() {
             let active = page == current_page;
@@ -165,7 +165,7 @@ impl Render for SettingsView {
         );
 
         // 右侧内容。
-        let mut content = div().flex().flex_col().gap_3().flex_1();
+        let mut content = div().w_full().min_w(px(0.)).flex().flex_col().gap_3();
         content = match current_page {
             Page::Look => self.page_look(content, &settings, lang, palette, theme_now, cx),
             Page::Clipboard => self.page_clipboard(content, &settings, lang),
@@ -198,20 +198,20 @@ impl Render for SettingsView {
         }
         let page_title = current_page.title(lang);
         let subtitle = match lang {
-            Lang::Zh => "改完点保存生效；取消会还原本次修改。",
-            Lang::En => "Save to apply; Cancel reverts this session.",
+            Lang::Zh => "修改即时预览；保存保留，取消还原本次修改。",
+            Lang::En => "Changes apply immediately. Save keeps them; Cancel reverts them.",
         };
         let titlebar = div()
             .h(px(44.))
             .flex()
             .items_center()
             .justify_center()
-            .bg(palette.panel)
             .border_b_1()
-            // 按住标题栏左键拖动整个设置窗（无系统标题栏）。
-            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                // Windows 后端没实现 start_window_move，这里轮询鼠标直接挪窗口。
-                let _ = crate::platform::win_frame::begin_window_drag(window);
+            // 最大化时保持贴合工作区，不允许把窗口拖离边界。
+            .on_mouse_down(MouseButton::Left, move |_, window, _| {
+                if !maximized {
+                    let _ = crate::platform::win_frame::begin_window_drag(window);
+                }
             })
             .child(
                 div()
@@ -235,7 +235,7 @@ impl Render for SettingsView {
                             .rounded_bl(px(999.))
                             .rounded_br(px(999.))
                             .group("traffic-close")
-                            .child(dot_glyph("✕", 0x4C0000, self.hovered_dot == Some(TrafficDot::Close)))
+                            .child(dot_glyph(TrafficDot::Close, 0x4C0000, self.hovered_dot))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(0xFF4A41)))
                             .active(|s| s.opacity(0.7))
@@ -244,7 +244,7 @@ impl Render for SettingsView {
                             }))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(|_, window, _| {
-                                crate::platform::win_frame::restore_main_window();
+                                crate::platform::win_frame::restore_main_window(window);
                                 window.remove_window();
                             }),
                     )
@@ -263,7 +263,7 @@ impl Render for SettingsView {
                             .rounded_bl(px(999.))
                             .rounded_br(px(999.))
                             .group("traffic-min")
-                            .child(dot_glyph("−", 0x985712, self.hovered_dot == Some(TrafficDot::Min)))
+                            .child(dot_glyph(TrafficDot::Min, 0x985712, self.hovered_dot))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(0xF0A81E)))
                             .active(|s| s.opacity(0.7))
@@ -288,7 +288,7 @@ impl Render for SettingsView {
                             .rounded_bl(px(999.))
                             .rounded_br(px(999.))
                             .group("traffic-zoom")
-                            .child(dot_glyph("+", 0x0B650D, self.hovered_dot == Some(TrafficDot::Zoom)))
+                            .child(dot_glyph(TrafficDot::Zoom, 0x0B650D, self.hovered_dot))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(0x1FAF35)))
                             .active(|s| s.opacity(0.7))
@@ -296,19 +296,9 @@ impl Render for SettingsView {
                                 this.set_dot_hover(TrafficDot::Zoom, *hovered, cx);
                             }))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(|_, window, _| {
-                                if window.is_maximized() {
-                                    // 还原到用户拖出来的尺寸（没拖过就是设计稿 920×640）。
-                                    let (w, h) = super::windowed_size();
-                                    let _ = crate::platform::win_frame::restore_windowed(
-                                        window, w, h,
-                                    );
-                                } else {
-                                    // 最大值前把当前尺寸记住。
-                                    super::remember_windowed_size(window);
-                                    window.zoom_window();
-                                }
-                            }),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_zoom(window, cx);
+                            })),
                     ),
             )
             .child(
@@ -396,11 +386,15 @@ impl Render for SettingsView {
             .hover(|s| s.bg(theme::with_alpha(palette.ink_soft, 30)))
             .child(cancel_label)
             .on_click(cx.listener(|this, _, window, cx| {
-                if let Some(snap) = this.snapshot.clone() {
-                    let updated = app_state::update(cx, |s| *s = snap);
-                    let _ = storage::save_settings(&updated);
+                if let Err(err) = this.revert(cx) {
+                    this.footer_error = Some(match i18n::resolve(&app_state::read(cx).settings.lang) {
+                        Lang::Zh => format!("无法还原设置：{err}"),
+                        Lang::En => format!("Could not revert settings: {err}"),
+                    });
+                    cx.notify();
+                    return;
                 }
-                crate::platform::win_frame::restore_main_window();
+                crate::platform::win_frame::restore_main_window(window);
                 window.remove_window();
             }));
         let save_btn = div()
@@ -419,10 +413,14 @@ impl Render for SettingsView {
             .cursor_pointer()
             .hover(|s| s.bg(palette.accent))
             .child(save_label)
-            .on_click(cx.listener(|_, _, window, cx| {
-                let updated = app_state::read(cx).settings.clone();
-                let _ = storage::save_settings(&updated);
-                crate::platform::win_frame::restore_main_window();
+            .on_click(cx.listener(|this, _, window, cx| {
+                let settings = &app_state::read(cx).settings;
+                if let Err(err) = storage::save_settings(settings) {
+                    this.footer_error = Some(format!("{}：{err}", i18n::t(i18n::resolve(&settings.lang), "save_failed")));
+                    cx.notify();
+                    return;
+                }
+                crate::platform::win_frame::restore_main_window(window);
                 window.remove_window();
             }));
         let footer = div()
@@ -433,6 +431,9 @@ impl Render for SettingsView {
             .justify_end()
             .gap_2()
             .border_t_1()
+            .children(self.footer_error.as_ref().map(|error| {
+                div().flex_1().min_w(px(0.)).text_sm().text_color(palette.ink).child(error.clone())
+            }))
             .child(cancel_btn)
             .child(save_btn);
         let content_area = div()
@@ -465,11 +466,11 @@ impl Render for SettingsView {
             .flex()
             .flex_col()
             .bg(palette.panel)
-            .rounded_tl(px(14.))
-            .rounded_tr(px(14.))
-            .rounded_bl(px(14.))
-            .rounded_br(px(14.))
-            .shadow_lg()
+            // GPUI 的 overflow 只裁矩形，贴外缘的背景层要各自圆角。
+            .rounded_tl(corner)
+            .rounded_tr(corner)
+            .rounded_bl(corner)
+            .rounded_br(corner)
             .overflow_hidden()
             .opacity(enter)
             .child(titlebar)
@@ -496,8 +497,10 @@ impl Render for SettingsView {
         if let Some(family) = theme::ui_font_family(&settings) {
             root = root.font_family(family);
         }
-        for grip in super::resize::grips(cx, window.viewport_size()) {
-            root = root.child(grip);
+        if !maximized {
+            for grip in super::resize::grips(cx, window.viewport_size()) {
+                root = root.child(grip);
+            }
         }
         root
     }
@@ -507,10 +510,34 @@ impl Render for SettingsView {
 ///
 /// 用视图状态（`hovered_dot`）而不是 `group_hover`：后者在本项目的透明弹窗里实测不触发，
 /// 图形一直是透明的，看起来就是「没有图标」。
-fn dot_glyph(glyph: &'static str, ink: u32, visible: bool) -> Div {
-    div()
-        .text_size(px(9.))
-        .text_color(rgb(ink))
-        .opacity(if visible { 1.0 } else { 0.0 })
-        .child(glyph)
+fn dot_glyph(dot: TrafficDot, ink: u32, hovered: Option<TrafficDot>) -> Div {
+    // 用路径而非字形，悬停时不受可选字体的字宽和基线影响。
+    div().size(px(8.)).children((hovered == Some(dot)).then(|| {
+        canvas(|_, _, _| (), move |bounds, (), window, _| {
+            let mut path = PathBuilder::stroke(px(1.));
+            let p = |x, y| bounds.origin + point(px(x), px(y));
+            match dot {
+                TrafficDot::Close => {
+                    path.move_to(p(2., 2.));
+                    path.line_to(p(6., 6.));
+                    path.move_to(p(6., 2.));
+                    path.line_to(p(2., 6.));
+                }
+                TrafficDot::Min => {
+                    path.move_to(p(1.5, 5.5));
+                    path.line_to(p(6.5, 5.5));
+                }
+                TrafficDot::Zoom => {
+                    path.move_to(p(1.5, 1.5));
+                    path.line_to(p(6.5, 1.5));
+                    path.line_to(p(6.5, 6.5));
+                    path.line_to(p(1.5, 6.5));
+                    path.close();
+                }
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, rgb(ink));
+            }
+        }).size_full()
+    }))
 }

@@ -53,6 +53,10 @@ pub fn poll() -> Option<String> {
 }
 
 /// 当前是否还在等按键（按 Esc 会取消，设置页据此退出等待状态）。
+pub fn cancel() {
+    CAPTURING.store(false, Ordering::SeqCst);
+}
+
 pub fn is_capturing() -> bool {
     CAPTURING.load(Ordering::SeqCst)
 }

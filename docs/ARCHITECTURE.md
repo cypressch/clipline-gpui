@@ -135,6 +135,7 @@ app → platform（窗口置顶/托盘）单向
 - 覆盖层与独立窗的**鼠标滚轮 / 拖拽 / 缩放键**一律走 platform 的低级钩子（`global_click` 转交 `preview::queue_wheel/queue_pan`、`esc_hook` 转交缩放键），
   不挂在元素监听上：绳窗是 `WS_EX_NOACTIVATE`、预览窗常拿不到焦点，Windows 只把滚轮发给焦点窗，gpui 的 `on_mouse_down` 也收不到；
   `.occlude()` 还会把祖先根的 hitbox 从命中列表里摘掉。详见 IMPLEMENTATION 16.34–16.38（待办与未验在 BACKLOG.md）。
+- **设置窗是独立任务栏窗口**：客户区不留系统边框（`WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX`），最小化和任务栏恢复都回到同一扇窗，不再靠托盘或齿轮兜底；绿点最大化取当前显示器 `rcWork` 当外框，避开任务栏，还原用进入最大化前的完整矩形；拖边按绘制帧采样光标，不用固定 16ms 轮询；「取消」还原打开时的设置快照并同步热键、开机启动与通知开关，已确认的数据操作不撤销。详见 IMPLEMENTATION 16.47–16.48。
 
 ## 5. 模块路径变化（本次唯一接口层面的影响）
 

@@ -16,7 +16,8 @@ use crate::shell::app_state;
 use crate::shell::i18n::{self, Lang};
 use crate::shell::settings::SettingsView;
 use crate::shell::settings::widgets::{
-    button, button_danger, button_danger_armed, button_ghost, row_desc, segmented, switch,
+    button, button_danger, button_danger_armed, button_ghost, row_desc, segmented, settings_row,
+    switch,
 };
 use crate::shell::theme::{self, Palette};
 use crate::storage::maintenance::{self, Scan, Stats};
@@ -293,7 +294,7 @@ impl SettingsView {
             );
         }
         let armed = self.is_armed(Armed::Prune);
-        let mut control = div().flex().items_center().gap_1();
+        let mut control = div().flex().flex_wrap().items_center().gap_1();
         if armed {
             control = control
                 .child(button_danger_armed("prune-go", i18n::t(lang, "prune_confirm"), palette, cx.listener(
@@ -395,7 +396,7 @@ impl SettingsView {
                 migrate::view::open(cx);
             },
         ));
-        let controls = div().flex().items_center().gap_2().child(rescan).child(import);
+        let controls = div().flex().flex_wrap().items_center().gap_2().child(rescan).child(import);
         let auto = settings.detect_legacy;
         let auto_switch = switch("detect-legacy", auto, palette, move |_, _window, cx| {
             let updated = app_state::update(cx, move |list| list.detect_legacy = !auto);
@@ -620,7 +621,7 @@ impl SettingsView {
                 }
             },
         ));
-        let mut controls = div().flex().items_center().gap_2().child(open);
+        let mut controls = div().flex().flex_wrap().items_center().gap_2().child(open);
         if self.data.moving {
             controls = controls.child(button_ghost(
                 "move-busy",
@@ -651,22 +652,14 @@ impl SettingsView {
             palette,
         )
         .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .py_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .font_family("Cascadia Mono")
-                        .text_size(px(11.5))
-                        .text_color(palette.ink_soft)
-                        .child(shown),
-                )
-                .child(controls),
+            settings_row(
+                div()
+                    .font_family("Cascadia Mono")
+                    .text_size(px(11.5))
+                    .text_color(palette.ink_soft)
+                    .child(shown),
+                controls,
+            ).py_2(),
         );
         if let Some(target) = &self.data.move_target {
             section = section.child(note_line(
@@ -1128,25 +1121,14 @@ fn memory_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
 
 /// 操作行：左标题 + 说明（可多行），右控件。
 fn action_row(label: &str, body: impl IntoElement, control: impl IntoElement, palette: Palette) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .py_3()
-        .border_t_1()
-        .border_color(theme::with_alpha(palette.ink_soft, 24))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().text_sm().child(label.to_string()))
-                .child(body),
-        )
-        .child(control)
+    settings_row(
+        div().flex().flex_col().gap_1()
+            .child(div().text_sm().child(label.to_string()))
+            .child(body),
+        control,
+    )
+    .border_t_1()
+    .border_color(theme::with_alpha(palette.ink_soft, 24))
 }
 
 /// 说明小字。

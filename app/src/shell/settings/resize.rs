@@ -1,8 +1,6 @@
 //! 设置窗的自绘边框拖拽（拖边缘 / 拖角改大小）。
 //!
-//! 为什么不用系统原生那套：设置窗是 `WindowKind::PopUp`，GPUI 创建时给的样式位是 0，
-//! `WindowOptions::is_resizable` 对它不生效。手动补 `WS_THICKFRAME` 能把系统的边缘
-//! 拖拽打通（实测左右上下都能拖），但那种原生改大小跑在模态消息循环里，
+//! 为什么不用系统原生那套：`WS_THICKFRAME` 的原生缩放跑在模态消息循环里，
 //! gpui 的 resize 回调期间进不来——window 外框变成 1600×1100 了，画面还停在旧视图
 //! （1380×960），松手、点页面都不刷新。而同样的尺寸改动走 `SetWindowPos`（非模态）
 //! 时 gpui 能正常收到 `WM_SIZE` 并重排。
@@ -167,15 +165,17 @@ pub(super) struct ResizeDrag {
     hwnd: isize,
     /// 按下时的缩放比（150% 屏就是 1.5），把最小客户区换成物理像素。
     scale: f32,
+    last_applied: (i32, i32, i32, i32),
 }
 
 impl SettingsView {
     /// 按下边框热区：记下起点，然后开一个只活到松手的跟随循环。
     ///
-    /// 为什么不用 `on_mouse_move`：gpui 只给「当前 hover 中的 hitbox」派发鼠标移动，
-    /// 而拖边缘时窗口就在光标底下动、光标还会跑到客户区外，hover 一断事件就没了。
-    /// 这里 16ms 直接读系统光标位置 + 左键状态，拖拽期间才跑，不影响空闲 CPU。
-    pub(super) fn begin_resize(&mut self, edge: Edge, window: &mut Window, cx: &mut Context<Self>) {
+    /// 每个显示帧采样一次系统光标，移出热区仍能拖，松手后不再预约帧。
+    fn begin_resize(&mut self, edge: Edge, window: &mut Window, cx: &mut Context<Self>) {
+        if self.restore_frame.is_some() || self.resize.is_some() {
+            return;
+        }
         let (Ok(cursor), Ok(frame), Ok(hwnd)) = (
             win_frame::cursor_screen_pos(),
             win_frame::window_frame(window),
@@ -189,46 +189,66 @@ impl SettingsView {
             frame,
             hwnd: hwnd.0 as isize,
             scale: window.scale_factor(),
+            last_applied: (frame.x, frame.y, frame.width, frame.height),
         });
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(16))
-                    .await;
-                // 先跟一步尺寸，再问左键；左键松了就收工。
-                let keep_going = this.update(cx, |view, _cx| {
-                    if view.resize.is_none() {
-                        return false;
-                    }
-                    view.drag_resize();
-                    win_frame::left_button_down()
-                });
-                if !matches!(keep_going, Ok(true)) {
-                    break;
-                }
-            }
-            let _ = this.update(cx, |view, _cx| view.end_resize());
-        })
-        .detach();
+        schedule_resize(window, cx.entity().downgrade());
     }
 
-    /// 拖动中：按屏幕位移算新外框，对边钉死、最小尺寸夹紧，再一次写回窗口。
-    pub(super) fn drag_resize(&mut self) {
-        let Some((edge, start_cursor, start_frame, hwnd, scale)) = self
-            .resize
-            .as_ref()
-            .map(|drag| (drag.edge, drag.cursor, drag.frame, drag.hwnd, drag.scale))
-        else {
-            return;
-        };
-        let Ok((cursor_x, cursor_y)) = win_frame::cursor_screen_pos() else {
-            return;
-        };
-        let (dx, dy) = (cursor_x - start_cursor.0, cursor_y - start_cursor.1);
-        // 光标没动就别发 SetWindowPos，省掉一次整窗重排。
-        if dx == 0 && dy == 0 {
+    pub(super) fn toggle_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.resize.is_some() {
             return;
         }
+        let (target, restore) = match self.restore_frame {
+            Some(frame) => (Ok(frame), Ok(None)),
+            None => (win_frame::monitor_work_frame(window), win_frame::window_frame(window).map(Some)),
+        };
+        let (Ok(target), Ok(restore), Ok(hwnd)) = (target, restore, win_frame::hwnd_of(window)) else {
+            return;
+        };
+        let hwnd = hwnd.0 as isize;
+        // 与拖拽共用无框定位，退出 GPUI 借用再发同步 WM_SIZE。
+        cx.spawn(async move |this, cx| {
+            match win_frame::apply_window_frame_raw(hwnd, target) {
+                Ok(()) => {
+                    let _ = this.update(cx, |view, cx| {
+                        view.restore_frame = restore;
+                        cx.notify();
+                    });
+                }
+                Err(err) => eprintln!("{err}"),
+            }
+        }).detach();
+    }
+}
+
+fn schedule_resize(window: &Window, view: WeakEntity<SettingsView>) {
+    window.on_next_frame(move |window, cx| {
+        let handle = window.window_handle();
+        cx.spawn(async move |cx| {
+            let Ok(Some((hwnd, target))) = view.update(cx, |view, _| {
+                let drag = view.resize.as_mut()?;
+                Some((drag.hwnd, drag.next_frame()))
+            }) else { return; };
+            // App 不再被借用，系统的 WM_SIZE 可以同步更新 GPUI 的画布尺寸。
+            let applied = target.is_none_or(|frame| win_frame::apply_window_frame_raw(hwnd, frame).is_ok());
+            if applied && win_frame::left_button_down() {
+                let _ = handle.update(cx, |_, window, _| schedule_resize(window, view));
+            } else {
+                let _ = view.update(cx, |view, _| view.resize = None);
+            }
+        }).detach();
+    });
+}
+
+impl ResizeDrag {
+    /// 按屏幕位移算新外框，对边钉死、最小尺寸夹紧。
+    fn next_frame(&mut self) -> Option<win_frame::WindowFrame> {
+        self.frame_at(win_frame::cursor_screen_pos().ok()?)
+    }
+
+    fn frame_at(&mut self, (x, y): (i32, i32)) -> Option<win_frame::WindowFrame> {
+        let (edge, start_frame, scale) = (self.edge, self.frame, self.scale);
+        let (dx, dy) = (x - self.cursor.0, y - self.cursor.1);
         let mut frame = start_frame;
         if edge.drags_left() {
             frame.x += dx;
@@ -260,12 +280,39 @@ impl SettingsView {
         }
         frame.width = width;
         frame.height = height;
-        let _ = win_frame::apply_window_frame_raw(hwnd, frame);
+        let target = (frame.x, frame.y, frame.width, frame.height);
+        if target == self.last_applied {
+            return None;
+        }
+        self.last_applied = target;
+        Some(frame)
     }
+}
 
-    /// 松手：结束这轮拖拽。
-    pub(super) fn end_resize(&mut self) {
-        self.resize = None;
+#[cfg(test)]
+mod tests {
+    use super::{Edge, ResizeDrag, win_frame};
+
+    #[test]
+    fn resize_keeps_opposite_corner_fixed_and_can_return_to_start() {
+        let mut drag = ResizeDrag {
+            edge: Edge::TopLeft,
+            cursor: (100, 50),
+            frame: win_frame::WindowFrame {
+                x: 100, y: 50, width: 1500, height: 1000,
+                client_width: 1500, client_height: 1000,
+            },
+            hwnd: 0,
+            scale: 1.5,
+            last_applied: (100, 50, 1500, 1000),
+        };
+        assert!(drag.frame_at((100, 50)).is_none());
+        let clamped = drag.frame_at((500, 500)).unwrap();
+        assert_eq!((clamped.width, clamped.height), (1380, 960));
+        assert_eq!((clamped.x + clamped.width, clamped.y + clamped.height), (1600, 1050));
+        assert!(drag.frame_at((600, 600)).is_none());
+        let restored = drag.frame_at((100, 50)).unwrap();
+        assert_eq!((restored.x, restored.y, restored.width, restored.height), (100, 50, 1500, 1000));
     }
 }
 

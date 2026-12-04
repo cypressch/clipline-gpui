@@ -76,7 +76,9 @@ pub struct SettingsView {
     /// 是否已经启动过打开动效。
     anim_started: bool,
     /// 打开时的设置快照，「取消」时回滚。
-    snapshot: Option<crate::storage::Settings>,
+    snapshot: storage::Settings,
+    autostart_at_open: bool,
+    footer_error: Option<String>,
     /// 字体下拉是否展开。
     font_menu_open: bool,
     /// 字体搜索框。
@@ -86,6 +88,8 @@ pub struct SettingsView {
     font_page: usize,
     /// 正在拖边框改大小的状态（None 表示没在拖）。
     resize: Option<resize::ResizeDrag>,
+    /// 最大化前的完整外框；None 表示普通窗口。
+    restore_frame: Option<crate::platform::win_frame::WindowFrame>,
     /// 是否已经开过重压进度刷新循环（只在跑的时候刷，跑完自己退）。
     repack_watching: bool,
     /// 数据管理页的状态（概览、保留规则、旧版数据、危险动作）。
@@ -122,22 +126,26 @@ impl SettingsView {
                     }
                 }),
             );
+        let autostart_enabled = autostart::enabled();
         Self {
             page: Page::General,
             capturing: false,
             status: None,
             status_ok: false,
             rejected: None,
-            autostart_enabled: autostart::enabled(),
+            autostart_enabled,
             _sub: None,
             enter: 0.0,
             anim_started: false,
-            snapshot: None,
+            snapshot: app_state::read(cx).settings.clone(),
+            autostart_at_open: autostart_enabled,
+            footer_error: None,
             font_menu_open: false,
             font_input,
             _font_sub,
             font_page: 0,
             resize: None,
+            restore_frame: None,
             repack_watching: false,
             data: pages::data::DataPage::default(),
             sound_files: pages::notify::SoundFiles::default(),
@@ -187,7 +195,7 @@ impl SettingsView {
                 let captured = crate::platform::hotkey_capture::poll();
                 let keep_running = this.update(cx, |view, cx| {
                     match captured {
-                        Some(spec) => {
+                        Some(spec) if view.capturing => {
                             view.capturing = false;
                             view.apply_hotkey(&spec, cx);
                             cx.notify();
@@ -199,7 +207,7 @@ impl SettingsView {
                             cx.notify();
                             false
                         }
-                        None => view.capturing,
+                        _ => view.capturing,
                     }
                 });
                 if !matches!(keep_running, Ok(true)) {
@@ -209,6 +217,36 @@ impl SettingsView {
         })
         .detach();
         cx.notify();
+    }
+
+    /// 还原打开时的设置，也还原不由 AppState 驱动的系统副作用。
+    fn revert(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        if self.capturing {
+            crate::platform::hotkey_capture::cancel();
+            self.capturing = false;
+        }
+        let snapshot = &self.snapshot;
+        let live_hotkey = app_state::read(cx).settings.hotkey_clip.clone();
+        if self.autostart_enabled != self.autostart_at_open {
+            autostart::set(self.autostart_at_open)?;
+            self.autostart_enabled = self.autostart_at_open;
+        }
+        if live_hotkey != snapshot.hotkey_clip {
+            crate::platform::hotkey::rebind(&snapshot.hotkey_clip)?;
+        }
+        if let Err(err) = storage::save_settings(snapshot) {
+            if live_hotkey != snapshot.hotkey_clip {
+                crate::platform::hotkey::rebind(&live_hotkey)
+                    .map_err(|restore_err| format!("{err}; {restore_err}"))?;
+            }
+            return Err(err);
+        }
+        let notify_changed = app_state::read(cx).settings.notify_enabled != snapshot.notify_enabled;
+        app_state::install(cx, snapshot.clone());
+        if notify_changed {
+            crate::notify::set_enabled(snapshot.notify_enabled, cx);
+        }
+        Ok(())
     }
 
     /// 保存新快捷键并立即重注册全局热键。
@@ -263,28 +301,6 @@ impl SettingsView {
 /// 还原出来，而不是再开一个新的；否则每点一次就多一个设置窗，各自持一份没保存的修改。
 static SETTINGS_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
-/// 用户拖出来的窗口大小（逻辑像素）。绿灯最大值后再还原时用它，
-/// 不然每次都会退回设计稿的 920×640，拖过的尺寸白费。
-static WINDOWED_SIZE: std::sync::Mutex<Option<(f32, f32)>> = std::sync::Mutex::new(None);
-
-/// 进入最大化前先把当前客户区尺寸记下来。
-pub(super) fn remember_windowed_size(window: &Window) {
-    if let Ok(size) = crate::platform::win_frame::client_logical_size(window)
-        && let Ok(mut slot) = WINDOWED_SIZE.lock()
-    {
-        *slot = Some(size);
-    }
-}
-
-/// 还原时用上次的窗口化尺寸；没记过就用设计稿尺寸。
-pub(super) fn windowed_size() -> (f32, f32) {
-    WINDOWED_SIZE
-        .lock()
-        .ok()
-        .and_then(|slot| *slot)
-        .unwrap_or((920.0, 640.0))
-}
-
 /// 打开设置窗口：独立面板，居中、置顶、无系统标题栏（自绘 Mac 交通灯）。
 pub fn open(cx: &mut App) {
     // 已经有一扇活着（可能被最小化了）：还原置前，不再开第二个。
@@ -305,13 +321,11 @@ pub fn open(cx: &mut App) {
             size: size(px(920.), px(640.)),
         })),
         titlebar: None,
-        focus: true,
-        // 先隐藏，等第一帧画好再显示，减少透明窗创建时的黑底闪帧。
+        focus: false,
+        // 隐藏时准备无框客户区和首帧；Normal 让 Windows 建任务栏入口。
         show: false,
-        kind: WindowKind::PopUp,
-        // 这两个开关对 PopUp 窗口不生效（GPUI 只给非 PopUp 分支拼 WS_THICKFRAME /
-        // WS_MINIMIZEBOX），真正的改大小与最小化都是我们自己做的：
-        // 改大小看 settings/resize.rs，最小化看黄灯那颗点的 minimize_window。
+        kind: WindowKind::Normal,
+        // 保留自绘热区，避免系统模态缩放循环阻断 GPUI 刷新。
         is_resizable: false,
         is_minimizable: true,
         window_min_size: Some(size(px(920.), px(640.))),
@@ -322,12 +336,20 @@ pub fn open(cx: &mut App) {
         let view = cx.new(|cx| SettingsView::new(window, cx));
         // 订阅全局设置，改语言/主题后立刻重绘。
         view.update(cx, |this, cx| this.watch(cx));
-        cx.new(|cx| base::Root::new(view, window, cx))
+        // 默认主题底色会填满透明窗的四角，面板自己负责背景。
+        cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
     });
     match result {
         Ok(handle) => {
-            // 先居中置顶，等两帧后再显示并抢焦点。
-            let _ = handle.update(cx, |_root, window, _cx| {
+            let _ = handle.update(cx, |_root, window, cx| {
+                window.set_window_title("ClipLine Settings");
+                window.on_window_should_close(cx, |window, _| {
+                    crate::platform::win_frame::restore_main_window(window);
+                    true
+                });
+                if let Err(err) = crate::platform::win_frame::configure_settings_frame(window) {
+                    eprintln!("{err}");
+                }
                 // 记下句柄：最小化后靠它把同一扇窗口还原回来。
                 if let Ok(hwnd) = crate::platform::win_frame::hwnd_of(window) {
                     SETTINGS_HWND.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
@@ -335,22 +357,19 @@ pub fn open(cx: &mut App) {
                 let _ = crate::platform::win_frame::center_on_monitor(window, 920.0, 640.0);
                 // 主窗降级 + 设置窗置顶：设置窗始终盖在晾衣绳之上。
                 crate::platform::win_frame::demote_main_window();
-                let _ = crate::platform::win_frame::own_by_main_window(window);
                 let _ = crate::platform::win_frame::set_topmost(window);
                 let _ = crate::platform::app_icon::set_window_icon(window);
-            });
-            cx.spawn(async move |cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(40))
-                    .await;
-                let _ = handle.update(cx, |_root, window, _cx| {
-                    let _ = crate::platform::win_frame::center_on_monitor(window, 920.0, 640.0);
-                    let _ = crate::platform::win_frame::show_window(window);
-                    let _ = crate::platform::win_frame::set_topmost(window);
-                    window.activate_window();
+                // on_next_frame 在绘制前执行，再交还一轮 UI 任务后才显示。
+                window.on_next_frame(move |_, cx| {
+                    cx.spawn(async move |cx| {
+                        let _ = handle.update(cx, |_root, window, _| {
+                            let _ = crate::platform::win_frame::show_window(window);
+                            window.activate_window();
+                        });
+                    }).detach();
                 });
-            })
-            .detach();
+                crate::platform::win_frame::request_paint(window);
+            });
         }
         Err(err) => eprintln!("打开设置窗口失败：{err}"),
     }
