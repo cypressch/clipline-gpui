@@ -1,7 +1,7 @@
 //! 呼出与快捷键页：绳上挂键帽，改键时绳上留一个空夹位。
 //!
 //! 页面结构、状态与动效编排都在这里；键帽/木夹见 keycap.rs，绳与动效见 rope.rs。
-//! 视觉规范：design/clipline-rope/invoke-spec.md。
+//! 视觉规范：docs/design/invoke-spec.md。
 
 mod keycap;
 mod rope;

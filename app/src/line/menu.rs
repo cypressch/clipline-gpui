@@ -40,6 +40,9 @@ pub(super) enum MenuAction {
     Preview,
     /// 收藏 / 取消收藏。
     Pin,
+    Top,
+    TopExpand,
+    TopClear,
     /// 编辑卡片正文（文字 / 颜色 / 链接卡）。
     Edit,
     /// 添加 / 编辑备注（所有类型都能加）。
@@ -87,6 +90,13 @@ pub(super) struct CardMenu {
     pub hover: Option<usize>,
 }
 
+fn stack_rows(lang: Lang) -> Vec<MenuRow> {
+    [("▾", "top_expand_all", MenuAction::TopExpand, false), ("⇧", "top_clear_all", MenuAction::TopClear, true)]
+        .into_iter().map(|(glyph, label, action, danger)| MenuRow {
+            glyph, label: t(lang, label), action, danger, key: None, enabled: true, divider: danger,
+        }).collect()
+}
+
 impl CardMenu {
     /// 以光标位置新建一个刚打开的菜单。
     pub(super) fn new(id: u64, at: Point<Pixels>) -> Self {
@@ -131,6 +141,11 @@ pub(super) fn rows_for(item: &clipboard::ClipItem, lang: Lang) -> Vec<MenuRow> {
             danger: false,
             divider: false,
             action: MenuAction::Pin,
+        },
+        MenuRow {
+            glyph: "⇧",
+            label: t(lang, if item.topped_at.is_some() { "untop" } else { "top_card" }),
+            key: None, enabled: true, danger: false, divider: false, action: MenuAction::Top,
         },
     ];
     // 备注：所有卡片类型都能加（图片/文件也有备注）。
@@ -279,13 +294,10 @@ impl LineView {
         let Some(menu) = self.menu else {
             return;
         };
-        let Some(item) = self.items.iter().find(|item| item.id == menu.id).cloned() else {
-            self.menu = None;
-            self.menu_bounds = None;
-            return;
-        };
         let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
-        let rows = rows_for(&item, lang);
+        let rows = if menu.id == super::top::STACK_ID { stack_rows(lang) }
+            else if let Some(item) = self.items.iter().find(|item| item.id == menu.id) { rows_for(item, lang) }
+            else { self.menu = None; self.menu_bounds = None; return; };
         // 0x0D 回车 / 0x2E Del / 0x26 ↑ / 0x28 ↓（与 Win32 虚拟键码一致）。
         match vk {
             0x0D => {
@@ -332,13 +344,9 @@ impl LineView {
         let Some(menu) = self.menu else {
             return Vec::new();
         };
-        let Some(item) = self.items.iter().find(|item| item.id == menu.id).cloned() else {
-            // 卡片被删掉了：菜单没有目标可指，直接消失。
-            self.menu = None;
-            self.menu_bounds = None;
-            return Vec::new();
-        };
-        let rows = rows_for(&item, lang);
+        let rows = if menu.id == super::top::STACK_ID { stack_rows(lang) }
+            else if let Some(item) = self.items.iter().find(|item| item.id == menu.id) { rows_for(item, lang) }
+            else { self.menu = None; self.menu_bounds = None; return Vec::new(); };
         let menu_h = menu_height(&rows);
         let pos = place(menu.at, menu_h, size(width, height));
         // 命中范围含便签下面露出的那截，点到纸边也算「菜单内」。
@@ -544,31 +552,33 @@ mod tests {
         item
     }
 
-    /// 行数与高度（用户 2026-11-29 加了两项之后）：
-    /// 复制 / 预览 / 收藏 / 备注 / 〔编辑内容|打开所在目录〕 / 添加到分类 / 删除 = 7 行 1 线 = 247；
-    /// 写了备注再 +1 行 = 279（行高 32、分隔线 11、上下内边距 12）。
+    /// 置顶菜单插在收藏之后，基础 8 行 279px，有备注时 9 行 311px。
     #[test]
     fn menu_height_matches_draft() {
         let text = rows_for(&item(Kind::Text, false), Lang::Zh);
-        assert_eq!(text.len(), 7);
-        assert_eq!(menu_height(&text), 247.0);
+        assert_eq!(text.len(), 8);
+        assert_eq!(text[3].action, MenuAction::Top);
+        assert_eq!(menu_height(&text), 279.0);
+        let mut noted = item(Kind::Text, false);
+        noted.note = Some("memo".into());
+        assert_eq!(menu_height(&rows_for(&noted, Lang::Zh)), 311.0);
         assert_eq!(text.last().map(|row| row.action), Some(MenuAction::Delete));
 
-        // 文件卡与图片卡不再分叉：两者都是 7 行（都有「打开所在目录」）。
+        // 文件卡与图片卡不再分叉：两者都是 8 行（都有「打开所在目录」）。
         let file = rows_for(&item(Kind::File, false), Lang::Zh);
-        assert_eq!(file.len(), 7);
-        assert_eq!(menu_height(&file), 247.0);
+        assert_eq!(file.len(), 8);
+        assert_eq!(menu_height(&file), 279.0);
         assert!(file.iter().all(|row| row.enabled));
         let image = rows_for(&item(Kind::Image, false), Lang::Zh);
-        assert_eq!(image.len(), 7);
-        assert_eq!(menu_height(&image), 247.0);
+        assert_eq!(image.len(), 8);
+        assert_eq!(menu_height(&image), 279.0);
         // 文件夹卡与普通文件卡同高（以前文件夹多一行，现在都走「打开所在目录」）。
         let mut dir = item(Kind::File, false);
         dir.files = vec![std::path::PathBuf::from("D:素材")];
         dir.dir_flags = vec![true];
         let dir_rows = rows_for(&dir, Lang::Zh);
-        assert_eq!(dir_rows.len(), 7);
-        assert_eq!(menu_height(&dir_rows), 247.0);
+        assert_eq!(dir_rows.len(), 8);
+        assert_eq!(menu_height(&dir_rows), 279.0);
         assert!(dir_rows.iter().any(|row| row.action == MenuAction::OpenDir));
     }
 
@@ -576,7 +586,7 @@ mod tests {
     #[test]
     fn link_rows_use_edit_and_pin_state() {
         let link = rows_for(&item(Kind::Link, true), Lang::Zh);
-        assert_eq!(link.len(), 7);
+        assert_eq!(link.len(), 8);
         assert!(link.iter().any(|row| row.action == MenuAction::Edit));
         assert_eq!(link[2].glyph, "★");
         assert_eq!(link[2].label, t(Lang::Zh, "unpin"));

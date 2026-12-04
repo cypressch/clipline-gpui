@@ -9,6 +9,8 @@ use crate::line::cards::item_invalid;
 use crate::shell::theme;
 use crate::shell::theme::with_alpha;
 use gpui_kit::component::Sizable;
+use gpui_kit::prelude::FluentBuilder;
+
 /// 一颗分类胶囊的宽度估算（逻辑 px）：左 padding 8 + 色点 6 + 间距 4 + 名字 +
 /// 计数 + 右 padding 8。名字按 CJK ≈ 字号（11px）、ASCII ≈ 6px 估。
 ///
@@ -24,6 +26,15 @@ fn pill_width_est(name: &str) -> f32 {
         .sum();
     26. + text
 }
+
+/// 保持卡片与夹子的位置；纸顶距绳线中心 6px、距 4px 绳线下缘约 4px。
+fn hanging_card_y(center: f32, width: Pixels) -> Pixels {
+    px(rope_y(center, width.as_f32()) + 6.)
+}
+
+// 投放提示和目标高亮共用半高圆角，确保两端是完整半圆。
+const DROP_PILL_H: Pixels = px(24.);
+const DROP_PILL_RADIUS: Pixels = px(12.);
 
 /// 计数吊牌几何（稿：40×24，left 136 / top −30 —— 卡外右上角）。
 const TAG_W: f32 = 40.0;
@@ -157,9 +168,14 @@ impl Render for LineView {
         let selected_date = self.selected_date;
         let mut range_counts = [0usize; 3];
         let mut visible_items = Vec::new();
+        let mut topped = Vec::new();
         let mut has_filtered_items = false;
         for item in filtered {
             has_filtered_items = true;
+            if item.topped_at.is_some() {
+                topped.push(item);
+                continue;
+            }
             if !self.date_fold {
                 visible_items.push(item);
                 continue;
@@ -175,7 +191,16 @@ impl Render for LineView {
                 visible_items.push(item);
             }
         }
-        self.rows_total = visible_items.len();
+        self.rows_total = visible_items.len() + topped.len();
+        let transition = self.top_transition.map(|at| at.elapsed().as_secs_f32());
+        let exit_count = topped.len().min(self.page_size.max(1));
+        let exit_time = 0.14 + exit_count.saturating_sub(1) as f32 * 0.022;
+        let exiting = self.top_collapsed && !prefs.reduced_motion && transition.is_some_and(|t| t < exit_time);
+        let stack = self.top_collapsed && !exiting && !topped.is_empty();
+        let mut slots: Vec<_> = if stack { vec![None] } else { topped.iter().copied().map(Some).collect() };
+        slots.extend(visible_items.into_iter().map(Some));
+        let visible_items = slots;
+        self.layout_slots = visible_items.len();
         // 右侧常驻时间札：只保留有卡片的范围，按日期开关控制显隐。
         let fold_ranges: Vec<(Range, usize)> = if self.date_fold {
             Range::all()
@@ -505,7 +530,7 @@ impl Render for LineView {
                 let files = paths.paths().to_vec();
                 if clipboard::add_files(&files) {
                     this.items = clipboard::store().lock().unwrap().clone();
-                    this.front_id = this.items.first().map(|item| item.id);
+                    this.front_id = this.items.iter().find(|item| item.topped_at.is_none()).map(|item| item.id);
                     this.drop_in = this
                         .front_id
                         .map(|id| (id, std::time::Instant::now()));
@@ -519,6 +544,37 @@ impl Render for LineView {
             self.page = page;
         }
         self.page_size = max_cards;
+        if let Some(id) = self.jump_pending.take() {
+            if let Some(index) = visible_items.iter().position(|slot| slot.is_some_and(|item| item.id == id)) {
+                let target = index / max_cards;
+                if target != self.page && !prefs.reduced_motion {
+                    self.page = target;
+                    self.scroll_target = (target * max_cards) as f32 * PITCH;
+                    self.scroll_from = self.scroll_offset;
+                    self.scroll_to = self.scroll_target;
+                    self.scroll_anim_start = Some(Instant::now());
+                    self.scroll_animating = true;
+                    self.scroll_duration = 0.24;
+                    self.wind.stop();
+                    cx.notify();
+                    self.top_flash = Some((id, Instant::now() + std::time::Duration::from_millis(240), true));
+                } else {
+                    self.page = target;
+                    self.scroll_animating = false;
+                    self.wind.stop();
+                    self.top_flash = Some((id, Instant::now(), false));
+                }
+            }
+        }
+        let page = self.page;
+        let flash = self.top_flash.and_then(|(id, at, cross)| Instant::now().checked_duration_since(at).map(|d| (id, d.as_secs_f32(), cross)));
+        let transition_limit = if prefs.reduced_motion { 0.2 } else if self.top_collapsed { exit_time + 0.10 } else { 0.18 + 0.026 * max_cards as f32 };
+        if transition.is_some_and(|t| t >= transition_limit) { self.top_transition = None; }
+        if flash.is_some_and(|(_, t, _)| t >= if prefs.reduced_motion { 0.42 } else { 0.52 }) { self.top_flash = None; }
+        if self.top_flash.is_some() || self.top_transition.is_some() {
+            let weak = cx.weak_entity();
+            window.on_next_frame(move |_, app| { let _ = weak.update(app, |_, cx| cx.notify()); });
+        }
         // 动画结束后把位移对齐到当前页，避免筛选变化后残留越界。
         if !self.scroll_animating {
             self.scroll_target = (page * max_cards) as f32 * PITCH;
@@ -558,7 +614,13 @@ impl Render for LineView {
             .h_full()
             .overflow_hidden();
         for (index, item) in visible_items.iter().enumerate().skip(first).take(max_cards + 2) {
-            let item = *item;
+            let Some(item) = *item else {
+                let x = px(block_inset + PITCH * index as f32 - offset);
+                let y = hanging_card_y((px(row_start) + x + px(90.)).as_f32(), width);
+                let opacity = transition.map_or(1., |t| if prefs.reduced_motion { t / 0.2 } else { (t - exit_time) / 0.10 }).clamp(0., 1.);
+                cards_surface = cards_surface.child(super::top::envelope(&topped, point(x, y), opacity, lang, palette, clip_style, cx));
+                continue;
+            };
             // x 相对裁剪容器；绳子下垂按窗口绝对位置算。
             // 风动位移叠在格位上：静止时恒为 0，平滑滚动期间才有值。
             // 槽位按「本页锚点」算：绝对序号从第二页起会超出槽位容量，取到的就是 0（只有第一页有风）。
@@ -573,11 +635,26 @@ impl Render for LineView {
                 jolt_dx = 0.0;
                 jolt_dy = 0.0;
             }
-            let x = px(block_inset) + px(PITCH * index as f32) - px(offset) + px(wind_dx + jolt_dx);
+            let retiring = exiting && item.topped_at.is_some();
+            let reveal = if retiring {
+                let delay = exit_count.saturating_sub(index + 1) as f32 * 0.022;
+                1. - ((transition.unwrap_or_default() - delay) / 0.14).clamp(0., 1.)
+            } else if item.topped_at.is_some() {
+                transition.map_or(1., |t| ((t - if prefs.reduced_motion { 0. } else { index.min(max_cards) as f32 * 0.026 }) / if prefs.reduced_motion { 0.2 } else { 0.18 }).clamp(0., 1.))
+            } else { 1. };
+            let flash = flash.filter(|(id, _, _)| *id == item.id);
+            let x = px(block_inset) + px(PITCH * index as f32) - px(offset) + px(wind_dx + jolt_dx)
+                - px(if prefs.reduced_motion || retiring { 0. } else { 18. * (1. - reveal).powi(3) });
             let center = px(row_start) + x + px(90.0);
-            let row_y = px(rope_y(center.as_f32(), width.as_f32())) - px(2.0);
+            let row_y = hanging_card_y(center.as_f32(), width);
             // 新卡片落绳位移 + 风动上下飘 + 反馈动效微抬（dy 为负 = 被抬起来）。
             let mut y = row_y + px(self.wind.dy(wind_slot) + jolt_dy);
+            if retiring { y -= px(18. * (1. - reveal)); }
+            if !prefs.reduced_motion {
+                if let Some((_, t, cross)) = flash {
+                    y -= px(if cross { 8. * (1. - t / 0.16).max(0.).powi(3) } else { 6. * (1. - t / 0.14).max(0.) });
+                }
+            }
             // 右键菜单的目标：抬起 2px，配合同一帧传给 card 的强调色阴影环。
             let menu_target = self.menu.map(|menu| menu.id) == Some(item.id);
             if menu_target {
@@ -1099,7 +1176,7 @@ impl Render for LineView {
                 this.queue_copy(&click_item, event.position(), cx);
             });
             card_centers.insert(item.id, point(center, y + px(75.)));
-            // 分类标记（三套里选一）与备注常驻展示（三套里选一）。
+            // 分类标记与备注常驻展示。
             let note_style = crate::line::category::NoteStyle::from_key(
                 &app_state::read(cx).settings.note_card_style,
             );
@@ -1109,23 +1186,15 @@ impl Render for LineView {
             let category_mark = item
                 .category_id
                 .and_then(|cid| self.categories.iter().find(|cat| cat.id == cid))
-                .map(|cat| {
-                    // 修订 4 之后三款备注都不在卡片左上角（竖票在纸外、票根在纸下、便签在纸底），
-                    // 牛皮标签不再需要给书签让位，恒按 left 8 画。
-                    crate::line::category::card_mark(card_style, cat, palette, false)
-                });
+                .map(|cat| crate::line::category::card_mark(card_style, cat, palette, false));
             let note_id = item.id;
             let note_mark = item
                 .note
                 .as_deref()
                 .filter(|body| !body.trim().is_empty())
-                .and_then(|body| {
-                    // 票顶要落在 y − 46，所以把卡片顶部的实际 y 传进去（不够就让便签兜底）。
-                    let space_above = y.as_f32();
-                    crate::line::note::card_note(note_style, body, palette, space_above)
-                })
+                .map(|body| crate::line::note::card_note(note_style, body, palette))
                 .map(|mark| {
-                    // 点书签 / 便签条直接打开备注弹窗（右上角是 ✕ 删除，所以书签挪到了左上）。
+                    // 点便签或票根直接打开备注弹窗。
                     mark.id(ElementId::Name(format!("note-mark-{note_id}").into()))
                         .cursor_pointer()
                         // 按下阶段就得报「这一下归我」：票/票根画在卡片外面，
@@ -1144,16 +1213,8 @@ impl Render for LineView {
                         }))
                         .into_any_element()
                 });
-            // 层级：gpui 没有 z-index，只能靠绘制顺序。
-            // · 竖票 / 票根 → 卡片之前画的兄弟节点：后画的卡片压住票根上缘，卡片里的夹子
-            //   压住竖票下缘（当子元素时顺序是反的：票盖住夹子、票根盖住卡片）。
-            // · 纸底便签 → 卡片自己的子层：它贴在纸面上，必须盖住正文。
-            let note_on_paper = matches!(
-                note_style,
-                crate::line::category::NoteStyle::Strip
-            );
-            // AnyElement 不能 clone，所以直接按款式分家：便签归卡片子层，其余归兄弟层。
-            let (mut note_mark_for_card, note_mark_behind) = if note_on_paper {
+            // 便签盖在正文上，票根先画以便卡片压住它的上缘。
+            let (note_mark_for_card, note_mark_behind) = if note_style == crate::line::category::NoteStyle::Strip {
                 (note_mark, None)
             } else {
                 (None, note_mark)
@@ -1211,6 +1272,19 @@ impl Render for LineView {
                         .child(mark),
                 );
             }
+            let top_button = (item.topped_at.is_some() || self.hovered == Some(item.id)).then(|| {
+                let id = item.id;
+                let active = item.topped_at.is_some();
+                div().id(("top-card", id)).absolute().right(px(if self.hovered == Some(id) { 32. } else { 33. }))
+                    .bottom(px(if self.hovered == Some(id) { 4. } else { 5. }))
+                    .size(px(if self.hovered == Some(id) { 24. } else { 22. })).rounded_full()
+                    .bg(if active { rgb(super::top::AMBER) } else { rgb(0xFFFFFF) }).shadow_sm()
+                    .flex().items_center().justify_center().cursor_pointer()
+                    .child(super::top::pin_glyph(12., if active { rgb(0xFFFFFF) } else { rgb(super::top::AMBER) }))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|view, _, _, _| { view.skip_card_click = true; view.swallow_blank = true; }))
+                    .on_click(cx.listener(move |view, _, _, cx| { cx.stop_propagation(); view.skip_card_click = false; view.change_top(&[id], !active, false, cx); }))
+                    .into_any_element()
+            });
             let paper = card(
                 palette,
                 clip_style,
@@ -1239,6 +1313,9 @@ impl Render for LineView {
                 self.selected.contains(&item.id),
                 self.hovered == Some(item.id),
                 item.pinned,
+                item.topped_at.is_some(),
+                top_button,
+                flash.map(|(_, t, _)| (t, prefs.reduced_motion)),
                 item_invalid(item),
                 on_press,
                 on_right,
@@ -1247,8 +1324,7 @@ impl Render for LineView {
                 (-(self.wind.dy(index) + jolt_dy)).max(0.0),
                 menu_target || drag_target,
                 category_mark,
-                // 便签条（Strip）走卡片子层；竖票 / 票根已经作为兄弟节点在上面画过了。
-                note_on_paper.then(|| note_mark_for_card.take()).flatten(),
+                note_mark_for_card,
             );
             // 让悬停监听与纸卡点击分属两个元素，按四角按钮时不会丢掉悬停。
             cards_surface = cards_surface.child(
@@ -1267,6 +1343,7 @@ impl Render for LineView {
                             cx.notify();
                         }
                     }))
+                    .opacity(reveal)
                     .child(paper),
             );
             // 计数吊牌：卡外右上方（left 136 / top −30），骑在卡片上沿外侧 ——
@@ -1328,6 +1405,10 @@ impl Render for LineView {
             self.hovered = None;
         }
         layer = layer.child(cards_surface);
+        if !topped.is_empty() {
+            let compact = fold::board_left(width.as_f32()) < 200.;
+            layer = layer.child(super::top::capsule(topped.len(), compact, self.top_collapsed, lang, palette, cx));
+        }
         // 消失边界的阴影：卡片滑到舞台边不是被硬切，而是「滑进影子里」。
         //
         // 两段黑色线性渐变（外侧 17% → 内侧透明），画在卡片之后、其他元素之前：
@@ -1669,7 +1750,7 @@ impl Render for LineView {
             // 右对齐：最右那张右缘距窗口右边 FOLD_RIGHT_MARGIN，其余按节距往左排。
             let x = px(fold::fold_left(width.as_f32(), fold_total, index));
             let center = (x + px(90.0)).as_f32();
-            let base_y = px(rope_y(center, width.as_f32())) - px(2.0);
+            let base_y = hanging_card_y(center, width);
             let selected = selected_date == range;
             // 选中那张抬 4px；切换时按 140ms 从 0 抬到 4（不做透明度）。
             let lift = if selected {
@@ -2049,18 +2130,6 @@ impl Render for LineView {
                 if dragged_pill == Some(id) {
                     pill_box = pill_box.opacity(0.45);
                 }
-                if drop_target {
-                    // 拖到这颗胶囊上：2px 强调色环 + 抬 2px + 更深的影子。
-                    // 全用阴影不占布局，胶囊排不会因为命中而抖。
-                    pill_box = pill_box.mt(px(-2.)).shadow(vec![
-                        BoxShadow::new(px(0.), px(0.), Hsla::from(palette.accent))
-                            .blur_radius(px(0.))
-                            .spread_radius(px(2.)),
-                        BoxShadow::new(px(0.), px(6.), hsla(0., 0., 0., 0.18))
-                            .blur_radius(px(14.))
-                            .spread_radius(px(-1.)),
-                    ]);
-                }
                 pills = pills.child(
                     pill_box
                         .child(crate::line::category::pill(
@@ -2077,7 +2146,18 @@ impl Render for LineView {
                                 }
                                 this.toggle_category_filter(id, cx);
                             }),
-                        )),
+                        ))
+                        .when(drop_target, |pill| {
+                            // 直接画圆边，不用扩散阴影模拟描边，也不改变命中范围。
+                            pill.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .rounded(DROP_PILL_RADIUS)
+                                    .border_2()
+                                    .border_color(palette.accent),
+                            )
+                        }),
                 );
             }
             // 胶囊一颗都不藏：整条塞进「窗口宽 80%」的框，超了用两端箭头翻页。
@@ -2333,7 +2413,7 @@ impl Render for LineView {
                 )
                 .child(Button::new("sel-copy").label(crate::shell::i18n::t(lang, "copy")).on_click(cx.listener(
                     |this, _, _, cx| {
-                        let ids: Vec<u64> = this.selected.iter().copied().collect();
+                        let ids: Vec<u64> = this.items.iter().filter(|item| this.selected.contains(&item.id)).map(|item| item.id).collect();
                         let mut files: Vec<std::path::PathBuf> = Vec::new();
                         let mut texts: Vec<String> = Vec::new();
                         let mut image: Option<std::path::PathBuf> = None;
@@ -2363,9 +2443,7 @@ impl Render for LineView {
                         };
                         match result {
                             Ok(()) => {
-                                for id in &ids {
-                                    clipboard::bump_paste(*id);
-                                }
+                                this.record_card_copy(&ids, cx);
                             }
                             Err(err) => eprintln!("批量复制失败：{err}"),
                         }
@@ -2663,23 +2741,20 @@ impl Render for LineView {
                     palette.accent
                 };
                 layer = layer.child(
-                    div()
-                        .absolute()
-                        .left(pos.x + px(14.))
-                        .top(pos.y + px(16.))
-                        .opacity(fade)
+                    gpui::anchored()
+                        .attach(Bounds { origin: pos, size: size(px(0.), px(0.)) }, gpui::Anchor::TopRight)
+                        // 与光标纵向居中；右边放不下时由 GPUI 翻到左边。
+                        .offset(point(px(14.), px(-12.)))
                         .child(
                             div()
-                                .h(px(24.))
+                                .opacity(fade)
+                                .h(DROP_PILL_H)
                                 .px_2()
                                 .flex()
                                 .items_center()
                                 .gap_1()
                                 .bg(bg)
-                                .rounded_tl(rs(999.))
-                                .rounded_tr(rs(999.))
-                                .rounded_bl(rs(999.))
-                                .rounded_br(rs(999.))
+                                .rounded(DROP_PILL_RADIUS)
                                 .shadow_md()
                                 .text_size(fs(11.))
                                 .text_color(fg)
@@ -2789,7 +2864,22 @@ mod pill_width_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{edge_shade, stack_badge, TAG_H, TAG_LEFT, TAG_THREAD, TAG_TOP, TAG_W};
+    use super::{edge_shade, hanging_card_y, px, rope_y, stack_badge, ROPE_STROKE, TAG_H, TAG_LEFT, TAG_THREAD, TAG_TOP, TAG_W};
+
+    #[test]
+    fn rope_clears_the_paper_without_moving_the_cards() {
+        for width in [640., 1040., 1920.] {
+            for center in [90., width / 2., width - 90.] {
+                let f = center / width;
+                let old_rope = 86. + 4. * (width * 0.018_f32).min(30.) * f * (1. - f);
+                let rope = rope_y(center, width);
+                let paper = hanging_card_y(center, px(width)).as_f32();
+                assert!((old_rope - rope - 5.).abs() < 0.001);
+                assert!((paper - old_rope - 1.).abs() < 0.001);
+                assert!((paper - rope - ROPE_STROKE.as_f32() / 2. - 4.).abs() < 0.001);
+            }
+        }
+    }
 
     /// 堆叠吊牌：只有一项时不画；两项起「＋1」；超过 99 封顶「＋99+」。
     #[test]

@@ -113,7 +113,17 @@ CREATE TABLE IF NOT EXISTS asset (
   CHECK (kind BETWEEN 0 AND 2)
 );
 
+-- 置顶与收藏独立，按卡片 UID 关联。
+CREATE TABLE IF NOT EXISTS item_top (
+  item_uid   TEXT PRIMARY KEY,
+  topped_at  INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  rev        INTEGER NOT NULL DEFAULT 1,
+  deleted_at INTEGER
+) WITHOUT ROWID;
+
 -- @indexes
+CREATE INDEX IF NOT EXISTS idx_item_top_order ON item_top(topped_at) WHERE deleted_at IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_item_uid      ON item(uid);
 -- 主列表：只扫存活行，pinned 优先 + ts 倒序；keyset 分页与上限淘汰共用
 CREATE INDEX IF NOT EXISTS idx_item_live     ON item(pinned DESC, ts DESC, id DESC) WHERE deleted_at IS NULL;

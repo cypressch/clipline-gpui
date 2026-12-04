@@ -3,7 +3,7 @@ use gpui_kit::*;
 use crate::shell::app_state;
 use crate::shell::i18n::{self, Lang};
 use crate::shell::settings::SettingsView;
-use crate::shell::settings::widgets::{button, row, row_desc, segmented, switch};
+use crate::shell::settings::widgets::{button, row, row_desc, row_desc_with_hint, segmented, switch};
 use crate::storage;
 use crate::storage::repack;
 use crate::storage::Settings;
@@ -41,6 +41,22 @@ impl SettingsView {
                 i18n::t(lang, "show_source_desc"),
                 source_switch,
             ))
+            .child(row_desc(i18n::t(lang, "copy_to_front"), i18n::t(lang, "copy_to_front_desc"),
+                switch("copy-to-front", settings.copy_to_front, palette, |_, _, cx| {
+                    let updated = app_state::update(cx, |s| s.copy_to_front = !s.copy_to_front);
+                    if let Err(err) = storage::save_settings(&updated) { eprintln!("保存复制置前失败：{err}"); }
+                })))
+            .child(row_desc_with_hint(i18n::t(lang, "copy_jump"),
+                (!settings.copy_to_front).then(|| i18n::t(lang, "copy_jump_need_prev")),
+                i18n::t(lang, "copy_jump_desc"),
+                if settings.copy_to_front {
+                    switch("copy-jump", settings.copy_jump, palette, |_, _, cx| {
+                        let updated = app_state::update(cx, |s| if s.copy_to_front { s.copy_jump = !s.copy_jump });
+                        if let Err(err) = storage::save_settings(&updated) { eprintln!("保存复制跳转失败：{err}"); }
+                    }).into_any_element()
+                } else {
+                    super::super::widgets::switch_track("copy-jump", settings.copy_jump, palette).into_any_element()
+                }, !settings.copy_to_front))
             .child(self.image_compress_row(settings, lang))
             .child(self.repack_row(lang))
     }

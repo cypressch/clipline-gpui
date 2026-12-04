@@ -396,23 +396,24 @@ fn push_item(mut item: ClipItem, from_copy: bool, image_size: Option<(u32, u32)>
     // 图片卡的 text 恒为空，指纹全相同；图片去重只看像素哈希（poll_once 里已比过），
     // 这里再按指纹比一次会直接把「连续复制的第二张图」整条丢掉。
     if item.kind != Kind::Image {
-        if let Some(front) = list.first() {
+        if let Some(front) = list.iter().find(|item| item.topped_at.is_none()) {
             if front.kind == item.kind && front.content_hash == incoming_hash {
                 return;
             }
         }
     }
-    // 文本类按内容指纹去重（索引查找，不再线性扫）；文件卡按路径串；图片每次是新内容。
+    // 文本类按内容指纹去重；旧行和侧表随新行一起提交。
+    let mut duplicate = None;
     if item.kind != Kind::Image {
-        if let Some((old_id, pinned)) = db::with(|db| db.find_duplicate(item.kind, &item.text)).flatten() {
+        if let Some((old_id, pinned, topped_at)) = db::with(|db| db.find_duplicate(item.kind, &item.text)).flatten() {
             // 去重时保留原来的收藏状态与粘贴次数。
             item.pinned = pinned;
+            item.topped_at = topped_at;
             if let Some(previous) = list.iter().find(|existing| existing.id == old_id) {
                 item.paste_count = previous.paste_count;
                 item.last_pasted_at = previous.last_pasted_at;
             }
-            db::with(|db| db.delete_ids(&[old_id]));
-            list.retain(|existing| existing.id != old_id);
+            duplicate = Some(old_id);
         }
     }
     // 日志只记录类型与规模，不落剪贴板原文。
@@ -425,15 +426,21 @@ fn push_item(mut item: ClipItem, from_copy: bool, image_size: Option<(u32, u32)>
     // 先入库（id/uid 以库为准），再更新内存；入库失败就只用内存，别把卡片弄丢。
     // 全文只进库与缓存，内存列表拿摘要（P2 内存瘦身）。
     let full_text = item.text.clone();
-    let saved = matches!(db::with(|db| db.insert_item(&mut item, &full_text)), Some(Ok(())));
+    let saved = matches!(db::with(|db| match duplicate {
+        Some(old) => db.replace_duplicate(old, &mut item, &full_text),
+        None => db.insert_item(&mut item, &full_text),
+    }), Some(Ok(())));
     if saved {
+        if let Some(old) = duplicate { list.retain(|existing| existing.id != old); }
         cache_text(item.id, &full_text);
         if from_copy { crate::notify::copied(&item, image_size); }
     } else {
         eprintln!("卡片入库失败，仅保留在内存：{}", item.id);
         crate::notify::notice(crate::notify::Class::Error, "nt_write_error", "");
+        if duplicate.is_some() { return; }
     }
-    list.insert(0, item);
+    let at = list.partition_point(|other| item_order(other) <= item_order(&item));
+    list.insert(at, item);
     // 保留期清理 + 上限淘汰：库与内存同步减（0 = 不限制，两种情况都不删）。
     let settings = storage::load_settings().0;
     let mut removed = db::with(|db| db.prune(settings.retention_days)).unwrap_or_default();
@@ -1077,13 +1084,52 @@ pub fn copy_image(path: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 /// 记一次粘贴（卡片被复制回剪贴板）：库里 +1，内存同步。
-pub fn bump_paste(id: u64) {
-    db::with(|db| db.bump_paste(id));
+pub fn record_copy(ids: &[u64], promote: bool) {
     let mut list = store().lock().unwrap();
-    if let Some(item) = list.iter_mut().find(|item| item.id == id) {
-        item.paste_count += 1;
-        item.last_pasted_at = Some(db::now_ms());
+    let now = db::now_ms();
+    db::with(|db| {
+        for &id in ids.iter().rev() {
+            if let Some(item) = list.iter_mut().find(|item| item.id == id) {
+                match db.bump_paste(id, promote, now) {
+                    Ok(affected) => {
+                        item.paste_count += 1;
+                        item.last_pasted_at = Some(now);
+                        if promote && affected != 0 {
+                            item.ts = db.item_ts(id).unwrap_or(item.ts);
+                        }
+                    }
+                    Err(err) => eprintln!("保存复制记录失败：{err}"),
+                }
+            }
+        }
+    });
+    if promote { sort_items(&mut list); }
+}
+
+fn item_order(item: &ClipItem) -> (bool, Option<i64>, std::cmp::Reverse<i64>, std::cmp::Reverse<u64>) {
+    (item.topped_at.is_none(), item.topped_at, std::cmp::Reverse(item.ts), std::cmp::Reverse(item.id))
+}
+
+pub(crate) fn sort_items(items: &mut [ClipItem]) {
+    items.sort_unstable_by_key(item_order);
+}
+
+/// 库提交成功后再更新绳上的同一份快照。
+pub fn set_topped_many(ids: &[u64], topped: bool) -> Option<usize> {
+    let mut list = store().lock().unwrap();
+    let ids: Vec<_> = list.iter().filter(|item| ids.contains(&item.id)
+        && item.topped_at.is_some() != topped && !item.uid.is_empty()).map(|item| item.id).collect();
+    if ids.is_empty() { return Some(0); }
+    let at = match db::with(|db| db.set_topped(&ids, topped)) {
+        Some(Ok(at)) => at,
+        Some(Err(err)) => { eprintln!("保存置顶失败：{err}"); return None; }
+        None => return None,
+    };
+    for item in list.iter_mut().filter(|item| ids.contains(&item.id)) {
+        item.topped_at = at;
     }
+    sort_items(&mut list);
+    Some(ids.len())
 }
 
 /// 来源应用：关掉「显示来源信息」时直接不采集（不取进程、不抽图标、不落盘）。
@@ -1155,7 +1201,8 @@ pub fn set_pinned_many(ids: &[u64], pinned: bool) {
 }
 
 /// 用给定列表整体替换内存列表并落库（整理 / 撤销）。
-pub fn replace_items(items: Vec<ClipItem>) {
+pub fn replace_items(mut items: Vec<ClipItem>) {
+    sort_items(&mut items);
     db::with(|db| db.replace_all(&items));
     *store().lock().unwrap() = items;
 }

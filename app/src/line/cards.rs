@@ -166,6 +166,9 @@ pub(super) fn card(
     selected: bool,
     hovered: bool,
     pinned: bool,
+    topped: bool,
+    top_button: Option<AnyElement>,
+    top_flash: Option<(f32, bool)>,
     missing: bool,
     on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     // 右键按下：开（或切换）这张卡的右键菜单。
@@ -178,7 +181,7 @@ pub(super) fn card(
     // 分类标记（色带 / 牛皮标签 / 整纸淡染）；None = 未分类。
     category_mark: Option<AnyElement>,
     // 备注「贴在纸面上」的那一款（便签条）：必须画在卡片自己的子层里，才盖得住正文。
-    // 竖票 / 票根走的是兄弟节点（见 render.rs），不从这里进来。
+    // 卡下票根先于卡片绘制（见 render.rs），不从这里进来。
     note_mark: Option<AnyElement>,
 ) -> AnyElement {
     let mut element = div()
@@ -202,10 +205,15 @@ pub(super) fn card(
     // 也不会在卡内挤掉 1px）。只在动画/菜单/复制提示期间走这条分支，静止仍是上面那个
     // 静态 shadow_md，零分配。
     let copy_ring = copied.is_some();
-    if wind_lift > 0.4 || menu_target || copy_ring {
+    if wind_lift > 0.4 || menu_target || copy_ring || top_flash.is_some() {
         let deep = (wind_lift / 6.0).clamp(0.0, 1.0);
         let mut shadows = Vec::with_capacity(3);
-        if menu_target || copy_ring {
+        if let Some((elapsed, reduced)) = top_flash {
+            let p = (elapsed / 0.52).clamp(0., 1.);
+            let color = rgba((super::top::AMBER << 8) | if reduced { 255 } else { (89. * (1. - p)) as u32 });
+            shadows.push(BoxShadow::new(px(0.), px(0.), Hsla::from(color))
+                .spread_radius(px(if reduced { 2. } else { 2. + 8. * p })));
+        } else if menu_target || copy_ring {
             shadows.push(
                 BoxShadow::new(px(0.), px(0.), Hsla::from(accent))
                     .blur_radius(px(0.))
@@ -247,6 +255,9 @@ pub(super) fn card(
     if let Some(mark) = note_mark {
         element = element.child(mark);
     }
+
+    if topped { element = element.child(super::top::stripe()); }
+    if let Some(button) = top_button { element = element.child(button); }
 
     // 编号徽标：悬停时淡出，让位给右上角关闭按钮。
     if !hovered {

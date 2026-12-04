@@ -506,3 +506,9 @@ P1 额外的三件必做验证（血的教训，漏了就是静默丢数据）�
 - 图片卡「先落盘、后补缩略图」这条后台路径只在单测里跑过（`items_missing_thumb` 改成 join 侧表），实机没造一张无缩略图的图去触发。
 - 深色主题、100%/200% DPI 与本次无关（纯数据层），未重跑。
 - 将来若真要按图清理/统计，侧表已经就位；但**不要**再把 `thumb_rel` 加回来——路径统一走 asset map，多一份冗余就是下一次 bug 来源。
+
+## 16｜v5：卡片置顶
+
+`item_top` 独立于 `item.pinned`，由启动建表补齐，不重写旧库的卡片或收藏。DDL 见 [`schema.sql`](../app/src/storage/db/schema.sql)：`item_uid` 为主键，`topped_at` 决定顺序，`updated_at`、`rev`、`deleted_at` 保留修订与墓碑口径。
+
+装载时左联接未删除的置顶行，按 `(topped_at IS NULL), topped_at ASC, ts DESC, id DESC` 排序。去重换行和整体替换携带置顶时间；删卡、清空清掉侧表。保留期和上限淘汰只选非收藏、非置顶卡。

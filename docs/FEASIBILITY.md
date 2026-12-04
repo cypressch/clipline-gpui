@@ -418,11 +418,11 @@
 
 | 想要什么 | 去哪看 |
 |---|---|
-| 每个功能怎么落地的、踩过什么坑、验收证据与限制 | [IMPLEMENTATION.md](IMPLEMENTATION.md)，条目编号仍是 **16.1–16.38** |
+| 每个功能怎么落地的、踩过什么坑、验收证据与限制 | [IMPLEMENTATION.md](IMPLEMENTATION.md)，索引页；正文按日期拆在 [implementation/](implementation/)，条目编号仍是 **16.1–16.51** |
 | 还没做的、没验的、等拍板的 | [BACKLOG.md](BACKLOG.md) |
 | 代码目录与文件职责 | [ARCHITECTURE.md](ARCHITECTURE.md)（原 16.2 的重复表已删） |
 
-代码注释与其它文档里写的「16.34 / 16.37」这类编号，一律指 IMPLEMENTATION.md 的同号条目。
+代码注释与其它文档里写的「16.34 / 16.37」这类编号，一律指 IMPLEMENTATION.md 的同号条目（按索引表定位到对应日期的文件）。
 
 ---
 

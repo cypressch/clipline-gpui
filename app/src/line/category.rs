@@ -127,26 +127,28 @@ impl CardStyle {
     }
 }
 
-/// 备注常驻展示：纸底便签 / 竖票 / 卡下票根（2026-11-28 修订 4）。
-///
-/// 三款都常显正文、都是不透明白纸；书签与右缘页签已下线（旧值读到一律回落便签）。
+/// 备注常驻展示：纸底便签 / 卡下票根。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NoteStyle {
     /// 纸底一条 22 高便签（默认）。
     Strip,
-    /// 竖票：从夹嘴里竖起来的小票，票底落在纸顶、文字整块在夹子之上。
-    Ticket,
     /// 卡下票根：塞在纸下沿，上缘被纸压住。
     Stub,
 }
 
 impl NoteStyle {
-    /// 设置键 → 款式；`bookmark` / `edge` / `topbar` 已下线，统一回落便签。
+    /// 已下线的款式（含 `ticket`）沿用旧配置读取，但显示为纸底便签。
     pub(crate) fn from_key(key: &str) -> Self {
         match key {
-            "ticket" => NoteStyle::Ticket,
-            "stub" => NoteStyle::Stub,
-            _ => NoteStyle::Strip,
+            "stub" => Self::Stub,
+            _ => Self::Strip,
+        }
+    }
+
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Strip => "strip",
+            Self::Stub => "stub",
         }
     }
 }
@@ -618,9 +620,9 @@ mod tests {
         assert!(matches!(CardStyle::from_key("tint"), CardStyle::Tint));
         assert!(matches!(CardStyle::from_key("乱写"), CardStyle::Band));
         assert!(matches!(NoteStyle::from_key("strip"), NoteStyle::Strip));
-        assert!(matches!(NoteStyle::from_key("ticket"), NoteStyle::Ticket));
+        assert_eq!(NoteStyle::from_key("ticket").key(), "strip");
         assert!(matches!(NoteStyle::from_key("stub"), NoteStyle::Stub));
-        // 已下线的三款（书签 / 右缘页签 / 顶部高亮）一律回落便签，不做数据迁移。
+        // 已下线的样式一律回落便签，不做数据迁移。
         assert!(matches!(NoteStyle::from_key("bookmark"), NoteStyle::Strip));
         assert!(matches!(NoteStyle::from_key("edge"), NoteStyle::Strip));
         assert!(matches!(NoteStyle::from_key("topbar"), NoteStyle::Strip));

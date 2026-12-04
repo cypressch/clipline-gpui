@@ -120,7 +120,7 @@ impl Db {
         }
         let _ = self.conn.execute_batch(
             "DELETE FROM item_image; DELETE FROM item_file; DELETE FROM item_note;
-             DELETE FROM item; DELETE FROM asset;
+             DELETE FROM item_top; DELETE FROM item; DELETE FROM asset;
              UPDATE source_app SET icon_uid = NULL;",
         );
         let mut freed = 0u64;

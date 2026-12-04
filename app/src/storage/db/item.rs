@@ -58,6 +58,9 @@ impl Db {
                 now,
             ],
         )?;
+        if let Some(at) = item.topped_at {
+            self.conn.execute("INSERT INTO item_top(item_uid, topped_at, updated_at) VALUES (?1, ?2, ?3)", rusqlite::params![item.uid, at, now])?;
+        }
         // 图片卡：资源引用进 1:1 侧表（主表不再为图片留空列）。非图片卡顺手清掉残留行。
         if item.image_uid.is_empty() {
             let _ = self.conn.execute(
@@ -128,9 +131,10 @@ impl Db {
         let apps = self.source_apps();
 
         let Ok(mut statement) = self.conn.prepare(
-            "SELECT id, uid, kind, preview, ts, pinned, paste_count, last_pasted_at, source_app_id,
-                    content_hash, category_id
-             FROM item WHERE deleted_at IS NULL ORDER BY ts DESC, id DESC",
+            "SELECT i.id, i.uid, i.kind, i.preview, i.ts, i.pinned, i.paste_count, i.last_pasted_at,
+                    i.source_app_id, i.content_hash, i.category_id, t.topped_at
+             FROM item i LEFT JOIN item_top t ON t.item_uid = i.uid AND t.deleted_at IS NULL
+             WHERE i.deleted_at IS NULL ORDER BY (t.topped_at IS NULL), t.topped_at, i.ts DESC, i.id DESC",
         ) else {
             return Vec::new();
         };
@@ -150,6 +154,7 @@ impl Db {
                 row.get::<_, Option<i64>>(8)?,
                 row.get::<_, i64>(9)? as u64,
                 category_id,
+                row.get::<_, Option<i64>>(11)?,
                 uid,
             ))
         });
@@ -171,6 +176,7 @@ impl Db {
                 source_app_id,
                 content_hash,
                 category_id,
+                topped_at,
                 item_uid,
             ) = row;
             // 图片引用在 1:1 侧表里（只有图片卡才有行），路径再用 asset map 还原。
@@ -214,6 +220,7 @@ impl Db {
                     .unwrap_or_default(),
                 ts,
                 pinned,
+                topped_at,
                 paste_count,
                 last_pasted_at,
                 source,
@@ -308,22 +315,42 @@ impl Db {
             .unwrap_or(0) as usize
     }
 
-    /// 按内容指纹找重复卡片，返回 `(id, 是否收藏)`（新的那条优先）。
-    pub fn find_duplicate(&self, kind: Kind, text: &str) -> Option<(u64, bool)> {
+    /// 按内容指纹找重复卡片，返回 `(id, 是否收藏, 置顶顺序)`（新的那条优先）。
+    pub fn find_duplicate(&self, kind: Kind, text: &str) -> Option<(u64, bool, Option<i64>)> {
         let hash = content_hash(kind, text) as i64;
         self.conn
             .query_row(
-                "SELECT id, pinned FROM item
+                "SELECT id, pinned, (SELECT topped_at FROM item_top WHERE item_uid = item.uid AND deleted_at IS NULL) FROM item
                  WHERE deleted_at IS NULL AND kind = ?1 AND content_hash = ?2
                  ORDER BY ts DESC, id DESC LIMIT 1",
                 rusqlite::params![kind.code(), hash],
-                |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? != 0)),
+                |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? != 0, row.get(2)?)),
             )
             .ok()
     }
 
-    /// 按 id 删除卡片（连文件路径行、备注一并删，资源引用计数各减一）。
+    /// 去重换行：旧卡与置顶关系在新卡写入成功前不能丢。
+    pub fn replace_duplicate(&mut self, old: u64, item: &mut ClipItem, full: &str) -> Result<()> {
+        self.conn.execute_batch("SAVEPOINT duplicate_item")?;
+        let result = self.delete_rows(&[old]).and_then(|()| self.insert_item(item, full))
+            .and_then(|()| self.conn.execute_batch("RELEASE duplicate_item"));
+        if result.is_err() {
+            let _ = self.conn.execute_batch("ROLLBACK TO duplicate_item; RELEASE duplicate_item");
+        }
+        result
+    }
+
+    /// 按 id 删除卡片与侧表，资源引用一起提交。
     pub fn delete_ids(&mut self, ids: &[u64]) {
+        if let Err(err) = self.conn.execute_batch("SAVEPOINT delete_items") { eprintln!("删卡失败：{err}"); return; }
+        if let Err(err) = self.delete_rows(ids).and_then(|()| self.conn.execute_batch("RELEASE delete_items")) {
+            let _ = self.conn.execute_batch("ROLLBACK TO delete_items; RELEASE delete_items");
+            eprintln!("删卡失败：{err}");
+        }
+    }
+
+    fn delete_rows(&mut self, ids: &[u64]) -> Result<()> {
+        use rusqlite::OptionalExtension;
         for id in ids {
             // 先拿到资源 uid 与卡片 uid，删完再减引用。
             let row: Option<(String, Option<String>, Option<String>)> = self
@@ -335,25 +362,43 @@ impl Db {
                     [*id as i64],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
-                .ok();
+                .optional()?;
             let Some((uid, image_uid, thumb_uid)) = row else {
                 continue;
             };
             // 图标挂在 source_app 上，不随卡片删除；原图与缩略图各退一次引用。
             for asset_uid in [image_uid, thumb_uid].into_iter().flatten() {
-                self.bump_asset(&asset_uid, -1);
+                self.conn.execute("UPDATE asset SET ref_count = MAX(0, ref_count - 1), updated_at = ?1 WHERE uid = ?2", rusqlite::params![now_ms(), asset_uid])?;
             }
-            let _ = self
-                .conn
-                .execute("DELETE FROM item_file WHERE item_uid = ?1", [&uid]);
-            let _ = self
-                .conn
-                .execute("DELETE FROM item_note WHERE item_uid = ?1", [&uid]);
-            let _ = self
-                .conn
-                .execute("DELETE FROM item_image WHERE item_uid = ?1", [&uid]);
-            let _ = self.conn.execute("DELETE FROM item WHERE id = ?1", [*id as i64]);
+            self.conn.execute("DELETE FROM item_file WHERE item_uid = ?1", [&uid])?;
+            self.conn.execute("DELETE FROM item_note WHERE item_uid = ?1", [&uid])?;
+            self.conn.execute("DELETE FROM item_image WHERE item_uid = ?1", [&uid])?;
+            self.conn.execute("DELETE FROM item_top WHERE item_uid = ?1", [&uid])?;
+            self.conn.execute("DELETE FROM item WHERE id = ?1", [*id as i64])?;
         }
+        Ok(())
+    }
+
+    /// 置顶顺序单调递增，同毫秒内的点击也保留先后。
+    pub fn set_topped(&mut self, ids: &[u64], topped: bool) -> Result<Option<i64>> {
+        let tx = self.conn.transaction()?;
+        let at = if topped {
+            let last: i64 = tx.query_row("SELECT COALESCE(MAX(topped_at), 0) FROM item_top", [], |row| row.get(0))?;
+            Some(now_ms().max(last.saturating_add(1)))
+        } else { None };
+        for &id in ids {
+            if let Some(at) = at {
+                tx.execute("INSERT INTO item_top(item_uid, topped_at, updated_at)
+                    SELECT uid, ?1, ?2 FROM item WHERE id = ?3 AND deleted_at IS NULL
+                    ON CONFLICT(item_uid) DO UPDATE SET topped_at = excluded.topped_at,
+                    updated_at = excluded.updated_at, rev = item_top.rev + 1, deleted_at = NULL",
+                    rusqlite::params![at, now_ms(), id as i64])?;
+            } else {
+                tx.execute("DELETE FROM item_top WHERE item_uid = (SELECT uid FROM item WHERE id = ?1)", [id as i64])?;
+            }
+        }
+        tx.commit()?;
+        Ok(at)
     }
 
     /// 批量设置收藏状态。
@@ -384,13 +429,17 @@ impl Db {
     }
 
     /// 粘贴次数 +1 并记下时间（复制回剪贴板时调用）。
-    pub fn bump_paste(&mut self, id: u64) {
-        let _ = self.conn.execute(
+    pub fn bump_paste(&mut self, id: u64, promote: bool, now: i64) -> Result<usize> {
+        self.conn.execute(
             "UPDATE item SET paste_count = paste_count + 1, last_pasted_at = ?1,
-                             rev = rev + 1, updated_at = ?1
-             WHERE id = ?2",
-            rusqlite::params![now_ms(), id as i64],
-        );
+                             ts = CASE WHEN ?3 THEN MAX(?1, (SELECT COALESCE(MAX(ts), 0) + 1 FROM item)) ELSE ts END,
+                             rev = rev + 1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+            rusqlite::params![now, id as i64, promote],
+        )
+    }
+
+    pub fn item_ts(&self, id: u64) -> Result<i64> {
+        self.conn.query_row("SELECT ts FROM item WHERE id = ?1", [id as i64], |row| row.get(0))
     }
 
     /// 保留期清理：删掉超期且未收藏的卡片，返回被删的 id（内存列表要同步减）。
@@ -404,7 +453,8 @@ impl Db {
         let cutoff = now_ms() - days * 86_400_000;
         let mut ids = Vec::new();
         if let Ok(mut statement) = self.conn.prepare(
-            "SELECT id FROM item WHERE deleted_at IS NULL AND pinned = 0 AND ts < ?1",
+            "SELECT id FROM item WHERE deleted_at IS NULL AND pinned = 0 AND ts < ?1
+             AND NOT EXISTS (SELECT 1 FROM item_top WHERE item_uid = item.uid AND deleted_at IS NULL)",
         ) {
             if let Ok(rows) = statement.query_map([cutoff], |row| row.get::<_, i64>(0)) {
                 ids.extend(rows.flatten().map(|id| id as u64));
@@ -429,6 +479,7 @@ impl Db {
         let mut ids = Vec::new();
         if let Ok(mut statement) = self.conn.prepare(
             "SELECT id FROM item WHERE deleted_at IS NULL AND pinned = 0
+             AND NOT EXISTS (SELECT 1 FROM item_top WHERE item_uid = item.uid AND deleted_at IS NULL)
              ORDER BY ts ASC, id ASC LIMIT ?1",
         ) {
             if let Ok(rows) = statement.query_map([excess as i64], |row| row.get::<_, i64>(0)) {
@@ -458,7 +509,7 @@ impl Db {
             .collect();
         let result = (|| -> Result<()> {
             self.conn.execute_batch(
-                "DELETE FROM item_file; DELETE FROM item_note; DELETE FROM item_image; DELETE FROM item;
+                "DELETE FROM item_file; DELETE FROM item_note; DELETE FROM item_image; DELETE FROM item_top; DELETE FROM item;
                  UPDATE asset SET ref_count = 0;",
             )?;
             for (item, full_text) in items.iter().zip(full_texts.iter()) {
@@ -621,6 +672,65 @@ mod item_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn top_order_is_independent_of_favorites_and_copy_time() {
+        let (root, mut db) = temp_db("top-order");
+        for (id, ts) in [(1, 100), (2, 200), (3, 300), (4, 400)] {
+            db.insert_item(&mut text_item(id, "clip", ts), "clip").unwrap();
+        }
+        db.set_pinned(&[4], true);
+        db.set_topped(&[2], true).unwrap();
+        db.set_topped(&[1], true).unwrap();
+        let ids = |db: &Db| db.load_items_in(&root).iter().map(|i| i.id).collect::<Vec<_>>();
+        assert_eq!(ids(&db), [2, 1, 4, 3]);
+        db.bump_paste(3, false, 500).unwrap();
+        assert_eq!(ids(&db), [2, 1, 4, 3]);
+        db.bump_paste(3, true, 501).unwrap();
+        db.bump_paste(2, true, 501).unwrap();
+        assert_eq!(ids(&db), [2, 1, 3, 4]);
+        db.set_topped(&[2], false).unwrap();
+        db.set_topped(&[2], true).unwrap();
+        assert_eq!(ids(&db), [1, 2, 3, 4]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn top_survives_duplicate_replacement_and_rebuild() {
+        let (root, mut db) = temp_db("top-rebuild");
+        db.insert_item(&mut text_item(1, "clip", 100), "clip").unwrap();
+        db.insert_item(&mut text_item(2, "other", 200), "other").unwrap();
+        let at = db.set_topped(&[1], true).unwrap();
+        assert_eq!(db.find_duplicate(Kind::Text, "clip"), Some((1, false, at)));
+        let mut replacement = text_item(2, "clip", 300);
+        replacement.topped_at = at;
+        assert!(db.replace_duplicate(1, &mut replacement, "clip").is_err());
+        assert_eq!(db.find_duplicate(Kind::Text, "clip"), Some((1, false, at)));
+        replacement.id = 3;
+        db.replace_duplicate(1, &mut replacement, "clip").unwrap();
+        let loaded = db.load_items_in(&root);
+        db.replace_all(&loaded);
+        let first = db.load_items_in(&root).remove(0);
+        assert_eq!((first.id, first.uid, first.topped_at), (3, replacement.uid, at));
+        let count = |db: &Db| db.conn.query_row("SELECT COUNT(*) FROM item_top", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count(&db), 1);
+        db.delete_ids(&[3]);
+        assert_eq!(count(&db), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn top_survives_retention_and_limit() {
+        let (root, mut db) = temp_db("top-retention");
+        for id in 1..=3 {
+            db.insert_item(&mut text_item(id, "clip", id as i64), "clip").unwrap();
+        }
+        db.set_topped(&[1], true).unwrap();
+        assert_eq!(db.trim(2), [2]);
+        assert_eq!(db.prune(1), [3]);
+        assert_eq!(db.load_items_in(&root)[0].id, 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// 文件卡的路径要按顺序存回来，目录标记也要对。
     #[test]
     fn file_paths_roundtrip() {
@@ -664,7 +774,7 @@ mod item_tests {
         let mut item = text_item(1, "同一个内容", 1_700_000_000_000);
         let full = item.text.clone();
         db.insert_item(&mut item, &full).unwrap();
-        assert_eq!(db.find_duplicate(Kind::Text, "同一个内容"), Some((1, false)));
+        assert_eq!(db.find_duplicate(Kind::Text, "同一个内容"), Some((1, false, None)));
         assert_eq!(db.find_duplicate(Kind::Text, "别的内容"), None);
         assert_eq!(db.find_duplicate(Kind::Link, "同一个内容"), None);
         let _ = std::fs::remove_dir_all(&root);
@@ -723,7 +833,7 @@ mod item_tests {
         db.update_text(7, "新的内容");
         let loaded = db.load_items_in(&root);
         assert_eq!(loaded[0].text, "新的内容");
-        assert_eq!(db.find_duplicate(Kind::Text, "新的内容"), Some((7, false)));
+        assert_eq!(db.find_duplicate(Kind::Text, "新的内容"), Some((7, false, None)));
         assert_eq!(db.find_duplicate(Kind::Text, "旧内容"), None);
         let _ = std::fs::remove_dir_all(&root);
     }

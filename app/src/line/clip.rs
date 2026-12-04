@@ -331,11 +331,11 @@ pub(super) fn peg_at(palette: Palette, style: ClipStyle, keep: f32) -> AnyElemen
 ///
 /// `keep` 是卡片被风吹起的位移（向上为负），夹子反向补偿，始终咬在绳上。
 pub(super) fn peg_placed(palette: Palette, style: ClipStyle, left: f32, keep: f32) -> AnyElement {
-    // 定位版：left/top 相对卡片的 padding box（卡内固定 -15）。
+    // 相对纸顶再上提 1px；风动补偿独立，不改变挂绳基准。
     div()
         .absolute()
         .left(px(left))
-        .top(px(-15. - keep))
+        .top(px(-16. - keep))
         .child(peg_element(palette, style))
         .into_any_element()
 }

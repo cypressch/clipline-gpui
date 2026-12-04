@@ -113,6 +113,9 @@ pub struct ClipItem {
     /// 是否收藏；收藏的卡片不参与保留期清理。
     #[serde(default)]
     pub pinned: bool,
+    /// 独立于收藏的置顶顺序。
+    #[serde(default)]
+    pub topped_at: Option<i64>,
     /// 粘贴次数（复制回剪贴板时 +1）。
     #[serde(default)]
     pub paste_count: u64,
@@ -163,6 +166,7 @@ impl ClipItem {
             dir_flags: Vec::new(),
             ts,
             pinned: false,
+            topped_at: None,
             paste_count: 0,
             last_pasted_at: None,
             source,

@@ -581,16 +581,11 @@ impl SettingsView {
             "note-card-style",
             vec![
                 ("strip".into(), i18n::t(lang, "note_style_strip").to_string()),
-                ("ticket".into(), i18n::t(lang, "note_style_ticket").to_string()),
                 ("stub".into(), i18n::t(lang, "note_style_stub").to_string()),
             ],
-            // 书签 / 右缘页签 / 顶部高亮三款已下线（2026-11-28 修订 4）：
-            // 旧值一律高亮成「纸底便签」，与 NoteStyle::from_key 的回落一致，不做数据迁移。
-            match settings.note_card_style.as_str() {
-                "ticket" => "ticket".to_string(),
-                "stub" => "stub".to_string(),
-                _ => "strip".to_string(),
-            },
+            crate::line::category::NoteStyle::from_key(&settings.note_card_style)
+                .key()
+                .into(),
             |value, _window, cx| {
                 let updated = app_state::update(cx, |s| s.note_card_style = value);
                 let _ = storage::save_settings(&updated);

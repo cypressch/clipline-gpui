@@ -28,6 +28,10 @@ pub struct Settings {
     pub accent: String,
     /// 滚动方式：pages 或 smooth（P-02 默认 smooth）。
     pub scroll_mode: String,
+    #[serde(default)]
+    pub copy_to_front: bool,
+    #[serde(default)]
+    pub copy_jump: bool,
     /// 剪贴板卡片保留天数（0 = 不限制）。
     pub retention_days: u32,
     /// 卡片上限（超出后按时间从旧到新淘汰，收藏卡永不淘汰；0 = 不限制）。
@@ -158,6 +162,8 @@ impl Default for Settings {
             theme: "pink".to_string(),
             accent: "theme".to_string(),
             scroll_mode: "smooth".to_string(),
+            copy_to_front: false,
+            copy_jump: false,
             retention_days: 30,
             max_items: default_max_items(),
             show_source: default_show_source(),

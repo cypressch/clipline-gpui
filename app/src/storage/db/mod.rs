@@ -27,7 +27,7 @@ const SCHEMA: &str = include_str!("schema.sql");
 const INDEX_MARKER: &str = "\n-- @indexes\n";
 
 /// 当前 schema 版本；升级脚本按这个值做分支。
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// 页缓存 16MB，计入 250MB 内存预算。
 const CACHE_KB: i64 = -16384;

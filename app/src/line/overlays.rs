@@ -565,7 +565,7 @@ impl LineView {
                                                             if clipboard::copy_files(&[path.clone()])
                                                                 .is_ok()
                                                             {
-                                                                clipboard::bump_paste(item.id);
+                                                                this.record_card_copy(&[item.id], cx);
                                                             }
                                                         }
                                                     }

@@ -1,6 +1,6 @@
 //! 键帽与木夹：28 高的双层键帽、压在上沿的夹子、整组排布。
 //!
-//! 规范见 design/clipline-rope/invoke-spec.md §2/§3.2。
+//! 规范见 docs/design/invoke-spec.md §2/§3.2。
 
 use gpui_kit::*;
 

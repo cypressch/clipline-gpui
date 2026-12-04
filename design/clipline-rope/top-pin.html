@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ClipLine · 置顶功能（置顶区 / 折叠封套 / 两个复制开关）设计稿</title>
+<style>
+  :root {
+    --bg: #FAFAFA;
+    --bg-warm: #F6F3F1;
+    --surface: #FFFFFF;
+    --surface-2: #F3F0EE;
+    --line: #E5E1DE;
+    --line-soft: #EFE9E4;
+    --line-strong: #D9D4D0;
+    --ink: #2A2826;
+    --ink-2: #4C4844;
+    --muted: #6B6763;
+    --rope: #AC9E9D;
+    --primary: #C0352B;
+    --primary-soft: #FBE9E6;
+    --amber: #C08A2E;
+    --amber-deep: #8A6118;
+    --amber-soft: #FDF3E3;
+    --amber-paper: #EAD7B4;
+    --amber-paper-2: #F5E8CE;
+    --blue: #2B6CB0;
+    --teal: #2F6F6B;
+    --graphite: #4A4E56;
+    --kraft: #B08050;
+    --pink: #D373A0;
+    --shadow-soft: 0 1px 2px rgba(62, 52, 46, .05), 0 2px 6px rgba(62, 52, 46, .06);
+    --shadow-card: 0 1px 2px rgba(62, 52, 46, .06), 0 8px 18px rgba(62, 52, 46, .10);
+    --shadow-float: 0 6px 14px rgba(62, 52, 46, .10), 0 18px 40px rgba(62, 52, 46, .14);
+    --r-sm: 10px;
+    --r-md: 14px;
+    --r-pill: 999px;
+    --font: "Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--bg-warm); color: var(--ink); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; padding: 32px 0 64px; }
+  .page { width: 1040px; margin: 0 auto; }
+
+  header { margin-bottom: 8px; }
+  .kicker { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+  .kicker b { color: var(--amber); font-weight: 600; }
+  h1 { font-size: 26px; line-height: 1.3; margin: 0 0 8px; font-weight: 650; letter-spacing: -.01em; }
+  .lede { margin: 0 0 10px; color: var(--ink-2); font-size: 13px; max-width: 860px; }
+  code, .mono { font-family: var(--mono); font-size: 11.5px; }
+  .lede code { background: var(--surface); padding: 1px 5px; border-radius: 5px; border: 1px solid var(--line); }
+  .ctx { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
+  .ctx span { font-size: 11px; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-pill); padding: 2px 9px; }
+  .ctx span b { color: var(--ink-2); font-weight: 600; }
+
+  section { margin: 34px 0 0; }
+  h2.sec { font-size: 16px; margin: 0 0 4px; font-weight: 620; letter-spacing: -.01em; }
+  h2.sec em { font-style: normal; font-size: 11px; color: var(--amber); margin-left: 8px; letter-spacing: .06em; text-transform: uppercase; }
+  p.sub { margin: 0 0 14px; color: var(--muted); font-size: 12px; }
+  h3.sub2 { font-size: 13.5px; margin: 20px 0 8px; font-weight: 620; }
+
+  .note { background: #FFFDF8; border: 1px solid #EBDFC6; border-radius: var(--r-sm); padding: 10px 12px; font-size: 12px; color: #6B5327; margin: 10px 0 14px; }
+  .note b { color: #4A3A17; }
+
+  /* ── 绳上舞台 ───────────────────────────────── */
+  .stage { position: relative; width: 1040px; height: 427px; background: var(--bg-warm); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow-soft); }
+  .stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background:
+      radial-gradient(120% 70% at 50% 0%, rgba(255,255,255,.55), rgba(255,255,255,0) 60%); }
+  .rope { position: absolute; left: 0; top: 0; width: 1040px; height: 160px; }
+
+  .card { position: absolute; width: 180px; height: 204px; background: var(--surface); border-radius: var(--r-sm); box-shadow: var(--shadow-card); }
+  .stage > .card, .stage > .envelope { margin-top: 3px; }
+  :is(.stage, .stack-cell) .clip { position: absolute; left: 90px; top: -16px; z-index: 4; pointer-events: none; transform: translateX(-50%); width: 18px; height: 26px; background: #E8D3B4; border: 1px solid #C9A981; border-radius: 4px; box-shadow: 0 2px 3px rgba(62,52,46,.18); }
+  :is(.stage, .stack-cell) .clip::before { content: ""; position: absolute; left: 3px; right: 3px; top: 5px; height: 1px; background: #B08F66; }
+  :is(.stage, .stack-cell) .clip::after { content: ""; position: absolute; left: 5px; right: 5px; top: 12px; height: 8px; border: 1px solid #B08F66; border-top: 0; border-radius: 0 0 3px 3px; }
+  .card .body { position: absolute; inset: 0; padding: 14px 12px; font-size: 12.5px; color: var(--ink); line-height: 1.45; }
+  .card .num { position: absolute; right: 8px; top: 8px; min-width: 18px; height: 18px; padding: 0 4px; display: flex; align-items: center; justify-content: center; background: #F6F3F1; color: var(--primary); border-radius: 6px; font-size: 11px; }
+  .card .src { position: absolute; left: 10px; bottom: 7px; max-width: 104px; display: flex; align-items: center; gap: 4px; padding: 3px 8px; background: #FFFDFB; border: 1px solid rgba(206,194,192,.8); border-radius: var(--r-pill); font-size: 8px; color: var(--muted); box-shadow: var(--shadow-soft); }
+  .card .src i { width: 12px; height: 12px; border-radius: 3px; background: #E7E0DA; }
+  /* 置顶卡：左缘 3px 琥珀条 */
+  .card.is-top::before { content: ""; position: absolute; left: 0; top: 12px; width: 3px; height: 180px; border-radius: 2px; background: var(--amber); z-index: 3; }
+  /* 常驻徽标（不悬停也显示）：琥珀置顶在左、红色收藏在右 */
+  .badges { position: absolute; right: 4px; bottom: 5px; display: flex; gap: 4px; z-index: 4; }
+  .badge { width: 22px; height: 22px; border-radius: var(--r-pill); display: flex; align-items: center; justify-content: center; box-shadow: var(--shadow-soft); }
+  .badge.top { background: var(--amber); }
+  .badge.fav { background: var(--primary); color: #fff; font-size: 11px; }
+  .badge.fav span { line-height: 1; }
+
+  /* 悬停四角：24×24 白圆，内缩 4 */
+  .corner { position: absolute; width: 24px; height: 24px; border-radius: var(--r-pill); background: #fff; box-shadow: var(--shadow-soft); display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); z-index: 5; }
+  .corner.tl { left: 4px; top: 4px; }
+  .corner.bl { left: 4px; bottom: 4px; }
+  .corner.tr { right: 4px; top: 4px; }
+  .corner.br { right: 4px; bottom: 4px; }
+  .corner.br2 { right: 32px; bottom: 4px; }        /* 置顶：收藏左边 */
+  .corner.on { background: var(--amber); color: #fff; }
+  .corner.fav-on { background: var(--primary); color: #fff; }
+  .hover-note { position: absolute; right: 4px; bottom: -18px; font-size: 9.5px; color: var(--muted); }
+
+  /* 左上角折叠胶囊 */
+  .fold-btn { position: absolute; left: 12px; top: 14px; height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; background: rgba(255,255,255,.92); border: 1px solid var(--line); border-radius: var(--r-pill); box-shadow: var(--shadow-soft); font-size: 11px; color: var(--ink-2); z-index: 8; cursor: pointer; user-select: none; }
+  .fold-btn:hover { background: var(--primary-soft); border-color: #F3D6D0; color: var(--primary); }
+  .fold-btn .dot { width: 1px; height: 12px; background: var(--line-strong); }
+  .fold-btn .chev { font-size: 10px; color: var(--muted); }
+
+  /* 今日牌占位（说明不与折叠钮相撞） */
+  .board { position: absolute; left: 340px; top: 20px; width: 360px; height: 31px; border-radius: var(--r-pill); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-soft); display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; color: var(--ink-2); z-index: 7; }
+  .board i { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); }
+  .board small { font-size: 10px; color: var(--muted); }
+  .dock { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); height: 35px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: rgba(255,255,255,.94); border: 1px solid var(--line); border-radius: var(--r-pill); box-shadow: var(--shadow-card); font-size: 11px; color: var(--muted); z-index: 7; }
+  .dock b { color: var(--ink-2); font-weight: 600; }
+  .dock .sep { width: 1px; height: 16px; background: var(--line-strong); }
+  .stage-cap { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); margin-top: 8px; }
+
+  /* 置顶封套卡 */
+  .envelope { position: absolute; width: 180px; height: 204px; z-index: 6; }
+  .envelope .back2 { position: absolute; left: 6px; top: 6px; width: 180px; height: 204px; border-radius: var(--r-sm); background: var(--amber-paper); }
+  .envelope .back1 { position: absolute; left: 3px; top: 3px; width: 180px; height: 204px; border-radius: var(--r-sm); background: var(--amber-paper-2); }
+  .envelope .face { position: absolute; left: 0; top: 0; width: 180px; height: 204px; border-radius: var(--r-sm); background: var(--surface); box-shadow: var(--shadow-card); overflow: hidden; }
+  .envelope .head { height: 26px; background: var(--amber-soft); border-bottom: 1px solid #F0E2C6; display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 11px; color: var(--amber-deep); font-weight: 600; }
+  .stage > .envelope .head { height: 36px; padding-top: 16px; }
+  .envelope .rows { padding: 0; }
+  .envelope .row2 { height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-bottom: 1px solid #F1EAE1; font-size: 10.5px; color: var(--ink-2); }
+  .envelope .row2:last-child { border-bottom: 0; }
+  .envelope .row2 .ti { width: 14px; height: 14px; border-radius: 3px; flex: none; }
+  .envelope .row2 span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .envelope .more { height: 18px; display: flex; align-items: center; padding: 0 8px; font-size: 9.5px; color: var(--muted); }
+  .envelope .foot { position: absolute; left: 0; right: 0; bottom: 0; height: 22px; display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 11px; color: var(--amber-deep); background: #FFFBF3; border-top: 1px solid #F0E2C6; }
+  .envelope .pill { position: absolute; right: 6px; top: 6px; height: 18px; padding: 0 6px; border-radius: var(--r-pill); background: var(--amber); color: #fff; font-size: 11px; display: flex; align-items: center; z-index: 2; }
+  .envelope::before { content: ""; position: absolute; left: 0; top: 12px; width: 3px; height: 180px; border-radius: 2px; background: var(--amber); z-index: 3; }
+
+  /* 五种叠法对照 */
+  .stacks { display: flex; gap: 12px; margin-top: 14px; }
+  .stack-cell { width: 180px; flex: none; }
+  .stack-cell .frame { position: relative; width: 180px; height: 218px; margin-top: 14px; }
+  .stack-cell h4 { font-size: 11.5px; margin: 0; font-weight: 620; }
+  .stack-cell h4 em { font-style: normal; font-size: 10px; color: var(--muted); font-weight: 400; margin-left: 4px; }
+  .ghost { position: absolute; width: 180px; height: 204px; border-radius: var(--r-sm); background: #E3D9CF; }
+  .tag { position: absolute; width: 40px; height: 24px; border-radius: 6px; background: var(--primary); color: #fff; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; box-shadow: var(--shadow-card); z-index: 4; }
+  .tag::before { content: ""; position: absolute; left: 18px; top: 3px; width: 4px; height: 4px; border-radius: 50%; background: var(--rope); }
+  .tag::after { content: ""; position: absolute; left: 19.5px; top: 24px; width: 1px; height: 6px; background: var(--rope); }
+  .datecard { position: absolute; width: 180px; height: 204px; background: var(--surface); border-radius: var(--r-sm); box-shadow: var(--shadow-card); overflow: hidden; }
+  .datecard .band { height: 3px; background: var(--primary); }
+  .datecard .d { padding: 14px 12px; }
+  .datecard .d0 { font-size: 11px; color: var(--muted); }
+  .datecard .d1 { font-size: 20px; font-weight: 600; color: var(--ink); margin-top: 2px; }
+  .datecard .d2 { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+  .datecard .tie { position: absolute; left: 0; right: 0; top: 104px; height: 3px; background: #A98C7B; }
+  .datecard .tie::before { content: ""; position: absolute; left: 16px; top: -4px; width: 10px; height: 11px; border-radius: 3px; background: #8E7364; }
+
+  /* ── 菜单 ──────────────────────────────── */
+  .menu-wrap { display: flex; gap: 28px; align-items: flex-start; margin-top: 12px; }
+  .menu { position: relative; width: 196px; background: #FFFDF8; border: 1px solid var(--line); border-radius: var(--r-sm); box-shadow: var(--shadow-float); padding: 6px 0; }
+  .menu .row { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 0; border-left: 2px solid transparent; font-size: 12px; color: var(--ink-2); }
+  .menu .row .g { width: 14px; height: 14px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+  .menu .row .k { margin-left: auto; font-size: 10.5px; color: var(--muted); }
+  .menu .row.hot { background: #FBF4EC; border-left-color: var(--amber); color: var(--ink); }
+  .menu .row.hot .g { color: var(--amber); }
+  .menu .row.danger { color: var(--primary); }
+  .menu .row.danger .g { color: var(--primary); }
+  .menu .div { height: 1px; margin: 5px 12px; background: repeating-linear-gradient(90deg, #E3DDD8 0 4px, transparent 4px 8px); }
+  .menu .clipback { position: absolute; left: -6px; top: -8px; width: 14px; height: 22px; border: 3px solid #C9CDD6; border-radius: 8px; border-bottom-color: transparent; background: transparent; }
+  .menu .note-tip { position: absolute; left: 0; top: -26px; font-size: 10px; color: var(--muted); }
+
+  /* ── 设置行 ─────────────────────────────── */
+  .rows { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-soft); padding: 4px 20px; }
+  .row { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
+  .row:last-child { border-bottom: 0; }
+  .row .main { flex: 1; min-width: 0; }
+  .row .title { font-size: 13px; color: var(--ink); display: flex; align-items: center; gap: 6px; }
+  .row .title .hint { font-size: 10.5px; color: var(--muted); }
+  .row .desc { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .row.dim { opacity: .5; }
+  .sw { width: 38px; height: 22px; border-radius: var(--r-pill); background: #D9D4D0; position: relative; flex: none; cursor: pointer; transition: background .16s; }
+  .sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.18); transition: left .16s; }
+  .sw.on { background: var(--amber); }
+  .sw.on::after { left: 18px; }
+  .row.dim .sw { cursor: not-allowed; }
+  .seg { display: inline-flex; background: var(--surface-2); border-radius: var(--r-pill); padding: 2px; }
+  .seg span { font-size: 11px; padding: 3px 10px; border-radius: var(--r-pill); color: var(--muted); }
+  .seg span.on { background: #fff; color: var(--ink); box-shadow: var(--shadow-soft); }
+  .btn-mini { font-size: 11px; padding: 3px 10px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--ink-2); }
+
+  /* ── 动效分帧 ───────────────────────────── */
+  .frames { display: flex; gap: 12px; margin-top: 12px; }
+  .frame { flex: 1; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm); box-shadow: var(--shadow-soft); overflow: hidden; }
+  .frame .cap { font-size: 10.5px; color: var(--muted); padding: 6px 10px; border-top: 1px solid var(--line-soft); display: flex; justify-content: space-between; }
+  .frame .cap b { color: var(--ink-2); font-weight: 600; }
+  .fstage { position: relative; height: 150px; background: var(--bg-warm); }
+  .mini { position: absolute; width: 60px; height: 68px; background: #fff; border-radius: 6px; box-shadow: var(--shadow-soft); }
+  .mini.top { outline: 2px solid var(--amber); outline-offset: 1px; }
+  .mini .l { position: absolute; left: 6px; right: 6px; height: 3px; border-radius: 2px; background: #E7E0DA; top: 12px; }
+  .mini .l.b { top: 22px; right: 20px; }
+  .mini .l.c { top: 32px; right: 28px; }
+  .halo { position: absolute; border-radius: 8px; border: 2px solid var(--amber); opacity: .5; }
+  .arrow { position: absolute; font-size: 14px; color: var(--amber); }
+
+  /* ── 表 ─────────────────────────────────── */
+  table.grid { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow-soft); font-size: 12.5px; margin-top: 12px; }
+  table.grid th, table.grid td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+  table.grid th { background: #FBFAF8; font-size: 11.5px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  table.grid tr:last-child td { border-bottom: 0; }
+  table.grid td code { font-size: 11px; background: var(--surface-2); padding: 1px 4px; border-radius: 4px; }
+  .tagline { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: var(--r-pill); background: var(--amber-soft); color: var(--amber-deep); }
+  .tagline.new { background: var(--primary-soft); color: var(--primary); }
+  ul.tight { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--ink-2); }
+  ul.tight li { margin: 3px 0; }
+  footer { margin-top: 40px; font-size: 11px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <div class="kicker"><b>ClipLine</b> · 方案稿 · 置顶</div>
+  <h1>置顶：置顶区、折叠封套卡、两个复制开关</h1>
+  <p class="lede">
+    置顶卡永远排在绳的最前面（多张按<strong>先来后到</strong>），左上角一颗胶囊统一折叠/展开；折叠时收成一张<strong>带内容清单的琥珀封套卡</strong>占第 1 格。
+    卡片悬停四角多一颗置顶钮（收藏左边），激活后常驻显示；右键菜单同步加一行。设置「剪贴板」页加两个开关，第二个受第一个约束。
+  </p>
+  <div class="ctx">
+    <span><b>屏幕</b> 整屏宽 × 427 覆盖窗，卡片 180×204 / 节距 200</span>
+    <span><b>任务</b> 置顶、折叠、复制后放前排与跳转</span>
+    <span><b>来源</b> 实测量自 <code>render.rs</code> / <code>menu.rs</code> / <code>fold.rs</code> / <code>clipboard.rs</code></span>
+  </div>
+</header>
+
+<section>
+  <h2 class="sec">1 · 绳上的置顶区与折叠钮 <em>1:1</em></h2>
+  <p class="sub">前两张是置顶卡（琥珀左缘条 + 右下双徽标），后面三张普通卡。点左上角胶囊试试折叠：置顶卡收成一叠、后面的卡补进第 1 页（不占格就不能浪费格位）。</p>
+
+  <div class="stage" id="stage">
+    <svg class="rope" viewBox="0 0 1040 160" aria-hidden="true">
+      <path d="M0 81 C 346 106, 693 106, 1040 81" fill="none" stroke="#AC9E9D" stroke-width="4" stroke-linecap="round"/>
+    </svg>
+
+    <div class="board"><i></i>今日卡片 <small>· 置顶区不受日期分段</small></div>
+
+    <div class="fold-btn" id="foldBtn" role="button" tabindex="0" aria-pressed="false">
+      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.6h5.6L8 4.6l1.9 1.9H2.1L4 4.6z" fill="#C08A2E"/><rect x="5.4" y="6.6" width="1.2" height="4.2" rx=".6" fill="#C08A2E"/></svg>
+      <span id="foldText">已置顶 2</span>
+      <span class="dot"></span>
+      <span id="foldAction">收起</span>
+      <span class="chev" id="foldChev">▴</span>
+    </div>
+
+    <!-- 置顶卡 1（示例：文字） -->
+    <div class="card is-top" data-top="0" style="left:10px; top:90px;">
+      <div class="clip"></div>
+      <div class="body">钉住的那条：<br>server 的启动参数<br>和端口说明，别被<br>新复制的内容挤走。</div>
+      <div class="num">1</div>
+      <div class="badges">
+        <span class="badge top"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.6h5.6L8 4.6l1.9 1.9H2.1L4 4.6z" fill="#fff"/><rect x="5.4" y="6.6" width="1.2" height="4.2" rx=".6" fill="#fff"/></svg></span>
+        <span class="badge fav"><span>★</span></span>
+      </div>
+    </div>
+
+    <!-- 置顶卡 2（示例：图片，悬停态：四角 + 置顶钮） -->
+    <div class="card is-top" data-top="1" style="left:210px; top:99px;">
+      <div style="position:absolute; inset:0; background:linear-gradient(150deg,#CFE3E0,#9CC2BC 55%,#5E938C);"></div>
+      <div class="clip"></div>
+      <div class="badges">
+        <span class="badge top"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.6h5.6L8 4.6l1.9 1.9H2.1L4 4.6z" fill="#fff"/><rect x="5.4" y="6.6" width="1.2" height="4.2" rx=".6" fill="#fff"/></svg></span>
+        <span class="badge fav"><span>★</span></span>
+      </div>
+      <span class="corner tl">⌕</span>
+      <span class="corner tr">✕</span>
+      <span class="corner br2 on"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.6h5.6L8 4.6l1.9 1.9H2.1L4 4.6z" fill="#fff"/><rect x="5.4" y="6.6" width="1.2" height="4.2" rx=".6" fill="#fff"/></svg></span>
+      <span class="corner br fav-on">★</span>
+    </div>
+
+    <!-- 普通卡 3（悬停态：置顶钮未激活） -->
+    <div class="card" data-normal="0" style="left:410px; top:102px;">
+      <div class="clip"></div>
+      <div class="body" style="color:#4C4844; font-size:12.5px;">普通卡<br><span style="font-size:11px; color:#6B6763;">右下两颗钮：置顶在收藏左边</span></div>
+      <div class="src"><i></i>Code</div>
+      <span class="corner tl">⌕</span>
+      <span class="corner bl">✎</span>
+      <span class="corner tr">✕</span>
+      <span class="corner br2"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.6h5.6L8 4.6l1.9 1.9H2.1L4 4.6z" fill="#6B6763"/><rect x="5.4" y="6.6" width="1.2" height="4.2" rx=".6" fill="#6B6763"/></svg></span>
+      <span class="corner br">☆</span>
+    </div>
+
+    <!-- 底栏胶囊：总数含置顶卡 -->
+    <div class="dock">
+      <span>全部类型</span>
+      <span class="sep"></span>
+      <span>收藏</span>
+      <span class="sep"></span>
+      <span>按日期</span>
+      <span class="sep"></span>
+      <span>共 <b>12</b> 条</span>
+    </div>
+
+    <!-- 普通卡 4（文件/文件夹） -->
+    <div class="card" data-normal="1" style="left:610px; top:101px;">
+      <div class="clip"></div>
+      <div style="position:absolute; left:68px; top:46px; width:44px; height:54px; background:#F0B429; border-radius:3px 6px 3px 3px;"></div>
+      <div style="position:absolute; left:66px; top:42px; width:20px; height:8px; background:#E0A21A; border-radius:3px 3px 0 0;"></div>
+      <div style="position:absolute; left:16px; top:108px; width:148px; font-size:11.5px; color:#2A2826; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">设计稿-终稿</div>
+      <div style="position:absolute; left:16px; top:126px; font-size:10px; color:#6B6763;">文件夹 · 1 个</div>
+      <div class="num">2</div>
+      <div class="src"><i></i>资源管理器</div>
+    </div>
+
+    <!-- 普通卡 5 -->
+    <div class="card" data-normal="2" style="left:810px; top:93px;">
+      <div class="clip"></div>
+      <div class="body" style="color:#2B6CB0; font-size:11.5px;">https://example.com/<br>docs/top-pin</div>
+      <div style="position:absolute; left:12px; top:96px; font-size:11px; color:#4C4844;">example.com</div>
+      <div class="num">3</div>
+    </div>
+
+    <!-- 折叠后的封套卡（默认隐藏） -->
+    <div class="envelope" id="envelope" style="left:10px; top:90px; display:none;">
+      <div class="back2"></div>
+      <div class="back1"></div>
+      <div class="face">
+        <div class="head">
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.6h5.6L8 4.6l1.9 1.9H2.1L4 4.6z" fill="#C08A2E"/><rect x="5.4" y="6.6" width="1.2" height="4.2" rx=".6" fill="#C08A2E"/></svg>
+          置顶 · 2 张
+        </div>
+        <div class="rows">
+          <div class="row2"><span class="ti" style="background:#E7E0DA"></span><span>钉住的那条：server 的启动参数…</span></div>
+          <div class="row2"><span class="ti" style="background:#CFE3E0"></span><span>图片 · 1440×900</span></div>
+        </div>
+        <div class="foot">展开全部 ▾</div>
+      </div>
+      <span class="pill">2</span>
+      <div class="clip" aria-hidden="true"></div>
+    </div>
+  </div>
+
+  <div class="stage-cap">
+    <span>左侧第 3 张是悬停态（图示常显）：四角 + 置顶/收藏两颗钮；底栏「共 12 条」含置顶卡。</span>
+    <span>1:1 · 1040×427 舞台模拟整屏宽比例</span>
+  </div>
+
+  <div class="note">
+    <b>几何</b>：折叠钮 <code>left 12 / top 14 / h 24</code>，与今日牌（<code>board_left = (w−360)/2</code>）间距 &lt; 8 时收成「图钉 + 数字」；置顶钮 <code>right 32 / bottom 4</code>（收藏是 <code>right 4</code>）；常驻徽标 22×22 <code>right 30 / bottom 5</code>（与悬停钮同中心，差 1px 不跳）；来源徽标最宽到 x 114，不撞。
+  </div>
+</section>
+
+<section>
+  <h2 class="sec">2 · 五种叠法，一眼分清 <em>1:1</em></h2>
+  <p class="sub">置顶封套卡是唯一<strong>带内容清单</strong>的叠法：层叠方向正下、琥珀纸边、标题条 + 4 行清单 + 右上计数。另外四套现有叠法只露纸边或色带，不会被认错。</p>
+
+  <div class="stacks">
+    <div class="stack-cell">
+      <h4>多选 / 多文件卡 <em>现有</em></h4>
+      <div class="frame">
+        <div class="ghost" style="left:9px; top:8px;"></div>
+        <div class="ghost" style="left:5px; top:4px; background:#EBE3D9;"></div>
+        <div class="card" style="left:0; top:0;">
+          <div class="clip"></div>
+          <div style="position:absolute; left:68px; top:46px; width:44px; height:54px; background:#2F6F6B; border-radius:3px;"></div>
+          <div style="position:absolute; left:16px; top:108px; font-size:11.5px;">主图.jpg</div>
+          <div style="position:absolute; left:16px; top:126px; font-size:10px; color:#6B6763;">图片 · 3 个</div>
+        </div>
+        <span class="tag" style="left:136px; top:-30px;">+2</span>
+      </div>
+      <div style="font-size:10.5px; color:var(--muted); margin-top:6px;">右下斜叠 9/8 + 5/4，卡外红吊牌</div>
+    </div>
+
+    <div class="stack-cell">
+      <h4>文件夹卡 <em>现有</em></h4>
+      <div class="frame">
+        <div class="card" style="left:0; top:0;">
+          <div class="clip"></div>
+          <div style="position:absolute; left:66px; top:44px; width:22px; height:9px; background:#E0A21A; border-radius:3px 3px 0 0;"></div>
+          <div style="position:absolute; left:68px; top:50px; width:44px; height:50px; background:#F0B429; border-radius:3px 6px 3px 3px;"></div>
+          <div style="position:absolute; left:16px; top:108px; font-size:11.5px;">设计稿-终稿</div>
+          <div style="position:absolute; left:16px; top:126px; font-size:10px; color:#6B6763;">文件夹 · 1 个</div>
+        </div>
+      </div>
+      <div style="font-size:10.5px; color:var(--muted); margin-top:6px;">不叠，单卡牛皮文件夹图标</div>
+    </div>
+
+    <div class="stack-cell">
+      <h4>日期时间札 <em>现有</em></h4>
+      <div class="frame">
+        <div class="ghost" style="left:9px; top:-8px; background:#E3D9CF;"></div>
+        <div class="ghost" style="left:5px; top:-4px; background:#EBE3D9;"></div>
+        <div class="datecard" style="left:0; top:0;">
+          <div class="band"></div>
+          <div class="d">
+            <div class="d0">三天内</div>
+            <div class="d1">28</div>
+            <div class="d2">11-26 → 11-28</div>
+          </div>
+          <div class="tie"></div>
+        </div>
+      </div>
+      <div style="font-size:10.5px; color:var(--muted); margin-top:6px;">朝右上 +5/−4、+9/−8，顶部段色带</div>
+    </div>
+
+    <div class="stack-cell">
+      <h4>置顶封套 <em class="tagline new">新</em></h4>
+      <div class="frame">
+        <div class="envelope" style="left:0; top:0;">
+          <div class="back2"></div>
+          <div class="back1"></div>
+          <div class="face">
+            <div class="head">
+              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.6h5.6L8 4.6l1.9 1.9H2.1L4 4.6z" fill="#C08A2E"/><rect x="5.4" y="6.6" width="1.2" height="4.2" rx=".6" fill="#C08A2E"/></svg>
+              置顶 · 5 张
+            </div>
+            <div class="rows">
+              <div class="row2"><span class="ti" style="background:#E7E0DA"></span><span>接口备注：POST /v1/top…</span></div>
+              <div class="row2"><span class="ti" style="background:#CFE3E0"></span><span>图片 · 1440×900</span></div>
+              <div class="row2"><span class="ti" style="background:#F0B429"></span><span>设计稿-终稿</span></div>
+              <div class="row2"><span class="ti" style="background:#2B6CB0"></span><span>example.com/docs/top-pin</span></div>
+            </div>
+            <div class="more">还有 1 张</div>
+            <div class="foot">展开全部 ▾</div>
+          </div>
+          <span class="pill">5</span>
+        </div>
+      </div>
+      <div style="font-size:10.5px; color:var(--muted); margin-top:6px;">正下 +3/+3、+6/+6，琥珀纸边 + 清单</div>
+    </div>
+
+    <div class="stack-cell">
+      <h4>置顶封套·混合 <em class="tagline">新</em></h4>
+      <div class="frame">
+        <div class="envelope" style="left:0; top:0;">
+          <div class="back2"></div>
+          <div class="back1"></div>
+          <div class="face">
+            <div class="head">
+              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.6h5.6L8 4.6l1.9 1.9H2.1L4 4.6z" fill="#C08A2E"/><rect x="5.4" y="6.6" width="1.2" height="4.2" rx=".6" fill="#C08A2E"/></svg>
+              置顶 · 3 张
+            </div>
+            <div class="rows">
+              <div class="row2"><span class="ti" style="background:#CFE3E0"></span><span>图片 · 2 张</span></div>
+              <div class="row2"><span class="ti" style="background:#4A4E56"></span><span>report.pdf</span></div>
+              <div class="row2"><span class="ti" style="background:#F0B429"></span><span>素材（文件夹）</span></div>
+            </div>
+            <div class="more" style="color:#8A6118;">跨 3 段日期：今天 / 三天内 / 更早</div>
+            <div class="foot">展开全部 ▾</div>
+          </div>
+          <span class="pill">3</span>
+        </div>
+      </div>
+      <div style="font-size:10.5px; color:var(--muted); margin-top:6px;">清单图标按类型取色，混装也读得懂</div>
+    </div>
+  </div>
+
+  <h3 class="sub2">封套卡结构（180×204）</h3>
+  <table class="grid">
+    <tr><th>部位</th><th>几何 / 值</th><th>作用</th></tr>
+    <tr><td>底层纸</td><td><code>+6,+6</code> · <code>#EAD7B4</code> · r10</td><td>正下方向双层露边，跟右下斜叠的多选卡分开</td></tr>
+    <tr><td>中层纸</td><td><code>+3,+3</code> · <code>#F5E8CE</code> · r10</td><td>第二层琥珀纸边</td></tr>
+    <tr><td>面层</td><td>180×204 白纸 + shadow_card</td><td>唯一带内容的层</td></tr>
+    <tr><td>标题条</td><td>h 26 · <code>#FDF3E3</code> · 12px 图钉 + <code>置顶 · N 张</code> 11px <code>#8A6118</code></td><td>「这是置顶的集合」</td></tr>
+    <tr><td>清单行</td><td>每行 h 30 · 图标 14 + 8 + 一行 10.5px · 行间 1px <code>#F1EAE1</code>；最多 4 行</td><td>不展开也知道里面有什么</td></tr>
+    <tr><td>溢出行</td><td>h 18 · <code>还有 N 张</code> 9.5px</td><td>多于 4 张时收口</td></tr>
+    <tr><td>底栏</td><td>h 22 · <code>展开全部 ▾</code> 11px 琥珀 · 底 <code>#FFFBF3</code></td><td>点卡任意处同样展开</td></tr>
+    <tr><td>计数胶囊</td><td><code>right 6 / top 6</code> · h 18 / px 6 · 琥珀底白字 11px</td><td>与多选红吊牌区分：琥珀 vs 砖红、卡内 vs 卡外</td></tr>
+    <tr><td>左缘条</td><td><code>left 0 / top 12 / 3×180</code> · r2 琥珀</td><td>与置顶卡同一语言</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2 class="sec">3 · 右键菜单加一行置顶 <em>1:1</em></h2>
+  <p class="sub">插在第 3 行「收藏 / 取消收藏」下面，其余行顺序不动。文字卡 7 行 → 8 行，高度 247 → 279；有备注的卡 8 → 9 行，311。</p>
+
+  <div class="menu-wrap">
+    <div class="menu">
+      <div class="row hot"><span class="g">⧉</span>复制<span class="k">↵</span></div>
+      <div class="row"><span class="g">⌕</span>预览</div>
+      <div class="row"><span class="g">★</span>收藏</div>
+      <div class="row" style="background:#FBF4EC; border-left-color:#C08A2E; color:#2A2826;">
+        <span class="g" style="color:#C08A2E;"><svg width="13" height="13" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.6h5.6L8 4.6l1.9 1.9H2.1L4 4.6z" fill="#C08A2E"/><rect x="5.4" y="6.6" width="1.2" height="4.2" rx=".6" fill="#C08A2E"/></svg></span>
+        置顶 <span class="k" style="color:#C08A2E;">新</span>
+      </div>
+      <div class="row"><span class="g">＋</span>添加备注</div>
+      <div class="row"><span class="g">✎</span>编辑内容</div>
+      <div class="div"></div>
+      <div class="row"><span class="g">◈</span>添加到分类</div>
+      <div class="row danger"><span class="g">✕</span>删除<span class="k">Del</span></div>
+    </div>
+
+    <div style="flex:1">
+      <table class="grid" style="margin-top:0;">
+        <tr><th>项</th><th>值</th></tr>
+        <tr><td>菜单位置</td><td>196 宽 / 行 32 / 虚线 11 / 上下内边距 6（不变）</td></tr>
+        <tr><td>新行位置</td><td>第 3 行「收藏」之后，图标为静态图钉字形</td></tr>
+        <tr><td>高度变化</td><td>文字卡 <code>7 行 + 1 线 = 247</code> → <code>8 行 + 1 线 = 279</code>；有备注 <code>311</code></td></tr>
+        <tr><td>翻转</td><td><code>place()</code> 不变；427 高窗口靠下卡片的菜单向上翻，实机要看是否顶到 y 8</td></tr>
+        <tr><td>键盘</td><td>↑↓ 跳过灰行、↵ 执行、Del 删除，全部沿用；新行可被 ↑↓ 选中</td></tr>
+      </table>
+      <div class="note" style="margin-top:12px;">
+        <b>封套卡右键</b>只有两行：<code>展开全部置顶</code> / <code>取消全部置顶</code>（红字，执行后出一张结果票「已取消 N 张置顶」，不做撤销——置顶是轻量状态，可逐张恢复）。
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2 class="sec">4 · 设置「剪贴板」页加两行 <em>1:1</em></h2>
+  <p class="sub">两个开关默认都关。第二行受第一行约束：第一行关着时整行 0.5 透明度且点不动（与「偶发阵风」同一套灰化手法）。点开关试一下联动。</p>
+
+  <div class="rows">
+    <div class="row">
+      <div class="main">
+        <div class="title">滚动方式</div>
+        <div class="desc">翻页模式一屏一屏跳，平滑模式连续滑动。</div>
+      </div>
+      <div class="seg"><span class="on">平滑</span><span>翻页</span></div>
+    </div>
+    <div class="row">
+      <div class="main">
+        <div class="title">显示来源信息</div>
+        <div class="desc">关掉后不采集来源与图标，卡片也不画来源徽标；历史卡片保留原样。</div>
+      </div>
+      <span class="sw on"></span>
+    </div>
+    <div class="row">
+      <div class="main">
+        <div class="title">复制后放到前排</div>
+        <div class="desc">从晾衣绳里再次复制某张卡时，把它挪到置顶区后面的第一位；关掉就留在原位。</div>
+      </div>
+      <span class="sw" id="swA"></span>
+    </div>
+    <div class="row dim" id="rowB">
+      <div class="main">
+        <div class="title">复制后跳到卡片 <span class="hint" id="hintB">需先开启上一项</span></div>
+        <div class="desc">复制后自动翻到那张卡并高亮；当前页只落定，跨页会先翻页再落定。</div>
+      </div>
+      <span class="sw" id="swB"></span>
+    </div>
+    <div class="row">
+      <div class="main">
+        <div class="title">图片压缩档位</div>
+        <div class="desc">只管新入库的图片；无损最稳，有损不可逆。</div>
+      </div>
+      <div class="seg"><span class="on">无损</span><span>高保真</span><span>更小</span></div>
+    </div>
+  </div>
+
+  <table class="grid">
+    <tr><th>字段</th><th>类型 / 默认</th><th>说明</th></tr>
+    <tr><td><code>copy_to_front</code></td><td><code>bool</code> / <code>false</code></td><td>关：再复制只加粘贴次数，卡片不动</td></tr>
+    <tr><td><code>copy_jump</code></td><td><code>bool</code> / <code>false</code></td><td>受 <code>copy_to_front</code> 约束；关掉上面那项时本项值保留但不生效</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2 class="sec">5 · 跳转动效 <em>分帧</em></h2>
+  <p class="sub">左边当前页：不翻页，目标卡抬 6px 落定 + 琥珀光环。右边跨页：先整排缓动翻页 240ms，到位后目标卡从 −8 落定、光环扩散。「减少动效」时两档都只留 2px 琥珀描边 420ms。</p>
+
+  <div class="frames">
+    <div class="frame">
+      <div class="fstage">
+        <div class="mini" style="left:20px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:90px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:160px; top:36px; outline:2px solid rgba(192,138,46,.55); outline-offset:3px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:230px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <span class="arrow" style="left:196px; top:14px;">▲</span>
+      </div>
+      <div class="cap"><b>0ms</b><span>目标卡抬 6px</span></div>
+    </div>
+    <div class="frame">
+      <div class="fstage">
+        <div class="mini" style="left:20px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:90px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:160px; top:40px; outline:2px solid #C08A2E; outline-offset:2px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:230px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="halo" style="left:154px; top:34px; width:72px; height:80px;"></div>
+      </div>
+      <div class="cap"><b>140ms</b><span>落定 + 光环 spread 2→6</span></div>
+    </div>
+    <div class="frame">
+      <div class="fstage">
+        <div class="mini" style="left:20px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:90px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:160px; top:40px; outline:2px solid rgba(192,138,46,.35); outline-offset:2px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:230px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="halo" style="left:150px; top:30px; width:80px; height:88px; opacity:.18;"></div>
+      </div>
+      <div class="cap"><b>520ms</b><span>光环散尽，停帧</span></div>
+    </div>
+  </div>
+
+  <div class="frames" style="margin-top:16px;">
+    <div class="frame">
+      <div class="fstage">
+        <div class="mini" style="left:20px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:90px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:160px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+      </div>
+      <div class="cap"><b>0ms · 第 3 页</b><span>源卡徽标脉冲一次</span></div>
+    </div>
+    <div class="frame">
+      <div class="fstage">
+        <div class="mini" style="left:-60px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:10px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:80px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:150px; top:40px; outline:2px solid #C08A2E; outline-offset:2px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:220px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+      </div>
+      <div class="cap"><b>120ms · 翻页中</b><span>240ms ease-out + 边界阴影</span></div>
+    </div>
+    <div class="frame">
+      <div class="fstage">
+        <div class="mini" style="left:20px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:90px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:160px; top:36px; outline:2px solid #C08A2E; outline-offset:2px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="mini" style="left:230px; top:40px;"><span class="l"></span><span class="l b"></span></div>
+        <div class="halo" style="left:154px; top:30px; width:72px; height:80px; opacity:.35;"></div>
+      </div>
+      <div class="cap"><b>400ms · 到位</b><span>−8→0 / 160ms + 光环</span></div>
+    </div>
+  </div>
+
+  <table class="grid">
+    <tr><th>环节</th><th>参数</th></tr>
+    <tr><td>折叠</td><td>单卡上收淡出 0.14s，从右往左错开 22ms；封套淡入 0.10s；<code>page → 0</code></td></tr>
+    <tr><td>展开</td><td>封套留原位，卡片从左侧 18px 淡入落位 0.18s，错开 26ms</td></tr>
+    <tr><td>新置顶卡落绳</td><td>复用 <code>drop_in</code> −36→0 / 0.22s，之后补一圈琥珀光环</td></tr>
+    <tr><td>跨页跳转</td><td>滚动 240ms ease-out（比普通翻页 220 长 20ms），落定 −8→0 / 160ms</td></tr>
+    <tr><td>光环</td><td>spread 2→10、alpha .35→0、520ms；<code>flash: (id, Instant)</code>，结束清零</td></tr>
+    <tr><td>减少动效</td><td>零位移：折叠/展开直接切换 + 200ms 淡入；跳转只给 2px 琥珀描边 420ms</td></tr>
+  </table>
+  <div class="note">
+    <b>GPUI 约束</b>：没有 transform / z-index，动效只能改 <code>left / top / 尺寸 / opacity</code>，压盖关系靠绘制顺序。折叠与展开都只是改这些值 + 预约 <code>on_next_frame</code>，结束时停帧，保持静态零重绘。
+  </div>
+</section>
+
+<section>
+  <h2 class="sec">6 · 交接清单</h2>
+  <table class="grid">
+    <tr><th>改造点</th><th>文件</th><th>做什么</th></tr>
+    <tr><td>新表</td><td><code>storage/db/schema.sql</code>、<code>db/mod.rs</code></td><td><code>item_top(item_uid PK, topped_at, updated_at, rev, deleted_at)</code> + <code>idx_item_top_order</code>；<code>SCHEMA_VERSION 4→5</code></td></tr>
+    <tr><td>装载排序</td><td><code>db/item.rs:133</code></td><td>LEFT JOIN <code>item_top</code>，<code>ORDER BY (topped_at IS NULL), topped_at ASC, ts DESC, id DESC</code></td></tr>
+    <tr><td>置顶读写</td><td><code>db/item.rs</code></td><td><code>set_topped</code> / <code>topped_count</code>；<code>find_duplicate</code> 带 topped_at；<code>delete_ids</code> 清侧表；<code>prune</code>/<code>trim</code> 排除置顶；<code>replace_all</code> 按 uid 重建</td></tr>
+    <tr><td>模型</td><td><code>storage/model.rs</code></td><td><code>topped_at: Option&lt;i64&gt;</code> + <code>is_topped()</code>（serde default）</td></tr>
+    <tr><td>内存顺序</td><td><code>clipboard/mod.rs</code></td><td><code>sort_items</code> 唯一比较器；<code>toggle_top</code> / <code>promote_to_front</code>；<code>push_item</code> 插到最后一个置顶卡之后</td></tr>
+    <tr><td>四角 + 徽标</td><td><code>line/render.rs</code>、<code>line/cards.rs</code></td><td>置顶钮 <code>right 32 / bottom 4</code>；常驻 22×22 <code>right 30 / bottom 5</code>；左缘 3px 琥珀条；自绘图钉（canvas 路径，不依赖字体）</td></tr>
+    <tr><td>置顶区</td><td><code>line/render.rs</code>、<code>line/mod.rs</code></td><td>置顶卡跳过日期段、计入 <code>rows_total</code>、不计入 <code>range_counts</code>；<code>top_collapsed</code> 状态</td></tr>
+    <tr><td>折叠钮</td><td><code>line/render.rs</code></td><td><code>left 12 / top 14 / h 24</code> 胶囊，0 张不画，挤压收窄</td></tr>
+    <tr><td>封套卡</td><td><code>line/render.rs</code></td><td>合成项 + 全部尺寸（§2 表）；点卡展开；右键两行菜单</td></tr>
+    <tr><td>菜单</td><td><code>line/menu.rs</code></td><td><code>MenuAction::Top</code> + 第 3 行之后插一行</td></tr>
+    <tr><td>设置</td><td><code>storage/mod.rs</code>、<code>settings/pages/clipboard.rs</code></td><td>两个 bool 字段 + 两行（第二行 dimmed）</td></tr>
+    <tr><td>文案</td><td><code>shell/i18n.rs</code></td><td>见 <code>docs/design/top-pin.md</code> 第 7 节的 15 个 key</td></tr>
+  </table>
+
+  <h3 class="sub2">本稿不含</h3>
+  <ul class="tight">
+    <li>置顶卡的拖动排序（本次只要先来后到，拖拽排序进 BACKLOG）。</li>
+    <li>多选批量置顶（多选工具条已加是顺手的事，但主人没要求，先列为可选）。</li>
+    <li>任何 `<code>item.pinned</code>`（收藏）语义改动、提交与出包。</li>
+  </ul>
+</section>
+
+<footer>ClipLine-GPUI · 设计稿只用于方案评审与交接，不参与 UI 验收 · 尺寸与数值以实时代码为准。</footer>
+</div>
+
+<script>
+  // 折叠/展开演示：置顶卡收成封套卡，后面的卡补格（与实现的「折叠占 1 格」一致）。
+  const stage = document.getElementById('stage');
+  const foldBtn = document.getElementById('foldBtn');
+  const envelope = document.getElementById('envelope');
+  const foldText = document.getElementById('foldText');
+  const foldAction = document.getElementById('foldAction');
+  const foldChev = document.getElementById('foldChev');
+  const tops = Array.from(document.querySelectorAll('.card[data-top]'));
+  const normals = Array.from(document.querySelectorAll('.card[data-normal]'));
+  let collapsed = false;
+
+  function render() {
+    stage.classList.toggle('collapsed', collapsed);
+    tops.forEach((card) => { card.style.display = collapsed ? 'none' : 'block'; });
+    envelope.style.display = collapsed ? 'block' : 'none';
+    // 折叠时置顶区只占 1 格：普通卡整体左移 200px（多的一格被补上）。
+    normals.forEach((card, i) => {
+      card.style.left = (collapsed ? 10 + i * 200 : 410 + i * 200) + 'px';
+    });
+    foldText.textContent = '已置顶 2';
+    foldAction.textContent = collapsed ? '展开' : '收起';
+    foldChev.textContent = collapsed ? '▾' : '▴';
+    foldBtn.setAttribute('aria-pressed', String(collapsed));
+  }
+  foldBtn.addEventListener('click', () => { collapsed = !collapsed; render(); });
+  foldBtn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); collapsed = !collapsed; render(); }
+  });
+  render();
+
+  // 设置页两个开关的依赖演示：A 关时 B 灰掉且点不动。
+  const swA = document.getElementById('swA');
+  const swB = document.getElementById('swB');
+  const rowB = document.getElementById('rowB');
+  const hintB = document.getElementById('hintB');
+  function syncB() {
+    const on = swA.classList.contains('on');
+    rowB.classList.toggle('dim', !on);
+    hintB.style.display = on ? 'none' : 'inline';
+  }
+  swA.addEventListener('click', () => { swA.classList.toggle('on'); syncB(); });
+  swB.addEventListener('click', () => {
+    if (!swA.classList.contains('on')) return;
+    swB.classList.toggle('on');
+  });
+  syncB();
+</script>
+</body>
+</html>

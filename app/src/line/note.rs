@@ -1,11 +1,4 @@
-//! 备注：卡片上的常驻展示（三套）+ 添加/编辑弹窗（两种皮肤）。
-//!
-//! 设计口径（Design Critic 2026-11-26）：
-//! - 常驻展示 A 纸底便签条 22 高（纯白纸 + 左 2px accent、9px ❝ + 11px 单行、按像素宽度截断），
-//!   B 右上角书签角（只表示「有备注」），C 顶部 4px 高亮条（最显眼、正文少一行）；
-//! - 弹窗 A 小纸条 420×300（与稿纸同族、横格 22、Ctrl+Enter/Esc、清除备注在左下），
-//!   B 小票 320 宽（同尺寸、无横格、底部「贴上」）；
-//! - 预览卡里也有一条（正文后、页脚前，最多 3 行）。
+//! 备注：纸底便签、卡下票根与添加/编辑弹窗。
 
 use gpui_kit::component::input::Input;
 use gpui_kit::*;
@@ -22,52 +15,24 @@ const STRIP_TEXT_W: f32 = 130.;
 /// 备注输入上限：备注是短文本，但不拦人（超了只变色）。
 pub(crate) const NOTE_LIMIT: usize = 200;
 
-/// 三款的纸面色：全部纯白（2026-11-28 修订 4：禁 alpha 底垫字）。
+/// 备注用不透明白纸，避免卡片正文透出。
 const NOTE_PAPER: u32 = 0xFFFFFF;
 /// 纸边：便签用 #E8DFD8、票据用 #E4DAD1（稿子里就是两档）。
 const STRIP_EDGE: u32 = 0xE8DFD8;
-const TICKET_EDGE: u32 = 0xE4DAD1;
+const STUB_EDGE: u32 = 0xE4DAD1;
 
 /// 纸底便签的底：纯白纸（旧版是 accent@7% 透明底，卡面正文会透上来）。
 fn strip_fill(_palette: Palette) -> Rgba {
     rgb(NOTE_PAPER)
 }
 
-/// 卡片上的备注常驻展示（没有备注返回 None）。
-///
-/// 三款（2026-11-28 修订 4）：A 纸底便签（纸内底部）/ B 竖票（从夹嘴里竖起来，票底落在纸顶、
-/// 文字整块在夹子之上）/ C 卡下票根（纸下沿，上缘被纸压住）。三款都是纯白纸 + 实色边 +
-/// 左 2px accent，禁半透明底垫字。
-pub(crate) fn card_note(
-    style: NoteStyle,
-    body: &str,
-    palette: Palette,
-    space_above: f32,
-) -> Option<Div> {
-    // 便签条只画一行：按**像素宽度**截断（不是按字数），超出补「…」。
-    // 旧实现按 18 个字硬截，「8 个 ASCII + 10 个中文」这种组合 18 字照样塞不进 131px →
-    // 文字在 22px 的条里折成两行、上下各溢出一截，就是用户截图红箭头指的那处错位。
-    let strip_text = truncate_one_line(body, STRIP_TEXT_W);
+/// 卡片上的备注常驻展示，调用方过滤空备注。
+pub(crate) fn card_note(style: NoteStyle, body: &str, palette: Palette) -> Div {
     let accent = palette.accent;
     let ink = palette.ink;
-    // 三款先按像素宽度折行：票宽 132（内宽 112）、票根 172（内宽 152）、便签单行。
-    // 折行结果自带行数，高度就按它算，不会出现「1 行却占 2 行」或「2 行被夹子切掉一截」。
-    let (ticket_text, ticket_lines) = wrap_by_width(body, 110.);
-    let (stub_text, stub_lines) = wrap_by_width(body, 150.);
-    let lines = match style {
-        NoteStyle::Ticket => ticket_lines,
-        NoteStyle::Stub => stub_lines,
-        NoteStyle::Strip => 1,
-    };
-    // 竖票要往纸顶上方伸（票顶 = 纸顶 − 票高），稿子要求卡片上方至少留 50px；
-    // 不够（窗口被拉高/卡片贴着绳顶）就退化成便签，宁可变款也不让票被裁掉。
-    let style = if style == NoteStyle::Ticket && space_above < 50. {
-        NoteStyle::Strip
-    } else {
-        style
-    };    match style {
-        // A 纸底便签：卡片内底，左 12 右 12、底 30、22 高；1 行 18 字。
-        NoteStyle::Strip => Some(
+    match style {
+        // 纸底便签在 22px 高的区域内只画一行，按像素宽度截断。
+        NoteStyle::Strip => {
             div()
                 .absolute()
                 .left(px(12.))
@@ -107,57 +72,12 @@ pub(crate) fn card_note(
                         .text_ellipsis()
                         .text_size(fs(11.))
                         .text_color(ink)
-                        .child(strip_text.clone()),
-                ),
-        ),
-        // B 竖票：132×46、left 24（180 宽卡片上水平居中）、top −46（票底 = 纸顶 y0）。
-        // 文字区 −41…−11 整块在夹子之上，下方 11px 留白专门给夹子咬住 → 一个字都不会被横穿。
-        // 卡片上方要 ≥50px 空白（纸顶 y86 → 票顶 y40），不够时由 cards.rs 退化成便签。
-        NoteStyle::Ticket => {
-            // 高度 = 行数×15 + 18：上面 3px 内边距、下面 15px 留给夹子咬（夹子只压 -15…0，
-            // 所以文字一行都不会被挡）。1 行 33、2 行 48，比稿子的 46 略高一点点是给咬合区留的。
-            let ticket_h = lines as f32 * 15. + 18.;
-            Some(div()
-                .absolute()
-                .left(px(24.))
-                .top(px(-ticket_h))
-                .w(px(132.))
-                .h(px(ticket_h))
-                .pt(px(3.))
-                .pl(px(10.))
-                .pr(px(8.))
-                .bg(rgb(NOTE_PAPER))
-                .border_1()
-                .border_color(rgb(TICKET_EDGE))
-                .rounded_tl(rs(3.))
-                .rounded_tr(rs(3.))
-                // 左 2px accent：gpui 没有「只染左边」的 API，用一条绝对定位的竖条画，
-                // 否则 border_color 会把四边都染成 accent。
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(0.))
-                        .top(px(0.))
-                        .bottom(px(0.))
-                        .w(px(2.))
-                        .bg(accent),
+                        .child(truncate_one_line(body, STRIP_TEXT_W)),
                 )
-                .text_size(fs(11.))
-                .line_height(px(15.))
-                .text_color(ink)
-                .shadow(vec![BoxShadow::new(px(0.), px(2.), hsla(0., 0., 0., 0.10))
-                    .blur_radius(px(6.))])
-                .child(
-                    div()
-                        .overflow_hidden()
-                        .child(ticket_text.clone()),
-                ),
-            )
         }
-        // C 卡下票根：left 8 right 8（164 宽）、top 198、30 高；2 行 24 字（12/行）。
-        // 稿里票是卡片的兄弟层（卡 z 更高、票上缘被纸压 6px）；gpui 子元素总在上层，
-        // 这里画在纸下沿，视觉上同样读作「一张压在纸下的票根」。
+        // 卡下票根先于卡片绘制，上缘被卡片压住。
         NoteStyle::Stub => {
+            let (stub_text, lines) = wrap_by_width(body, 150.);
             // 票根挂在纸下沿：卡片压住它上面 6px（top 198 / 卡片到 204），所以文字要从 8 开始，
             // 不然第一行会被卡片切掉 —— 之前只露一条细边、看着「极不明显」就是这个原因。
             // 厚度 = 8 + 行数×13 + 3：1 行 24、2 行 37（比稿的 30 厚，用户要更明显）。
@@ -180,7 +100,7 @@ pub(crate) fn card_note(
                 dot = if left { dot.left(px(4.)) } else { dot.right(px(4.)) };
                 dot.into_any_element()
             };
-            Some(div()
+            div()
                 .absolute()
                 // 左右各收 4：票根比稿子的 164 更宽（172），文字一行能多放 1 个字。
                 .left(px(4.))
@@ -192,7 +112,7 @@ pub(crate) fn card_note(
                 .pr(px(8.))
                 .bg(rgb(NOTE_PAPER))
                 .border_1()
-                .border_color(rgb(TICKET_EDGE))
+                .border_color(rgb(STUB_EDGE))
                 .border_t_0()
                 .rounded_bl(rs(4.))
                 .rounded_br(rs(4.))
@@ -214,12 +134,7 @@ pub(crate) fn card_note(
                     .blur_radius(px(12.))])
                 .child(knot(true))
                 .child(knot(false))
-                .child(
-                    div()
-                        .overflow_hidden()
-                        .child(stub_text.clone()),
-                ),
-            )
+                .child(div().overflow_hidden().child(stub_text))
         }
     }
 }

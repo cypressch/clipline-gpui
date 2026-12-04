@@ -20,6 +20,7 @@ pub(crate) mod note;
 mod overlays;
 pub(crate) mod peekimg;
 mod render;
+mod top;
 mod wind;
 
 use cards::{card, item_missing, parse_hex_color, temp_text_file};
@@ -206,6 +207,11 @@ pub struct LineView {
     selected: HashSet<u64>,
     /// 当前行数（日期头 + 卡片），分页按它算总页数。
     rows_total: usize,
+    layout_slots: usize,
+    top_collapsed: bool,
+    top_transition: Option<Instant>,
+    jump_pending: Option<u64>,
+    top_flash: Option<(u64, Instant, bool)>,
     /// 新卡片落绳动画：卡片 id 与起始时刻。
     drop_in: Option<(u64, Instant)>,
     /// 上一帧最前面一条的 id，用来发现「有新卡片到了」。
@@ -277,7 +283,7 @@ impl LineView {
         });
         let items = clipboard::store().lock().unwrap().clone();
         // 记住最前面一条，后续发现变化时触发落绳动画。
-        let front_id = items.first().map(|item| item.id);
+        let front_id = items.iter().find(|item| item.topped_at.is_none()).map(|item| item.id);
         // 搜索框：输入即过滤。
         // 搜索框占位文案跟随语言设置。
         let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
@@ -448,12 +454,12 @@ impl LineView {
                     let epoch = clipboard::asset_epoch();
                     let changed = snapshot.len() != view.items.len()
                         || epoch != view.asset_epoch
-                        || snapshot.first().map(|item| item.content_hash)
-                            != view.items.first().map(|item| item.content_hash);
+                        || snapshot.iter().zip(&view.items).any(|(a, b)|
+                            (a.id, a.content_hash, a.topped_at, a.ts) != (b.id, b.content_hash, b.topped_at, b.ts));
                     view.asset_epoch = epoch;
                     if changed {
                         // 最前面换了 id 说明来了新卡片，触发落绳动画。
-                        let front = snapshot.first().map(|item| item.id);
+                        let front = snapshot.iter().find(|item| item.topped_at.is_none()).map(|item| item.id);
                         if front != view.front_id {
                             if let Some(id) = front {
                                 view.drop_in = Some((id, std::time::Instant::now()));
@@ -567,6 +573,11 @@ impl LineView {
             cat_drop_target: None,
             selected: HashSet::new(),
             rows_total: 0,
+            layout_slots: 0,
+            top_collapsed: false,
+            top_transition: None,
+            jump_pending: None,
+            top_flash: None,
             drop_in: None,
             front_id,
             wind: Wind::new(12),
@@ -581,7 +592,7 @@ impl LineView {
     /// 翻页：平滑模式走动画，翻页模式直接跳。
     fn turn_page(&mut self, step: i32, smooth: bool, cx: &mut Context<Self>) {
         let page_size = self.page_size.max(1);
-        let pages = ((self.rows_total.max(1) + page_size - 1) / page_size).max(1) as i32;
+        let pages = ((self.layout_slots.max(1) + page_size - 1) / page_size).max(1) as i32;
         let page = (self.page as i32 + step).clamp(0, pages - 1) as usize;
         if page == self.page {
             return;
@@ -685,7 +696,7 @@ impl LineView {
         self.items
             .iter()
             .filter(|item| {
-                self.card_passes_filters(item) && (!date_fold || range_of(item.ts) == selected)
+                self.card_passes_filters(item) && (!date_fold || item.topped_at.is_some() || range_of(item.ts) == selected)
             })
             .count()
     }
@@ -857,6 +868,17 @@ impl LineView {
         let Some(id) = self.menu.map(|menu| menu.id) else {
             return;
         };
+        if id == top::STACK_ID {
+            if action == MenuAction::TopExpand { self.toggle_top_collapse(cx); }
+            if action == MenuAction::TopClear {
+                let ids: Vec<_> = self.items.iter().filter(|item| item.topped_at.is_some()).map(|item| item.id).collect();
+                self.change_top(&ids, false, true, cx);
+            }
+            self.menu = None;
+            self.menu_bounds = None;
+            cx.notify();
+            return;
+        }
         let Some(item) = self.items.iter().find(|item| item.id == id).cloned() else {
             self.menu = None;
             self.menu_bounds = None;
@@ -873,6 +895,8 @@ impl LineView {
                     entry.pinned = pinned;
                 }
             }
+            MenuAction::Top => self.change_top(&[id], item.topped_at.is_none(), false, cx),
+            MenuAction::TopExpand | MenuAction::TopClear => {},
             MenuAction::Edit => self.begin_edit_full(id, window, cx),
             MenuAction::Note => self.open_note(id, window, cx),
             // 删备注：清空正文（clear_note），内存里同步成 None，弹一条 1.2s 提示。
@@ -963,7 +987,7 @@ impl LineView {
                 // 自写剪贴板会被监听器去重，在成功回写后主动发一次通知。
                 crate::notify::copied(item, None);
                 // 粘贴次数：卡片被复制回剪贴板就算一次。
-                clipboard::bump_paste(item.id);
+                self.record_card_copy(&[item.id], cx);
                 self.copied = Some((item.id, Instant::now()));
                 cx.notify();
                 let id = item.id;
@@ -1186,29 +1210,35 @@ fn matches_filter(
     }
 }
 
-/// 任意宽度下绳子的高度：两端为 86，中间下垂 sag。
-fn rope_y(x: f32, width: f32) -> f32 {
-    let width = width.max(1.0);
-    let sag = (width * 0.018).min(30.0);
-    let f = (x / width).clamp(0.0, 1.0);
-    86.0 + 4.0 * sag * f * (1.0 - f)
+const ROPE_END_Y: f32 = 81.;
+const ROPE_STROKE: Pixels = px(4.);
+
+fn rope_sag(width: f32) -> f32 {
+    (width * 0.018).min(30.)
 }
 
-/// 画一根 4px 宽的绳子，用三次贝塞尔近似原有抛物线。
+/// 绳线中心的高度：两端 81px，中间下垂，以同一曲线定位绳结。
+fn rope_y(x: f32, width: f32) -> f32 {
+    let width = width.max(1.);
+    let f = (x / width).clamp(0., 1.);
+    ROPE_END_Y + 4. * rope_sag(width) * f * (1. - f)
+}
+
+/// 绘制与 `rope_y` 一致的曲线。
 fn rope_element(rope_color: Rgba) -> impl IntoElement {
     canvas(
         move |bounds, _window, _cx| {
             let w = bounds.size.width;
-            let sag = (w.as_f32() * 0.018).min(30.0);
+            let control_drop = px(rope_sag(w.as_f32()) * (4. / 3.));
             let x0 = bounds.origin.x;
-            let y0 = bounds.origin.y + px(86.);
-            let mut builder = PathBuilder::stroke(px(4.));
+            let y0 = bounds.origin.y + px(ROPE_END_Y);
+            let mut builder = PathBuilder::stroke(ROPE_STROKE);
             builder.move_to(point(x0, y0));
             // 注意参数顺序：cubic_bezier_to(终点, 控制点 A, 控制点 B)。
             builder.cubic_bezier_to(
                 point(x0 + w, y0),
-                point(x0 + w * 0.333, y0 + px(sag * 1.33)),
-                point(x0 + w * 0.667, y0 + px(sag * 1.33)),
+                point(x0 + w * (1. / 3.), y0 + control_drop),
+                point(x0 + w * (2. / 3.), y0 + control_drop),
             );
             builder.build().ok()
         },
