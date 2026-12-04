@@ -154,6 +154,8 @@ pub(super) fn card(
     clip_style: ClipStyle,
     id: u64,
     badge: usize,
+    multi: bool,
+    binding: Option<String>,
     x: Pixels,
     y: Pixels,
     body: AnyElement,
@@ -213,7 +215,7 @@ pub(super) fn card(
             let color = rgba((super::top::AMBER << 8) | if reduced { 255 } else { (89. * (1. - p)) as u32 });
             shadows.push(BoxShadow::new(px(0.), px(0.), Hsla::from(color))
                 .spread_radius(px(if reduced { 2. } else { 2. + 8. * p })));
-        } else if menu_target || copy_ring {
+        } else if (menu_target || copy_ring) && !selected {
             shadows.push(
                 BoxShadow::new(px(0.), px(0.), Hsla::from(accent))
                     .blur_radius(px(0.))
@@ -245,12 +247,7 @@ pub(super) fn card(
     if let Some(mark) = category_mark {
         element = element.child(mark);
     }
-    element = element
-        .child(body)
-        // 木夹放在图片之后，避免被铺满的图片盖住；
-        // 风动抬起时反向补偿，夹子始终贴着绳子（否则 6px 抬起会让夹子悬空）。
-        .child(peg_at(palette, clip_style, -wind_lift))
-        .child(actions);
+    element = element.child(body).child(actions);
     // 便签条贴在纸面上，要盖在正文之上，所以留在卡片子层里。
     if let Some(mark) = note_mark {
         element = element.child(mark);
@@ -260,7 +257,15 @@ pub(super) fn card(
     if let Some(button) = top_button { element = element.child(button); }
 
     // 编号徽标：悬停时淡出，让位给右上角关闭按钮。
-    if !hovered {
+    if !multi && let Some(binding) = binding {
+        element = element.child(div().absolute().right(px(if hovered { 36. } else { 8. }))
+            .top(px(if hovered { 3. } else { 7. })).size(px(24.)).rounded(px(6.))
+            .bg(rgb(0xFFFFFF)).border_1().border_color(rgb(0xCFC9C4))
+            .shadow(vec![BoxShadow::new(px(0.), px(if hovered { 1. } else { 2. }), rgb(0xCFC9C4).into())])
+            .flex().items_center().justify_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(0x2A2826)).child(badge.to_string()).id("quick-cap")
+            .tooltip(move |_, cx| cx.new(|_| super::multi::Hint(binding.clone())).into()));
+    } else if !multi && !hovered {
         element = element.child(
             div()
                 .absolute()
@@ -281,6 +286,11 @@ pub(super) fn card(
                 .text_color(palette.accent)
                 .child(format!("{badge}")),
         );
+    }
+    if multi && hovered && !selected {
+        element = element.child(div().absolute().right(px(8.)).top(px(8.)).size(px(16.))
+            .rounded_full().border_1().border_color(accent).text_color(accent).text_xs()
+            .flex().items_center().justify_center().child("✓"));
     }
     // 已收藏：右下角常驻红星（悬停时让位给收藏按钮）。
     if pinned && !hovered {
@@ -397,20 +407,11 @@ pub(super) fn card(
                 ),
         );
     }
-    // 多选选中：顶部强调条 + 左上角勾。
+    // 外圈单独描边；内侧强调线留出纸色间隔，避免视觉上与外圈叠厚。
     if selected {
         element = element
-            .child(
-                div()
-                    .absolute()
-                    .left(px(0.))
-                    .top(px(0.))
-                    .w(px(180.))
-                    .h(px(4.))
-                    .bg(accent)
-                    .rounded_tl(rs(10.))
-                    .rounded_tr(rs(10.)),
-            )
+            .child(div().absolute().inset(px(-2.)).rounded(rs(12.)).border_2().border_color(accent))
+            .child(div().absolute().left(px(8.)).right(px(8.)).top(px(3.)).h(px(4.)).rounded_full().bg(accent))
             .child(
                 div()
                     .absolute()
@@ -431,6 +432,8 @@ pub(super) fn card(
                     .child("✓"),
             );
     }
+    // 夹子压住纸面及选中线；风动时抵消纸面抬升，保持夹子位置。
+    element = element.child(peg_at(palette, clip_style, -wind_lift));
     // 复制成功的提示：卡片正中的「短绳 + 夹子 + 已复制纸片」。
     // 画在最后（卡片子层最上面）—— GPUI 没有 z-index，只认绘制顺序。
     if let Some(elapsed) = copied {

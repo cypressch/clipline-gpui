@@ -234,6 +234,7 @@ fn slide_window(
 
 /// 显示绳子：先摆到屏幕上方屏外，再显示，然后整窗滑到位（看起来就是绳子和卡片垂下来）。
 pub fn show_rope(hwnd: HWND) {
+    crate::clipboard::remember_target();
     ROPE_SHOWN.store(true, std::sync::atomic::Ordering::Relaxed);
     let Ok(home) = window_rect(hwnd) else {
         // 量不到位置就退回「直接显示」，宁可没动画也别不显示。

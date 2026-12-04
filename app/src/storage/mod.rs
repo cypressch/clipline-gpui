@@ -52,6 +52,14 @@ pub struct Settings {
     pub note_editor: String,
     /// 呼出快捷键。
     pub hotkey_clip: String,
+    #[serde(default = "quick_enabled")]
+    pub quick_paste: bool,
+    #[serde(default = "quick_mode")]
+    pub quick_paste_mode: String,
+    #[serde(default = "quick_mods")]
+    pub quick_mods: u8,
+    #[serde(default = "quick_keys")]
+    pub quick_keys: [String; 9],
     /// 界面语言：auto / zh / en。
     pub lang: String,
     /// 晾衣绳出现在：cursor（跟随鼠标）/ top（主屏顶部）。
@@ -155,6 +163,21 @@ impl Settings {
     }
 }
 
+fn quick_enabled() -> bool { true }
+fn quick_mode() -> String { "uniform".into() }
+fn quick_mods() -> u8 { 3 }
+fn quick_keys() -> [String; 9] { std::array::from_fn(|i| format!("Ctrl+Alt+{}", i + 1)) }
+
+impl Settings {
+    pub fn quick_bindings(&self) -> [String; 9] {
+        if self.quick_paste_mode == "custom" { return self.quick_keys.clone(); }
+        let mods = (self.quick_mods & 7).max(1);
+        let prefix: String = [(1, "Ctrl+"), (2, "Alt+"), (4, "Shift+")]
+            .into_iter().filter_map(|(bit, name)| (mods & bit != 0).then_some(name)).collect();
+        std::array::from_fn(|i| format!("{prefix}{}", i + 1))
+    }
+}
+
 impl Default for Settings {
     /// 默认值：粉色主题、平滑滚动、保留 30 天、条数不限制、Ctrl+Alt+F9 呼出。
     fn default() -> Self {
@@ -171,6 +194,10 @@ impl Default for Settings {
             note_card_style: default_note_card_style(),
             note_editor: default_note_editor(),
             hotkey_clip: "Ctrl+Alt+F9".to_string(),
+            quick_paste: quick_enabled(),
+            quick_paste_mode: quick_mode(),
+            quick_mods: quick_mods(),
+            quick_keys: quick_keys(),
             lang: "auto".to_string(),
             line_display: "cursor".to_string(),
             dock_opacity: 85,

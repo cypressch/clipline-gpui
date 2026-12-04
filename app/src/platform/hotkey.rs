@@ -9,7 +9,7 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN,
+    RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostMessageW,
@@ -31,6 +31,57 @@ static STARTUP_ERROR: Mutex<Option<String>> = Mutex::new(None);
 static PENDING: Mutex<Option<(String, mpsc::Sender<Result<(), String>>)>> = Mutex::new(None);
 /// 改键消息号。
 const WM_REBIND: u32 = WM_APP + 1;
+const WM_QUICK: u32 = WM_APP + 2;
+static QUICK: Mutex<Option<[String; 9]>> = Mutex::new(None);
+static QUICK_OK: Mutex<[bool; 9]> = Mutex::new([false; 9]);
+static SLOTS: Mutex<[Option<u64>; 9]> = Mutex::new([None; 9]);
+
+pub fn set_slots(ids: impl Iterator<Item = u64>) {
+    *SLOTS.lock().unwrap() = first_slots(ids);
+}
+
+fn first_slots(ids: impl Iterator<Item = u64>) -> [Option<u64>; 9] {
+    let mut ids = ids;
+    std::array::from_fn(|_| ids.next())
+}
+
+pub fn quick_status() -> [bool; 9] { *QUICK_OK.lock().unwrap() }
+
+pub fn configure_quick(settings: &crate::storage::Settings) {
+    let bindings = settings.quick_paste.then(|| settings.quick_bindings());
+    let mut current = QUICK.lock().unwrap();
+    if *current == bindings { return; }
+    *current = bindings;
+    drop(current);
+    let hwnd = HOTKEY_HWND.load(Ordering::Relaxed);
+    if hwnd != 0 { unsafe { let _ = PostMessageW(Some(HWND(hwnd as _)), WM_QUICK, WPARAM(0), LPARAM(0)); } }
+}
+
+fn register_quick(hwnd: HWND) {
+    let specs = QUICK.lock().unwrap();
+    let mut status = QUICK_OK.lock().unwrap();
+    let summon = parse(&SPEC.lock().unwrap());
+    let mut seen = Vec::with_capacity(9);
+    for i in 0..9 { unsafe { let _ = UnregisterHotKey(Some(hwnd), i + 2); } }
+    for i in 0..9 {
+        status[i as usize] = specs.as_ref().and_then(|keys| parse_quick(&keys[i as usize])).is_some_and(|binding| {
+            if Some(binding) == summon || seen.contains(&binding) { return false; }
+            seen.push(binding);
+            unsafe { RegisterHotKey(Some(hwnd), i + 2, binding.0 | MOD_NOREPEAT, binding.1).is_ok() }
+        });
+    }
+}
+
+fn parse_quick(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
+    let binding = parse(spec)?;
+    let parts = spec.split('+').count();
+    (binding.0.0 & !7 == 0 && binding.0.0.count_ones() as usize + 1 == parts && parts >= 2).then_some(binding)
+}
+
+pub fn validate_quick(spec: &str, slot: usize, settings: &crate::storage::Settings) -> bool {
+    let Some(binding) = parse_quick(spec) else { return false; };
+    parse(&settings.hotkey_clip) != Some(binding) && settings.quick_keys.iter().enumerate().all(|(i, key)| i == slot || parse_quick(key) != Some(binding))
+}
 
 /// 记录绳子窗口句柄，供快捷键线程显示/隐藏。
 pub fn set_line_hwnd(hwnd: isize) {
@@ -116,8 +167,22 @@ fn toggle_line() {
 
 /// 快捷键线程的窗口过程：只处理 WM_HOTKEY，其余交给默认处理。
 unsafe extern "system" fn hotkey_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == WM_QUICK {
+        register_quick(hwnd);
+        return LRESULT(0);
+    }
     if msg == WM_HOTKEY {
-        toggle_line();
+        if wparam.0 == 1 {
+            toggle_line();
+        } else if (2..=10).contains(&wparam.0) && !super::hotkey_capture::is_capturing() {
+            let slot = wparam.0 - 2;
+            let key = lparam.0 as u32;
+            let matches = QUICK.lock().unwrap().as_ref().and_then(|specs| parse_quick(&specs[slot]))
+                .is_some_and(|(mods, vk)| mods.0 == key & 0xFFFF && vk == key >> 16);
+            if !matches || !quick_status()[slot] { return LRESULT(0); }
+            let id = SLOTS.lock().unwrap()[slot];
+            if let Some(id) = id { crate::clipboard::submit_selection(vec![id], true, crate::clipboard::paste_target()); }
+        }
         return LRESULT(0);
     }
     // 改键：先记下旧组合键，注册成功才落库；失败把旧键装回去并回执 Err。
@@ -162,6 +227,7 @@ unsafe extern "system" fn hotkey_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 *err = None;
             }
         }
+        register_quick(hwnd);
         let _ = reply.send(result);
         return LRESULT(0);
     }
@@ -291,6 +357,7 @@ pub fn spawn(spec: &str) -> Result<(), String> {
             }
         }
         // 自建消息循环：WM_HOTKEY 会投递到这个线程的窗口过程。
+        register_quick(hwnd);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
@@ -303,6 +370,17 @@ pub fn spawn(spec: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn quick_bindings_require_modifiers_and_do_not_count_the_envelope() {
+        assert!(parse_quick("Ctrl+Alt+1").is_some());
+        for invalid in ["1", "Ctrl+Ctrl+1", "Win+1", "Ctrl+A+B", "Ctrl+F25"] {
+            assert!(parse_quick(invalid).is_none(), "{invalid}");
+        }
+        let slots = first_slots([None, Some(7), Some(2)].into_iter().flatten());
+        assert_eq!(slots, [Some(7), Some(2), None, None, None, None, None, None, None]);
+        assert_eq!(first_slots(1..15)[8], Some(9));
+    }
 
     /// 候选组合键：三个修饰键 + 高位 F 键，日常几乎没人用；但本机也可能被占用，
     /// 所以运行前实测哪个空闲，不在测试里写死按键。

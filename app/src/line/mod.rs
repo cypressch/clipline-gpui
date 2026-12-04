@@ -21,6 +21,7 @@ mod overlays;
 pub(crate) mod peekimg;
 mod render;
 mod top;
+mod multi;
 mod wind;
 
 use cards::{card, item_missing, parse_hex_color, temp_text_file};
@@ -205,6 +206,11 @@ pub struct LineView {
     cat_drop_target: Option<i64>,
     /// 多选选中的卡片 id。
     selected: HashSet<u64>,
+    multi: bool,
+    multi_expanded: bool,
+    selection_anchor: Option<u64>,
+    visible_ids: Vec<u64>,
+    batch_category: Option<Vec<u64>>,
     /// 当前行数（日期头 + 卡片），分页按它算总页数。
     rows_total: usize,
     layout_slots: usize,
@@ -420,6 +426,9 @@ impl LineView {
                             }
                         } else if !view.selected.is_empty() {
                             view.selected.clear();
+                            view.selection_anchor = None;
+                        } else if view.multi {
+                            view.multi = false;
                         } else {
                             crate::platform::esc_hook::hide_rope();
                         }
@@ -465,6 +474,9 @@ impl LineView {
                                 view.drop_in = Some((id, std::time::Instant::now()));
                             }
                             view.front_id = front;
+                        }
+                        if !view.selected.is_empty() {
+                            view.selected.retain(|id| snapshot.iter().any(|item| item.id == *id));
                         }
                         view.items = snapshot;
                         cx.notify();
@@ -572,6 +584,11 @@ impl LineView {
             cat_drag_card: None,
             cat_drop_target: None,
             selected: HashSet::new(),
+            multi: false,
+            multi_expanded: false,
+            selection_anchor: None,
+            visible_ids: Vec::new(),
+            batch_category: None,
             rows_total: 0,
             layout_slots: 0,
             top_collapsed: false,
@@ -868,6 +885,12 @@ impl LineView {
         let Some(id) = self.menu.map(|menu| menu.id) else {
             return;
         };
+        if let MenuAction::Multi(action) = action {
+            let at = self.menu.unwrap().at;
+            self.close_menu(cx);
+            self.run_multi(action, at, cx);
+            return;
+        }
         if id == top::STACK_ID {
             if action == MenuAction::TopExpand { self.toggle_top_collapse(cx); }
             if action == MenuAction::TopClear {
@@ -896,7 +919,7 @@ impl LineView {
                 }
             }
             MenuAction::Top => self.change_top(&[id], item.topped_at.is_none(), false, cx),
-            MenuAction::TopExpand | MenuAction::TopClear => {},
+            MenuAction::TopExpand | MenuAction::TopClear | MenuAction::Multi(_) => {},
             MenuAction::Edit => self.begin_edit_full(id, window, cx),
             MenuAction::Note => self.open_note(id, window, cx),
             // 删备注：清空正文（clear_note），内存里同步成 None，弹一条 1.2s 提示。
@@ -1078,7 +1101,7 @@ impl LineView {
         self.editor.read(cx).value().as_ref() != self.editing_original
     }
 
-    /// 保存编辑结果：写回内存列表与 data.json，稿纸保持打开并短暂显示「已保存」。
+    /// 保存编辑结果：先写 SQLite，再刷新绳上的摘要；稿纸短暂显示「已保存」。
     ///
     /// 没改动、或字数超限时不做事（此时按钮本来就是灰的，防止快捷键也能穿过去）。
     fn save_edit(&mut self, cx: &mut Context<Self>) {
@@ -1093,7 +1116,19 @@ impl LineView {
             return;
         }
         // 落库 + 摘要回填都交给 clipboard（内存里不留全文）。
-        clipboard::update_text(id, text.clone());
+        let Some(updated) = clipboard::update_text(id, &text) else {
+            crate::notify::notice(crate::notify::Class::Error, "save_failed", "");
+            return;
+        };
+        if let Some(card) = self.items.iter_mut().find(|card| card.id == id) {
+            card.text = updated.text;
+            card.content_hash = updated.content_hash;
+        }
+        let query = self.search.read(cx).value();
+        if !query.trim().is_empty() {
+            self.search_epoch = self.search_epoch.wrapping_add(1);
+            self.search_hits = Some(clipboard::search_ids(query.trim()).into_iter().collect());
+        }
         self.editing_original = text;
         self.editor_saved = Some(Instant::now());
         // 绳上那张卡也要有反馈：稿纸盖住正中几张时靠稿纸下沉（见 overlays），
@@ -1210,7 +1245,7 @@ fn matches_filter(
     }
 }
 
-const ROPE_END_Y: f32 = 81.;
+const ROPE_END_Y: f32 = 78.;
 const ROPE_STROKE: Pixels = px(4.);
 
 fn rope_sag(width: f32) -> f32 {

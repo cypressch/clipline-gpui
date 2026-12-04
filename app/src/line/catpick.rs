@@ -77,6 +77,7 @@ pub(super) struct CatPick {
 impl LineView {
     /// 打开「添加到分类」弹窗。右键菜单那一下先收菜单，浮层永远只有一层。
     pub(crate) fn open_cat_pick(&mut self, item: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.batch_category = None;
         // 打开就直接翻到这张卡当前分类所在那一页，不然分类一多还得自己找那颗 ✓。
         let current = self
             .items
@@ -101,6 +102,7 @@ impl LineView {
 
     /// 关掉弹窗（Esc / 点外面 / 选完）。
     pub(crate) fn close_cat_pick(&mut self, cx: &mut Context<Self>) {
+        self.batch_category = None;
         if self.cat_pick.is_none() && self.cat_pick_bounds.is_none() {
             return;
         }
@@ -141,15 +143,11 @@ impl LineView {
                 .map(|category| category.name.clone())
         });
         // 已经是这个分类就不重复写库（免得白涨一次 rev）。
-        let already = self
-            .items
-            .iter()
-            .find(|item| item.id == item_id)
-            .map(|item| item.category_id == category_id)
-            .unwrap_or(false);
-        if !already {
-            clipboard::assign_category(&[item_id], category_id);
-            if let Some(item) = self.items.iter_mut().find(|item| item.id == item_id) {
+        let ids: std::collections::HashSet<_> = self.batch_category.take().unwrap_or_else(|| vec![item_id]).into_iter().collect();
+        let changed: Vec<_> = self.items.iter().filter(|item| ids.contains(&item.id) && item.category_id != category_id).map(|item| item.id).collect();
+        if !changed.is_empty() {
+            clipboard::assign_category(&changed, category_id);
+            for item in self.items.iter_mut().filter(|item| ids.contains(&item.id)) {
                 item.category_id = category_id;
             }
             self.category_counts = clipboard::category_counts();

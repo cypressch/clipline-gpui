@@ -6,11 +6,11 @@
 mod keycap;
 mod rope;
 
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::shell::i18n::{self, Lang};
-use crate::shell::settings::SettingsView;
+use crate::shell::settings::{SettingsView, widgets};
 use crate::shell::theme::{self, Palette};
 use crate::storage::Settings;
 
@@ -63,7 +63,7 @@ impl SettingsView {
             .rejected
             .clone()
             .unwrap_or_else(|| current_hotkey.clone());
-        let capturing = self.capturing;
+        let capturing = self.capturing && self.quick_capture.is_none();
         let status = self.status.clone().or_else(|| {
             crate::platform::hotkey::startup_error()
                 .map(|_| i18n::t(lang, "hotkey_taken").to_string())
@@ -75,23 +75,332 @@ impl SettingsView {
         } else {
             i18n::t(lang, "rebind")
         };
-        let rebind_button = Button::new("rebind")
-            .label(button_label)
-            .secondary()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.begin_capture(cx);
-            }));
-        content.child(page(
-            palette,
-            lang,
-            &hotkey,
-            capturing,
-            status.as_deref(),
-            status_ok,
-            rejecting,
-            rebind_button,
-        ))
+        let border = theme::with_alpha(palette.ink_soft, 65);
+        let rebind_button = div()
+            .id("rebind")
+            .h(px(32.))
+            .min_w(px(76.))
+            .flex_shrink_0()
+            .px(px(14.))
+            .flex()
+            .gap(px(6.))
+            .items_center()
+            .justify_center()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(border)
+            .bg(palette.card)
+            .text_color(palette.ink)
+            .text_size(px(12.))
+            .shadow_sm()
+            .when(capturing, |d| {
+                d.bg(theme::with_alpha(palette.accent, 20))
+                    .border_color(palette.accent)
+                    .text_color(palette.accent)
+                    .child(pill(palette.accent, 6.))
+            })
+            .when(!self.capturing, |d| {
+                d.cursor_pointer()
+                    .hover(move |d| d.border_color(palette.rope))
+                    .active(|d| d.opacity(0.8))
+                    .on_click(cx.listener(|this, _, _, cx| this.begin_capture(cx)))
+            })
+            .child(button_label);
+        content
+            .child(page(
+                palette,
+                lang,
+                &hotkey,
+                capturing,
+                status.as_deref(),
+                status_ok,
+                rejecting,
+                rebind_button,
+            ))
+            .child(self.quick_section(settings, lang, palette, cx))
     }
+}
+
+impl SettingsView {
+    fn quick_section(
+        &self,
+        settings: &Settings,
+        lang: Lang,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = |key| i18n::t(lang, key);
+        let custom = settings.quick_paste_mode == "custom";
+        let enabled = settings.quick_paste;
+        let bindings = settings.quick_bindings();
+        let registered = crate::platform::hotkey::quick_status();
+        let editable = enabled && !self.capturing;
+        let border = theme::with_alpha(palette.ink_soft, 55);
+        let small = |label: &'static str| {
+            div()
+                .text_size(px(11.))
+                .text_color(palette.ink_soft)
+                .child(label)
+        };
+        let row = |label: &'static str| {
+            div().flex().items_center().flex_wrap().gap(px(14.)).child(
+                div()
+                    .min_w(px(92.))
+                    .text_size(px(12.))
+                    .text_color(palette.ink)
+                    .child(label),
+            )
+        };
+        let modes = widgets::segmented(
+            "quick-mode",
+            vec![
+                ("uniform".into(), t("quick_uniform").into()),
+                ("custom".into(), t("quick_custom").into()),
+            ],
+            settings.quick_paste_mode.clone(),
+            {
+                let view = cx.entity().downgrade();
+                move |mode, _, cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        if editable && !view.capturing {
+                            view.change_quick(cx, |s| s.quick_paste_mode = mode);
+                        }
+                    });
+                }
+            },
+        );
+        let mut options = div()
+            .mt(px(10.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .opacity(if enabled { 1. } else { 0.5 })
+            .child(
+                row(t("quick_mode"))
+                    .child(modes)
+                    .child(small(t("quick_mode_hint"))),
+            );
+        if custom {
+            for first in [0, 3, 6] {
+                let mut cells = div().flex().gap(px(8.));
+                for slot in first..first + 3 {
+                    let waiting = self.capturing && self.quick_capture == Some(slot);
+                    let bad = enabled && !waiting && !registered[slot];
+                    let mut keys = div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(3.));
+                    if waiting || bad {
+                        keys = keys.child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(palette.accent)
+                                .child(t(if waiting { "capturing" } else { "quick_failed" })),
+                        );
+                    } else {
+                        for key in bindings[slot].split('+') {
+                            keys = keys.child(quick_cap(key, palette, true, false));
+                        }
+                    }
+                    let cell = div()
+                        .id(("quick-slot", slot))
+                        .flex_1()
+                        .min_w_0()
+                        .min_h(px(54.))
+                        .px(px(10.))
+                        .py(px(4.))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(4.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(border)
+                        .bg(palette.card)
+                        .when(bad || waiting, |d| {
+                            d.border_color(palette.accent)
+                                .bg(theme::with_alpha(palette.accent, 16))
+                        })
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(palette.ink_soft)
+                                .child(t("quick_slot").replace("{n}", &(slot + 1).to_string())),
+                        )
+                        .child(keys.when(!waiting, |d| {
+                            d.child(quick_cap(t("quick_pick"), palette, true, true))
+                        }))
+                        .when(editable, |d| {
+                            d.cursor_pointer()
+                                .hover(move |d| d.border_color(palette.rope))
+                                .active(|d| d.opacity(0.8))
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.capture_for(Some(slot), cx)
+                                }))
+                        });
+                    cells = cells.child(cell);
+                }
+                options = options.child(cells);
+            }
+            options = options.child(small(t("quick_hint")));
+        } else {
+            let mut mods = div().flex().gap(px(6.));
+            let mut caps = div()
+                .relative()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(5.));
+            for (bit, label) in [(1, "Ctrl"), (2, "Alt"), (4, "Shift")] {
+                let selected = settings.quick_mods & bit != 0;
+                mods = mods.child(
+                    div()
+                        .id(("quick-mod", bit as usize))
+                        .h(px(28.))
+                        .px(px(14.))
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(border)
+                        .bg(palette.card)
+                        .text_size(px(12.))
+                        .font_family("Consolas")
+                        .text_color(palette.ink)
+                        .child(label)
+                        .when(selected, |d| {
+                            d.bg(palette.accent)
+                                .border_color(palette.accent)
+                                .text_color(rgb(0xFFFFFF))
+                        })
+                        .when(editable && settings.quick_mods != bit, |d| {
+                            d.cursor_pointer()
+                                .hover(move |d| d.border_color(palette.rope))
+                                .active(|d| d.opacity(0.8))
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.change_quick(cx, |s| s.quick_mods ^= bit)
+                                }))
+                        }),
+                );
+                if selected {
+                    caps = caps
+                        .child(quick_cap(label, palette, false, false))
+                        .child(small("+"));
+                }
+            }
+            for (slot, registered) in registered.into_iter().enumerate() {
+                if slot > 0 {
+                    caps = caps.child(small("/"));
+                }
+                caps = caps.child(quick_cap(
+                    &(slot + 1).to_string(),
+                    palette,
+                    false,
+                    enabled && !registered,
+                ));
+            }
+            options = options
+                .child(
+                    row(t("quick_modifiers"))
+                        .child(mods)
+                        .child(small(t("quick_modifiers_hint"))),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .rounded(px(14.))
+                        .border_1()
+                        .border_color(border)
+                        .bg(palette.card)
+                        .px(px(14.))
+                        .pt(px(20.))
+                        .pb(px(12.))
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(18.))
+                                .right(px(18.))
+                                .top(px(24.))
+                                .h(px(1.))
+                                .bg(palette.rope),
+                        )
+                        .child(caps),
+                )
+                .when(enabled && registered.contains(&false), |d| {
+                    d.child(small(t("quick_failed")))
+                });
+        }
+        div()
+            .mt(px(22.))
+            .pt(px(18.))
+            .border_t_1()
+            .border_dashed()
+            .border_color(border)
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_start()
+                    .gap(px(24.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(t("quick_paste")),
+                            )
+                            .child(small(t("quick_desc"))),
+                    )
+                    .child(
+                        widgets::switch_track("quick-toggle", enabled, palette)
+                            .flex_shrink_0()
+                            .when(!self.capturing, |d| {
+                                d.on_click(cx.listener(|view, _, _, cx| {
+                                    view.change_quick(cx, |s| s.quick_paste = !s.quick_paste);
+                                }))
+                            }),
+                    ),
+            )
+            .child(options)
+    }
+}
+
+fn quick_cap(label: &str, palette: Palette, compact: bool, marked: bool) -> Div {
+    let edge = theme::with_alpha(palette.ink_soft, 65);
+    div()
+        .h(px(if compact { 24. } else { 28. }))
+        .min_w(px(if compact { 26. } else { 30. }))
+        .px(px(if compact { 5. } else { 8. }))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(edge)
+        .bg(palette.card)
+        .text_color(palette.ink)
+        .font_family("Consolas")
+        .text_size(px(if compact { 10.5 } else { 11. }))
+        .font_weight(FontWeight::SEMIBOLD)
+        .shadow(vec![BoxShadow::new(
+            px(0.),
+            px(if compact { 1. } else { 2. }),
+            edge.into(),
+        )])
+        .when(marked, |d| {
+            d.bg(theme::with_alpha(palette.accent, 22))
+                .border_color(palette.accent)
+                .text_color(palette.accent)
+        })
+        .child(label.to_string())
 }
 
 /// 整页：行头 + 绳段卡 + 状态行。
@@ -116,7 +425,7 @@ fn page(
     let soft = palette.ink_soft;
     let accent = palette.accent;
     let green = rgb(0x4A7C59);
-    let paper = rgb(0xFFFDFB);
+    let paper = palette.card;
 
     // 失败态只在「被拒组合还挂在绳上」时标红；2.4s 后回落旧值，
     // 键帽与边框恢复常态，只留红色小标和状态行。
@@ -210,6 +519,7 @@ fn page(
             .gap(px(5.))
             .bg(paper)
             .border_1()
+            .border_dashed()
             .border_color(theme::with_alpha(soft, 46))
             .text_size(px(11.))
             .text_color(tag_color),
@@ -221,6 +531,7 @@ fn page(
     let tray = round(
         div()
             .relative()
+            .mt(px(14.))
             .h(px(132.))
             .w_full()
             .bg(paper)

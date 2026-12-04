@@ -61,6 +61,7 @@ pub struct SettingsView {
     page: Page,
     /// 是否正在等用户按新的组合键。
     capturing: bool,
+    quick_capture: Option<usize>,
     /// 操作结果提示（改键成功 / 自启动失败等）。
     status: Option<String>,
     /// 提示是否为成功态（决定提示用绿色还是强调色）。
@@ -130,6 +131,7 @@ impl SettingsView {
         Self {
             page: Page::General,
             capturing: false,
+            quick_capture: None,
             status: None,
             status_ok: false,
             rejected: None,
@@ -180,10 +182,15 @@ impl SettingsView {
 
     /// 开始抓取新的组合键，并用定时任务轮询结果。
     fn begin_capture(&mut self, cx: &mut Context<Self>) {
+        self.capture_for(None, cx);
+    }
+
+    fn capture_for(&mut self, slot: Option<usize>, cx: &mut Context<Self>) {
         if self.capturing {
             return;
         }
         self.capturing = true;
+        self.quick_capture = slot;
         self.status = None;
         self.rejected = None;
         crate::platform::hotkey_capture::start();
@@ -197,13 +204,24 @@ impl SettingsView {
                     match captured {
                         Some(spec) if view.capturing => {
                             view.capturing = false;
-                            view.apply_hotkey(&spec, cx);
+                            if let Some(slot) = view.quick_capture.take() {
+                                let settings = &app_state::read(cx).settings;
+                                if crate::platform::hotkey::validate_quick(&spec, slot, settings) {
+                                    view.change_quick(cx, |settings| settings.quick_keys[slot] = spec);
+                                } else {
+                                    view.status = Some(i18n::t(i18n::resolve(&settings.lang), "quick_invalid").into());
+                                    view.status_ok = false;
+                                }
+                            } else {
+                                view.apply_hotkey(&spec, cx);
+                            }
                             cx.notify();
                             false
                         }
                         // 还没抓到就继续等；按 Esc 取消或外部结束后退出等待。
                         None if !crate::platform::hotkey_capture::is_capturing() => {
                             view.capturing = false;
+                            view.quick_capture = None;
                             cx.notify();
                             false
                         }
@@ -216,6 +234,24 @@ impl SettingsView {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    fn change_quick(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut storage::Settings)) {
+        let mut settings = app_state::read(cx).settings.clone();
+        change(&mut settings);
+        match storage::save_settings(&settings) {
+            Ok(()) => {
+                crate::platform::hotkey::configure_quick(&settings);
+                app_state::install(cx, settings);
+                self.status = None;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }).detach();
+            }
+            Err(err) => { self.status = Some(err); self.status_ok = false; }
+        }
         cx.notify();
     }
 
@@ -242,6 +278,7 @@ impl SettingsView {
             return Err(err);
         }
         let notify_changed = app_state::read(cx).settings.notify_enabled != snapshot.notify_enabled;
+        crate::platform::hotkey::configure_quick(snapshot);
         app_state::install(cx, snapshot.clone());
         if notify_changed {
             crate::notify::set_enabled(snapshot.notify_enabled, cx);

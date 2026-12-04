@@ -29,7 +29,8 @@ fn pill_width_est(name: &str) -> f32 {
 
 /// 保持卡片与夹子的位置；纸顶距绳线中心 6px、距 4px 绳线下缘约 4px。
 fn hanging_card_y(center: f32, width: Pixels) -> Pixels {
-    px(rope_y(center, width.as_f32()) + 6.)
+    // 只移绳和绳结；纸面、夹子及时间札保留原挂点。
+    px(rope_y(center, width.as_f32()) + 9.)
 }
 
 // 投放提示和目标高亮共用半高圆角，确保两端是完整半圆。
@@ -200,7 +201,11 @@ impl Render for LineView {
         let mut slots: Vec<_> = if stack { vec![None] } else { topped.iter().copied().map(Some).collect() };
         slots.extend(visible_items.into_iter().map(Some));
         let visible_items = slots;
+        self.visible_ids.clear();
+        self.visible_ids.extend(visible_items.iter().flatten().map(|item| item.id));
+        crate::platform::hotkey::set_slots(self.visible_ids.iter().copied());
         self.layout_slots = visible_items.len();
+        let quick = prefs.quick_paste.then(|| (prefs.quick_bindings(), crate::platform::hotkey::quick_status()));
         // 右侧常驻时间札：只保留有卡片的范围，按日期开关控制显隐。
         let fold_ranges: Vec<(Range, usize)> = if self.date_fold {
             Range::all()
@@ -700,10 +705,13 @@ impl Render for LineView {
                     return;
                 }
                 // Ctrl / Shift + 点击 = 多选，不复制也不拖出。
-                if event.modifiers.control || event.modifiers.shift {
+                if this.multi || event.modifiers.control || event.modifiers.shift {
                     this.skip_card_click = true;
-                    if !this.selected.remove(&press_item.id) {
-                        this.selected.insert(press_item.id);
+                    this.pending_copy = None;
+                    this.drag_origin = None;
+                    if event.click_count == 1 {
+                        this.multi = true;
+                        this.select_card(press_item.id, event.modifiers.shift);
                     }
                     cx.notify();
                     return;
@@ -776,7 +784,7 @@ impl Render for LineView {
                 }
             });
             // 悬停操作：只在四角显示图标（预览左上 / 删除右上 / 收藏右下），没有按钮底。
-            let actions = if self.hovered == Some(item.id) && !drag_target {
+            let actions = if !self.multi && self.hovered == Some(item.id) && !drag_target {
                 let preview_id = item.id;
                 let remove_id = item.id;
                 let pin_id = item.id;
@@ -1272,7 +1280,7 @@ impl Render for LineView {
                         .child(mark),
                 );
             }
-            let top_button = (item.topped_at.is_some() || self.hovered == Some(item.id)).then(|| {
+            let top_button = (!self.multi && (item.topped_at.is_some() || self.hovered == Some(item.id))).then(|| {
                 let id = item.id;
                 let active = item.topped_at.is_some();
                 div().id(("top-card", id)).absolute().right(px(if self.hovered == Some(id) { 32. } else { 33. }))
@@ -1285,11 +1293,17 @@ impl Render for LineView {
                     .on_click(cx.listener(move |view, _, _, cx| { cx.stop_propagation(); view.skip_card_click = false; view.change_top(&[id], !active, false, cx); }))
                     .into_any_element()
             });
+            let number = index + 1 - usize::from(stack);
+            let binding = quick.as_ref().and_then(|(keys, registered)| {
+                (number <= 9 && registered[number - 1]).then(|| format!("{} · {}", keys[number - 1], crate::shell::i18n::t(lang, "quick_paste")))
+            });
             let paper = card(
                 palette,
                 clip_style,
                 item.id,
-                index + 1,
+                number,
+                self.multi,
+                binding,
                 px(0.),
                 y - hover_top,
                 body,
@@ -1406,9 +1420,10 @@ impl Render for LineView {
         }
         layer = layer.child(cards_surface);
         if !topped.is_empty() {
-            let compact = fold::board_left(width.as_f32()) < 200.;
+            let compact = fold::board_left(width.as_f32()) < 132.;
             layer = layer.child(super::top::capsule(topped.len(), compact, self.top_collapsed, lang, palette, cx));
         }
+        layer = layer.child(self.multi_toolbar(width, lang, palette, cx));
         // 消失边界的阴影：卡片滑到舞台边不是被硬切，而是「滑进影子里」。
         //
         // 两段黑色线性渐变（外侧 17% → 内侧透明），画在卡片之后、其他元素之前：
@@ -1739,7 +1754,7 @@ impl Render for LineView {
                 div()
                     .absolute()
                     .left(px(paper_left))
-                    .top(px(rope_y(EDGE_PAD + 160.0, width.as_f32()) + 20.0))
+                    .top(hanging_card_y(EDGE_PAD + 160.0, width) + px(14.))
                     .child(paper),
             );
         }
@@ -2400,87 +2415,6 @@ impl Render for LineView {
                 })),
             );
         }
-        // 多选工具条：Ctrl / Shift + 点击选卡片。
-        if !self.selected.is_empty() {
-            let count = self.selected.len();
-            bar_buttons = bar_buttons
-                .child(div().w(px(1.)).h(px(18.)).bg(palette.ink_soft))
-                .child(
-                    div()
-                        .text_size(fs(11.))
-                        .text_color(palette.ink)
-                        .child(format!("{} {count}", crate::shell::i18n::t(lang, "selected"))),
-                )
-                .child(Button::new("sel-copy").label(crate::shell::i18n::t(lang, "copy")).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        let ids: Vec<u64> = this.items.iter().filter(|item| this.selected.contains(&item.id)).map(|item| item.id).collect();
-                        let mut files: Vec<std::path::PathBuf> = Vec::new();
-                        let mut texts: Vec<String> = Vec::new();
-                        let mut image: Option<std::path::PathBuf> = None;
-                        for item in this.items.iter().filter(|item| ids.contains(&item.id)) {
-                            match item.kind {
-                                clipboard::Kind::File => files.extend(item.files.clone()),
-                                clipboard::Kind::Image => {
-                                    if image.is_none() {
-                                        image = item.image_path.clone();
-                                    }
-                                }
-                                _ => texts.push(
-                                    clipboard::full_text(item.id)
-                                        .unwrap_or_else(|| item.text.clone()),
-                                ),
-                            }
-                        }
-                        let result = if !files.is_empty() {
-                            clipboard::copy_files(&files)
-                        } else if let Some(path) = image {
-                            clipboard::copy_image(&path)
-                        } else if !texts.is_empty() {
-                            clipboard::copy_text(&texts.join("
-"))
-                        } else {
-                            Ok(())
-                        };
-                        match result {
-                            Ok(()) => {
-                                this.record_card_copy(&ids, cx);
-                            }
-                            Err(err) => eprintln!("批量复制失败：{err}"),
-                        }
-                        cx.notify();
-                    },
-                )))
-                .child(Button::new("sel-pin").label(crate::shell::i18n::t(lang, "pin")).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        let ids: Vec<u64> = this.selected.iter().copied().collect();
-                        clipboard::set_pinned_many(&ids, true);
-                        crate::notify::count(crate::notify::Class::Result, "nt_pinned", ids.len());
-                        for item in this.items.iter_mut() {
-                            if ids.contains(&item.id) {
-                                item.pinned = true;
-                            }
-                        }
-                        cx.notify();
-                    },
-                )))
-                .child(Button::new("sel-remove").label(crate::shell::i18n::t(lang, "delete")).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        let ids: Vec<u64> = this.selected.iter().copied().collect();
-                        clipboard::remove_items(&ids);
-                        crate::notify::count(crate::notify::Class::Result, "nt_deleted", ids.len());
-                        this.items.retain(|item| !ids.contains(&item.id));
-                        this.selected.clear();
-                        this.page = 0;
-                        cx.notify();
-                    },
-                )))
-                .child(Button::new("sel-clear").label(crate::shell::i18n::t(lang, "cancel")).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.selected.clear();
-                        cx.notify();
-                    },
-                )));
-        }
         // 显示当前筛选与日期段的总数，不受分页影响。
         let count = self.rows_total;
         let count_text = match lang {
@@ -2874,9 +2808,9 @@ mod tests {
                 let old_rope = 86. + 4. * (width * 0.018_f32).min(30.) * f * (1. - f);
                 let rope = rope_y(center, width);
                 let paper = hanging_card_y(center, px(width)).as_f32();
-                assert!((old_rope - rope - 5.).abs() < 0.001);
+                assert!((old_rope - rope - 8.).abs() < 0.001);
                 assert!((paper - old_rope - 1.).abs() < 0.001);
-                assert!((paper - rope - ROPE_STROKE.as_f32() / 2. - 4.).abs() < 0.001);
+                assert!((paper - rope - ROPE_STROKE.as_f32() / 2. - 7.).abs() < 0.001);
             }
         }
     }

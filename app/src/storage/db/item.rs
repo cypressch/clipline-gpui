@@ -412,11 +412,11 @@ impl Db {
     }
 
     /// 改写正文（双击编辑 / 编辑内容卡保存），摘要与去重指纹一起更新。
-    pub fn update_text(&mut self, id: u64, text: &str) {
-        let _ = self.conn.execute(
+    pub fn update_text(&mut self, id: u64, text: &str) -> Result<usize> {
+        self.conn.execute(
             "UPDATE item SET text = ?1, preview = ?2, text_len = ?3, content_hash = ?4,
                              rev = rev + 1, updated_at = ?5
-             WHERE id = ?6",
+             WHERE id = ?6 AND deleted_at IS NULL AND text IS NOT ?1",
             rusqlite::params![
                 text,
                 preview(text, PREVIEW_CHARS),
@@ -425,15 +425,15 @@ impl Db {
                 now_ms(),
                 id as i64,
             ],
-        );
+        )
     }
 
     /// 粘贴次数 +1 并记下时间（复制回剪贴板时调用）。
     pub fn bump_paste(&mut self, id: u64, promote: bool, now: i64) -> Result<usize> {
         self.conn.execute(
             "UPDATE item SET paste_count = paste_count + 1, last_pasted_at = ?1,
-                             ts = CASE WHEN ?3 THEN MAX(?1, (SELECT COALESCE(MAX(ts), 0) + 1 FROM item)) ELSE ts END,
-                             rev = rev + 1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL",
+                             ts = CASE WHEN ?3 THEN MAX(?1, (SELECT COALESCE(MAX(ts), 0) + 1 FROM item)) ELSE ts END
+             WHERE id = ?2 AND deleted_at IS NULL",
             rusqlite::params![now, id as i64, promote],
         )
     }
@@ -830,7 +830,18 @@ mod item_tests {
         let mut item = text_item(7, "旧内容", 1_700_000_000_000);
         let full = item.text.clone();
         db.insert_item(&mut item, &full).unwrap();
-        db.update_text(7, "新的内容");
+        let revision = |db: &Db| db.conn.query_row(
+            "SELECT rev, updated_at FROM item WHERE id = 7", [],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        ).unwrap();
+        let before = revision(&db);
+        for promote in [false, true] {
+            assert_eq!(db.bump_paste(7, promote, 123).unwrap(), 1);
+            assert_eq!(revision(&db), before);
+        }
+        assert_eq!(db.update_text(7, "新的内容").unwrap(), 1);
+        assert_eq!(db.update_text(7, "新的内容").unwrap(), 0);
+        assert_eq!(revision(&db).0, before.0 + 1);
         let loaded = db.load_items_in(&root);
         assert_eq!(loaded[0].text, "新的内容");
         assert_eq!(db.find_duplicate(Kind::Text, "新的内容"), Some((7, false, None)));

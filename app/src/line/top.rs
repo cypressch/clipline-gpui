@@ -162,6 +162,8 @@ pub(super) fn capsule(
         .id("top-fold")
         .absolute()
         .left(px(12.))
+        .max_w(px(116.))
+        .overflow_hidden()
         .top(px(14.))
         .h(px(24.))
         .px(px(8.))
@@ -239,6 +241,7 @@ pub(super) fn envelope(
     cx: &mut Context<LineView>,
 ) -> Div {
     let n = items.len();
+    let top_radius = px(16.);
     let sheet = |delta, color| {
         div()
             .absolute()
@@ -247,6 +250,8 @@ pub(super) fn envelope(
             .w(px(180.))
             .h(px(204.))
             .rounded(px(10.))
+            .rounded_tl(top_radius)
+            .rounded_tr(top_radius)
             .bg(color)
             .shadow_sm()
     };
@@ -282,6 +287,8 @@ pub(super) fn envelope(
                 .pt(px(16.))
                 .px(px(8.))
                 .bg(rgb(0xFDF3E3))
+                .rounded_tl(top_radius)
+                .rounded_tr(top_radius)
                 .flex()
                 .items_center()
                 .gap(px(6.))

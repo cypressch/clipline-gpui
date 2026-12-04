@@ -43,6 +43,7 @@ pub(super) enum MenuAction {
     Top,
     TopExpand,
     TopClear,
+    Multi(super::multi::Action),
     /// 编辑卡片正文（文字 / 颜色 / 链接卡）。
     Edit,
     /// 添加 / 编辑备注（所有类型都能加）。
@@ -88,6 +89,13 @@ pub(super) struct CardMenu {
     pub closing: Option<Instant>,
     /// 当前悬停行（决定悬停底与左侧竖条）。
     pub hover: Option<usize>,
+}
+
+fn multi_rows(lang: Lang) -> Vec<MenuRow> {
+    super::multi::ACTIONS.into_iter().map(|(action, glyph, key)| {
+        let danger = action == super::multi::Action::Delete;
+        MenuRow { glyph, label: t(lang, key), key: None, enabled: true, danger, divider: danger, action: MenuAction::Multi(action) }
+    }).collect()
 }
 
 fn stack_rows(lang: Lang) -> Vec<MenuRow> {
@@ -296,6 +304,7 @@ impl LineView {
         };
         let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
         let rows = if menu.id == super::top::STACK_ID { stack_rows(lang) }
+            else if self.selected.contains(&menu.id) { multi_rows(lang) }
             else if let Some(item) = self.items.iter().find(|item| item.id == menu.id) { rows_for(item, lang) }
             else { self.menu = None; self.menu_bounds = None; return; };
         // 0x0D 回车 / 0x2E Del / 0x26 ↑ / 0x28 ↓（与 Win32 虚拟键码一致）。
@@ -308,7 +317,7 @@ impl LineView {
                     }
                 }
             }
-            0x2E => self.run_menu_action(MenuAction::Delete, window, cx),
+            0x2E => self.run_menu_action(if self.selected.contains(&menu.id) { MenuAction::Multi(super::multi::Action::Delete) } else { MenuAction::Delete }, window, cx),
             0x26 | 0x28 => {
                 let step: i32 = if vk == 0x26 { -1 } else { 1 };
                 let len = rows.len() as i32;
@@ -345,6 +354,7 @@ impl LineView {
             return Vec::new();
         };
         let rows = if menu.id == super::top::STACK_ID { stack_rows(lang) }
+            else if self.selected.contains(&menu.id) { multi_rows(lang) }
             else if let Some(item) = self.items.iter().find(|item| item.id == menu.id) { rows_for(item, lang) }
             else { self.menu = None; self.menu_bounds = None; return Vec::new(); };
         let menu_h = menu_height(&rows);

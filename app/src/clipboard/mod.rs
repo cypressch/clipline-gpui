@@ -11,8 +11,8 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use windows::core::{BOOL, PCWSTR};
-use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, DeleteDC, GetDIBits, GetObjectW, SelectObject, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
     BI_RGB, DIB_RGB_COLORS, HBITMAP, HGDIOBJ,
@@ -24,7 +24,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{CF_BITMAP, CF_DIB, CF_HDROP, CF_UNICODETEXT};
-use windows::Win32::UI::Shell::{DragQueryFileW, DROPFILES, HDROP};
+use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW, TranslateMessage,
     HWND_MESSAGE, MSG, WNDCLASSW,
@@ -36,6 +36,8 @@ use crate::storage::db;
 use crate::storage::db::asset::{AssetKind, NewAsset};
 
 mod organize;
+mod selection;
+pub use selection::{paste_target, remember_target, submit_selection, summon_target};
 mod source;
 mod text;
 use source::clipboard_source;
@@ -971,71 +973,12 @@ fn is_color(text: &str) -> bool {
 }
 /// 把文本写回剪贴板（点击文字 / 链接 / 颜色卡）。
 pub fn copy_text(text: &str) -> Result<(), String> {
-    unsafe {
-        OpenClipboard(None).map_err(|err| format!("打开剪贴板失败：{err}"))?;
-        let _ = EmptyClipboard();
-        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-        let handle = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)
-            .map_err(|err| format!("分配剪贴板内存失败：{err}"))?;
-        let pointer = GlobalLock(handle) as *mut u16;
-        if pointer.is_null() {
-            let _ = CloseClipboard();
-            return Err("锁定剪贴板内存失败".to_string());
-        }
-        std::ptr::copy_nonoverlapping(wide.as_ptr(), pointer, wide.len());
-        let _ = GlobalUnlock(handle);
-        SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(handle.0)))
-            .map_err(|err| format!("写入剪贴板失败：{err}"))?;
-        let _ = CloseClipboard();
-    }
-    // 自己写的内容不让监听线程再挂一张卡。
-    mark_suppressed(format!("txt:{text}"));
-    Ok(())
+    selection::write_text(text)
 }
 
 /// 把文件列表写回剪贴板（点击文件卡），使用 CF_HDROP。
 pub fn copy_files(paths: &[PathBuf]) -> Result<(), String> {
-    if paths.is_empty() {
-        return Ok(());
-    }
-    // 拼成「路径\0路径\0\0」的宽字符序列。
-    let mut wide: Vec<u16> = Vec::new();
-    for path in paths {
-        wide.extend(path.as_os_str().encode_wide());
-        wide.push(0);
-    }
-    wide.push(0);
-    let header = std::mem::size_of::<DROPFILES>();
-    unsafe {
-        OpenClipboard(None).map_err(|err| format!("打开剪贴板失败：{err}"))?;
-        let _ = EmptyClipboard();
-        let handle = GlobalAlloc(GMEM_MOVEABLE, header + wide.len() * 2)
-            .map_err(|err| format!("分配剪贴板内存失败：{err}"))?;
-        let base = GlobalLock(handle) as *mut u8;
-        if base.is_null() {
-            let _ = CloseClipboard();
-            return Err("锁定剪贴板内存失败".to_string());
-        }
-        let drop = DROPFILES {
-            pFiles: header as u32,
-            pt: POINT::default(),
-            fNC: BOOL(0),
-            fWide: BOOL(1),
-        };
-        std::ptr::write(base as *mut DROPFILES, drop);
-        std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, base.add(header), wide.len() * 2);
-        let _ = GlobalUnlock(handle);
-        SetClipboardData(CF_HDROP.0 as u32, Some(HANDLE(handle.0)))
-            .map_err(|err| format!("写入文件列表失败：{err}"))?;
-        let _ = CloseClipboard();
-    }
-    let signature = paths
-        .iter()
-        .map(|path| path.to_string_lossy().to_string())
-        .collect::<Vec<_>>()
-        .join("|");
-    mark_suppressed(format!("file:{signature}"));
-    Ok(())
+    selection::write_paths(paths, None)
 }
 
 /// 把图片写回剪贴板（点击图片卡）：从落盘文件读回（PNG / JPEG / WebP 都认），编码成 CF_DIB。
@@ -1063,25 +1006,8 @@ pub fn copy_image(path: &std::path::Path) -> Result<(), String> {
             dib.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
         }
     }
-    unsafe {
-        OpenClipboard(None).map_err(|err| format!("打开剪贴板失败：{err}"))?;
-        let _ = EmptyClipboard();
-        let handle = GlobalAlloc(GMEM_MOVEABLE, dib.len())
-            .map_err(|err| format!("分配剪贴板内存失败：{err}"))?;
-        let pointer = GlobalLock(handle) as *mut u8;
-        if pointer.is_null() {
-            let _ = CloseClipboard();
-            return Err("锁定剪贴板内存失败".to_string());
-        }
-        std::ptr::copy_nonoverlapping(dib.as_ptr(), pointer, dib.len());
-        let _ = GlobalUnlock(handle);
-        SetClipboardData(CF_DIB.0 as u32, Some(HANDLE(handle.0)))
-            .map_err(|err| format!("写入图片失败：{err}"))?;
-        let _ = CloseClipboard();
-    }
     let signature = hash_image(image.as_raw());
-    mark_suppressed(format!("img:{signature}"));
-    Ok(())
+    selection::write_formats(&[(CF_DIB.0 as u32, &dib)], format!("img:{signature}"))
 }
 /// 记一次粘贴（卡片被复制回剪贴板）：库里 +1，内存同步。
 pub fn record_copy(ids: &[u64], promote: bool) {
@@ -1189,17 +1115,6 @@ pub fn remove_items(ids: &[u64]) {
     list.retain(|item| !ids.contains(&item.id));
 }
 
-/// 批量设置收藏状态并落库（多选收藏）。
-pub fn set_pinned_many(ids: &[u64], pinned: bool) {
-    db::with(|db| db.set_pinned(ids, pinned));
-    let mut list = store().lock().unwrap();
-    for item in list.iter_mut() {
-        if ids.contains(&item.id) {
-            item.pinned = pinned;
-        }
-    }
-}
-
 /// 用给定列表整体替换内存列表并落库（整理 / 撤销）。
 pub fn replace_items(mut items: Vec<ClipItem>) {
     sort_items(&mut items);
@@ -1235,24 +1150,14 @@ pub fn toggle_pin(id: u64) -> bool {
 /// 双击编辑后更新某条记录的文本内容并落库（摘要与去重指纹一起刷新）。
 ///
 /// 库里与缓存里存全文，内存列表只更新摘要（P2：内存不留全文）。
-pub fn update_text(id: u64, text: String) {
-    db::with(|db| db.update_text(id, &text));
-    cache_text(id, &text);
-    let short = preview_text(&text);
-    let hash = crate::storage::model::content_hash(
-        // 类型不变，取列表里的类型算指纹。
-        store()
-            .lock()
-            .ok()
-            .and_then(|list| list.iter().find(|item| item.id == id).map(|item| item.kind))
-            .unwrap_or(Kind::Text),
-        &text,
-    );
+pub fn update_text(id: u64, text: &str) -> Option<ClipItem> {
     let mut list = store().lock().unwrap();
-    if let Some(item) = list.iter_mut().find(|item| item.id == id) {
-        item.text = short;
-        item.content_hash = hash;
-    }
+    let item = list.iter_mut().find(|item| item.id == id)?;
+    db::with(|db| db.update_text(id, text))?.map_err(|err| eprintln!("保存正文失败：{err}")).ok()?;
+    cache_text(id, text);
+    item.text = preview_text(text);
+    item.content_hash = crate::storage::model::content_hash(item.kind, text);
+    Some(item.clone())
 }
 #[cfg(test)]
 mod tests {

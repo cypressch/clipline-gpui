@@ -149,6 +149,7 @@ fn run_app() {
             global_click::install();
             // 全局 Esc：绳子放下时按 Esc 收起。
             esc_hook::install();
+            hotkey::configure_quick(&settings);
             if let Err(err) = hotkey::spawn(&settings.hotkey_clip) {
                 eprintln!("{err}");
                 notify::notice(notify::Class::Error, "nt_hotkey_error", err);

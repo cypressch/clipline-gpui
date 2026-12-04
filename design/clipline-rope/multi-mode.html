@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ClipLine · 快捷粘贴 + 多选模式（设计稿）</title>
+<style>
+  :root {
+    --bg: #FAFAFA;
+    --bg-warm: #F6F3F1;
+    --surface: #FFFFFF;
+    --surface-2: #F3F0EE;
+    --line: #E5E1DE;
+    --line-soft: #EFE9E4;
+    --line-strong: #D9D4D0;
+    --ink: #2A2826;
+    --ink-2: #4C4844;
+    --muted: #6B6763;
+    --rope: #AC9E9D;
+    --rope-shadow: #CEC2C0;
+    --primary: #C0352B;
+    --primary-soft: #FBE9E6;
+    --amber: #C08A2E;
+    --amber-deep: #8A6118;
+    --amber-soft: #FDF3E3;
+    --teal: #2F6F6B;
+    --graphite: #4A4E56;
+    --kraft: #B08050;
+    --blue: #2B6CB0;
+    --green: #4A7C59;
+    --shadow-soft: 0 1px 2px rgba(62, 52, 46, .05), 0 2px 6px rgba(62, 52, 46, .06);
+    --shadow-card: 0 1px 2px rgba(62, 52, 46, .06), 0 8px 18px rgba(62, 52, 46, .10);
+    --shadow-float: 0 6px 14px rgba(62, 52, 46, .10), 0 18px 40px rgba(62, 52, 46, .14);
+    --r-sm: 10px;
+    --r-md: 14px;
+    --r-pill: 999px;
+    --font: "Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--bg-warm); color: var(--ink); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; padding: 32px 0 64px; }
+  .page { width: 1500px; margin: 0 auto; }
+  .stage, .slots-stage { margin: 0 auto; }
+  .wide-strip { margin: 0 auto; }
+
+  header { margin-bottom: 10px; }
+  .kicker { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+  .kicker b { color: var(--primary); font-weight: 600; }
+  h1 { font-size: 26px; line-height: 1.3; margin: 0 0 8px; font-weight: 650; letter-spacing: -.01em; }
+  .lede { margin: 0 0 10px; color: var(--ink-2); font-size: 13px; max-width: 1040px; }
+  code, .mono { font-family: var(--mono); font-size: 11.5px; }
+  .lede code { background: var(--surface); padding: 1px 5px; border-radius: 5px; border: 1px solid var(--line); }
+  .ctx { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .ctx span { font-size: 11px; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-pill); padding: 2px 9px; }
+  .ctx span b { color: var(--ink-2); font-weight: 600; }
+
+  section { margin: 34px 0 0; }
+  h2.sec { font-size: 16px; margin: 0 0 4px; font-weight: 620; letter-spacing: -.01em; }
+  h2.sec em { font-style: normal; font-size: 11px; color: var(--primary); margin-left: 8px; letter-spacing: .06em; text-transform: uppercase; }
+  p.sub { margin: 0 0 14px; color: var(--muted); font-size: 12px; }
+  h3.sub2 { font-size: 13.5px; margin: 20px 0 8px; font-weight: 620; }
+  .note { background: #FFFDF8; border: 1px solid #EBDFC6; border-radius: var(--r-sm); padding: 10px 12px; font-size: 12px; color: #6B5327; margin: 10px 0 14px; }
+  .note b { color: #4A3A17; }
+
+  /* ── 绳上舞台 ───────────────────────────── */
+  .stage { position: relative; width: 1200px; height: 427px; background: var(--bg-warm); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow-soft); }
+  .rope { position: absolute; left: 0; top: 0; width: 1200px; height: 160px; }
+
+  .card { position: absolute; width: 180px; height: 204px; background: var(--surface); border-radius: var(--r-sm); box-shadow: var(--shadow-card); cursor: pointer; transition: opacity .18s ease; }
+  .card .clip { position: absolute; left: 50%; top: -10px; transform: translateX(-50%); width: 14px; height: 22px; border-radius: 5px 5px 3px 3px; background: linear-gradient(180deg,#DE856A,#C65B3E 52%,#A23923); box-shadow: 0 2px 4px rgba(90,40,25,.26); z-index: 2; }
+  .card .clip::before { content: ""; position: absolute; left: 1px; right: 1px; top: 9px; height: 1.5px; background: rgba(56,22,14,.35); }
+  .card .body { position: absolute; inset: 0; padding: 14px 12px; font-size: 12.5px; line-height: 1.45; }
+  .card .num { position: absolute; right: 8px; top: 8px; min-width: 18px; height: 18px; padding: 0 4px; display: flex; align-items: center; justify-content: center; background: #F6F3F1; color: var(--primary); border-radius: 6px; font-size: 11px; }
+  .card .src { position: absolute; left: 10px; bottom: 7px; max-width: 104px; display: flex; align-items: center; gap: 4px; padding: 3px 8px; background: #FFFDFB; border: 1px solid rgba(206,194,192,.8); border-radius: var(--r-pill); font-size: 8px; color: var(--muted); }
+  .card .src i { width: 12px; height: 12px; border-radius: 3px; background: #E7E0DA; }
+  .card .ambers { position: absolute; left: 0; top: 12px; width: 3px; height: 180px; border-radius: 2px; background: var(--amber); }
+  .card .hole { position: absolute; right: 8px; top: 8px; width: 16px; height: 16px; border: 1.5px dashed rgba(107,103,99,.55); border-radius: 4px; opacity: 0; transition: opacity .15s ease; }
+  .card .selcheck { position: absolute; right: 8px; top: 8px; width: 18px; height: 18px; border-radius: 999px; background: var(--primary); color: #fff; font-size: 10px; display: none; align-items: center; justify-content: center; }
+  .card .selbar { position: absolute; left: 8px; right: 8px; top: 3px; height: 4px; background: var(--primary); border-radius: 999px; display: none; }
+  .stage.multi .card:hover .hole { opacity: 1; }
+  .stage.multi .card.on .selcheck { display: flex; }
+  .stage.multi .card.on .selbar { display: block; }
+  .stage.multi .card.on .num { display: none; }
+  /* 1–9：右上角序号升格成键帽（白面 + 下沿 2px 键程 + 等宽数字），10+ 仍是上面的 .num */
+  .card .capnum { position: absolute; right: 8px; top: 7px; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; background: linear-gradient(180deg,#FFFFFF 0%,#FAF6F2 100%); border: 1px solid #CFC9C4; border-radius: 6px; box-shadow: 0 2px 0 #CFC9C4, 0 3px 5px rgba(62,52,46,.10), inset 0 1px 0 #fff; font-family: var(--mono); font-size: 12px; font-weight: 600; color: #2A2826; z-index: 3; transition: right .14s ease, top .14s ease, transform .12s ease, box-shadow .12s ease; }
+  .card:hover .capnum { transform: translateY(1px); box-shadow: 0 1px 0 #CFC9C4, inset 0 1px 0 #fff; }
+  .card:hover .capnum { right: 36px; top: 2px; }
+  .stage.multi .card.on .capnum { display: none; }
+  .slot-card .capnum { position: absolute; left: 8px; top: 8px; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; background: linear-gradient(180deg,#FFF,#FCFAF7); border: 1px solid #D9D4D0; border-radius: 5px; box-shadow: 0 2px 0 #D9D4D0, inset 0 1px 0 #fff; font-family: var(--mono); font-size: 12px; font-weight: 600; color: #2A2826; }
+  .slot-card.hov .capnum { left: auto; right: 36px; }
+  .stage.multi .card.on::after { content: ""; position: absolute; inset: -2px; border: 2px solid var(--primary); border-radius: 12px; pointer-events: none; }
+  .stage.filtered .card.dim { opacity: .28; }
+  .stage.filtered .card.hide { display: none; }
+
+  /* 左上三件套 */
+  .cluster { position: absolute; left: 12px; top: 14px; display: flex; align-items: center; gap: 4px; z-index: 9; }
+  .btn-multi, .btn-fold2, .top-capsule {
+    height: 24px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(255,255,255,.94); border: 1px solid var(--line); border-radius: var(--r-pill);
+    box-shadow: var(--shadow-soft); font-size: 11px; color: var(--ink-2); cursor: pointer; user-select: none;
+    white-space: nowrap;
+  }
+  .btn-multi:hover, .btn-fold2:hover, .top-capsule:hover { background: var(--primary-soft); border-color: #F3D6D0; color: var(--primary); }
+  .btn-multi.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn-multi.on:hover { background: #A32A22; color: #fff; }
+  .btn-multi .box { width: 12px; height: 12px; border: 1.5px dashed currentColor; border-radius: 3px; position: relative; }
+  .btn-multi.on .box { border-style: solid; border-color: #fff; }
+  .btn-multi.on .box::after { content: "✓"; position: absolute; inset: -3px 0 0 0; font-size: 10px; line-height: 12px; text-align: center; color: #fff; }
+  .cluster .top-capsule { grid-area: pinned; max-width: 116px; overflow: hidden; }
+  .cluster { display: grid; grid-template-columns: 116px max-content max-content; grid-template-areas: "pinned multi expand"; }
+  .cluster .btn-multi { grid-area: multi; }
+  .btn-fold2 { grid-area: expand; gap: 4px; }
+  .btn-fold2 .chev { font-size: 10px; }
+  .btn-fold2[hidden] { display: none; }
+  .top-capsule .dotline { width: 1px; height: 12px; background: rgba(192,138,46,.35); }
+  .pinicon { width: 12px; height: 12px; }
+
+  /* 胶囊排 */
+  .pills { position: absolute; left: 12px; top: 46px; display: flex; align-items: center; gap: 6px; z-index: 9; }
+  .pills[hidden] { display: none; }
+  .pills::before { content: ""; position: absolute; left: 0; right: 0; top: -5px; height: 1px; background: rgba(172,158,157,.75); }
+  .ticket { height: 24px; padding: 0 8px; display: inline-flex; align-items: center; gap: 4px; background: #FFFDFB; border: 1px dashed rgba(206,194,192,.95); border-radius: var(--r-pill); font-size: 11px; color: var(--muted); }
+  .ticket b { color: var(--ink); font-weight: 600; }
+  .ticket small { color: var(--muted); font-size: 10px; }
+  .ticket .hid { display: none; width: 5px; height: 5px; border-radius: 50%; background: var(--amber); margin-left: 2px; }
+  .ticket .hid.on { display: inline-block; }
+  .pill { position: relative; height: 24px; padding: 0 9px; display: inline-flex; align-items: center; gap: 5px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-pill); box-shadow: var(--shadow-soft); font-size: 11px; color: var(--ink-2); cursor: pointer; user-select: none; }
+  .pill::before { content: ""; position: absolute; left: 4px; top: -4px; width: 3px; height: 6px; border-radius: 1px; background: linear-gradient(180deg,#DE856A,#A23923); }
+  .pill:hover { border-color: var(--rope); background: #FFFDFB; color: var(--ink); }
+  .pill.danger { color: var(--primary); }
+  .pill.danger:hover { background: var(--primary-soft); border-color: #F3D6D0; }
+  .pill.disabled { opacity: .45; cursor: not-allowed; }
+  .pill .g { font-size: 11px; opacity: .8; }
+  /* 窄屏（< 1460）图标态：五个 24×24 圆钮，文字靠悬停气泡 / title */
+  .pill.icon { width: 24px; padding: 0; justify-content: center; border-radius: 999px; }
+  .pill.icon .g { font-size: 13px; opacity: .9; }
+  .pill.icon .t { display: none; }
+  .pill.icon::before { left: 10px; top: -3px; height: 4px; width: 2px; opacity: .8; }
+  .stage-cap b { color: var(--ink-2); font-weight: 600; }
+
+  /* 宽屏对照条：≥1460 才摆文字态 */
+  .wide-strip { position: relative; width: 1480px; height: 100px; background: var(--bg-warm); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-soft); overflow: hidden; }
+  .wide-strip .board-mini { position: absolute; left: 560px; top: 12px; width: 360px; height: 31px; border-radius: 999px; background: #fff; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; color: #4C4844; }
+  .wide-strip .cluster { top: 12px; }
+  .wide-strip .pills { top: 44px; }
+  .wide-strip .pills::before { top: -5px; }
+
+  .stage-cap { display: flex; justify-content: space-between; gap: 16px; font-size: 10.5px; color: var(--muted); margin-top: 8px; }
+  .demo-bar { display: flex; gap: 8px; align-items: center; margin: 10px 0 0; font-size: 11px; color: var(--muted); }
+  .demo-bar button { height: 24px; padding: 0 10px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font-size: 11px; cursor: pointer; }
+  .demo-bar button.on { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+  /* ── 菜单 ───────────────────────────── */
+  .menus { display: flex; gap: 40px; align-items: flex-start; margin-top: 12px; }
+  .menu { position: relative; width: 196px; background: #FFFDF8; border: 1px solid var(--line); border-radius: var(--r-sm); box-shadow: var(--shadow-float); padding: 6px 0; }
+  .menu .row { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 12px; color: var(--ink-2); border-left: 2px solid transparent; }
+  .menu .row .g { width: 14px; text-align: center; color: var(--muted); }
+  .menu .row .k { margin-left: auto; font-size: 10.5px; color: var(--muted); }
+  .menu .row.hot { background: #FBF4EC; border-left-color: var(--primary); color: var(--ink); }
+  .menu .row.hot .g { color: var(--primary); }
+  .menu .row.danger { color: var(--primary); }
+  .menu .row.danger .g { color: var(--primary); }
+  .menu .div { height: 1px; margin: 5px 12px; background: repeating-linear-gradient(90deg, #E3DDD8 0 4px, transparent 4px 8px); }
+  .menu .pc { position: absolute; left: -6px; top: -10px; width: 14px; height: 22px; border: 3px solid #C9CDD6; border-radius: 8px; border-bottom-color: transparent; }
+  .menu-cap { font-size: 11px; color: var(--muted); margin-top: 8px; }
+  .menu-col { display: flex; flex-direction: column; }
+
+  /* ── 合并规则 ───────────────────────── */
+  table.grid { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow-soft); font-size: 12.5px; margin-top: 12px; }
+  table.grid th, table.grid td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+  table.grid th { background: #FBFAF8; font-size: 11.5px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  table.grid tr:last-child td { border-bottom: 0; }
+  table.grid code { font-size: 11px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+  .chips { display: flex; gap: 4px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 5px; font-size: 10.5px; color: #fff; }
+  .c-text { background: #8A8580; }
+  .c-link { background: var(--blue); }
+  .c-color { background: #B4532A; }
+  .c-image { background: var(--teal); }
+  .c-file { background: var(--graphite); }
+  .c-dir { background: var(--kraft); }
+  .fmt { display: inline-block; font-family: var(--mono); font-size: 11px; padding: 2px 7px; border-radius: 5px; background: #FFFDF8; border: 1px solid #EBDFC6; color: #6B5327; }
+
+  /* ── 快捷粘贴舞台 ───────────────────── */
+  .slots-stage { position: relative; width: 1200px; height: 330px; background: var(--bg-warm); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; box-shadow: var(--shadow-soft); }
+  .slot-card { position: absolute; width: 104px; height: 118px; background: var(--surface); border-radius: 8px; box-shadow: var(--shadow-card); }
+  .slot-card .k { position: absolute; left: 8px; top: 8px; width: 18px; height: 18px; border-radius: 5px; background: #F6F3F1; color: var(--primary); font-size: 11px; display: flex; align-items: center; justify-content: center; font-weight: 600; }
+  .slot-card .hk { position: absolute; left: 8px; right: 8px; bottom: 8px; font-family: var(--mono); font-size: 9.5px; color: var(--muted); white-space: nowrap; }
+  .slot-card .l { position: absolute; left: 8px; right: 8px; top: 34px; height: 4px; border-radius: 2px; background: #EFE9E4; }
+  .slot-card .l2 { top: 44px; right: 30px; }
+  .slot-card .l3 { top: 54px; right: 46px; }
+  .slot-card .clip { position: absolute; left: 50%; top: -9px; transform: translateX(-50%); width: 12px; height: 18px; border-radius: 4px 4px 2px 2px; background: linear-gradient(180deg,#DE856A,#A23923); }
+
+  .set-mini { display: flex; gap: 18px; align-items: flex-start; margin-top: 12px; }
+  .paper { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-soft); padding: 14px 16px; }
+  .paper h4 { margin: 0 0 4px; font-size: 12.5px; font-weight: 620; }
+  .paper p { margin: 0 0 10px; font-size: 11px; color: var(--muted); }
+  .mods { display: flex; gap: 6px; }
+  .mod { height: 26px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface); font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); cursor: pointer; }
+  .mod.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .caprow { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 12px; align-items: flex-end; }
+  .cap { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 28px; padding: 0 8px; background: linear-gradient(180deg,#FFF,#FBF7F3); border: 1px solid #D9D4D0; border-radius: 6px; font-family: var(--mono); font-size: 11px; font-weight: 600; box-shadow: 0 2px 0 var(--line), 0 3px 6px rgba(62,52,46,.10); }
+  .slotgrid { display: grid; grid-template-columns: repeat(3, 210px); gap: 8px; }
+  .slotcell { height: 52px; border: 1px solid var(--line); border-radius: 8px; background: #FFFDFB; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .slotcell .n { font-size: 11px; color: var(--muted); }
+  .slotcell .bad { color: var(--primary); font-size: 10px; }
+
+  ul.tight { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--ink-2); }
+  ul.tight li { margin: 3px 0; }
+  footer { margin-top: 40px; font-size: 11px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <div class="kicker"><b>ClipLine</b> · 方案稿 · 快捷粘贴 + 多选</div>
+  <h1>快捷粘贴（9 格热键）与多选模式</h1>
+  <p class="lede">
+    左上角一颗「多选」按钮：开启后单击卡片即选中，旁边「展开 ▾」放下一排挂着木夹的小胶囊——合并复制 / 合并粘贴 / 为所选添加分类 / 删除所选 / 取消所有选中项；
+    已选卡右键出同一套五项。绳上<b>前九张</b>各有一颗全局热键，按下就写剪贴板并直接粘贴。
+  </p>
+  <div class="ctx">
+    <span><b>屏幕</b> 1200 × 427 覆盖窗（≥1460 宽才摆文字态胶囊排）</span>
+    <span><b>任务</b> 点选 / 合并 / 批量分类 / 批量删除 / 九格热键</span>
+    <span><b>来源</b> 量自 <code>line/top.rs</code> · <code>line/render.rs</code> · <code>line/menu.rs</code> · <code>platform/hotkey.rs</code></span>
+  </div>
+</header>
+
+<section>
+  <h2 class="sec">1 · 左上角三件套与胶囊排 <em>1:1 可点</em></h2>
+  <p class="sub">点「多选」进入模式，再点卡片切换选中；点「展开 / 收起」放下一排操作。下面三个按钮演示筛选变化：被筛掉的卡淡出/隐藏，选中数量不变（小票下沿出现「N 张在其它筛选下」）。</p>
+
+  <div class="demo-bar">
+    <span>试试：</span>
+    <button id="demoAll" class="on">全部类型</button>
+    <button id="demoText">只看文字</button>
+    <button id="demoImage">只看图片</button>
+    <span style="margin-left:12px">选中不受筛选影响，槽位跟着所见顺序走。</span>
+  </div>
+
+  <div class="stage" id="stage">
+    <svg class="rope" viewBox="0 0 1200 160" aria-hidden="true">
+      <path d="M0 78 C 400 106.8, 800 106.8, 1200 78" fill="none" stroke="#AC9E9D" stroke-width="4" stroke-linecap="round"/>
+    </svg>
+
+    <div style="position:absolute; left:420px; top:20px; width:360px; height:31px; border-radius:999px; background:#fff; border:1px solid #E5E1DE; box-shadow:0 1px 2px rgba(62,52,46,.05); display:flex; align-items:center; justify-content:center; gap:8px; font-size:13px; color:#4C4844; z-index:7;">
+      <i style="width:8px;height:8px;border-radius:50%;background:#C0352B;"></i>今日卡片 <small style="font-size:10px;color:#6B6763">· 置顶区不受日期分段</small>
+    </div>
+
+    <!-- 左上三件套 -->
+    <div class="cluster">
+      <div class="btn-multi" id="multiBtn" role="button" tabindex="0" aria-pressed="false">
+        <span class="box"></span><span>多选</span>
+      </div>
+      <div class="btn-fold2" id="foldBtn" role="button" tabindex="0" aria-expanded="false" hidden>
+        <span id="foldText">展开</span><span class="chev" id="foldChev">▾</span>
+      </div>
+      <div class="top-capsule" aria-hidden="true">
+        <svg class="pinicon" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.6h5.6L8 4.6l1.9 1.9H2.1L4 4.6z" fill="#C08A2E"/><rect x="5.4" y="6.6" width="1.2" height="4.2" rx=".6" fill="#C08A2E"/></svg>
+        已置顶 2 <span class="dotline"></span> 收起 ▴
+      </div>
+    </div>
+
+    <!-- 胶囊排（本宽 1200 < 1460，走图标态） -->
+    <div class="pills" id="pills" hidden>
+      <span class="ticket" title="另有 2 张已选卡被当前筛选藏起来">✓ <b id="selCount">3</b><i class="hid" id="hiddenNote"></i></span>
+      <div class="pill icon" title="合并复制：按可见顺序合成一份写进剪贴板"><span class="g">⧉</span><span class="t">合并复制</span></div>
+      <div class="pill icon" title="合并粘贴：合成一份并直接粘到刚才的应用"><span class="g">⇩</span><span class="t">合并粘贴</span></div>
+      <div class="pill icon" title="为所选添加分类"><span class="g">◈</span><span class="t">为所选添加分类</span></div>
+      <div class="pill icon danger" title="删除所选"><span class="g">✕</span><span class="t">删除所选</span></div>
+      <div class="pill icon" title="取消所有选中项（不退出多选）"><span class="g">⊘</span><span class="t">取消所有选中项</span></div>
+    </div>
+
+    <!-- 卡片 1：置顶文字（已选） -->
+    <div class="card on" data-kind="text" style="left:10px; top:90px;">
+      <span class="ambers"></span>
+      <div class="clip"></div>
+      <span class="selbar"></span><span class="selcheck">✓</span>
+      <div class="body">钉住的构建命令<br>和端口说明，别被新<br>复制的内容挤走。</div>
+      <div class="capnum">1</div>
+      <div class="src"><i></i>Code</div>
+      <span class="hole"></span>
+    </div>
+
+    <!-- 卡片 2：图片（未选） -->
+    <div class="card" data-kind="image" style="left:210px; top:99px;">
+      <div class="clip"></div>
+      <div style="position:absolute; inset:0; background:linear-gradient(150deg,#CFE3E0,#9CC2BC 55%,#5E938C);"></div>
+      <span class="selbar"></span><span class="selcheck">✓</span>
+      <div class="src" style="background:rgba(255,255,255,.9)"><i></i>Photos</div>
+      <span class="hole"></span>
+    </div>
+
+    <!-- 卡片 3：链接（已选） -->
+    <div class="card on" data-kind="link" style="left:410px; top:104px;">
+      <div class="clip"></div>
+      <span class="selbar"></span><span class="selcheck">✓</span>
+      <div style="position:absolute; left:12px; top:14px; width:22px; height:22px; border-radius:7px; background:#FBE9E6; color:#C0352B; display:flex; align-items:center; justify-content:center; font-size:11px;">↗</div>
+      <div style="position:absolute; left:12px; top:48px; font-size:12.5px; color:#2A2826;">example.com</div>
+      <div style="position:absolute; left:12px; top:70px; font-size:11px; color:#2B6CB0;">https://example.com/docs</div>
+      <div class="capnum">3</div>
+      <span class="hole"></span>
+    </div>
+
+    <!-- 卡片 4：文件夹（未选） -->
+    <div class="card" data-kind="file" style="left:610px; top:104px;">
+      <div class="clip"></div>
+      <div style="position:absolute; left:66px; top:42px; width:20px; height:8px; background:#E0A21A; border-radius:3px 3px 0 0;"></div>
+      <div style="position:absolute; left:68px; top:48px; width:44px; height:52px; background:#F0B429; border-radius:3px 6px 3px 3px;"></div>
+      <div style="position:absolute; left:16px; top:108px; font-size:11.5px;">设计稿-终稿</div>
+      <div style="position:absolute; left:16px; top:126px; font-size:10px; color:#6B6763;">文件夹 · 1 个</div>
+      <div class="capnum">4</div>
+      <div class="src"><i></i>资源管理器</div>
+      <span class="hole"></span>
+    </div>
+
+    <!-- 卡片 5：文字（已选） -->
+    <div class="card on" data-kind="text" style="left:810px; top:99px;">
+      <div class="clip"></div>
+      <span class="selbar"></span><span class="selcheck">✓</span>
+      <div class="body">顺手记下的两行<br>接口备注。</div>
+      <div class="capnum">5</div>
+      <div class="src"><i></i>Notion</div>
+      <span class="hole"></span>
+    </div>
+
+    <!-- 卡片 6：颜色（未选） -->
+    <div class="card" data-kind="color" style="left:1010px; top:90px;">
+      <div class="clip"></div>
+      <div style="position:absolute; left:0; right:0; top:0; bottom:34px; background:#C0352B; border-radius:10px 10px 0 0;"></div>
+      <div style="position:absolute; left:12px; bottom:42px; padding:2px 7px; border-radius:5px; background:rgba(20,18,16,.84); color:#fff; font-size:11px;">#C0352B</div>
+      <div class="capnum">6</div>
+      <span class="hole"></span>
+    </div>
+
+    <!-- 底栏：多选操作已移到左上，底栏只剩计数 -->
+    <div style="position:absolute; left:50%; bottom:10px; transform:translateX(-50%); height:35px; display:flex; align-items:center; gap:8px; padding:0 12px; background:rgba(255,255,255,.94); border:1px solid #E5E1DE; border-radius:999px; box-shadow:0 1px 2px rgba(62,52,46,.06),0 8px 18px rgba(62,52,46,.10); font-size:11px; color:#6B6763; z-index:7;">
+      <span>全部类型</span><span style="width:1px;height:16px;background:#D9D4D0"></span><span>收藏</span>
+      <span style="width:1px;height:16px;background:#D9D4D0"></span><span>按日期</span>
+      <span style="width:1px;height:16px;background:#D9D4D0"></span><span>共 <b style="color:#4C4844">12</b> 条</span>
+    </div>
+  </div>
+
+  <div class="stage-cap">
+    <span>左 3 张是已选态：卡外 2px 等宽红框、纸面内缩 3px 的 4px 强调线和勾，夹子盖住红线，键帽让位给勾；未选卡的右上角是<b>键帽序号</b>（1–9 才有，悬停左移让开 ✕）。</span>
+    <span>1:1 · 多选模式内四角图标全部不出 · 本宽 1200 走<b>图标态</b>胶囊排</span>
+  </div>
+
+  <div class="note">
+    置顶胶囊 <code>left 12</code>，多选 <code>left 132</code>，展开/收起紧接多选，间距 4px。
+    胶囊排 <code>left 12 / top 46</code>，上面一条 1px 麻绳、每颗胶囊顶一个小木夹。
+    <b>宽度实测</b>：文字态整排（<code>✓ N</code> 小票 + 五项）实测 <b>526</b>；今日牌左缘是 <code>(窗宽−360)/2</code>，所以 <b>窗宽 ≥ 1460</b> 才摆文字态（1460 时牌左缘 550 &gt; 排右缘 538），更窄切 <b>图标态</b>（24×24 圆钮，整排 185；1200 时牌左缘 420，余 222）。
+  </div>
+
+  <h3 class="sub2">宽屏对照：≥ 1460 时的文字态（1480 舞台）</h3>
+  <div class="wide-strip">
+    <div class="board-mini"><i style="width:8px;height:8px;border-radius:50%;background:#C0352B"></i>今日卡片</div>
+    <div class="cluster" style="left:12px">
+      <div class="btn-multi on"><span class="box"></span><span>多选</span></div>
+      <div class="btn-fold2"><span>收起</span><span class="chev">▴</span></div>
+      <div class="top-capsule">
+        <svg class="pinicon" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.6h5.6L8 4.6l1.9 1.9H2.1L4 4.6z" fill="#C08A2E"/><rect x="5.4" y="6.6" width="1.2" height="4.2" rx=".6" fill="#C08A2E"/></svg>
+        已置顶 2 <span class="dotline"></span> 收起 ▴
+      </div>
+    </div>
+    <div class="pills">
+      <span class="ticket" title="另有 2 张已选卡被当前筛选藏起来">✓ <b>3</b><i class="hid on"></i></span>
+      <div class="pill"><span class="g">⧉</span><span class="t">合并复制</span></div>
+      <div class="pill"><span class="g">⇩</span><span class="t">合并粘贴</span></div>
+      <div class="pill"><span class="g">◈</span><span class="t">为所选添加分类</span></div>
+      <div class="pill danger"><span class="g">✕</span><span class="t">删除所选</span></div>
+      <div class="pill"><span class="g">⊘</span><span class="t">取消所有选中项</span></div>
+    </div>
+  </div>
+  <div class="stage-cap"><span>文字态整排 526，右缘 538 仍在牌左缘 561 之左；窄屏就把文字收进悬停气泡，形状不变。</span><span>1:1</span></div>
+</section>
+
+<section>
+  <h2 class="sec">2 · 已选卡右键：同一套便签，换五行 <em>1:1</em></h2>
+  <p class="sub">右键已选卡出左边这份（5 行 + 1 条虚线，196 × 183）；右键未选卡仍是右边原来的单卡菜单，且不改动当前选中。</p>
+
+  <div class="menus">
+    <div class="menu-col">
+      <div class="menu">
+        <div class="pc"></div>
+        <div class="row hot"><span class="g">⧉</span>合并复制<span class="k">3 项</span></div>
+        <div class="row"><span class="g">⇩</span>合并粘贴</div>
+        <div class="row"><span class="g">◈</span>为所选添加分类</div>
+        <div class="row danger"><span class="g">✕</span>删除所选</div>
+        <div class="div"></div>
+        <div class="row"><span class="g">⊘</span>取消所有选中项</div>
+      </div>
+      <div class="menu-cap">已选卡 · 5 行 / 183 高</div>
+    </div>
+
+    <div class="menu-col">
+      <div class="menu">
+        <div class="pc"></div>
+        <div class="row"><span class="g">⧉</span>复制<span class="k">↵</span></div>
+        <div class="row"><span class="g">⌕</span>预览</div>
+        <div class="row"><span class="g">★</span>收藏</div>
+        <div class="row"><span class="g"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.6h5.6L8 4.6l1.9 1.9H2.1L4 4.6z" fill="#C08A2E"/><rect x="5.4" y="6.6" width="1.2" height="4.2" rx=".6" fill="#C08A2E"/></svg></span>置顶</div>
+        <div class="row"><span class="g">＋</span>添加备注</div>
+        <div class="row"><span class="g">✎</span>编辑内容</div>
+        <div class="div"></div>
+        <div class="row"><span class="g">◈</span>添加到分类</div>
+        <div class="row danger"><span class="g">✕</span>删除<span class="k">Del</span></div>
+      </div>
+      <div class="menu-cap">未选卡 · 原菜单不动</div>
+    </div>
+
+    <div style="flex:1">
+      <table class="grid" style="margin-top:0">
+        <tr><th>项</th><th>做法</th></tr>
+        <tr><td>合并复制 / 合并粘贴</td><td>按当前可见顺序合并；规则见第 3 节</td></tr>
+        <tr><td>为所选添加分类</td><td>复用分类弹窗（<code>catpick.rs</code>），选完对全部选中项写同一个分类</td></tr>
+        <tr><td>删除所选</td><td>走现有批量删除，删完清空选中，出结果票</td></tr>
+        <tr><td>取消所有选中项</td><td>只清选中，<b>不退出</b>多选模式</td></tr>
+        <tr><td>键盘</td><td>↑↓ 选行、↵ 执行、Del = 删除所选、Esc 关菜单</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2 class="sec">3 · 合并时类型混搭怎么办</h2>
+  <p class="sub">一句话规则：<b>只要选中里有能落成文件的卡（文件卡 / 图片卡），主格式就是 <span class="fmt">CF_HDROP</span>；纯文字类才是文本。</b>顺序一律按当前可见顺序，不是点击顺序。</p>
+
+  <table class="grid">
+    <tr><th>选中构成</th><th>主格式</th><th>附带</th><th>细节</th></tr>
+    <tr>
+      <td><div class="chips"><span class="chip c-text">文字</span><span class="chip c-link">链接</span><span class="chip c-color">颜色</span></div></td>
+      <td><span class="fmt">CF_UNICODETEXT</span></td>
+      <td>—</td>
+      <td>逐条换行、条间空一行；颜色写 <code>#RRGGBB</code>；完全相同去重；上限 200,000 字符</td>
+    </tr>
+    <tr>
+      <td><div class="chips"><span class="chip c-file">文件</span><span class="chip c-dir">文件夹</span></div></td>
+      <td><span class="fmt">CF_HDROP</span></td>
+      <td>有文字卡时带文本</td>
+      <td>路径按顺序展开、去重；文件夹保留为目录项；≤1000 项</td>
+    </tr>
+    <tr>
+      <td><div class="chips"><span class="chip c-image">图片 ×1</span></div></td>
+      <td><span class="fmt">CF_DIB</span></td>
+      <td>—</td>
+      <td>与现在单击复制图片完全一致</td>
+    </tr>
+    <tr>
+      <td><div class="chips"><span class="chip c-image">图片 ×n</span><span class="chip c-file">文件</span></div></td>
+      <td><span class="fmt">CF_HDROP</span></td>
+      <td>有文字卡时带文本</td>
+      <td>图片按落盘文件 <code>images/&lt;sha&gt;/&lt;sha&gt;.webp</code> 当文件项；<b>不做长图拼接</b></td>
+    </tr>
+    <tr>
+      <td><div class="chips"><span class="chip c-image">图片</span><span class="chip c-file">文件</span><span class="chip c-text">文字</span></div></td>
+      <td><span class="fmt">CF_HDROP</span></td>
+      <td><span class="fmt">CF_UNICODETEXT</span></td>
+      <td>两类文件按可见顺序排；文字作为第二格式，粘到记事本也拿得到</td>
+    </tr>
+  </table>
+
+  <div class="note" style="margin-top:12px">
+    <b>合并粘贴</b> = 同一份合并内容 + 向「呼出绳子前的那个前台窗口」注入 <code>Ctrl+V</code>：先抬一遍 Ctrl/Alt/Shift（防止热键的修饰键还压着），再 Ctrl↓ V↓ V↑ Ctrl↑。
+    目标窗口不可用（桌面/绳子自己）时只复制并出票说明。<b>和快捷粘贴共用同一个粘贴函数</b>。
+  </div>
+</section>
+
+<section>
+  <h2 class="sec">4 · 快捷粘贴：卡面只升格“序号”，不写组合键 <em>1:1</em></h2>
+  <p class="sub">槽位 = 当前可见顺序的第 1–9 张，与分页无关；被折叠的置顶卡不占槽（封套不是卡片）。<b>卡面不出现 Ctrl/Alt/Shift</b>：前九张只把右上角序号换成键帽，第 10 张起仍是原来的灰底小徽标；组合键在设置页，悬停 300ms 出气泡。</p>
+
+  <div class="slots-stage">
+    <svg style="position:absolute;left:0;top:0;width:1200px;height:120px" viewBox="0 0 1200 120" aria-hidden="true">
+      <path d="M0 40 C 400 66, 800 66, 1200 40" fill="none" stroke="#AC9E9D" stroke-width="3" stroke-linecap="round"/>
+    </svg>
+    <div class="slot-card" style="left:24px; top:44px;"><div class="clip"></div><div class="capnum">1</div><span class="l"></span><span class="l l2"></span><span class="l l3"></span></div>
+    <div class="slot-card" style="left:152px; top:49px;"><div class="clip"></div><div class="capnum">2</div><span class="l"></span><span class="l l2"></span></div>
+    <div class="slot-card" style="left:280px; top:52px;"><div class="clip"></div><div class="capnum">3</div><span class="l"></span><span class="l l2"></span><span class="l l3"></span></div>
+    <div class="slot-card" style="left:408px; top:52px;"><div class="clip"></div><div class="capnum">4</div><span class="l"></span><span class="l l2"></span></div>
+    <div class="slot-card" style="left:536px; top:49px;"><div class="clip"></div><div class="capnum">5</div><span class="l"></span></div>
+    <div class="slot-card" style="left:664px; top:44px;"><div class="clip"></div><div class="capnum">6</div><span class="l"></span><span class="l l2"></span></div>
+    <div class="slot-card" style="left:792px; top:37px;"><div class="clip"></div><div class="capnum">7</div><span class="l"></span></div>
+    <div class="slot-card" style="left:920px; top:28px;"><div class="clip"></div><div class="capnum">8</div><span class="l"></span><span class="l l2"></span></div>
+    <div class="slot-card" style="left:1048px; top:18px;"><div class="clip"></div><div class="capnum">9</div><span class="l"></span></div>
+
+    <!-- 第二行：悬停态 + 10+ 对照 + 说明 -->
+    <div class="slot-card hov" style="left:24px; top:150px; width:180px; height:150px; box-shadow:0 1px 2px rgba(62,52,46,.06), 0 8px 18px rgba(62,52,46,.10), 0 0 0 2px rgba(192,53,43,.25);">
+      <div class="clip"></div>
+      <div class="capnum">3</div>
+      <div style="position:absolute; right:6px; top:6px; width:24px; height:24px; border-radius:999px; background:#fff; box-shadow:var(--shadow-soft); display:flex; align-items:center; justify-content:center; font-size:11px; color:#6B6763;">✕</div>
+      <div style="position:absolute; left:10px; top:44px; right:10px; font-size:10px; color:#4C4844; line-height:1.6;">悬停：键帽不消失，左移到 ✕ 左边并下沉 1px</div>
+      <div style="position:absolute; left:10px; top:112px; padding:3px 7px; border-radius:6px; background:#2A2826; color:#fff; font-family:var(--mono); font-size:10px; white-space:nowrap;">Ctrl+Alt+3 · 快捷粘贴第 3 张</div>
+    </div>
+
+    <div class="slot-card" style="left:224px; top:150px; width:180px; height:150px;">
+      <div class="clip"></div>
+      <div class="num">12</div>
+      <div style="position:absolute; left:10px; top:52px; right:10px; font-size:10px; color:#6B6763; line-height:1.6;">第 10 张起：18×18 灰底徽标，无键程、无热键、悬停照旧隐藏</div>
+    </div>
+
+    <div style="position:absolute; left:436px; top:154px; width:736px; font-size:11px; color:#6B6763; line-height:2;">
+      按下就是「写剪贴板 + 直接粘贴」；不足 9 张时多出来的槽按了没反应、不出票。<br>
+      折叠置顶时：封套占第 1 格但不是卡片 → 槽 1 变成后面第一张普通卡；展开后槽位回到置顶卡。<br>
+      键帽跟着可见顺序重编号（折叠 / 切类型 / 切分类 / 切日期 / 开只看收藏都会换卡）；多选模式内与已选卡上不画。<br>
+      设置里改的是组合键，不改键帽位置；逐卡自定义时键帽上的数字仍是「第 N 张」，不是按键本身。
+    </div>
+  </div>
+
+  <div class="note" style="margin-top:12px">
+    <b>为什么是键帽</b>：卡面已经有夹子、编号、分类、备注、来源、四角按钮与角标；再塞一行 <code>Ctrl+Alt+N</code> 会糊成一片。键帽是“按一下会发生什么”的通用符号，跟设置页那排键帽同一套造型，一眼能连起来。
+    <b>尺寸</b>：键帽 24×24、圆角 6、1px 边 <code>#CFC9C4</code>、下沿 <code>0 2px 0</code> 键程、等宽 12px/600；悬停左移到 <code>right 36 / top 2</code> 并下沉 1px（键程被吃掉）；10+ 的 18×18 徽标一行代码不动。
+  </div>
+
+  <h3 class="sub2">设置「呼出与快捷键」新增的一段</h3>
+  <div class="set-mini">
+    <div class="paper" style="width:430px">
+      <h4>统一修饰键（默认）</h4>
+      <p>只配 Ctrl / Alt / Shift，数字 1–9 固定。默认 Ctrl+Alt，避开浏览器的 Ctrl+1–9。</p>
+      <div class="mods">
+        <button class="mod on">Ctrl</button>
+        <button class="mod on">Alt</button>
+        <button class="mod">Shift</button>
+      </div>
+      <div class="caprow">
+        <span class="cap">Ctrl</span><span class="cap">Alt</span><span class="cap">1</span>
+        <span style="color:#6B6763; font-size:11px">…</span>
+        <span class="cap">Ctrl</span><span class="cap">Alt</span><span class="cap">9</span>
+      </div>
+    </div>
+    <div class="paper" style="flex:1">
+      <h4>逐卡自定义</h4>
+      <p>九张各配一颗：至少一个 Ctrl/Alt/Shift（最多三个）+ 一个其它键；与呼出键或别的槽重复就标红。</p>
+      <div class="slotgrid">
+        <div class="slotcell"><span class="n">第 1 张</span><span class="cap">Ctrl</span><span class="cap">1</span></div>
+        <div class="slotcell"><span class="n">第 2 张</span><span class="cap">Ctrl</span><span class="cap">2</span></div>
+        <div class="slotcell"><span class="n">第 3 张</span><span class="cap">Shift</span><span class="cap">F5</span></div>
+        <div class="slotcell"><span class="n">第 4 张</span><span class="cap">Alt</span><span class="cap">Q</span></div>
+        <div class="slotcell"><span class="n">第 5 张</span><span class="cap">Ctrl</span><span class="cap">Alt</span><span class="cap">5</span></div>
+        <div class="slotcell"><span class="n">第 6 张</span><span class="bad">注册失败</span></div>
+        <div class="slotcell"><span class="n">第 7 张</span><span class="cap">Ctrl</span><span class="cap">7</span></div>
+        <div class="slotcell"><span class="n">第 8 张</span><span class="cap">Ctrl</span><span class="cap">8</span></div>
+        <div class="slotcell"><span class="n">第 9 张</span><span class="cap">Ctrl</span><span class="cap">9</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="stage-cap"><span>这一段 1:1 也在 <code>settings.html</code> 的「呼出与快捷键」页里（可切两种模式、开关会灰掉整段）。</span><span>键帽沿用本页 <code>.cap</code> / 木夹造型</span></div>
+</section>
+
+<section>
+  <h2 class="sec">5 · 数值与交接</h2>
+  <table class="grid">
+    <tr><th>项</th><th>值</th><th>文件</th></tr>
+    <tr><td>多选按钮</td><td><code>left 132 / top 14 / h 24 / px 8</code>，图标 12 + 6 + 11px 文字 ≈ 56 宽；激活强调色实底</td><td><code>line/render.rs</code>（左上角）</td></tr>
+    <tr><td>展开 / 收起</td><td>多选右侧 4px，文字在左、10×10 箭头在右，≈ 52 宽；仅多选开启时画</td><td><code>line/render.rs</code></td></tr>
+    <tr><td>置顶胶囊</td><td><code>left 12</code>，最宽 116px；<code>board_left &lt; 132</code> 时使用紧凑态</td><td><code>line/top.rs:153</code></td></tr>
+    <tr><td>胶囊排</td><td><code>left 12 / top 46</code>，h 24、间距 6；文字态实测 526；图标态 185；窗宽 ≥1460 才摆文字态</td><td><code>line/render.rs</code></td></tr>
+    <tr><td>选中态</td><td>卡外 2px 等宽红框、内缩 3px 的 4px 强调线与 18×18 勾；夹子盖住红线，编号徽标隐藏</td><td><code>line/cards.rs</code></td></tr>
+    <tr><td>序号键帽</td><td>1–9：<b>24×24</b> 白面 + 1px 边 <code>#CFC9C4</code> + 下沿 <code>0 2px 0</code> 键程 + 等宽 12px/600；悬停 <code>right 36 / top 2</code> 并下沉 1px，300ms 气泡给当前组合键。10+ 仍 18×18 灰底徽标</td><td><code>line/cards.rs</code> + <code>render.rs</code>（传槽号）</td></tr>
+    <tr><td>已选菜单</td><td>196 宽 / 行 32 / 5 行 + 1 虚线 = <b>183</b> 高</td><td><code>line/menu.rs</code></td></tr>
+    <tr><td>热键 ID</td><td>1 = 呼出，2–10 = 槽 1–9；逐槽独立失败</td><td><code>platform/hotkey.rs</code></td></tr>
+    <tr><td>槽位快照</td><td>9 × <code>Option&lt;u64&gt;</code> 全局快照，每次重算可见列表时写；封套不写</td><td>新增 <code>clipboard/quick.rs</code></td></tr>
+    <tr><td>粘贴注入</td><td>先抬 Ctrl/Alt/Shift → Ctrl↓ V↓ V↑ Ctrl↑；目标窗口不可用则只复制</td><td>新增 <code>platform/paste.rs</code></td></tr>
+    <tr><td>设置字段</td><td><code>quick_paste</code>(true) / <code>quick_paste_mode</code>(uniform) / <code>quick_mods</code>(3=Ctrl+Alt) / <code>quick_keys</code>([Ctrl+Alt+1..9])</td><td><code>storage/mod.rs</code></td></tr>
+  </table>
+
+  <h3 class="sub2">本稿不含</h3>
+  <ul class="tight">
+    <li>拖框选择、长图拼接、批量收藏（不在需求五项里）。</li>
+    <li>任何数据表改动（本次不动库）。</li>
+    <li>底栏旧多选按钮组的下线代码——方案里建议下线，等主人拍。</li>
+  </ul>
+</section>
+
+<footer>ClipLine-GPUI · 设计稿只用于方案评审与交接，不参与 UI 验收 · 尺寸与数值以实时代码为准。</footer>
+</div>
+
+<script>
+  const stage = document.getElementById('stage');
+  const multiBtn = document.getElementById('multiBtn');
+  const foldBtn = document.getElementById('foldBtn');
+  const foldText = document.getElementById('foldText');
+  const foldChev = document.getElementById('foldChev');
+  const pills = document.getElementById('pills');
+  const selCount = document.getElementById('selCount');
+  const hiddenNote = document.getElementById('hiddenNote');
+  const cards = Array.from(stage.querySelectorAll('.card'));
+
+  let multi = false;
+  let open = false;
+  let filter = 'all';
+
+  function selected() {
+    return cards.filter(c => c.classList.contains('on'));
+  }
+
+  function sync() {
+    stage.classList.toggle('multi', multi);
+    multiBtn.classList.toggle('on', multi);
+    multiBtn.setAttribute('aria-pressed', String(multi));
+    foldBtn.hidden = !multi;
+    open = multi && open;
+    foldBtn.setAttribute('aria-expanded', String(open));
+    pills.hidden = !(multi && open);
+    foldText.textContent = open ? '收起' : '展开';
+    foldChev.textContent = open ? '▴' : '▾';
+    const n = selected().length;
+    selCount.textContent = String(n);
+    // 被当前筛选隐藏掉的已选卡数量（演示：只看文字/只看图片）
+    let hidden = 0;
+    if (filter === 'text') hidden = selected().filter(c => c.dataset.kind !== 'text').length;
+    if (filter === 'image') hidden = selected().filter(c => c.dataset.kind !== 'image').length;
+    hiddenNote.classList.toggle('on', hidden > 0);
+    hiddenNote.title = hidden > 0 ? hidden + ' 张在其它筛选下' : '';
+    document.getElementById('pills').title = hidden > 0 ? hidden + ' 张已选卡被当前筛选藏起来' : '';
+    stage.classList.toggle('filtered', filter !== 'all');
+    cards.forEach(c => {
+      c.classList.remove('dim', 'hide');
+      if (filter !== 'all' && c.dataset.kind !== filter) {
+        c.classList.add(filter === 'all' ? '' : 'dim');
+      }
+    });
+  }
+
+  multiBtn.addEventListener('click', () => { multi = !multi; if (multi) open = true; sync(); });
+  multiBtn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); multi = !multi; if (multi) open = true; sync(); }
+  });
+  foldBtn.addEventListener('click', () => { if (!multi) return; open = !open; sync(); });
+
+  cards.forEach(card => {
+    card.addEventListener('click', () => {
+      if (!multi) return;
+      card.classList.toggle('on');
+      sync();
+    });
+  });
+
+  const demoAll = document.getElementById('demoAll');
+  const demoText = document.getElementById('demoText');
+  const demoImage = document.getElementById('demoImage');
+  function pickFilter(kind, btn) {
+    filter = kind;
+    [demoAll, demoText, demoImage].forEach(b => b.classList.toggle('on', b === btn));
+    sync();
+  }
+  demoAll.addEventListener('click', () => pickFilter('all', demoAll));
+  demoText.addEventListener('click', () => pickFilter('text', demoText));
+  demoImage.addEventListener('click', () => pickFilter('image', demoImage));
+
+  sync();
+</script>
+</body>
+</html>

@@ -138,6 +138,7 @@ app → platform（窗口置顶/托盘）单向
 - **设置窗是独立任务栏窗口**：客户区不留系统边框（`WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX`），最小化和任务栏恢复都回到同一扇窗，不再靠托盘或齿轮兜底；绿点最大化取当前显示器 `rcWork` 当外框，避开任务栏，还原用进入最大化前的完整矩形；拖边按绘制帧采样光标，不用固定 16ms 轮询；「取消」还原打开时的设置快照并同步热键、开机启动与通知开关，已确认的数据操作不撤销。详见 IMPLEMENTATION 16.47–16.48。
 
 - **卡片置顶与收藏独立**：`storage/db/item.rs` 管理 `item_top`，`clipboard/mod.rs` 按置顶时间与入库时间维护同口径顺序。`line/top.rs` 管理折叠、封套与复制后的定位；`line/render.rs` 分开统计实际条数与分页格数。
+- **快捷粘贴与多选**：`platform/hotkey.rs` 用 ID 1（呼出）+ 2–10（槽 1–9）逐槽注册，失败只标记该槽；槽位由 `line/mod.rs` 写进可见列表快照（只收真卡片，封套不占槽）。`line/multi.rs` 管多选状态、左上工具条与五项动作，`clipboard/selection.rs` 管合并组装（文件/混合图片 → `CF_HDROP`，纯文字类 → `CF_UNICODETEXT`）；合并与快捷粘贴走同一个后台队列与粘贴注入，目标窗口不合格时只复制。复制只计数与记时，不改 `item.rev` / `item.updated_at`。
 
 ## 5. 模块路径变化（本次唯一接口层面的影响）
 

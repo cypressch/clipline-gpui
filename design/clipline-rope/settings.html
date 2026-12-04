@@ -784,6 +784,51 @@
   .btn.ghost { background: #F1EDEA; color: var(--ink-2); }
   .btn.primary { background: var(--primary); color: #fff; box-shadow: 0 2px 6px rgba(192,53,43,.30); }
   .btn.primary:hover { background: var(--primary-deep); }
+  /* ── 快捷粘贴（呼出与快捷键页新增段）─────────────── */
+  .qp { margin-top: 22px; padding-top: 18px; border-top: 1px dashed rgba(217, 212, 208, .9); }
+  .qp-body { transition: opacity .16s ease; }
+  .qp-body.dim { opacity: .5; pointer-events: none; }
+  .qp-mods { display: flex; gap: 6px; }
+  .qp-mod {
+    height: 28px; padding: 0 14px;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    font-family: var(--mono); font-size: var(--fs-12); color: var(--ink-2);
+    cursor: pointer;
+    transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+  }
+  .qp-mod:hover { border-color: var(--rope); background: #FFFDFB; }
+  .qp-mod.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .qp-shelf {
+    position: relative; margin-top: 10px;
+    padding: 18px 14px 12px;
+    border-radius: var(--r-md);
+    background: linear-gradient(180deg, #FFFDFB 0%, #FCF8F5 100%);
+    border: 1px solid var(--line-strong);
+  }
+  .qp-rope {
+    position: absolute; left: 18px; right: 18px; top: 24px; height: 1px;
+    background: linear-gradient(90deg, rgba(172,158,157,0), rgba(172,158,157,.85) 8%, rgba(172,158,157,.85) 92%, rgba(172,158,157,0));
+  }
+  .qp-caps { position: relative; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 2px; }
+  .qp-caps .cap { box-shadow: 0 2px 0 var(--line), 0 3px 6px rgba(62,52,46,.10); }
+  .qp-plus { height: 28px; display: grid; place-items: center; font-family: var(--mono); font-size: var(--fs-11); color: var(--muted); padding: 0 1px; }
+  .qp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+  .qp-cell {
+    height: 54px; padding: 0 10px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: #FFFDFB;
+    border: 1px solid var(--line);
+    border-radius: var(--r-xs);
+  }
+  .qp-cell .n { font-size: var(--fs-11); color: var(--muted); white-space: nowrap; }
+  .qp-cell .caps { display: flex; gap: 3px; align-items: center; }
+  .qp-cell .cap { min-width: 26px; height: 24px; padding: 0 7px; font-size: 10.5px; box-shadow: 0 1px 0 var(--line); }
+  .qp-cell .cap.pick { background: var(--primary-soft); border-color: rgba(192,53,43,.5); color: var(--primary-deep); line-height: 1; }
+  .qp-cell .bad { font-size: 10px; color: var(--primary); }
+  .qp-cell.bad { border-color: rgba(192,53,43,.45); background: #FFF7F5; }
+  .qp-hint { margin-top: 10px; font-size: var(--fs-11); color: var(--muted); }
 </style>
 </head>
 <body>
@@ -1123,6 +1168,49 @@
         <div class="status" id="status" role="status" aria-live="polite">
           <span class="status-dot" id="statusDot" hidden></span>
           <span id="statusText"></span>
+        </div>
+
+        <!-- 快捷粘贴：绳上前九张各挂一颗热键 -->
+        <div class="qp" id="qpSection">
+          <div class="invoke-head">
+            <div class="invoke-head-main">
+              <div class="row-title">快捷粘贴</div>
+              <div class="row-desc">开着时绳上前九张各有一颗热键：按下就把它写进剪贴板并直接粘贴。</div>
+            </div>
+            <span class="toggle" role="switch" aria-checked="true" tabindex="0" aria-label="快捷粘贴" id="qpToggle"></span>
+          </div>
+
+          <div class="qp-body" id="qpBody">
+            <div class="opt-row">
+              <span class="opt-label">配置方式</span>
+              <div class="segmented" id="qpMode">
+                <button class="seg active" data-mode="uniform">统一修饰键</button>
+                <button class="seg" data-mode="custom">逐卡自定义</button>
+              </div>
+              <span class="opt-hint">统一模式只改修饰键、数字 1–9 固定；逐卡模式九张各配一颗，至少一个 Ctrl / Alt / Shift</span>
+            </div>
+
+            <div id="qpUniform">
+              <div class="opt-row">
+                <span class="opt-label">修饰键</span>
+                <div class="qp-mods" id="qpMods">
+                  <button class="qp-mod on" data-mod="Ctrl">Ctrl</button>
+                  <button class="qp-mod on" data-mod="Alt">Alt</button>
+                  <button class="qp-mod" data-mod="Shift">Shift</button>
+                </div>
+                <span class="opt-hint">至少 1 个、最多 3 个；默认 Ctrl+Alt，避开浏览器占用的 Ctrl+1–9</span>
+              </div>
+              <div class="qp-shelf">
+                <span class="qp-rope"></span>
+                <div class="qp-caps" id="qpUniformCaps"></div>
+              </div>
+            </div>
+
+            <div id="qpCustom" hidden>
+              <div class="qp-grid" id="qpCustomGrid"></div>
+              <div class="qp-hint">与呼出键或其它槽重复会标红并拒绝保存；小键盘数字不算 1–9。点一格改键，按 Esc 取消。</div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -2078,6 +2166,75 @@
         migDesc.textContent = '在 %APPDATA%\\com.clipline.app 找到 214 条卡片、63 张图片';
       }, 700);
     });
+
+    // ── 快捷粘贴（仅演示交互）──────────────────────────────
+    const qpToggle = document.getElementById('qpToggle');
+    const qpBody = document.getElementById('qpBody');
+    const qpMode = document.getElementById('qpMode');
+    const qpMods = document.getElementById('qpMods');
+    const qpUniform = document.getElementById('qpUniform');
+    const qpCustom = document.getElementById('qpCustom');
+    const qpUniformCaps = document.getElementById('qpUniformCaps');
+    const qpCustomGrid = document.getElementById('qpCustomGrid');
+
+    const qpCustomKeys = [
+      ['Ctrl', '1'], ['Ctrl', '2'], ['Shift', 'F5'],
+      ['Alt', 'Q'], ['Ctrl', 'Alt', '5'], null,
+      ['Ctrl', '7'], ['Ctrl', '8'], ['Ctrl', '9'],
+    ];
+    let qpModeName = 'uniform';
+
+    const qpCap = (text, extra = '') => `<span class="cap${extra ? ' ' + extra : ''}">${text}</span>`;
+
+    function qpRenderUniform() {
+      const mods = Array.from(qpMods.querySelectorAll('.qp-mod.on')).map(b => b.textContent);
+      const modsHtml = mods.map(m => qpCap(m)).join('<span class="qp-plus">+</span>');
+      // 预览：修饰键只写一次，后面挂 1–9 九个数字帽（与真实行为一致：数字固定）。
+      const digits = [];
+      for (let i = 1; i <= 9; i += 1) digits.push(qpCap(String(i)));
+      qpUniformCaps.innerHTML = modsHtml + '<span class="qp-plus">+</span>' + digits.join('<span class="qp-plus">/</span>');
+    }
+
+    function qpRenderCustom() {
+      qpCustomGrid.innerHTML = qpCustomKeys.map((keys, i) => {
+        const caps = keys
+          ? keys.map(k => qpCap(k)).join('') + qpCap('改', 'pick')
+          : '<span class="bad">注册失败（可能被占用）</span>';
+        return `<div class="qp-cell${keys ? '' : ' bad'}"><span class="n">第 ${i + 1} 张</span><span class="caps">${caps}</span></div>`;
+      }).join('');
+    }
+
+    function qpSync() {
+      const on = !qpToggle.classList.contains('off');
+      qpBody.classList.toggle('dim', !on);
+      qpUniform.hidden = qpModeName !== 'uniform';
+      qpCustom.hidden = qpModeName !== 'custom';
+      if (qpModeName === 'uniform') qpRenderUniform(); else qpRenderCustom();
+    }
+
+    qpToggle.addEventListener('click', () => {
+      const on = !qpToggle.classList.contains('off');
+      qpToggle.classList.toggle('off', on);
+      qpToggle.setAttribute('aria-checked', String(!on));
+      qpSync();
+    });
+    qpMode.querySelectorAll('.seg').forEach(btn => {
+      btn.addEventListener('click', () => {
+        qpMode.querySelectorAll('.seg').forEach(b => b.classList.toggle('active', b === btn));
+        qpModeName = btn.dataset.mode;
+        qpSync();
+      });
+    });
+    qpMods.querySelectorAll('.qp-mod').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const on = qpMods.querySelectorAll('.qp-mod.on');
+        // 至少留一个修饰键：最后一个点不掉。
+        if (btn.classList.contains('on') && on.length === 1) return;
+        btn.classList.toggle('on');
+        qpRenderUniform();
+      });
+    });
+    qpSync();
   </script>
 </body>
 </html>
