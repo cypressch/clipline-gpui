@@ -88,11 +88,3 @@ pub fn set_note(item_id: u64, body: &str) {
         };
     }
 }
-
-/// 取一张卡片的备注（内存里有就用内存的，避免每帧查库）。
-pub fn note_of(item_id: u64) -> Option<String> {
-    let list = store().lock().unwrap();
-    list.iter()
-        .find(|item| item.id == item_id)
-        .and_then(|item| item.note.clone())
-}

@@ -156,7 +156,7 @@ fn toggle_line() {
     } else {
         // 跟随鼠标模式：每次呼出都挪到鼠标所在显示器的顶部。
         if crate::storage::load_settings().0.line_display == "cursor" {
-            if let Err(err) = crate::platform::win_frame::place_on_cursor_monitor(hwnd, 427.0) {
+            if let Err(err) = crate::platform::win_frame::place_on_cursor_monitor(hwnd, crate::line::scale::window_height()) {
                 eprintln!("移动绳子窗口失败：{err}");
             }
         }

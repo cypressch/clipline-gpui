@@ -243,12 +243,12 @@ impl Db {
             .ok()
     }
 
-    /// 全文搜索：正文或文件路径里含关键字，返回命中的 id（新的在前）。
+    /// 全文搜索：正文、摘要、文件路径或有效备注命中时返回 id（新的在前）。
     ///
     /// 用 `instr(lower(...), ...)` 而不是 `LIKE`，让 ASCII 大小写不敏感、
     /// 中文按字节相等（与之前内存里 `to_lowercase().contains()` 的口径一致）。
     pub fn search_ids(&self, query: &str, limit: usize) -> Vec<u64> {
-        let needle = query.trim().to_lowercase();
+        let needle = query.trim().to_ascii_lowercase();
         if needle.is_empty() {
             return Vec::new();
         }
@@ -259,7 +259,9 @@ impl Db {
                AND (instr(lower(text), ?1) > 0
                     OR instr(lower(preview), ?1) > 0
                     OR EXISTS (SELECT 1 FROM item_file f
-                               WHERE f.item_uid = item.uid AND instr(f.path_key, ?1) > 0))
+                               WHERE f.item_uid = item.uid AND instr(f.path_key, ?1) > 0)
+                    OR EXISTS (SELECT 1 FROM item_note n WHERE n.item_uid = item.uid
+                               AND n.deleted_at IS NULL AND instr(lower(n.body), ?1) > 0))
              ORDER BY ts DESC, id DESC LIMIT ?2",
         ) else {
             return Vec::new();
@@ -1043,10 +1045,12 @@ mod item_tests {
         let full = item.text.clone();
         db.insert_item(&mut item, &full).unwrap();
         assert_eq!(db.note_of(&item.uid).as_deref(), Some("这是备注"));
+        assert_eq!(db.search_ids("是备注", 100), vec![item.id]);
         let loaded = db.load_items_in(&root);
         assert_eq!(loaded[0].note.as_deref(), Some("这是备注"));
         db.delete_ids(&[11]);
         assert_eq!(db.note_of(&item.uid), None);
+        assert!(db.search_ids("是备注", 100).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

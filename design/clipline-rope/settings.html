@@ -734,6 +734,30 @@
     font-size: 11px; text-align: center; font-variant-numeric: tabular-nums;
   }
 
+  /* 动画帧率：绳上纸签 + 小木夹（与实现一致） */
+  .fps-chips { position: relative; display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; }
+  .fps-chips::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 2px; background: var(--rope); }
+  .fps-chips .chip {
+    position: relative; margin-top: 3px; height: 25px; padding: 0 8px;
+    display: inline-flex; align-items: center; border: 1px solid var(--line-strong);
+    border-radius: 4px; background: #fff; font-size: 12px; color: var(--ink); cursor: pointer;
+  }
+  .fps-chips .chip::before {
+    content: ""; position: absolute; left: 9px; top: -6px; width: 9px; height: 7px;
+    border-radius: 2px; background: #C9BFAE;
+  }
+  .fps-chips .chip.active { border-color: var(--primary); background: rgba(192,53,43,.10); font-weight: 600; }
+  .fps-chips .chip.active::before { background: var(--primary); }
+  .fps-chips .chip:hover { border-color: var(--rope); }
+  /* 卡片缩放：滑杆 + 刻度 + 1% 步进钮 */
+  .scale-row { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+  .scale-row .line { display: flex; align-items: center; gap: 8px; }
+  .scale-ticks { display: flex; justify-content: space-between; width: 240px; margin: 0 66px 0 32px; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .step-btn { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line-strong); border-radius: 12px; background: #fff; font-size: 13px; color: var(--ink-2); cursor: pointer; user-select: none; }
+  .step-btn:hover { border-color: var(--rope); background: #FFFDFB; }
+  .reset-link { font-size: 11.5px; color: var(--muted); text-decoration: underline dotted; cursor: pointer; }
+  .inline-note { width: 100%; font-size: 11px; color: var(--muted); margin-top: 5px; }
+
   /* 字体下拉：可搜索 */
   .font-picker { position: relative; margin-top: 10px; width: 280px; }
   .font-trigger {
@@ -922,6 +946,42 @@
           </div>
           <div class="row-control">
             <div class="select"><span>跟随鼠标</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10l5 5 5-5"/></svg></div>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="row-main">
+            <div class="row-title">动画帧率限制</div>
+            <div class="row-desc">限制呼出、收回和其他动画的帧率；也可跟随当前屏幕。输入事件与窗口首帧不受影响。</div>
+          </div>
+          <div class="row-control">
+            <div class="fps-chips" id="fpsChips">
+              <button class="chip active" data-fps="60">60</button>
+              <button class="chip" data-fps="90">90</button>
+              <button class="chip" data-fps="120">120</button>
+              <button class="chip" data-fps="screen">屏幕刷新率</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="row-main">
+            <div class="row-title">卡片缩放</div>
+            <div class="row-desc">拖动改变晾衣绳上卡片的大小；底栏胶囊、左上按钮与右键菜单不跟着变。范围 80%–150%，100% 以上覆盖窗会跟着变高。</div>
+          </div>
+          <div class="row-control">
+            <div class="scale-row">
+              <div class="line">
+                <span class="step-btn" id="cardScaleMinus" title="−1%">−</span>
+                <div class="rope-slider">
+                  <input type="range" min="80" max="150" step="1" value="100" id="cardScale" aria-label="卡片缩放">
+                  <span class="slider-val" id="cardScaleVal">100%</span>
+                </div>
+                <span class="step-btn" id="cardScalePlus" title="+1%">+</span>
+                <span class="reset-link" id="cardScaleReset">恢复默认</span>
+              </div>
+              <div class="scale-ticks"><span>80</span><span>100</span><span>150</span></div>
+            </div>
           </div>
         </div>
 
@@ -1723,6 +1783,31 @@
     const dockOpacity = document.getElementById('dockOpacity');
     const dockOpacityVal = document.getElementById('dockOpacityVal');
     dockOpacity.addEventListener('input', () => { dockOpacityVal.textContent = dockOpacity.value + '%'; });
+
+    // 卡片缩放：滑杆 / 1% 步进 / 双击回 100（演示只改数值）
+    const cardScale = document.getElementById('cardScale');
+    const cardScaleVal = document.getElementById('cardScaleVal');
+    const syncScale = () => { cardScaleVal.textContent = cardScale.value + '%'; };
+    cardScale.addEventListener('input', syncScale);
+    cardScaleVal.addEventListener('dblclick', () => { cardScale.value = 100; syncScale(); });
+    document.getElementById('cardScaleMinus').addEventListener('click', () => {
+      cardScale.value = Math.max(80, parseInt(cardScale.value, 10) - 1); syncScale();
+    });
+    document.getElementById('cardScalePlus').addEventListener('click', () => {
+      cardScale.value = Math.min(150, parseInt(cardScale.value, 10) + 1); syncScale();
+    });
+    document.getElementById('cardScaleReset').addEventListener('click', () => {
+      cardScale.value = 100; syncScale();
+    });
+
+    // 动画帧率：四张纸签互斥
+    const fpsChips = Array.from(document.querySelectorAll('#fpsChips .chip'));
+    fpsChips.forEach((chip) => {
+      chip.addEventListener('click', () => {
+        fpsChips.forEach((c) => c.classList.remove('active'));
+        chip.classList.add('active');
+      });
+    });
 
     // 通知与音效页（仅演示）：位置九宫格、开关、音量、重扫。
     const notifyPage = document.getElementById('pageNotify');

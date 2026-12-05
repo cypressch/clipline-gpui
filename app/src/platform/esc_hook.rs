@@ -26,8 +26,19 @@ static PASTE_HELD: AtomicBool = AtomicBool::new(false);
 static SPACE_PREVIEW: AtomicBool = AtomicBool::new(false);
 /// Esc 请求：钩子线程只置位，由界面线程按图层从最上层开始关闭。
 static ESCAPE_PRESSED: AtomicBool = AtomicBool::new(false);
+static ESCAPE_HELD: AtomicBool = AtomicBool::new(false);
 /// 搜索框是否处于聚焦状态（由界面线程同步），聚焦时空格正常输入，不触发预览。
 static SEARCH_FOCUSED: AtomicBool = AtomicBool::new(false);
+static SEARCH_ACTIVE: AtomicBool = AtomicBool::new(false);
+static HIT_STEPS: AtomicI32 = AtomicI32::new(0);
+
+pub fn set_search_active(active: bool) {
+    SEARCH_ACTIVE.store(active, Ordering::Relaxed);
+}
+
+pub fn take_hit_steps() -> i32 {
+    HIT_STEPS.swap(0, Ordering::Relaxed)
+}
 /// 右键菜单是否打开：打开期间 ↑↓ / ↵ / Del 归菜单，不再传给前台程序。
 static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 /// 菜单按键请求（虚拟键码，0 = 无）：钩子线程写入，界面线程在 render 里取走。
@@ -92,7 +103,7 @@ fn cursor_over_rope(hwnd: HWND) -> bool {
 /// 尝试收起绳子；返回是否真的收起了（用来决定要不要吞掉这次按键）。
 fn hide_rope_if_visible() -> bool {
     let raw = hotkey::line_hwnd();
-    if raw == 0 {
+    if raw == 0 || !crate::platform::win_frame::rope_intent_shown() {
         return false;
     }
     let hwnd = HWND(raw as *mut core::ffi::c_void);
@@ -110,6 +121,11 @@ fn hide_rope_if_visible() -> bool {
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 && matches!(wparam.0 as u32, WM_KEYDOWN | WM_KEYUP) {
         let key = (*(lparam.0 as *const KBDLLHOOKSTRUCT)).vkCode;
+        if key == u32::from(VK_ESCAPE.0) && wparam.0 as u32 == WM_KEYUP
+            && ESCAPE_HELD.swap(false, Ordering::Relaxed)
+        {
+            return LRESULT(1);
+        }
         if key == u32::from(VK_V.0) || key == u32::from(VK_INSERT.0) {
             if wparam.0 as u32 == WM_KEYUP {
                 PASTE_HELD.store(false, Ordering::Relaxed);
@@ -125,15 +141,17 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
     if code >= 0 && wparam.0 as u32 == WM_KEYDOWN {
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         if info.vkCode == VK_ESCAPE.0 as u32 {
-            // Esc 不再直接收起：交给界面线程按图层逐层关闭（预览 → 编辑 → 选择 → 收起绳子）。
-            let raw = hotkey::line_hwnd();
-            if raw != 0 {
-                let hwnd = HWND(raw as *mut core::ffi::c_void);
-                unsafe {
-                    if IsWindowVisible(hwnd).as_bool() {
-                        ESCAPE_PRESSED.store(true, Ordering::Relaxed);
-                    }
-                }
+            // 每次物理按下只关一层；不把同一个 Esc 交给输入框或前台程序。
+            let hwnd = HWND(hotkey::line_hwnd() as *mut core::ffi::c_void);
+            if ESCAPE_HELD.load(Ordering::Relaxed) {
+                return LRESULT(1);
+            }
+            if crate::preview::is_open()
+                || (crate::platform::win_frame::rope_intent_shown() && IsWindowVisible(hwnd).as_bool())
+            {
+                ESCAPE_HELD.store(true, Ordering::Relaxed);
+                ESCAPE_PRESSED.store(true, Ordering::Relaxed);
+                return LRESULT(1);
             }
         }
         // 空格：鼠标在绳子上且搜索框没聚焦时，请求预览并吞掉这次空格，
@@ -187,6 +205,20 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             || vk == VK_DELETE.0 as u32
         {
             MENU_KEY.store(vk as i32, Ordering::Relaxed);
+            return LRESULT(1);
+        }
+    }
+    if code >= 0 && wparam.0 as u32 == WM_KEYDOWN && SEARCH_ACTIVE.load(Ordering::Relaxed) {
+        let vk = (*(lparam.0 as *const KBDLLHOOKSTRUCT)).vkCode;
+        let hwnd = HWND(hotkey::line_hwnd() as *mut core::ffi::c_void);
+        if (vk == VK_UP.0 as u32 || vk == VK_DOWN.0 as u32)
+            && IsWindowVisible(hwnd).as_bool()
+            && (SEARCH_FOCUSED.load(Ordering::Relaxed) || cursor_over_rope(hwnd))
+            && GetAsyncKeyState(VK_CONTROL.0.into()) >= 0
+            && GetAsyncKeyState(VK_SHIFT.0.into()) >= 0
+            && GetAsyncKeyState(VK_MENU.0.into()) >= 0
+        {
+            HIT_STEPS.fetch_add(if vk == VK_UP.0 as u32 { -1 } else { 1 }, Ordering::Relaxed);
             return LRESULT(1);
         }
     }

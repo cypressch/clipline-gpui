@@ -43,7 +43,7 @@ mod text;
 use source::clipboard_source;
 // 全文按需读取与搜索放到 text.rs，这里继续对外 re-export，调用方路径不变。
 pub use organize::{
-    assign_category, categories, category_counts, create_category, delete_category, note_of,
+    assign_category, categories, category_counts, create_category, delete_category,
     reorder_categories, set_note, update_category,
 };
 pub use text::{backfill_thumbs, full_text, preview_text, search_ids};

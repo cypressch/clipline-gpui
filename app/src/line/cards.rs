@@ -6,6 +6,7 @@ use crate::clipboard;
 use crate::shell::theme::Palette;
 use crate::line::clip::{peg_at, ClipStyle};
 use crate::line::{fs, rs};
+use super::scale::cs;
 
 // ── 复制成功的提示（卡片正中的「绳子 + 夹子 + 纸片」）──
 //
@@ -156,6 +157,7 @@ pub(super) fn card(
     badge: usize,
     multi: bool,
     binding: Option<String>,
+    search_ticket: Option<(usize, bool, bool)>,
     corner_push: f32,
     x: Pixels,
     y: Pixels,
@@ -195,8 +197,8 @@ pub(super) fn card(
         .on_click(on_click)
         .left(x)
         .top(y)
-        .w(px(180.))
-        .h(px(204.))
+        .w(cs(180.))
+        .h(cs(204.))
         .bg(if missing { palette.panel } else { palette.card })
         .rounded_tl(rs(10.))
         .rounded_tr(rs(10.))
@@ -258,7 +260,19 @@ pub(super) fn card(
     if let Some(button) = top_button { element = element.child(button); }
 
     // 键帽保留并滑开，普通编号才在悬停时隐藏。
-    if !multi && let Some(binding) = binding {
+    if let Some((count, deep, active)) = search_ticket {
+        let amber = rgb(0xC08A2E);
+        if active { element = element.shadow(vec![BoxShadow::new(px(0.), px(0.), amber.into()).spread_radius(px(2.))]); }
+        if !multi {
+            element = element.child(div().absolute().right(px(8. + 28. * corner_push)).top(px(7.))
+                .w(px(36.)).h(px(18.)).rounded(px(4.)).border_1().border_color(amber)
+                .bg(palette.card).text_color(palette.ink).text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD)
+                .flex().items_center().justify_center().gap(px(3.))
+                .child(div().text_color(amber).child("⌕"))
+                .child(if count > 9 { "9+".into() } else { count.to_string() })
+                .children(deep.then(|| div().absolute().right(px(1.)).top(px(1.)).size(px(4.)).rounded_full().bg(amber))));
+        }
+    } else if !multi && let Some(binding) = binding {
         element = element.child(div().absolute().right(px(8. + 28. * corner_push))
             .top(px(7. - 4. * corner_push)).size(px(24.)).rounded(px(6.))
             .bg(rgb(0xFFFFFF)).border_1().border_color(rgb(0xCFC9C4))
@@ -442,8 +456,8 @@ pub(super) fn card(
                     .absolute()
                     .left(px(0.))
                     .top(px(0.))
-                    .w(px(180.))
-                    .h(px(204.))
+                    .w(cs(180.))
+                    .h(cs(204.))
                     .rounded_tl(rs(10.))
                     .rounded_tr(rs(10.))
                     .rounded_bl(rs(10.))

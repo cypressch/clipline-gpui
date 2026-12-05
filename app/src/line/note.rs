@@ -1,6 +1,9 @@
 //! 备注：纸底便签、卡下票根与添加/编辑弹窗。
 
+use std::ops::Range;
+
 use gpui_kit::component::input::Input;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::clipboard;
@@ -27,8 +30,30 @@ fn strip_fill(_palette: Palette) -> Rgba {
 }
 
 /// 卡片上的备注常驻展示，调用方过滤空备注。
-pub(crate) fn card_note(style: NoteStyle, body: &str, palette: Palette) -> Div {
-    let accent = palette.accent;
+pub(super) fn card_note(style: NoteStyle, body: &str, palette: Palette, needle: &str, hovered: bool, active: Option<usize>) -> Div {
+    use super::{scale::{cs, font}, search};
+    let hits = search::ranges(body, needle);
+    let searching = !needle.is_empty();
+    let has_hits = !hits.is_empty();
+    // 保持左右内边距不缩放，按实际卡宽和字号换算单行预算。
+    let max_w = match style { NoteStyle::Strip => STRIP_TEXT_W, NoteStyle::Stub => 150. };
+    let line_w = (cs(180.).as_f32() - (180. - max_w)) * 11. / font(11.).as_f32();
+    let target = active.or_else(|| hovered.then_some(0)).and_then(|i| hits.get(i));
+    let amber = rgb(0xC08A2E);
+    let one_line = || {
+        let (text, visible) = note_line(body, line_w, target);
+        let prefix = if visible.start > 0 { '…'.len_utf8() } else { 0 };
+        let spans = hits.iter().enumerate().filter_map(|(i, hit)| {
+            let start = hit.start.max(visible.start);
+            let end = hit.end.min(visible.end);
+            (start < end).then(|| {
+                let span = start - visible.start + prefix..end - visible.start + prefix;
+                (span, active == Some(i))
+            })
+        }).collect::<Vec<_>>();
+        search::marked_spans(text, spans, amber)
+    };
+    let accent = if hits.is_empty() { palette.accent } else { amber };
     let ink = palette.ink;
     match style {
         // 纸底便签在 22px 高的区域内只画一行，按像素宽度截断。
@@ -38,7 +63,7 @@ pub(crate) fn card_note(style: NoteStyle, body: &str, palette: Palette) -> Div {
                 .left(px(12.))
                 .right(px(12.))
                 .bottom(px(30.))
-                .h(px(22.))
+                .h(cs(22.))
                 .px(px(6.))
                 .flex()
                 .items_center()
@@ -68,16 +93,23 @@ pub(crate) fn card_note(style: NoteStyle, body: &str, palette: Palette) -> Div {
                         .flex_1()
                         .min_w(px(0.))
                         .overflow_hidden()
+                        .h(font(11.) * 1.35)
                         .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(fs(11.))
+                        .line_height(cs(13.))
+                        .text_size(font(11.))
                         .text_color(ink)
-                        .child(truncate_one_line(body, STRIP_TEXT_W)),
+                        .child(one_line()),
                 )
+                .children(has_hits.then(hit_fold))
         }
         // 卡下票根先于卡片绘制，上缘被卡片压住。
         NoteStyle::Stub => {
-            let (stub_text, lines) = wrap_by_width(body, 150.);
+            let (stub_text, lines) = if searching {
+                (one_line().into_any_element(), 1)
+            } else {
+                let (text, lines) = wrap_by_width(body, max_w);
+                (div().child(text).into_any_element(), lines)
+            };
             // 票根挂在纸下沿：卡片压住它上面 6px（top 198 / 卡片到 204），所以文字要从 8 开始，
             // 不然第一行会被卡片切掉 —— 之前只露一条细边、看着「极不明显」就是这个原因。
             // 厚度 = 8 + 行数×13 + 3：1 行 24、2 行 37（比稿的 30 厚，用户要更明显）。
@@ -105,11 +137,11 @@ pub(crate) fn card_note(style: NoteStyle, body: &str, palette: Palette) -> Div {
                 // 左右各收 4：票根比稿子的 164 更宽（172），文字一行能多放 1 个字。
                 .left(px(4.))
                 .right(px(4.))
-                .top(px(198.))
-                .h(px(stub_h))
-                .pt(px(8.))
+                .top(cs(198.))
+                .h(cs(stub_h))
+                .pt(cs(8.))
                 .pl(px(10.))
-                .pr(px(8.))
+                .pr(px(if searching { 10. } else { 8. }))
                 .bg(rgb(NOTE_PAPER))
                 .border_1()
                 .border_color(rgb(STUB_EDGE))
@@ -133,8 +165,11 @@ pub(crate) fn card_note(style: NoteStyle, body: &str, palette: Palette) -> Div {
                 .shadow(vec![BoxShadow::new(px(0.), px(6.), hsla(0., 0., 0., 0.10))
                     .blur_radius(px(12.))])
                 .child(knot(true))
-                .child(knot(false))
-                .child(div().overflow_hidden().child(stub_text))
+                .children((!has_hits).then(|| knot(false)))
+                .child(div().overflow_hidden().when(searching, |row| {
+                    row.whitespace_nowrap().text_size(font(11.)).line_height(cs(13.))
+                }).child(stub_text))
+                .children(has_hits.then(hit_fold))
         }
     }
 }
@@ -168,32 +203,78 @@ fn wrap_by_width(text: &str, max_w: f32) -> (String, usize) {
     (out, line)
 }
 
-/// 单行截断：按像素宽度累加，放不下就补「…」（便签条用）。
-///
-/// 与 `wrap_by_width` 同一套字宽口径（中文 11、ASCII 6），区别是这里绝不折行：
-/// 便签条只有 22px 高，一折行就会上下溢出错位。
-fn truncate_one_line(text: &str, max_w: f32) -> String {
-    let width = |c: char| if c.is_ascii() { 6. } else { 11. };
-    let mut out = String::new();
-    let mut used = 0.;
-    for ch in text.chars() {
-        let w = width(ch);
-        if used + w > max_w {
-            // 省略号本身也占地：放不下就先把尾部字删掉，保证整行不越界。
-            while let Some(last) = out.chars().next_back() {
-                if used + 11. <= max_w {
-                    break;
-                }
-                out.pop();
-                used -= width(last);
+/// 两层三角形画折痕，留空对角线外侧，不用方块盖纸。
+fn hit_fold() -> AnyElement {
+    canvas(
+        |bounds, _, _| {
+            let top_right = bounds.top_right();
+            let bottom_left = bounds.bottom_left();
+            let bottom_right = bounds.bottom_right();
+            let triangle = |tip| {
+                let mut path = PathBuilder::fill();
+                path.move_to(top_right);
+                path.line_to(tip);
+                path.line_to(bottom_left);
+                path.close();
+                path.build().ok()
+            };
+            let crease = point(bottom_right.x - px(2.), bottom_right.y - px(2.));
+            (triangle(bottom_right), triangle(crease))
+        },
+        |_, (edge, flap), window, _| {
+            if let Some(edge) = edge {
+                window.paint_path(edge, rgb(0xC08A2E));
             }
-            out.push('…');
-            return out;
+            if let Some(flap) = flap {
+                window.paint_path(flap, rgb(0xF6E2B8));
+            }
+        },
+    ).absolute().right(px(1.)).bottom(px(1.)).w(px(9.)).h(px(9.)).into_any_element()
+}
+
+const ELLIPSIS_W: f32 = 11.;
+
+/// 用原文区间保留 UTF-8 命中位置；控制空白替换成单字节空格，区间无需重算。
+fn note_line(text: &str, max_w: f32, hit: Option<&Range<usize>>) -> (String, Range<usize>) {
+    let width = |ch: char| if ch.is_ascii() { 6. } else { 11. };
+    let fit_end = |start: usize, mut used: f32| {
+        for (i, ch) in text[start..].char_indices() {
+            let w = width(ch);
+            if used + w > max_w {
+                let mut end = start + i;
+                for (j, last) in text[start..end].char_indices().rev() {
+                    if used + ELLIPSIS_W <= max_w {
+                        break;
+                    }
+                    used -= width(last);
+                    end = start + j;
+                }
+                return end;
+            }
+            used += w;
         }
-        out.push(ch);
-        used += w;
+        text.len()
+    };
+    let mut start = 0;
+    let mut end = fit_end(0, 0.);
+    if let Some(hit) = hit.filter(|hit| hit.end > end) {
+        // 只剪掉够露出命中末字的前文；如果关键词本身超宽，从关键词开头显示。
+        start = hit.start;
+        let mut used = text[hit.clone()].chars().map(width).sum::<f32>()
+            + if hit.end < text.len() { ELLIPSIS_W } else { 0. };
+        for (i, ch) in text[..hit.start].char_indices().rev() {
+            used += width(ch);
+            if used + if i > 0 { ELLIPSIS_W } else { 0. } > max_w {
+                break;
+            }
+            start = i;
+        }
+        end = fit_end(start, if start > 0 { ELLIPSIS_W } else { 0. });
     }
-    out
+    let line = text[start..end].replace(['\r', '\n', '\t'], " ");
+    let left = if start > 0 { "…" } else { "" };
+    let right = if end < text.len() { "…" } else { "" };
+    (format!("{left}{line}{right}"), start..end)
 }
 
 /// 备注输入条：贴在「被点的那张卡片」下沿（208×34），唯一的输入形态。
@@ -203,10 +284,10 @@ fn truncate_one_line(text: &str, max_w: f32) -> String {
 impl LineView {
     /// 打开备注输入条（已有备注就带出来）。
     pub(crate) fn open_note(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let body = clipboard::note_of(id).unwrap_or_default();
+        let body = self.items.iter().find(|item| item.id == id)
+            .and_then(|item| item.note.clone()).unwrap_or_default();
         self.note_target = Some(id);
         self.note_bounds = None;
-        self.note_at = Some(std::time::Instant::now());
         self.note_closing = None;
         self.note_saved = None;
         self.note_original = body.clone();
@@ -251,6 +332,7 @@ impl LineView {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.note = if body.is_empty() { None } else { Some(body) };
         }
+        self.refresh_search(cx);
         self.note_saved = Some(std::time::Instant::now());
         self.close_note(cx);
     }
@@ -292,8 +374,6 @@ impl LineView {
                 / 0.14)
                 .clamp(0., 1.);
             1. - t
-        } else if let Some(start) = self.note_at {
-            (start.elapsed().as_secs_f32() / 0.12).clamp(0., 1.)
         } else {
             1.
         };
@@ -307,12 +387,12 @@ impl LineView {
         let card_left = bounds.origin.x.as_f32();
         let card_top = bounds.origin.y.as_f32();
         let card_bottom = card_top + bounds.size.height.as_f32();
-        // 卡片 180 宽、条 208 宽：按卡左缘居中后再夹进窗口，左右各留 8。
-        let left = (card_left - (BAR_W - 180.) / 2.)
+        // 用当前卡宽居中，缩放后仍贴住被点的卡片。
+        let left = (card_left + (bounds.size.width.as_f32() - BAR_W) / 2.)
             .clamp(8., (width.as_f32() - BAR_W - 8.).max(8.));
-        // 下方空间不够（条高 + 间距 + 24）就翻到卡片上方。
+        // 下方放不下就翻到卡片上方，不压住底栏。
         let below = card_bottom + GAP;
-        let flip = below + BAR_H > height.as_f32() - 24.;
+        let flip = below + BAR_H > height.as_f32() - 45.;
         let top = if flip {
             card_top - GAP - BAR_H - 6.
         } else {
@@ -469,7 +549,30 @@ mod tests {
 mod line_tests {
     // 只测纯函数：按**像素宽度**折行（不是按字数）。
     use super::wrap_by_width;
-    use super::truncate_one_line;
+    use super::note_line;
+
+    fn truncate_one_line(text: &str, max_w: f32) -> String {
+        note_line(text, max_w, None).0
+    }
+
+    #[test]
+    fn visible_hit_keeps_the_same_text_and_ellipsis() {
+        let text = "甲乙丙丁戊己庚辛壬癸备注结尾";
+        let hit = text.find("庚辛").unwrap();
+        assert_eq!(note_line(text, 130., Some(&(hit..hit + "庚辛".len()))), note_line(text, 130., None));
+    }
+
+    #[test]
+    fn hidden_tail_hit_keeps_as_much_left_context_as_fits() {
+        let text = "甲乙丙丁戊己庚辛壬癸备注结尾";
+        let hit = text.find("结尾").unwrap();
+        assert_eq!(note_line(text, 130., Some(&(hit..text.len()))).0, "…戊己庚辛壬癸备注结尾");
+    }
+
+    #[test]
+    fn single_line_note_flattens_line_breaks() {
+        assert_eq!(truncate_one_line("前\r\n命中\t后", 130.), "前  命中 后");
+    }
 
     #[test]
     fn wraps_by_pixel_width_not_char_count() {
@@ -511,6 +614,7 @@ mod line_tests {
         // 放得下就原样、不加省略号。
         assert_eq!(truncate_one_line("DataGrip配置文件", 130.), "DataGrip配置文件");
         assert_eq!(truncate_one_line("密码", 130.), "密码");
+        assert_eq!(truncate_one_line("abcdef", 36.), "abcdef");
         // 短文本本来就不截。
         assert!(!truncate_one_line("一二三", 130.).contains('…'));
     }

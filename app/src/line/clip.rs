@@ -324,7 +324,7 @@ pub(super) fn peg(palette: Palette, style: ClipStyle) -> AnyElement {
 /// 夹子反向挪同样距离，看起来就是「纸在夹子里飘、夹子还咬在绳上」。
 pub(super) fn peg_at(palette: Palette, style: ClipStyle, keep: f32) -> AnyElement {
     // 180 宽卡片上的位置：居中（(180 - 17) / 2 = 81.5）。
-    peg_placed(palette, style, 81.5, keep)
+    peg_placed(palette, style, super::scale::cs(90.).as_f32() - 8.5, keep)
 }
 
 /// 把夹子摆到卡片的指定横向位置（更宽的卡片自己算，例如预览卡）。

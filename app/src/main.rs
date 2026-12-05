@@ -39,7 +39,7 @@ fn line_window_options(app: &mut App) -> WindowOptions {
         // 先按整屏宽、427 高给出初值，创建后再用 Win32 做帧边界补偿。
         window_bounds: Some(WindowBounds::Windowed(Bounds {
             origin: screen.origin,
-            size: size(screen.size.width, px(427.)),
+            size: size(screen.size.width, px(line::scale::window_height())),
         })),
         // 不要标题栏与系统装饰，做成覆盖层。
         titlebar: None,
@@ -165,7 +165,7 @@ fn run_app() {
         });
         // 覆盖层需要做像素级对齐。
         match handle.update(cx, |_root, window, _cx| {
-            win_frame::fit_client_to_monitor(window, 427.0)
+            win_frame::fit_client_to_monitor(window, line::scale::window_height())
         }) {
             Ok(Ok(())) => {}
             Ok(Err(err)) => eprintln!("窗口对齐失败：{err}"),

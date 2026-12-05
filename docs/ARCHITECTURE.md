@@ -41,6 +41,7 @@ app/src/
 │   ├── mod.rs           LineView 状态、筛选/分页/滚动、编辑保存、绳子几何
 │   ├── render.rs        Render 实现：卡片、折叠卡、底部胶囊、动效
 │   ├── cards.rs         卡片外观、失效判定、颜色解析、文件配色、临时拖出文件
+│   ├── search.rs        搜索命中：字节区间、片段与 StyledText 高亮，只消费快照
 │   ├── fileicon.rs      文件/文件夹十族格式图标（44×54 纸型 + 20×24 列表版，glyph 按 size/18 缩放）
 │   ├── clip.rs          卡片夹五款造型、预览卡专属夹 B、回形针路径与配色
 │   ├── fold.rs          时间范围折叠（三日内 / 一周内 / 更早前）
@@ -52,6 +53,7 @@ app/src/
 │   ├── overlays.rs      预览与编辑浮层
 │   ├── peekimg.rs       预览/大图的按显示尺寸解码 + 有预算的自持图片缓存（内存）
 │   ├── slide.rs         控件滑动让位：约 160 ms 缓动与反向折返，减少动效直接到位
+│   ├── scale.rs         卡片缩放：80–150% 的几何、字号、页容量与窗口高
 │   └── menu.rs          卡片右键菜单（方案 C：一叠便签 + 卡通回形针）、菜单几何与键盘
 ├── clipboard/           剪贴板域
 │   ├── mod.rs           监听、解析、去重/上限/保留期、落库、复制写回
@@ -142,6 +144,8 @@ app → platform（窗口置顶/托盘）单向
 
 - **卡片置顶与收藏独立**：`storage/db/item.rs` 管理 `item_top`，`clipboard/mod.rs` 按置顶时间与入库时间维护同口径顺序。`line/top.rs` 管理折叠、封套与复制后的定位；`line/render.rs` 分开统计实际条数与分页格数。
 - **快捷粘贴与多选**：`platform/hotkey.rs` 用 ID 1（呼出）+ 2–10（槽 1–9）逐槽注册，失败只标记该槽；槽位由 `line/mod.rs` 写进可见列表快照（只收真卡片，封套不占槽）。`line/multi.rs` 管多选状态、左上工具条与五项动作，`clipboard/selection.rs` 管合并组装（文件/混合图片 → `CF_HDROP`，纯文字类 → `CF_UNICODETEXT`）；合并与快捷粘贴走同一个后台队列与粘贴注入，目标窗口不合格时只复制。复制只计数与记时，不改 `item.rev` / `item.updated_at`。
+- **搜索高亮与备注**：`storage/db/item.rs::search_ids` 把未删备注也纳入（`item_note.body` 的 EXISTS），命中集只回 id；`line/search.rs` 管字节区间、片段与 `StyledText::with_highlights` 的配色，`line/render.rs` 只消费快照（`search_deep` 里按需取的全文），渲染期不查库。可见命中原位高亮、被裁掉用片段窗；搜索态备注固定一行，只有备注自身悬停才换片段；`↑↓` 逐命中、`Esc` 两拍（先清词并退出输入，再收绳）。
+- **卡片缩放**：`line/scale.rs` 是唯一真源（80–150%、`cs/pitch/font`、`window_height`、`capacity`）；设置滑杆与绳窗 `Ctrl+滚轮` 都写 `settings.card_scale`。缩小时按舞台宽尽量多挂（无 14 张上限），放大时窗口高 `max(427, ceil(183+235s))`；底栏胶囊与左上操作层不缩放。
 - **动画帧率与启动状态**：`motion.rs` 统一出帧节奏（60 / 90 / 120 / 屏幕刷新率；0 跟随所在显示器，读不到回落 60，固定档还按屏幕刷新率封顶），输入事件、窗口首帧与业务定时器不受限流；`line/slide.rs` 的控件让位也走它。绳窗启动 `show: false` 只驻留托盘，热键与托盘才呼出；置顶区手动展开/收起写 `settings.top_collapsed`，复制定位造成的临时展开不写回。
 
 ## 5. 模块路径变化（本次唯一接口层面的影响）

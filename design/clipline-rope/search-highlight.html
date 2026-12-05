@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ClipLine · 搜索文字高亮 + 备注参与搜索（设计稿）</title>
+<style>
+  :root {
+    --bg: #FAFAFA;
+    --bg-warm: #F6F3F1;
+    --surface: #FFFFFF;
+    --surface-2: #F3F0EE;
+    --line: #E5E1DE;
+    --line-soft: #EFE9E4;
+    --line-strong: #D9D4D0;
+    --ink: #2A2826;
+    --ink-2: #4C4844;
+    --muted: #6B6763;
+    --rope: #AC9E9D;
+    --rope-shadow: #CEC2C0;
+    --primary: #C0352B;
+    --primary-soft: #FBE9E6;
+    --amber: #C08A2E;
+    --amber-deep: #8A6118;
+    --amber-soft: #FDF3E3;
+    --blue: #2B6CB0;
+    --hl: rgba(240,190,66,.34);
+    --hl-cur: rgba(240,190,66,.58);
+    --shadow-soft: 0 1px 2px rgba(62,52,46,.05), 0 2px 6px rgba(62,52,46,.06);
+    --shadow-card: 0 1px 2px rgba(62,52,46,.06), 0 8px 18px rgba(62,52,46,.10);
+    --r-sm: 10px;
+    --r-pill: 999px;
+    --font: "Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--bg-warm); color: var(--ink); font: 13px/1.6 var(--font); -webkit-font-smoothing: antialiased; padding: 32px 0 64px; }
+  .page { width: 1500px; margin: 0 auto; }
+
+  header { margin-bottom: 10px; }
+  .kicker { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+  .kicker b { color: var(--primary); font-weight: 600; }
+  h1 { font-size: 26px; line-height: 1.3; margin: 0 0 8px; font-weight: 650; letter-spacing: -.01em; }
+  .lede { margin: 0 0 10px; color: var(--ink-2); font-size: 13px; max-width: 1060px; }
+  code, .mono { font-family: var(--mono); font-size: 11.5px; }
+  .lede code { background: var(--surface); padding: 1px 5px; border-radius: 5px; border: 1px solid var(--line); }
+  .ctx { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .ctx span { font-size: 11px; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-pill); padding: 2px 9px; }
+  .ctx span b { color: var(--ink-2); font-weight: 600; }
+
+  section { margin: 34px 0 0; }
+  h2.sec { font-size: 16px; margin: 0 0 4px; font-weight: 620; letter-spacing: -.01em; }
+  h2.sec em { font-style: normal; font-size: 11px; color: var(--primary); margin-left: 8px; letter-spacing: .06em; text-transform: uppercase; }
+  p.sub { margin: 0 0 14px; color: var(--muted); font-size: 12px; }
+  .note { background: #FFFDF8; border: 1px solid #EBDFC6; border-radius: var(--r-sm); padding: 10px 12px; font-size: 12px; color: #6B5327; margin: 10px 0 14px; }
+  .note b { color: #4A3A17; }
+  .row3 { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+
+  /* ── 舞台 ───────────────────────────── */
+  .stage { position: relative; width: 1400px; height: 427px; background: var(--bg-warm); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow-soft); }
+  .stage svg.rope { position: absolute; left: 0; top: 0; }
+  .card { position: absolute; width: 180px; height: 204px; background: var(--surface); border-radius: var(--r-sm); box-shadow: var(--shadow-card); }
+  .card .clip { position: absolute; left: 50%; top: -10px; transform: translateX(-50%); width: 14px; height: 22px; border-radius: 5px 5px 3px 3px; background: linear-gradient(180deg,#DE856A,#C65B3E 52%,#A23923); box-shadow: 0 2px 4px rgba(90,40,25,.26); z-index: 2; }
+  .card .clip::before { content: ""; position: absolute; left: 1px; right: 1px; top: 9px; height: 1.5px; background: rgba(56,22,14,.35); }
+  .card:has(.hit) .body { padding-top: 30px; }
+  .card .body { position: absolute; inset: 0; padding: 14px 12px; font-size: 12.5px; line-height: 1.45; overflow: hidden; color: var(--ink); }
+  .card .src { position: absolute; left: 10px; bottom: 7px; max-width: 104px; display: flex; align-items: center; gap: 4px; padding: 3px 8px; background: #FFFDFB; border: 1px solid rgba(206,194,192,.8); border-radius: var(--r-pill); font-size: 8px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .card .src i { width: 12px; height: 12px; border-radius: 3px; background: #E7E0DA; flex: 0 0 auto; }
+  .card.current::after { content: ""; position: absolute; inset: -2px; border: 2px solid var(--amber); border-radius: 12px; pointer-events: none; }
+
+  /* 命中高亮：荧光笔 */
+  mark { background: var(--hl); color: inherit; padding: 0 1px; border-radius: 2px; }
+  mark.cur { background: var(--hl-cur); box-shadow: inset 0 -1.5px 0 var(--amber); }
+
+  /* 命中票（搜索态替换键帽） */
+  .hit { position: absolute; right: 8px; top: 7px; width: 36px; height: 18px; display: flex; align-items: center; justify-content: center; gap: 3px; background: #FFFDF8; border: 1px solid #E3D3B0; border-radius: 5px; box-shadow: 0 1px 2px rgba(62,52,46,.10); font-size: 10.5px; font-weight: 600; color: var(--ink); }
+  .hit svg { width: 10px; height: 10px; stroke: var(--amber); }
+  .hit .deep { position: absolute; right: 2px; top: 2px; width: 4px; height: 4px; border-radius: 50%; background: var(--amber); }
+  .hittip { position: absolute; right: 8px; top: auto; bottom: -27px; height: 20px; padding: 0 7px; display: flex; align-items: center; background: #2A2826; color: #F6F1EC; border-radius: 4px; font-size: 10px; white-space: nowrap; }
+
+  /* 片段窗 */
+  .sniphead { display: flex; align-items: center; gap: 4px; font-size: 9.5px; color: var(--muted); margin-bottom: 4px; }
+  .sniphead b { color: var(--amber-deep); font-weight: 600; }
+  .snip { font-size: 12.5px; line-height: 1.45; color: var(--ink); word-break: break-all; }
+  .snip .dots { color: var(--muted); }
+
+  /* 备注：便签条 / 票根 */
+  .strip { position: absolute; left: 12px; right: 12px; bottom: 30px; height: 22px; padding: 0 6px; display: flex; align-items: center; gap: 4px; background: #FFF9EC; border: 1px solid #E3D7BE; border-radius: 4px; font-size: 11px; color: var(--ink); overflow: hidden; }
+  .strip .bar { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
+  .strip .q { color: var(--primary); font-size: 9px; }
+  .strip .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .strip .fold { position: absolute; right: 0; bottom: 0; width: 10px; height: 10px; background: linear-gradient(135deg,#F3E7CE 50%,#E3D7BE 50%); border-radius: 0 0 4px 0; }
+  .strip .fold.h, .stub .fold.h { right: 1px; bottom: 1px; width: 9px; height: 9px; clip-path: polygon(100% 0,100% 100%,0 100%); background: #C08A2E; }
+  .fold.h::after { content: ''; position: absolute; inset: 0; clip-path: polygon(100% 0,calc(100% - 2px) calc(100% - 2px),0 100%); background: #F6E2B8; }
+  .stub:has(.fold.h) .knot.r { display: none; }
+  .strip .q.on { color: var(--amber); }
+  .stub { position: absolute; left: 4px; right: 4px; top: 198px; height: 24px; padding: 8px 8px 0 10px; white-space: nowrap; text-overflow: ellipsis; background: #FFFCF6; border: 1px solid #E3D7BE; border-top: 0; border-radius: 0 0 4px 4px; font-size: 11px; line-height: 1.18; color: var(--ink); box-shadow: 0 6px 12px rgba(62,52,46,.10); overflow: hidden; }
+  .stub .bar { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--primary); }
+  .stub .knot { position: absolute; top: 15px; width: 5px; height: 5px; border-radius: 50%; background: var(--primary); }
+  .stub .knot.l { left: 4px; } .stub .knot.r { right: 4px; }
+  .stub .fold { position: absolute; right: 0; bottom: 0; width: 10px; height: 10px; background: linear-gradient(135deg,#F3E7CE 50%,#E3D7BE 50%); }
+
+  /* 图片卡 / 文件卡 / 链接卡 / 颜色卡 */
+  .photo { position: absolute; inset: 0; border-radius: var(--r-sm); overflow: hidden; background: linear-gradient(160deg,#D9C9B8 0%,#C2AE99 42%,#9C8873 100%); }
+  .photo::before { content: ""; position: absolute; left: 22px; top: 26px; width: 96px; height: 96px; border-radius: 50%; background: radial-gradient(circle at 36% 32%, #FFF7EA, #E8D4B8 62%, #C9AE8D); opacity: .92; }
+  .photo::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 74px; background: linear-gradient(180deg, transparent, rgba(60,44,30,.42)); }
+  .imgband { position: absolute; left: 8px; right: 8px; bottom: 6px; height: 26px; display: flex; align-items: center; padding: 0 8px; background: #FFFDF8; border: 1px solid #E3D7BE; border-radius: 4px; font-size: 10.5px; color: var(--ink); white-space: nowrap; overflow: hidden; }
+  .imgband .dots { color: var(--muted); }
+  .fileicon { position: absolute; left: 68px; top: 46px; width: 44px; height: 54px; border-radius: 4px; background: linear-gradient(180deg,#FFF,#F4EEE6); border: 1px solid var(--line-strong); box-shadow: 0 2px 4px rgba(62,52,46,.08); }
+  .fileicon::before { content: ""; position: absolute; right: -1px; top: -1px; width: 14px; height: 14px; background: linear-gradient(225deg, var(--bg) 50%, #E7DFD5 50%); border-radius: 0 4px 0 4px; }
+  .fileicon .glyph { position: absolute; left: 8px; bottom: 10px; font-family: var(--mono); font-size: 11px; color: var(--amber-deep); letter-spacing: .04em; }
+  .fname { position: absolute; left: 16px; top: 108px; width: 148px; font-size: 11.5px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+  .fmeta { position: absolute; left: 16px; top: 128px; width: 148px; font-size: 10px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .linkicon { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; background: var(--primary-soft); border-radius: 7px; color: var(--primary); font-size: 11px; }
+  .linkhost { font-size: 12.5px; color: var(--ink); margin-top: 8px; }
+  .linkurl { font-size: 10px; color: var(--blue); margin-top: 6px; word-break: break-all; }
+  .swatch { position: absolute; left: 0; right: 0; top: 0; bottom: 34px; border-radius: 10px 10px 0 0; background: #C0553B; }
+  .hexchip { position: absolute; left: 12px; bottom: 42px; padding: 2px 7px; border-radius: 5px; background: rgba(20,18,16,.84); color: #fff; font-size: 11px; font-family: var(--mono); }
+
+  /* 底栏 */
+  .bar { position: absolute; left: 0; right: 0; bottom: 10px; display: flex; justify-content: center; }
+  .bar .dock { height: 35px; display: flex; align-items: center; gap: 4px; padding: 0 8px; background: rgba(255,255,255,.86); backdrop-filter: blur(6px); border-radius: var(--r-pill); box-shadow: 0 6px 14px rgba(62,52,46,.10); font-size: 11px; color: var(--muted); }
+  .bar .dock .pill { height: 24px; padding: 0 8px; display: inline-flex; align-items: center; border-radius: var(--r-pill); }
+  .bar .dock .pill.on { background: var(--primary); color: #fff; }
+  .bar .dock .sep { width: 1px; height: 16px; background: rgba(107,103,99,.35); margin: 0 4px; }
+  .bar .dock .search { height: 24px; padding: 0 8px; display: inline-flex; align-items: center; gap: 4px; background: #fff; border-radius: var(--r-pill); box-shadow: 0 1px 2px rgba(62,52,46,.10), 0 4px 12px rgba(62,52,46,.12); color: var(--ink); }
+  .bar .dock .search .q { display: inline-flex; }
+  .mag { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+  .bar .dock .search .txt { font-size: 11.5px; }
+  .bar .dock .search .caret { width: 1px; height: 12px; background: var(--primary); }
+  .bar .dock .hitcount { height: 24px; padding: 0 8px; display: inline-flex; align-items: center; gap: 4px; background: #FFFDF8; border: 1px solid #E3D3B0; border-radius: var(--r-pill); font-size: 11px; color: #6B5327; }
+  .bar .dock .hitcount b { color: var(--amber-deep); font-weight: 600; }
+  .fab { position: absolute; right: 19px; bottom: 10px; width: 28px; height: 28px; border-radius: 14px; background: rgba(255,255,255,.86); box-shadow: 0 6px 14px rgba(62,52,46,.12); display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; }
+
+  /* 对照卡（1:1 单卡） */
+  .demo { display: flex; gap: 22px; align-items: flex-start; }
+  .demo .col { width: 180px; }
+  .demo .cap { margin-top: 10px; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+  .demo .cap b { color: var(--ink-2); font-weight: 600; display: block; font-size: 12px; margin-bottom: 2px; }
+  .frame { position: relative; width: 180px; height: 240px; }
+  .frame .card { left: 0; top: 8px; }
+
+  /* 规格表 */
+  table { border-collapse: collapse; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 12px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+  th { background: var(--surface-2); font-weight: 600; color: var(--ink-2); font-size: 11.5px; }
+  tr:last-child td { border-bottom: 0; }
+  td .mono { color: var(--ink-2); }
+  .swatches { display: flex; gap: 10px; flex-wrap: wrap; }
+  .sw { width: 168px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .sw .chip { height: 54px; display: flex; align-items: center; justify-content: center; font-size: 12.5px; }
+  .sw .meta { padding: 8px 10px; font-size: 11px; color: var(--muted); line-height: 1.5; }
+  .sw .meta b { display: block; color: var(--ink-2); font-size: 11.5px; }
+  .dark { background: #23211F; color: #F3EEE9; }
+  .dark .card { background: #2C2A28; color: #F3EEE9; }
+  .dark .body { color: #F3EEE9; }
+  .dark .strip { background: #34302B; border-color: #4A443C; color: #F3EEE9; }
+  .dark .hit { background: #34302B; border-color: #5B4B2C; color: #F3EEE9; }
+  .dark mark { background: rgba(255,206,92,.28); }
+  .dark mark.cur { background: rgba(255,206,92,.46); box-shadow: inset 0 -1.5px 0 #C08A2E; }
+  .dark .src { background: #34302B; border-color: #4A443C; color: #B9B1A7; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+  .legend b { color: var(--ink-2); }
+  ul.tight { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--ink-2); }
+  ul.tight li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <div class="kicker"><b>ClipLine</b> · 搜索文字高亮 · 设计稿</div>
+  <h1>命中就要看得见：正文、备注、卡外文字都高亮</h1>
+  <p class="lede">搜索本来就只显示命中的卡，难点是<strong>命中那一小段被卡面或备注裁掉了</strong>。方案是「命中优先排版 + 片段窗 + 备注折角（单行切换片段） + 专用纸带」四件事，卡面元素一个都不挪。</p>
+  <div class="ctx">
+    <span>卡片 <b>180×204</b></span>
+    <span>正文摘要 <b>≤160 字</b> / 约 7 行可见</span>
+    <span>备注 strip <b>22</b> · stub <b>24</b></span>
+    <span>高亮 <b>rgba(240,190,66,.34/.58)</b></span>
+    <span>命中票 <b>36×18</b></span>
+    <span>防抖 <b>120ms</b></span>
+  </div>
+</header>
+
+<section>
+  <h2 class="sec">一、搜索态舞台 <em>1:1</em></h2>
+  <p class="sub">六张卡分别是：原位命中、片段窗（命中在摘要后段）、备注命中（常态只有折角、不翻开）、票根命中（同）、文件卡第 3 项命中、图片卡文件名命中。焦点在第二张（琥珀环）。</p>
+
+  <div class="stage">
+    <svg class="rope" width="1400" height="160" viewBox="0 0 1400 160" fill="none" aria-hidden="true">
+      <path d="M0 78 C 350 152, 1050 152, 1400 78" stroke="#AC9E9D" stroke-width="4" stroke-linecap="round"/>
+    </svg>
+
+    <!-- A 原位命中 -->
+    <div class="card" style="left:40px;top:90px">
+      <span class="clip"></span>
+      <div class="body">今天下午三点在工位演示 <mark>剪贴板</mark> 历史：先复制一段文案，再从绳上拖到分类里；讲完把 <mark class="cur">剪贴板</mark> 里那条清掉。</div>
+      <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>2</span>
+      <span class="src"><i></i>notion.exe</span>
+    </div>
+
+    <!-- B 片段窗（摘要后段 / 全文深处） -->
+    <div class="card current" style="left:260px;top:96px">
+      <span class="clip"></span>
+      <div class="body">
+        <div class="sniphead">命中片段 · 第 <b>1/2</b> 处</div>
+        <div class="snip"><span class="dots">…</span>日志里那一行 <mark class="cur">剪贴板</mark> 监听的报错，前后还压着两条无关的构建输出<span class="dots">…</span></div>
+      </div>
+      <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>2<i class="deep"></i></span>
+      <span class="hittip">Ctrl+Alt+2 跳第 2 处</span>
+      <span class="src"><i></i>idea64.exe</span>
+    </div>
+
+    <!-- C 备注命中（常态：不翻开，只有折角） -->
+    <div class="card" style="left:480px;top:102px">
+      <span class="clip"></span>
+      <div class="body">演示用的三段文案都在这里，先把标题复制好，再演示分类和备注。</div>
+      <div class="strip">
+        <span class="bar"></span><span class="q on">❝</span>
+        <span class="t">先讲分类再讲搜索，最后演示备注<span class="dots">…</span></span>
+        <span class="fold h"></span>
+      </div>
+      <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>3</span>
+      <span class="src"><i></i>wechat.exe</span>
+    </div>
+
+    <!-- D 备注票根命中（常态：不翻开，只有折角） -->
+    <div class="card" style="left:700px;top:106px">
+      <span class="clip"></span>
+      <div class="body">旧版迁移说明：ClipLineData 目录结构和 .migrate.json 的位置。</div>
+      <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>1</span>
+      <span class="src"><i></i>explorer.exe</span>
+      <div class="stub">
+        <span class="bar"></span><span class="knot l"></span><span class="knot r"></span>
+        迁移后 剪贴板 的图片引用会按 sha 重挂<span class="dots">…</span>
+        <span class="fold h"></span>
+      </div>
+    </div>
+
+    <!-- E 文件卡第 3 项命中 -->
+    <div class="card" style="left:920px;top:98px">
+      <span class="clip"></span>
+      <div class="fileicon"><span class="glyph">PNG</span></div>
+      <div class="fname"><span class="dots">…</span>截图-<mark class="cur">剪贴板</mark>-03.png</div>
+      <div class="fmeta">第 3 项 · 6 个文件</div>
+      <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>1</span>
+      <span class="src"><i></i>explorer.exe</span>
+    </div>
+
+    <!-- F 图片卡文件名命中 -->
+    <div class="card" style="left:1120px;top:86px">
+      <span class="clip"></span>
+      <div class="photo"></div>
+      <div class="imgband"><span class="dots">…</span>design/<mark class="cur">剪贴板</mark>-rope.png</div>
+      <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>1</span>
+      <span class="src" style="bottom:38px"><i></i>snippingtool.exe</span>
+    </div>
+
+    <!-- 底栏 -->
+    <div class="bar">
+      <div class="dock">
+        <span class="pill on">全部</span><span class="pill">文字</span><span class="pill">链接</span><span class="pill">颜色</span><span class="pill">图片</span><span class="pill">文件</span>
+        <span class="sep"></span>
+        <span class="hitcount"><svg class="mag" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg> 本页命中 <b>10</b> 处</span>
+        <span class="sep"></span>
+        <span class="search"><span class="q"><svg class="mag" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg></span><span class="txt">剪贴板</span><span class="caret"></span></span>
+        <span class="sep"></span>
+        <span>共 32 条</span>
+      </div>
+    </div>
+    <div class="fab">⚙</div>
+  </div>
+  <div class="legend">
+    <span><b>原位命中</b>：正文一个字不挪，只铺荧光底。</span>
+    <span><b>片段窗</b>：命中在可见行之外时换成 3 行上下文，前后带 <span class="mono">…</span>。</span>
+    <span><b>备注命中</b>：固定一行；移到备注上才切换到命中片段。</span>
+    <span><b>纸带</b>：图片文件名、文件第 2+ 项这类「卡面没有位置」的字用专用条。</span>
+  </div>
+</section>
+
+<section>
+  <h2 class="sec">二、正文三种情况 <em>1:1</em></h2>
+  <p class="sub">同一句「命中优先」规则：能原位就原位，不能原位就换片段，绝不为露出命中而重排卡片。</p>
+  <div class="demo">
+    <div class="col">
+      <div class="frame">
+        <div class="card">
+          <span class="clip"></span>
+          <div class="body">今天下午三点在工位演示 <mark>剪贴板</mark> 历史：先复制一段文案，再从绳上拖到分类里。<br><br><mark class="cur">剪贴板</mark> 里那条最后清掉。</div>
+          <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>2</span>
+        </div>
+      </div>
+      <div class="cap"><b>A 原位</b>命中位置 ≤ 可见阈值（100% 时约前 84 字）：只高亮。</div>
+    </div>
+    <div class="col">
+      <div class="frame">
+        <div class="card">
+          <span class="clip"></span>
+          <div class="body">
+            <div class="sniphead">命中片段 · 第 <b>2/3</b> 处</div>
+            <div class="snip"><span class="dots">…</span>构输出和一堆时间戳之后，才轮到 <mark class="cur">剪贴板</mark> 监听的那一行报错，后面还有两条<span class="dots">…</span></div>
+          </div>
+          <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>3</span>
+        </div>
+      </div>
+      <div class="cap"><b>B 片段窗</b>命中在 160 字摘要的后段：正文换成命中上下文，前后 <span class="mono">…</span>。</div>
+    </div>
+    <div class="col">
+      <div class="frame">
+        <div class="card">
+          <span class="clip"></span>
+          <div class="body">
+            <div class="sniphead">命中片段 · 在文末 <b>第 1/1</b> 处</div>
+            <div class="snip"><span class="dots">…</span>最后一行写着 <mark class="cur">剪贴板</mark> 的保留期是 30 天<span class="dots">…</span></div>
+          </div>
+          <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>1<i class="deep"></i></span>
+        </div>
+      </div>
+      <div class="cap"><b>C 深埋全文</b>命中在摘要之外：按需取全文再切片；命中票右上角带 4×4 琥珀点。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2 class="sec">三、备注命中：单行切换，不展开 <em>1:1</em></h2>
+  <p class="sub">搜索时固定一行（便签 22 / 票根 24）。指针移到备注本身时，可见命中原位不动；被截断的命中只裁掉足够露出它的前文，移开恢复。点备注条仍打开输入条。下方为前后状态对照。</p>
+  <div class="demo">
+    <div class="col">
+      <div class="frame">
+        <div class="card">
+          <span class="clip"></span>
+          <div class="body">演示用的三段文案都在这里，先把标题复制好。</div>
+          <div class="strip">
+            <span class="bar"></span><span class="q on">❝</span>
+            <span class="t">先讲分类再讲搜索，最后演示备注<span class="dots">…</span></span>
+            <span class="fold h"></span>
+          </div>
+          <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>3</span>
+        </div>
+      </div>
+      <div class="cap"><b>便签常态（默认）</b>保持 <span class="mono">h 22</span>，命中在截断处看不到——所以左端 ❝ 变琥珀、右下 9×9 三角折角变琥珀，告诉你「这条备注里有命中」。</div>
+    </div>
+    <div class="col">
+      <div class="frame">
+        <div class="card">
+          <span class="clip"></span>
+          <div class="body">演示用的三段文案都在这里，先把标题复制好。</div>
+          <div class="strip">
+            <span class="bar"></span><span class="q on">❝</span>
+            <span class="t"><span class="dots">…</span>讲搜索，最后演示备注<mark class="cur">剪贴板</mark></span>
+            <span class="fold h"></span>
+          </div>
+          <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>3</span>
+        </div>
+      </div>
+      <div class="cap"><b>便签悬停</b>末尾命中留在右侧，保留放得下的前文，高度不变。</div>
+    </div>
+    <div class="col">
+      <div class="frame">
+        <div class="card">
+          <span class="clip"></span>
+          <div class="body">旧版迁移说明：ClipLineData 目录结构。</div>
+          <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>1</span>
+          <div class="stub">
+            <span class="bar"></span><span class="knot l"></span><span class="knot r"></span>
+            迁移说明：目录结构与 .migrate.json 位置<span class="dots">…</span>
+            <span class="fold h"></span>
+          </div>
+        </div>
+      </div>
+      <div class="cap"><b>票根常态（默认）</b>保持 <span class="mono">top 198 / h 24</span>；命中在第 3 行以后时，卡下票根只加折角，不加厚、不压底栏。</div>
+    </div>
+    <div class="col">
+      <div class="frame">
+        <div class="card">
+          <span class="clip"></span>
+          <div class="body">旧版迁移说明：ClipLineData 目录结构。</div>
+          <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>1</span>
+          <div class="stub">
+            <span class="bar"></span><span class="knot l"></span><span class="knot r"></span>
+            <span class="dots">…</span>.migrate.json 位置与<mark class="cur">剪贴板</mark>
+            <span class="fold h"></span>
+          </div>
+        </div>
+      </div>
+      <div class="cap"><b>票根悬停</b>等高切换为单行命中片段，隐藏右圆点，给折角让位。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2 class="sec">四、卡面没有位置的四类字 <em>1:1</em></h2>
+  <div class="demo">
+    <div class="col">
+      <div class="frame">
+        <div class="card">
+          <span class="clip"></span>
+          <div class="body">
+            <div class="linkicon">↗</div>
+            <div class="linkhost">github.com</div>
+            <div class="linkurl">https://github.com/c…/<mark class="cur">剪贴板</mark>-ro…</div>
+          </div>
+          <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>1</span>
+        </div>
+      </div>
+      <div class="cap"><b>链接 URL 后段</b>host 不动，URL 行换成片段，链接色不变。</div>
+    </div>
+    <div class="col">
+      <div class="frame">
+        <div class="card">
+          <span class="clip"></span>
+          <div class="fileicon"><span class="glyph">PNG</span></div>
+          <div class="fname"><span class="dots">…</span>截图-<mark class="cur">剪贴板</mark>-03.png</div>
+          <div class="fmeta">第 3 项 · 6 个文件</div>
+          <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>1</span>
+        </div>
+      </div>
+      <div class="cap"><b>文件第 2+ 项</b>文件名行换命中项片段，下面补「第 3 项」。</div>
+    </div>
+    <div class="col">
+      <div class="frame">
+        <div class="card">
+          <span class="clip"></span>
+          <div class="photo"></div>
+          <div class="imgband"><span class="dots">…</span>design/<mark class="cur">剪贴板</mark>-rope.png</div>
+          <span class="src" style="bottom:38px"><i></i>snippingtool.exe</span>
+        </div>
+      </div>
+      <div class="cap"><b>图片文件名</b>底部 26px 纸条；来源徽标临时上移到 <span class="mono">bottom 38</span>。</div>
+    </div>
+    <div class="col">
+      <div class="frame">
+        <div class="card">
+          <span class="clip"></span>
+          <div class="swatch"></div>
+          <div class="hexchip">#C0<mark class="cur" style="background:rgba(240,190,66,.72);color:#231A08">553B</mark></div>
+          <span class="hit"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>1</span>
+        </div>
+      </div>
+      <div class="cap"><b>颜色 hex</b>最长 9 字符，一定原位；深底上高亮要换更亮的琥珀。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2 class="sec">五、高亮规格与深色主题</h2>
+  <div class="swatches">
+    <div class="sw"><div class="chip" style="background:var(--hl)">普通命中</div><div class="meta"><b>rgba(240,190,66,.34)</b>同卡其余命中；只铺底，不加线。</div></div>
+    <div class="sw"><div class="chip" style="background:var(--hl-cur);box-shadow:inset 0 -1.5px 0 var(--amber)">当前命中</div><div class="meta"><b>rgba(240,190,66,.58) + 1.5px #C08A2E</b>焦点那一处，读作「笔尖停在这」。</div></div>
+    <div class="sw dark"><div class="chip" style="background:rgba(255,206,92,.28)">普通命中</div><div class="meta"><b>rgba(255,206,92,.28)</b>石墨主题；文字用主题 ink，不加下划线。</div></div>
+    <div class="sw dark"><div class="chip" style="background:rgba(255,206,92,.46);box-shadow:inset 0 -1.5px 0 #C08A2E">当前命中</div><div class="meta"><b>rgba(255,206,92,.46)</b>深色下当前命中靠底色深浅与底线区分。</div></div>
+  </div>
+  <div class="note">荧光笔只染文字底色，<b>不描边、不整卡变色</b>：整卡变色会和「多选选中（2px 红框）」「置顶（左缘 3px 琥珀条）」「复制成功（阴影环）」三种语义打架。</div>
+</section>
+
+<section>
+  <h2 class="sec">六、命中票、键盘与底栏</h2>
+  <div class="row3">
+    <div class="sw" style="width:420px">
+      <div class="chip" style="height:74px;background:var(--surface-2);gap:14px">
+        <span class="hit" style="position:static"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>2</span>
+        <span class="hit" style="position:static;width:24px">9+</span>
+        <span class="hit" style="position:static"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>1<i class="deep"></i></span>
+      </div>
+      <div class="meta"><b>命中票 36×18</b>放大镜 10×10 琥珀 + 10.5px 600 计数；&gt;9 显示 <span class="mono">9+</span>；右上 4×4 点 = 命中在摘要之外。搜索态<b>不画键帽</b>，但 <span class="mono">Ctrl+Alt+N</span> 照旧有效。</div>
+    </div>
+    <div class="sw" style="width:420px">
+      <div class="chip" style="height:74px;background:var(--surface-2)">
+        <span style="display:inline-flex;gap:6px;align-items:center;font-size:12px;color:var(--ink-2)">
+          <kbd style="font-family:var(--mono);font-size:11px;padding:2px 7px;border:1px solid var(--line-strong);border-radius:5px;background:#fff;box-shadow:0 2px 0 var(--line-strong)">↓</kbd>
+          下一处 →
+          <kbd style="font-family:var(--mono);font-size:11px;padding:2px 7px;border:1px solid var(--line-strong);border-radius:5px;background:#fff;box-shadow:0 2px 0 var(--line-strong)">↑</kbd>
+          上一处
+        </span>
+      </div>
+      <div class="meta"><b>逐命中导航</b>卡内多处先走完再换卡；越过页尾/页首翻页，复用 0.22s 平滑；当前卡 2px 琥珀阴影环（不占布局）。<span class="mono">Esc</span> 先清词。</div>
+    </div>
+    <div class="sw" style="width:420px">
+      <div class="chip" style="height:74px;background:var(--surface-2)">
+        <span class="hitcount" style="position:static"><svg class="mag" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg> 本页命中 <b>10</b> 处</span>
+      </div>
+      <div class="meta"><b>底栏小纸签</b><span class="mono">h 24 / 11px</span>，与「共 N 条」并列放在搜索框左边；只报本页，不做全库统计。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2 class="sec">七、交接数值</h2>
+  <table>
+    <thead><tr><th style="width:22%">项</th><th style="width:30%">值</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>普通命中底</td><td class="mono">rgba(240,190,66,.34)</td><td>文字取主题 ink；深色 <span class="mono">rgba(255,206,92,.28)</span></td></tr>
+      <tr><td>当前命中底</td><td class="mono">rgba(240,190,66,.58) + inset 0 -1.5px #C08A2E</td><td>深色 <span class="mono">.46</span></td></tr>
+      <tr><td>高亮圆角 / 内边</td><td class="mono">2px / 0 1px</td><td>紧贴字形，不撑行高</td></tr>
+      <tr><td>片段窗</td><td>卡内正文区 3 行（12.5 / 18.1）</td><td>前后各 1 行上下文；前 84 字内走原位</td></tr>
+      <tr><td>片段前后留字</td><td class="mono">before 18 / after 36 字</td><td>按 Unicode 字符切，前后补 <span class="mono">…</span></td></tr>
+      <tr><td>命中票</td><td class="mono">36×18 / right 8 / top 7</td><td>与键帽同位；搜索态互相替换</td></tr>
+      <tr><td>便签命中</td><td class="mono">h 22，固定一行</td><td>常态只加琥珀 ❝ 与折角；<span class="mono">bottom 30</span> 不动</td></tr>
+      <tr><td>票根命中</td><td class="mono">top 198 / h 24</td><td>常态与悬停等高，悬停只换内容、不加厚</td></tr>
+      <tr><td>备注交互</td><td>仅备注悬停时切换片段</td><td>无过渡；点备注条仍打开输入条</td></tr>
+      <tr><td>图片纸条</td><td class="mono">left 8 / right 8 / bottom 6 / h 26</td><td>来源徽标让到 <span class="mono">bottom 38</span></td></tr>
+      <tr><td>底栏纸签</td><td class="mono">h 24 / 11px / #FFFDF8 + #E3D3B0</td><td>「<svg class="mag" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg> 本页命中 N 处」</td></tr>
+      <tr><td>命中导航节拍</td><td class="mono">0.22s ease-out</td><td>翻页沿用现有 scroll_target</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2 class="sec">八、验收与禁止</h2>
+  <div class="row3">
+    <div style="width:700px">
+      <ul class="tight">
+        <li>搜备注里的词：卡出现，备注条固定一行；悬停备注本身才切换命中片段。</li>
+        <li>命中在备注第 5 行：悬停后卡上显示「…前文 [命中] 后文…」；移出恢复原内容，高度不变。</li>
+        <li>搜只在 160 字摘要之外出现的词：正文变片段窗，命中票带琥珀点。</li>
+        <li>命中在可见行内：正文不重排、卡面元素不挪。</li>
+        <li>图片文件名 / 文件第 3 项 / URL 后段 / hex 四种都看得见命中。</li>
+        <li><span class="mono">↑↓</span> 逐命中走、跨页会翻、当前卡有琥珀环；<span class="mono">Esc</span> 先清词。</li>
+        <li>深色主题下荧光底不盖字，当前/普通两档分得开。</li>
+        <li>静态零重绘：搜索完成后不悬停不滚动就不再出帧。</li>
+      </ul>
+    </div>
+    <div style="width:700px">
+      <ul class="tight">
+        <li>禁止在渲染或 <span class="mono">request_layout</span> 里查库、扫全文。</li>
+        <li>禁止为露出命中而改卡片顺序、卡宽、四角按钮位置。</li>
+        <li>禁止按字节下标切片（必须 Unicode 字符边界）。</li>
+        <li>禁止整卡变色 / 描边做高亮（与选中、置顶、复制环撞语义）。</li>
+        <li>禁止把命中数做成每帧刷新的全库统计。</li>
+      </ul>
+      <div class="note" style="margin-top:12px">方案与逐条执行在 <span class="mono">docs/design/search-highlight.md</span>；备注固定一行，保留 <span class="mono">↑↓</span> 逐命中导航。</div>
+    </div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

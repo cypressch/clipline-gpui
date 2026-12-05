@@ -143,12 +143,13 @@ pub(super) fn pin_glyph(size: f32, color: Rgba) -> impl IntoElement {
 }
 
 pub(super) fn stripe() -> Div {
+    use super::scale::cs;
     div()
         .absolute()
         .left(px(0.))
-        .top(px(12.))
-        .w(px(3.))
-        .h(px(180.))
+        .top(cs(12.))
+        .bottom(cs(12.))
+        .w(cs(3.))
         .rounded_full()
         .bg(rgb(AMBER))
 }
@@ -255,15 +256,16 @@ pub(super) fn envelope(
     cx: &mut Context<LineView>,
 ) -> Div {
     let n = items.len();
-    let top_radius = px(16.);
+    use super::scale::cs;
+    let top_radius = cs(16.);
     let sheet = |delta, color| {
         div()
             .absolute()
-            .left(px(delta))
-            .top(px(delta))
-            .w(px(180.))
-            .h(px(204.))
-            .rounded(px(10.))
+            .left(cs(delta))
+            .top(cs(delta))
+            .w(cs(180.))
+            .h(cs(204.))
+            .rounded(cs(10.))
             .rounded_tl(top_radius)
             .rounded_tr(top_radius)
             .bg(color)
@@ -407,8 +409,8 @@ pub(super) fn envelope(
         .absolute()
         .left(origin.x)
         .top(origin.y)
-        .w(px(186.))
-        .h(px(210.))
+        .w(cs(186.))
+        .h(cs(210.))
         .opacity(opacity)
         .child(sheet(6., rgb(0xEAD7B4)))
         .child(sheet(3., rgb(0xF5E8CE)))

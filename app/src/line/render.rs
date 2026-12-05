@@ -3,7 +3,8 @@
 //! 拆出来是为了让 mod.rs 只保留状态与业务方法；渲染细节集中在这里。
 
 
-use super::wind::{slot_of, PITCH};
+use super::wind::slot_of;
+use super::scale::{cs, font as card_font};
 use super::*;
 use crate::line::cards::item_invalid;
 use crate::shell::theme;
@@ -79,6 +80,30 @@ impl Render for LineView {
         // 文字/圆角整体缩放系数（设置页控制，保持原有相对大小）。
         let prefs = app_state::read(cx).settings.clone();
         super::set_scales(prefs.font_scale, prefs.radius_scale);
+        if self.layout_scale != scale::percent() {
+            self.layout_scale = scale::percent();
+            self.page = 0;
+            self.scroll_animating = false;
+            self.wind.stop();
+            self.hovered = None;
+            if let Err(err) = crate::platform::win_frame::fit_client_to_monitor(window, scale::window_height()) {
+                eprintln!("调整绳窗高度失败：{err}");
+            }
+        }
+        let pitch = scale::pitch();
+        if std::mem::take(&mut self.clear_search_pending) {
+            // 程序设置 Input 值不保证发出 Change；搜索状态在这里同步清掉。
+            self.query.clear();
+            self.reset_search_results();
+            self.search.update(cx, |state, cx| state.set_value("", window, cx));
+            self.search_focused = false;
+            crate::platform::esc_hook::set_search_focused(false);
+            window.blur(cx);
+        }
+        let needle = self.query.trim().to_owned();
+        let amber = rgb(0xC08A2E);
+        crate::platform::esc_hook::set_search_active(!needle.is_empty() && self.editing.is_none()
+            && self.note_target.is_none() && !self.cat_manager && self.cat_pick.is_none());
         // 胶囊/设置按钮的透明度由设置页控制（60–100%）。
         let dock_alpha = ((app_state::read(cx).settings.dock_opacity.clamp(60, 100) as u32) * 255 / 100) as u32;
         let dock_bg = crate::shell::theme::with_alpha(self.palette.card, dock_alpha as u8);
@@ -174,8 +199,8 @@ impl Render for LineView {
         // 用户 2026-11-29：「左边卡片向右滚动消失边界不是在绳结位置消失」—— 旧实现舞台右缘
         // 算在「窗口右 − 10 − n×200」，比结多出 36px，卡片会先越过结再消失。现在直接取结的左缘。
         let stage_right = fold::card_stage_right(width.as_f32(), fold_ranges.len(), EDGE_PAD);
-        let stage_w = (stage_right - EDGE_PAD).max(180.0);
-        let max_cards = ((stage_w / PITCH).floor() as usize).max(1).min(14);
+        let stage_w = (stage_right - EDGE_PAD).max(cs(180.).as_f32());
+        let max_cards = scale::capacity(stage_w, pitch);
         let filter = self.filter;
         let favorites_only = self.favorites_only;
         // Windows 的 WM_MOUSELEAVE 只刷新窗口，不一定派发元素离开事件。
@@ -467,12 +492,28 @@ impl Render for LineView {
             self.page = page;
         }
         self.page_size = max_cards;
+        if !needle.is_empty() && self.hit_step != 0 {
+            let hits: Vec<_> = visible_items.iter().enumerate().filter_map(|(index, item)| {
+                item.map(|item| {
+                    let text = self.search_deep.get(&item.id).and_then(Option::as_deref).unwrap_or(&item.text);
+                    let count = search::ranges(text, &needle).len()
+                        + item.note.as_deref().map_or(0, |note| search::ranges(note, &needle).len())
+                        + item.files.iter().map(|file| search::ranges(&file.to_string_lossy(), &needle).len()).sum::<usize>();
+                    (index, item.id, count.max(1))
+                })
+            }).collect();
+            let step = std::mem::take(&mut self.hit_step);
+            if let Some((index, id, hit)) = search::navigate(&hits, self.hit_focus, step) {
+                self.hit_focus = Some((id, hit));
+                if index / max_cards != self.page { self.jump_pending = Some(id); }
+            }
+        }
         if let Some(id) = self.jump_pending.take() {
             if let Some(index) = visible_items.iter().position(|slot| slot.is_some_and(|item| item.id == id)) {
                 let target = index / max_cards;
                 if target != self.page && !prefs.reduced_motion {
                     self.page = target;
-                    self.scroll_target = (target * max_cards) as f32 * PITCH;
+                    self.scroll_target = (target * max_cards) as f32 * pitch;
                     self.scroll_from = self.scroll_offset;
                     self.scroll_to = self.scroll_target;
                     self.scroll_anim_start = Some(Instant::now());
@@ -499,11 +540,11 @@ impl Render for LineView {
         }
         // 动画结束后把位移对齐到当前页，避免筛选变化后残留越界。
         if !self.scroll_animating {
-            self.scroll_target = (page * max_cards) as f32 * PITCH;
+            self.scroll_target = (page * max_cards) as f32 * pitch;
             self.scroll_offset = self.scroll_target;
         }
         let offset = self.scroll_offset;
-        let first = ((offset / PITCH).floor().max(0.0) as usize).saturating_sub(1);
+        let first = ((offset / pitch).floor().max(0.0) as usize).saturating_sub(1);
         // 新卡片落绳动画进度：0.22 秒内从上方滑入。
         let drop_in = self.drop_in.and_then(|(id, start)| {
             let progress = (start.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0);
@@ -518,7 +559,7 @@ impl Render for LineView {
         }
         let mut card_centers: HashMap<u64, Point<Pixels>> = HashMap::new();
         // 一页卡片实际占宽（n 张卡 + n−1 个间隙）。
-        let used_w = max_cards as f32 * PITCH - (PITCH - 180.0);
+        let used_w = max_cards.saturating_sub(1) as f32 * pitch + cs(180.).as_f32();
         // 卡片块在舞台里居中：舞台比整页宽时多出来的空隙平均分到左右，
         // 但裁切边界始终是舞台边（离屏幕 10px），所以滚动时卡片能一直滑到屏幕边。
         let block_inset = ((stage_w - used_w) / 2.0).max(0.0);
@@ -537,10 +578,40 @@ impl Render for LineView {
             .overflow_hidden();
         let slide_now = Instant::now();
         let mut sliding_controls = false;
+        let mut page_hit_count = 0;
+        if !needle.is_empty() && self.search_hits.is_some() {
+            let near = || visible_items.iter().skip(first).take(max_cards + 2).flatten();
+            self.search_deep.retain(|id, _| near().any(|item| item.id == *id));
+            let deep_ids: Vec<_> = near()
+                .filter(|item| matches!(item.kind, clipboard::Kind::Text | clipboard::Kind::Link)
+                    && !self.search_deep.contains_key(&item.id))
+                .map(|item| item.id).collect();
+            if !deep_ids.is_empty() {
+                for &id in &deep_ids { self.search_deep.insert(id, None); }
+                let epoch = self.search_epoch;
+                let needle = needle.clone();
+                cx.spawn(async move |this, cx| {
+                    let results = cx.background_executor().spawn(async move {
+                        deep_ids.into_iter().map(|id| {
+                            let text = clipboard::full_text(id).filter(|text| !search::ranges(text, &needle).is_empty());
+                            (id, text)
+                        }).collect::<Vec<_>>()
+                    }).await;
+                    let _ = this.update(cx, |view, cx| {
+                        if view.search_epoch == epoch {
+                            for (id, text) in results {
+                                if let Some(slot) = view.search_deep.get_mut(&id) { *slot = text; }
+                            }
+                            cx.notify();
+                        }
+                    });
+                }).detach();
+            }
+        }
         for (index, item) in visible_items.iter().enumerate().skip(first).take(max_cards + 2) {
             let Some(item) = *item else {
-                let x = px(block_inset + PITCH * index as f32 - offset);
-                let y = hanging_card_y((px(row_start) + x + px(90.)).as_f32(), width);
+                let x = px(block_inset + pitch * index as f32 - offset);
+                let y = hanging_card_y((px(row_start) + x + cs(90.)).as_f32(), width);
                 let opacity = transition.map_or(1., |t| if prefs.reduced_motion { t / 0.2 } else { (t - exit_time) / 0.10 }).clamp(0., 1.);
                 cards_surface = cards_surface.child(super::top::envelope(&topped, point(x, y), opacity, lang, palette, clip_style, cx));
                 continue;
@@ -567,9 +638,9 @@ impl Render for LineView {
                 transition.map_or(1., |t| ((t - if prefs.reduced_motion { 0. } else { index.min(max_cards) as f32 * 0.026 }) / if prefs.reduced_motion { 0.2 } else { 0.18 }).clamp(0., 1.))
             } else { 1. };
             let flash = flash.filter(|(id, _, _)| *id == item.id);
-            let x = px(block_inset) + px(PITCH * index as f32) - px(offset) + px(wind_dx + jolt_dx)
+            let x = px(block_inset) + px(pitch * index as f32) - px(offset) + px(wind_dx + jolt_dx)
                 - px(if prefs.reduced_motion || retiring { 0. } else { 18. * (1. - reveal).powi(3) });
-            let center = px(row_start) + x + px(90.0);
+            let center = px(row_start) + x + cs(90.);
             let row_y = hanging_card_y(center.as_f32(), width);
             // 新卡片落绳位移 + 风动上下飘 + 反馈动效微抬（dy 为负 = 被抬起来）。
             let mut y = row_y + px(self.wind.dy(wind_slot) + jolt_dy);
@@ -612,7 +683,7 @@ impl Render for LineView {
                 item.id,
                 Bounds {
                     origin: point(px(row_start) + x, y),
-                    size: size(px(180.), px(204.)),
+                    size: size(cs(180.), cs(204.)),
                 },
             );
             let press_item = (*item).clone();
@@ -854,20 +925,34 @@ impl Render for LineView {
             } else {
                 14.
             };
+            let active_hit = self.hit_focus.filter(|(id, _)| *id == item.id).map(|(_, hit)| hit);
+            let body_text = self.search_deep.get(&item.id).and_then(Option::as_deref).unwrap_or(&item.text);
+            let spans = search::ranges(body_text, &needle);
+            let cols = (cs(156.).as_f32() / card_font(13.).as_f32()) as usize;
+            let hit = match active_hit { Some(i) => spans.get(i), None => spans.first() };
+            let summary_spans = search::ranges(&item.text, &needle);
+            let inline = summary_spans.get(active_hit.unwrap_or(0)).is_some_and(|hit| {
+                let prefix = &item.text[..hit.end];
+                prefix.chars().count() <= cols * 7 && prefix.lines().count() <= 7
+            });
+            let snippet = hit.filter(|_| !inline);
+            let shown = snippet.map_or_else(|| item.text.clone(), |hit| search::snippet(body_text, hit, cols * 3));
             let body = match item.kind {
                 // 文字卡：按设计稿留 14/12 的内边距，超出卡片直接裁掉。
                 clipboard::Kind::Text => {
                     let text_body = div()
-                        .pt(px(body_top))
-                        .px(px(12.))
+                        .pt(cs(body_top))
+                        .px(cs(12.))
                         .size_full()
                         .overflow_hidden()
                         .child(
                             div()
-                                .text_sm()
+                                .max_h(if snippet.is_some() { card_font(13.) * 4.35 } else { cs(204. - body_top) })
+                                .text_size(card_font(13.))
+                                .line_height(card_font(13.) * 1.45)
                                 .text_color(palette.ink)
                                 .overflow_hidden()
-                                .child(item.text.clone()),
+                                .child(search::marked(shown, &needle, active_hit.map(|hit| if snippet.is_some() { 0 } else { hit }), amber)),
                         );
                     text_body.into_any_element()
                 }
@@ -911,7 +996,7 @@ impl Render for LineView {
                                 .text_xs()
                                 .text_color(rgb(0x2B6CB0))
                                 .overflow_hidden()
-                                .child(truncate_chars(&item.text, 19)),
+                                .child(search::marked(if let Some(hit) = hit { search::snippet(body_text, hit, 19) } else { truncate_chars(&item.text, 19) }, &needle, active_hit.map(|_| 0), amber)),
                         )
                         .into_any_element()
                 }
@@ -946,7 +1031,7 @@ impl Render for LineView {
                                 .rounded_br(rs(5.))
                                 .text_xs()
                                 .text_color(rgb(0xFFFFFF))
-                                .child(item.text.clone()),
+                                .child(search::marked(item.text.to_string(), &needle, active_hit, amber)),
                         )
                         .into_any_element()
                 }
@@ -1051,8 +1136,8 @@ impl Render for LineView {
                                 .child(
                                     div()
                                         .absolute()
-                                        .left(px(68.))
-                                        .top(px(46.))
+                                        .left(cs(90.) - px(fileicon::CARD_ICON_W / 2.))
+                                        .top(cs(46.))
                                         .w(px(fileicon::CARD_ICON_W))
                                         .h(px(fileicon::CARD_ICON_H))
                                         .child(icon),
@@ -1060,23 +1145,23 @@ impl Render for LineView {
                                 .child(
                                     div()
                                         .absolute()
-                                        .left(px(16.))
-                                        .top(px(108.))
-                                        .w(px(148.))
-                                        .text_size(px(11.5))
+                                        .left(cs(16.))
+                                        .top(cs(108.))
+                                        .w(cs(148.))
+                                        .text_size(card_font(11.5))
                                         .text_color(ink)
                                         .overflow_hidden()
                                         .whitespace_nowrap()
                                         .text_ellipsis()
-                                        .child(name),
+                                        .child(search::marked(name, &needle, active_hit, amber)),
                                 )
                                 .child(
                                     div()
                                         .absolute()
-                                        .left(px(16.))
-                                        .top(px(126.))
-                                        .w(px(148.))
-                                        .text_size(px(10.))
+                                        .left(cs(16.))
+                                        .top(cs(126.))
+                                        .w(cs(148.))
+                                        .text_size(card_font(10.))
                                         .text_color(if missing {
                                             palette.accent
                                         } else {
@@ -1117,7 +1202,7 @@ impl Render for LineView {
                 // 当场复制就成了「想进编辑却把内容复制走」。
                 this.queue_copy(id, event.position(), cx);
             });
-            card_centers.insert(item.id, point(center, y + px(75.)));
+            card_centers.insert(item.id, point(center, y + cs(75.)));
             // 分类标记与备注常驻展示。
             let note_style = crate::line::category::NoteStyle::from_key(
                 &app_state::read(cx).settings.note_card_style,
@@ -1130,15 +1215,29 @@ impl Render for LineView {
                 .and_then(|cid| self.categories.iter().find(|cat| cat.id == cid))
                 .map(|cat| crate::line::category::card_mark(card_style, cat, palette, false));
             let note_id = item.id;
+            let note_hovered = self.note_hovered == Some(note_id) && window.is_window_hovered();
+            let note_count = item.note.as_deref().map_or(0, |note| search::ranges(note, &needle).len());
+            let note_index = active_hit.and_then(|i| i.checked_sub(spans.len())).filter(|&i| i < note_count);
             let note_mark = item
                 .note
                 .as_deref()
                 .filter(|body| !body.trim().is_empty())
-                .map(|body| crate::line::note::card_note(note_style, body, palette))
+                .map(|body| crate::line::note::card_note(note_style, body, palette, &needle, note_hovered, note_index))
                 .map(|mark| {
                     // 点便签或票根直接打开备注弹窗。
                     mark.id(ElementId::Name(format!("note-mark-{note_id}").into()))
                         .cursor_pointer()
+                        .when(note_count > 0, |mark| mark.on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                            let next = if *hovered && window.is_window_hovered() {
+                                Some(note_id)
+                            } else {
+                                this.note_hovered.filter(|id| *id != note_id)
+                            };
+                            if next != this.note_hovered {
+                                this.note_hovered = next;
+                                cx.notify();
+                            }
+                        })))
                         // 按下阶段就得报「这一下归我」：票/票根画在卡片外面，
                         // 根层会把没主儿的按下当成空白点击，直接把绳子收起来。
                         .on_mouse_down(
@@ -1174,10 +1273,10 @@ impl Render for LineView {
                     cards_surface = cards_surface.child(
                         div()
                             .absolute()
-                            .left(x + px(dx))
-                            .top(y + px(dy))
-                            .w(px(180.))
-                            .h(px(204.))
+                            .left(x + cs(dx))
+                            .top(y + cs(dy))
+                            .w(cs(180.))
+                            .h(cs(204.))
                             // 两层叠出 1px 描边：直接画 border 会改尺寸。
                             .bg(rgb(0xE3D9CF))
                             .rounded_tl(rs(10.))
@@ -1190,8 +1289,8 @@ impl Render for LineView {
                                     .absolute()
                                     .left(px(1.))
                                     .top(px(1.))
-                                    .w(px(178.))
-                                    .h(px(202.))
+                                    .w(cs(178.))
+                                    .h(cs(202.))
                                     .bg(rgb(0xFBF7F2))
                                     .rounded_tl(rs(9.))
                                     .rounded_tr(rs(9.))
@@ -1209,8 +1308,8 @@ impl Render for LineView {
                         .absolute()
                         .left(x)
                         .top(y)
-                        .w(px(180.))
-                        .h(px(204.))
+                        .w(cs(180.))
+                        .h(cs(204.))
                         .child(mark),
                 );
             }
@@ -1226,6 +1325,23 @@ impl Render for LineView {
                     .on_click(cx.listener(move |view, _, _, cx| { cx.stop_propagation(); view.skip_card_click = false; view.change_top(&[id], !active, false, cx); }))
                     .into_any_element()
             });
+            let extra_path = item.files.iter().flat_map(|path| {
+                let text = path.to_string_lossy().into_owned();
+                search::ranges(&text, &needle).into_iter().map(move |range| search::snippet(&text, &range, 24))
+            }).collect::<Vec<_>>();
+            let count = spans.len() + note_count + extra_path.len();
+            if index / max_cards == page { page_hit_count += count; }
+            let file_index = active_hit.and_then(|i| i.checked_sub(spans.len() + note_count));
+            let strip = if item.kind == clipboard::Kind::Image { hit.map(|hit| search::snippet(body_text, hit, 24)) }
+                else if item.kind == clipboard::Kind::File { extra_path.get(file_index.unwrap_or(0)).cloned() }
+                else { None };
+            let body = if let Some(text) = strip {
+                div().absolute().inset_0().child(body).child(
+                div().absolute().left(cs(8.)).right(cs(8.)).bottom(cs(26.)).h(cs(24.))
+                    .overflow_hidden().px(cs(5.)).rounded(rs(4.)).bg(palette.card).text_color(palette.ink)
+                    .text_size(card_font(11.)).child(search::marked(text, &needle, active_hit.map(|_| 0), amber))
+                ).into_any_element()
+            } else { body };
             let paper = card(
                 palette,
                 clip_style,
@@ -1233,6 +1349,7 @@ impl Render for LineView {
                 number,
                 self.multi,
                 binding,
+                (count > 0).then_some((count, spans.len() > summary_spans.len(), active_hit.is_some())),
                 corner_push,
                 px(0.),
                 y - hover_top,
@@ -1275,8 +1392,8 @@ impl Render for LineView {
                     .absolute()
                     .left(x)
                     .top(hover_top)
-                    .w(px(180.))
-                    .h(px(204.) + hover_lift)
+                    .w(cs(180.))
+                    .h(cs(204.) + hover_lift)
                     .on_hover(on_hover)
                     // 从窗口外回到原卡片时，GPUI 可能保留上次的元素命中状态。
                     .on_mouse_move(cx.listener(move |this, _, window, cx| {
@@ -1296,7 +1413,7 @@ impl Render for LineView {
                 cards_surface = cards_surface.child(
                     div()
                         .absolute()
-                        .left(x + px(TAG_LEFT))
+                        .left(x + cs(TAG_LEFT + TAG_W) - px(TAG_W))
                         .top(y + px(TAG_TOP))
                         .w(px(TAG_W))
                         .h(px(TAG_H))
@@ -1700,7 +1817,7 @@ impl Render for LineView {
             let count = *count;
             // 右对齐：最右那张右缘距窗口右边 FOLD_RIGHT_MARGIN，其余按节距往左排。
             let x = px(fold::fold_left(width.as_f32(), fold_total, index));
-            let center = (x + px(90.0)).as_f32();
+            let center = (x + cs(90.)).as_f32();
             let base_y = hanging_card_y(center, width);
             let selected = selected_date == range;
             // 选中那张抬 4px；切换时按 140ms 从 0 抬到 4（不做透明度）。
@@ -1719,10 +1836,10 @@ impl Render for LineView {
                 layer = layer.child(
                     div()
                         .absolute()
-                        .left(x + px(dx))
-                        .top(y - px(dy))
-                        .w(px(180.))
-                        .h(px(204.))
+                        .left(x + cs(dx))
+                        .top(y - cs(dy))
+                        .w(cs(180.))
+                        .h(cs(204.))
                         .bg(rgb(0xFBF7F2))
                         .border_1()
                         .border_color(rgb(0xE3D9CF))
@@ -1734,14 +1851,14 @@ impl Render for LineView {
             }
             // 捆绳：未展开是实线，展开时变虚线（捆松了）——GPUI 画不出虚线，
             // 用「四段短线段 + 缝隙」拼出来。
-            let mut bundle = div().absolute().left(px(12.)).top(px(122.)).w(px(156.)).h(px(2.));
+            let mut bundle = div().absolute().left(cs(12.)).top(cs(122.)).w(cs(156.)).h(px(2.));
             if selected {
                 for i in 0..4 {
                     bundle = bundle.child(
                         div()
                             .absolute()
-                            .left(px(i as f32 * 40.0))
-                            .w(px(26.))
+                            .left(cs(i as f32 * 40.0))
+                            .w(cs(26.))
                             .h(px(2.))
                             .bg(palette.rope),
                     );
@@ -1766,7 +1883,7 @@ impl Render for LineView {
                 .child(
                     div()
                         .absolute()
-                        .left(px(154.))
+                        .left(cs(154.))
                         .top(px(-4.))
                         .w(px(6.))
                         .h(px(10.))
@@ -1781,8 +1898,8 @@ impl Render for LineView {
                 .id(ElementId::Name(format!("fold-{}", range.key()).into()))
                 .left(x)
                 .top(y)
-                .w(px(180.))
-                .h(px(204.))
+                .w(cs(180.))
+                .h(cs(204.))
                 .bg(palette.card)
                 .rounded_tl(rs(10.))
                 .rounded_tr(rs(10.))
@@ -1807,7 +1924,7 @@ impl Render for LineView {
                         .absolute()
                         .left(px(0.))
                         .top(px(0.))
-                        .w(px(180.))
+                        .w(cs(180.))
                         .h(px(3.))
                         // 卡片不再 overflow_hidden（否则会裁掉夹子上半），色带自己圆角。
                         .rounded_tl(rs(10.))
@@ -2355,6 +2472,11 @@ impl Render for LineView {
         };
         bar_buttons = bar_buttons
             .child(div().flex_1())
+            .children((!needle.is_empty()).then(|| div().px(px(6.)).rounded(px(5.)).bg(palette.card)
+                .text_xs().text_color(palette.ink).child(match lang {
+                    crate::shell::i18n::Lang::Zh => format!("⌕ 本页 {page_hit_count} 处"),
+                    crate::shell::i18n::Lang::En => format!("⌕ {page_hit_count} on page"),
+                })))
             .child(div().text_xs().text_color(palette.ink_soft).child(count_text));
         layer = layer.child(
             div()

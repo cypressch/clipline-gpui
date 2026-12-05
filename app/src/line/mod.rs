@@ -29,7 +29,10 @@ mod wind;
 use cards::{card, item_missing, parse_hex_color, temp_text_file};
 use clip::peg;
 use menu::{CardMenu, MenuAction};
-use wind::{slots_for, Wind, PITCH};
+use wind::{slots_for, Wind};
+use scale::pitch;
+pub(crate) mod scale;
+mod search;
 use fold::{range_of, range_of_at, Range};
 use jolt::Jolt;
 
@@ -70,6 +73,11 @@ pub struct LineView {
     asset_epoch: u64,
     /// 全文搜索命中的卡片 id（库里全文扫出来的；None = 还没算出来，先在摘要上过滤）。
     search_hits: Option<std::collections::HashSet<u64>>,
+    search_deep: HashMap<u64, Option<String>>,
+    hit_focus: Option<(u64, usize)>,
+    hit_step: i32,
+    clear_search_pending: bool,
+    note_hovered: Option<u64>,
     /// 搜索代数：每次输入自增，晚到的旧结果丢掉，避免回滚成上个关键字的命中。
     search_epoch: u64,
     /// 打开编辑器时的原文（全文），用于「未保存」判断。
@@ -104,6 +112,7 @@ pub struct LineView {
     scroll_accum: f32,
     /// 每页卡片数（渲染时按窗口宽度计算）。
     page_size: usize,
+    layout_scale: u8,
     /// 正在预览的卡片 id。
     preview: Option<u64>,
     /// 无边框大图（已下线）：图片卡改成独立预览窗，见 `preview/mod.rs`。
@@ -200,7 +209,6 @@ pub struct LineView {
     /// 备注弹窗：目标卡片、打开/关闭/保存起点、命中范围、原文。
     note_target: Option<u64>,
     note_bounds: Option<Bounds<Pixels>>,
-    note_at: Option<Instant>,
     note_closing: Option<Instant>,
     note_saved: Option<Instant>,
     note_original: String,
@@ -309,12 +317,8 @@ impl LineView {
         let search_sub = cx.subscribe_in(&search, window, |this, state, event, _window, cx| {
             if matches!(event, InputEvent::Change) {
                 this.query = state.read(cx).value().to_string();
-                this.page = 0;
-                this.scroll_offset = 0.0;
-                this.scroll_target = 0.0;
+                this.reset_search_results();
                 // 全文搜索：先按摘要即时过滤，120ms 内没有新的输入再到库里扫全文。
-                this.search_hits = None;
-                this.search_epoch = this.search_epoch.wrapping_add(1);
                 let epoch = this.search_epoch;
                 let needle = this.query.trim().to_string();
                 if !needle.is_empty() {
@@ -385,6 +389,7 @@ impl LineView {
             // 菜单打开时把轮询加快到 30ms：钩子只能把按键存下来，
             // 得靠这一拍 notify 才能把按键送进 render 去执行（否则菜单静止时根本不画帧）。
             let mut wait_ms: u64 = 300;
+            let mut zoom_delta = 0;
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(wait_ms))
@@ -436,6 +441,8 @@ impl LineView {
                             } else {
                                 view.close_editor(cx);
                             }
+                        } else if view.search_focused || !view.query.is_empty() || !view.search.read(cx).value().is_empty() {
+                            view.clear_search_pending = true;
                         } else if !view.selected.is_empty() {
                             view.selected.clear();
                             view.selection_anchor = None;
@@ -444,6 +451,26 @@ impl LineView {
                         } else {
                             crate::platform::esc_hook::hide_rope();
                         }
+                        cx.notify();
+                    });
+                }
+                zoom_delta += crate::platform::global_click::take_card_wheel();
+                let steps = zoom_delta / 120;
+                zoom_delta %= 120;
+                if steps != 0 {
+                    let _ = this.update(cx, |_, cx| {
+                        let previous = scale::percent();
+                        let value = (i32::from(previous) + steps).clamp(i32::from(scale::MIN), i32::from(scale::MAX)) as u8;
+                        if value != previous {
+                            let settings = app_state::update(cx, |settings| settings.card_scale = value);
+                            let _ = crate::storage::save_settings(&settings);
+                        }
+                    });
+                }
+                let hit_step = crate::platform::esc_hook::take_hit_steps();
+                if hit_step != 0 {
+                    let _ = this.update(cx, |view, cx| {
+                        view.hit_step = hit_step;
                         cx.notify();
                     });
                 }
@@ -498,7 +525,7 @@ impl LineView {
                     if crate::platform::esc_hook::menu_key_pending() {
                         cx.notify();
                     }
-                    wait_ms = if view.menu.is_some() { 30 } else { 300 };
+                    wait_ms = if view.menu.is_some() || view.search_focused || !view.query.is_empty() { 30 } else { 300 };
                 });
                 if updated.is_err() {
                     break;
@@ -526,6 +553,11 @@ impl LineView {
             dragged: false,
             filter: None,
             search_hits: None,
+            search_deep: HashMap::new(),
+            hit_focus: None,
+            hit_step: 0,
+            clear_search_pending: false,
+            note_hovered: None,
             search_epoch: 0,
             asset_epoch: clipboard::asset_epoch(),
             editing_original: String::new(),
@@ -544,6 +576,7 @@ impl LineView {
             scroll_duration: 0.22,
             scroll_accum: 0.0,
             page_size: 8,
+            layout_scale: scale::percent(),
             preview: None,
             images: peekimg::ImageCache::new(peekimg::DEFAULT_BUDGET),
             preview_bounds: None,
@@ -593,7 +626,6 @@ impl LineView {
             drag_anim: None,
             note_target: None,
             note_bounds: None,
-            note_at: None,
             note_closing: None,
             note_saved: None,
             note_original: String::new(),
@@ -636,7 +668,7 @@ impl LineView {
             return;
         }
         self.page = page;
-        self.scroll_target = (page * page_size) as f32 * PITCH;
+        self.scroll_target = (page * page_size) as f32 * pitch();
         if smooth {
             // 时间驱动的缓动：按真实时间插值，掉帧也不会变慢。
             self.scroll_from = self.scroll_offset;
@@ -648,7 +680,7 @@ impl LineView {
             self.scroll_shade_at = Some(std::time::Instant::now());
             // 起风：阵风是不是这一次有，看设置开关 + 页号播种。
             // 槽位锚点取两个端点里更靠前的那张卡：下滚时旧页在前，上滚时新页在前。
-            let anchor_from = (self.scroll_from.min(self.scroll_to) / PITCH).floor().max(0.0) as usize;
+            let anchor_from = (self.scroll_from.min(self.scroll_to) / pitch()).floor().max(0.0) as usize;
             self.wind_anchor = anchor_from.saturating_sub(1);
             let prefs = app_state::read(cx).settings.clone();
             let slots = slots_for(page_size);
@@ -940,6 +972,7 @@ impl LineView {
                 if let Some(entry) = self.items.iter_mut().find(|entry| entry.id == id) {
                     entry.note = None;
                 }
+                self.refresh_search(cx);
                 self.cat_toast = Some((crate::shell::i18n::t(lang, "note_deleted").to_string(), Instant::now()));
                 cx.spawn(async move |this, cx| {
                     cx.background_executor()
@@ -1139,8 +1172,7 @@ impl LineView {
         }
         let query = self.search.read(cx).value();
         if !query.trim().is_empty() {
-            self.search_epoch = self.search_epoch.wrapping_add(1);
-            self.search_hits = Some(clipboard::search_ids(query.trim()).into_iter().collect());
+            self.refresh_search(cx);
         }
         self.editing_original = text;
         self.editor_saved = Some(Instant::now());
@@ -1213,6 +1245,40 @@ pub(super) fn ease_out(p: f32) -> f32 {
 }
 
 impl LineView {
+    fn reset_search_results(&mut self) {
+        self.page = 0;
+        self.scroll_offset = 0.0;
+        self.scroll_target = 0.0;
+        self.scroll_animating = false;
+        self.scroll_anim_start = None;
+        self.jump_pending = None;
+        self.search_hits = None;
+        self.search_deep.clear();
+        self.hit_focus = None;
+        self.hit_step = 0;
+        self.note_hovered = None;
+        self.search_epoch = self.search_epoch.wrapping_add(1);
+    }
+
+    fn refresh_search(&mut self, cx: &mut Context<Self>) {
+        let needle = self.query.trim().to_owned();
+        if needle.is_empty() { return; }
+        self.search_epoch = self.search_epoch.wrapping_add(1);
+        self.search_deep.clear();
+        self.search_hits = None;
+        self.hit_focus = None;
+        let epoch = self.search_epoch;
+        cx.spawn(async move |this, cx| {
+            let hits = cx.background_executor().spawn(async move { clipboard::search_ids(&needle) }).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.search_epoch == epoch {
+                    view.search_hits = Some(hits.into_iter().collect());
+                    cx.notify();
+                }
+            });
+        }).detach();
+    }
+
     /// 一条卡片是否命中当前搜索词。
     ///
     /// 命中集（库里全文扫出来的）到了就按 id 判；还没到就先在摘要与文件名上
@@ -1224,7 +1290,7 @@ impl LineView {
         if let Some(hits) = &self.search_hits {
             return hits.contains(&item.id);
         }
-        matches_query(item, &self.query.to_lowercase())
+        matches_query(item, &self.query.trim().to_ascii_lowercase())
     }
 }
 
@@ -1233,14 +1299,9 @@ fn matches_query(item: &clipboard::ClipItem, query: &str) -> bool {
     if query.is_empty() {
         return true;
     }
-    if item.text.to_lowercase().contains(query) {
-        return true;
-    }
-    item.files.iter().any(|path| {
-        path.file_name()
-            .map(|name| name.to_string_lossy().to_lowercase().contains(query))
-            .unwrap_or(false)
-    })
+    item.text.to_ascii_lowercase().contains(query)
+        || item.note.as_deref().is_some_and(|note| note.to_ascii_lowercase().contains(query))
+        || item.files.iter().any(|path| path.to_string_lossy().to_ascii_lowercase().contains(query))
 }
 
 /// 判断一条记录是否通过当前筛选。

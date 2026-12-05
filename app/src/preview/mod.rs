@@ -7,7 +7,7 @@
 //! - 关闭层用 `absolute inset_0 + occlude`，与按钮、面板是**兄弟**关系；
 //!   滚轮/拖拽这类「铺满整卡」的手势两边都挂一份——只挂根的话，
 //!   最上层那块 occlude 的关闭层会把它们挡在外面（评审实测：三种注入都收不到）；
-//! - 入场用 `on_next_frame` 预约帧（漏了只有一帧、opacity≈0.05 的脏灰，见 16.31）；
+//! - 隐藏时先画一帧再显示，不对整窗淡入；图片在后台解码后替换占位；
 //! - 图片一律走 `peekimg`（显示尺寸 ×2 解码、有预算、关窗即随窗口释放）；
 //! - 卡片尺寸固定（GPUI 的逻辑视口不跟外部改尺寸，见 16.36），放大靠裁切 + 平移。
 
@@ -278,8 +278,13 @@ pub struct PreviewCard {
 
 impl PreviewCard {
     /// 按目标信息建视图：只读文件头拿尺寸，不解像素。
-    fn new(target: Target, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (width, height) = image::image_dimensions(&target.path).unwrap_or((0, 0));
+    fn new(
+        target: Target,
+        (width, height): (u32, u32),
+        base: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let file_bytes = std::fs::metadata(&target.path)
             .map(|meta| meta.len())
             .unwrap_or(0);
@@ -310,8 +315,6 @@ impl PreviewCard {
                     .map(|ext| ext.to_ascii_uppercase())
             })
             .unwrap_or_else(|| "—".to_string());
-        // 适配与居中都用同一份工作区（逻辑像素）。
-        let base = card_size((width, height), crate::platform::win_frame::primary_work_area_logical());
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         // 取滚轮队列：窗口活着的时候每 60ms 看一次（钩子线程写、这里取），
@@ -787,11 +790,6 @@ impl Render for PreviewCard {
             &app_state::read(cx).settings.accent,
         );
         let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
-        // 入场 120ms 淡入：期间逐帧预约，之后自己停（静态零重绘）。
-        let alpha = (self.opened_at.elapsed().as_secs_f32() / 0.12).clamp(0.0, 1.0);
-        if alpha < 1.0 {
-            self.frames.request(window, cx);
-        }
         let (card_w, card_h) = self.window_size();
         let (image_w, image_h) = self.image_size();
         let (target_w, target_h) = self.decode_target();
@@ -806,7 +804,6 @@ impl Render for PreviewCard {
             .top(px(0.))
             .w(px(card_w))
             .h(px(card_h))
-            .opacity(alpha)
             .overflow_hidden()
             .rounded(rs(CARD_RADIUS))
             .occlude()
@@ -1014,8 +1011,8 @@ pub fn open(target: Target, cx: &mut App) {
             size: size(px(card_w), px(card_h)),
         })),
         titlebar: None,
-        // 允许拿焦点：滚轮缩放与键盘缩放要靠它。
-        focus: true,
+        // 不抢在首帧之前激活；显示后再拿焦点。
+        focus: false,
         // 先隐藏，等第一帧画好再显示，减少透明窗创建时的黑底闪帧。
         show: false,
         kind: WindowKind::PopUp,
@@ -1026,35 +1023,37 @@ pub fn open(target: Target, cx: &mut App) {
         ..Default::default()
     };
     let result = cx.open_window(options, |window, cx| {
-        let view = cx.new(|cx| PreviewCard::new(target, window, cx));
+        let view = cx.new(|cx| PreviewCard::new(target, (width, height), (card_w, card_h), window, cx));
         cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
     });
     let Ok(handle) = result else {
         eprintln!("打开预览窗口失败");
         return;
     };
-    let _ = handle.update(cx, |root, window, cx| {
-        if let Ok(hwnd) = crate::platform::win_frame::hwnd_of(window) {
-            PREVIEW_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
-        }
+    let _ = handle.update(cx, |_root, window, _cx| {
+        let Ok(hwnd) = crate::platform::win_frame::hwnd_of(window) else {
+            window.remove_window();
+            return;
+        };
+        let raw = hwnd.0 as isize;
+        PREVIEW_HWND.store(raw, Ordering::Relaxed);
         let _ = crate::platform::win_frame::center_on_monitor(window, card_w, card_h);
         let _ = crate::platform::win_frame::set_topmost(window);
         let _ = crate::platform::win_frame::disable_window_edge_shadow(window);
         let _ = crate::platform::app_icon::set_window_icon(window);
-        let _ = &root;
-        let _ = cx;
-    });
-    cx.spawn(async move |cx| {
-        cx.background_executor()
-            .timer(std::time::Duration::from_millis(40))
-            .await;
-        let _ = handle.update(cx, |_root, window, _cx| {
-            let _ = crate::platform::win_frame::center_on_monitor(window, card_w, card_h);
-            let _ = crate::platform::win_frame::show_window(window);
-            window.activate_window();
+        window.on_next_frame(move |_, cx| {
+            // 回调之后 GPUI 才提交首帧；下一轮 UI 任务再显示原生窗口。
+            cx.spawn(async move |cx| {
+                let _ = handle.update(cx, |_root, window, _cx| {
+                    if open_hwnd() == Some(raw) {
+                        let _ = crate::platform::win_frame::show_window(window);
+                        window.activate_window();
+                    }
+                });
+            }).detach();
         });
-    })
-    .detach();
+        crate::platform::win_frame::request_paint(window);
+    });
     // 打开瞬间的几下点击（用户常常一点就动）：别被「点绳子外面」收掉绳子。
     crate::platform::global_click::keep_open_for(800);
 }

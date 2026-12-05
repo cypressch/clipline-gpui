@@ -149,25 +149,29 @@ fn contains(rect: (i32, i32, i32, i32), point: POINT) -> bool {
 /// 把光标处的滚轮转给预览卡；返回 true 表示这次滚动已经被预览卡吃掉。
 ///
 /// 只看「预览卡开着 && 光标在它矩形内」两件事：光标在哪就缩放哪，不依赖焦点。
+static CARD_WHEEL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+pub fn take_card_wheel() -> i32 {
+    CARD_WHEEL.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
+
 fn handle_wheel(info: &MSLLHOOKSTRUCT) -> bool {
-    let Some(raw) = crate::preview::open_hwnd() else {
-        return false;
-    };
-    let Some((left, top, right, bottom)) = crate::platform::win_frame::window_rect_raw(raw) else {
-        return false;
-    };
-    let point = info.pt;
-    if point.x < left || point.x >= right || point.y < top || point.y >= bottom {
-        return false;
+    let delta = i32::from((info.mouseData >> 16) as i16);
+    if delta == 0 { return false; }
+    let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } < 0;
+    if crate::preview::open_hwnd()
+        .and_then(crate::platform::win_frame::window_rect_raw)
+        .is_some_and(|rect| contains(rect, info.pt))
+    {
+        crate::preview::queue_wheel(delta as f32, ctrl);
+        return true;
     }
-    // 滚轮增量在 mouseData 的高 16 位（有符号），正 = 往上滚 = 放大。
-    let delta = ((info.mouseData >> 16) as i16) as f32;
-    if delta == 0.0 {
-        return false;
+    let hwnd = HWND(hotkey::line_hwnd() as *mut core::ffi::c_void);
+    if ctrl && unsafe { !hwnd.0.is_null() && IsWindowVisible(hwnd).as_bool() && WindowFromPoint(info.pt) == hwnd } {
+        CARD_WHEEL.fetch_add(delta, std::sync::atomic::Ordering::Relaxed);
+        return true;
     }
-    let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0;
-    crate::preview::queue_wheel(delta, ctrl);
-    true
+    false
 }
 
 /// 在后台线程安装全局鼠标钩子并跑消息循环；安装失败只打印日志。

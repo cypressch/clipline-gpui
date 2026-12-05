@@ -15,8 +15,7 @@ use crate::platform::clock;
 const DAY: i64 = 86_400_000;
 
 /// 卡片宽 / 节距（与 `wind::PITCH` 同口径，这里只为了不跨模块拿 f32）。
-const CARD_W: f32 = 180.0;
-const PITCH_F32: f32 = 200.0;
+
 /// 时间札最右那张的右缘距窗口右边。
 ///
 /// 用户 2026-11-29：「右边三个堆叠卡片整体左移动 3px」→ 10 → 13；
@@ -142,7 +141,7 @@ pub(super) fn card_stage_right(window_w: f32, n: usize, edge_pad: f32) -> f32 {
 /// （24 基准 + 20 节距），现在只有 10px，跟普通卡片排的右边距一致。
 pub(super) fn fold_left(window_w: f32, n: usize, index: usize) -> f32 {
     let from_right = (n - 1 - index) as f32;
-    window_w - FOLD_RIGHT_MARGIN - CARD_W - from_right * PITCH_F32
+    window_w - FOLD_RIGHT_MARGIN - super::scale::cs(180.).as_f32() - from_right * super::scale::pitch()
 }
 
 /// 绳结左缘：在最近那张札的左边，先让出 `KNOT_GAP` 的缝，再减自己的宽。
