@@ -34,12 +34,13 @@ enum Page {
     Look,
     /// 数据管理。
     Data,
+    About,
 }
 
 impl Page {
     /// 左侧栏展示的全部页面。
-    fn all() -> [Page; 6] {
-        [Page::General, Page::Invoke, Page::Clipboard, Page::Notify, Page::Look, Page::Data]
+    fn all() -> [Page; 7] {
+        [Page::General, Page::Invoke, Page::Clipboard, Page::Notify, Page::Look, Page::Data, Page::About]
     }
 
     /// 页面的本地化名称。
@@ -51,6 +52,7 @@ impl Page {
             Page::Notify => i18n::t(lang, "nt_page"),
             Page::Look => i18n::t(lang, "look"),
             Page::Data => i18n::t(lang, "data"),
+            Page::About => i18n::t(lang, "about"),
         }
     }
 }
@@ -160,6 +162,13 @@ impl SettingsView {
     /// 订阅全局设置，语言 / 主题改动后立刻重绘。
     fn watch(&mut self, cx: &mut Context<Self>) {
         self._sub = Some(cx.observe_global::<app_state::AppState>(|_this, cx| cx.notify()));
+        cx.observe_global::<crate::shell::update::Updates>(|this, cx| {
+            if this.page == Page::About { cx.notify(); }
+        }).detach();
+        cx.observe_global::<crate::shell::update::Badge>(|_, cx| cx.notify()).detach();
+        cx.on_release(|this, cx| {
+            if this.page == Page::About { crate::shell::update::viewing(cx, false); }
+        }).detach();
     }
 
     /// 交通灯悬停态变化：只在真的换了点才重绘，鼠标在窗内滑动不引起多余重绘。
@@ -268,6 +277,9 @@ impl SettingsView {
         let live = &app_state::read(cx).settings;
         // 设置窗口的取消只撤销该窗口能改动的项目。
         snapshot.top_collapsed = live.top_collapsed;
+        snapshot.update_check = live.update_check;
+        snapshot.update_last_check = live.update_last_check;
+        snapshot.update_skipped = live.update_skipped.clone();
         let live_hotkey = live.hotkey_clip.clone();
         if self.autostart_enabled != self.autostart_at_open {
             autostart::set(self.autostart_at_open)?;

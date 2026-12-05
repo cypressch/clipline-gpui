@@ -148,6 +148,8 @@ app → platform（窗口置顶/托盘）单向
 - **卡片缩放**：`line/scale.rs` 是唯一真源（80–150%、`cs/pitch/font`、`window_height`、`capacity`）；设置滑杆与绳窗 `Ctrl+滚轮` 都写 `settings.card_scale`。缩小时按舞台宽尽量多挂（无 14 张上限），放大时窗口高 `max(427, ceil(183+235s))`；底栏胶囊与左上操作层不缩放。
 - **动画帧率与启动状态**：`motion.rs` 统一出帧节奏（60 / 90 / 120 / 屏幕刷新率；0 跟随所在显示器，读不到回落 60，固定档还按屏幕刷新率封顶），输入事件、窗口首帧与业务定时器不受限流；`line/slide.rs` 的控件让位也走它。绳窗启动 `show: false` 只驻留托盘，热键与托盘才呼出；置顶区手动展开/收起写 `settings.top_collapsed`，复制定位造成的临时展开不写回。
 
+- **版本与更新**：根 `Cargo.toml` 的 `workspace.package.version` 是版本真源；`version.rs` 提供运行时版本与比较，构建和发布脚本从 Cargo 取值。`shell/update.rs` 管检查频率与界面状态，齿轮红点独立刷新；`platform/update.rs` 在后台访问官方 GitHub Releases、校验便携 EXE 并准备替换。同目录副本校验通过后，系统 PowerShell 等旧进程退出再替换并保留 `.bak`；不可写时只提供发布页入口。
+
 ## 5. 模块路径变化（本次唯一接口层面的影响）
 
 公开函数名/类型名/参数名均未改，仅模块路径因目录化改变；引用已全量更新（9 个文件）。旧路径 → 新路径：

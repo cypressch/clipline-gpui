@@ -19,6 +19,7 @@ mod preview;
 mod motion;
 mod platform;
 mod storage;
+mod version;
 
 use gpui_kit::*;
 
@@ -78,6 +79,13 @@ fn open_transparent_window(options: WindowOptions, theme: theme::ThemeId, cx: &m
 ///
 /// debug 构建下 line.rs 的 render 栈帧很大，Windows 默认 1MB 主线程栈会 stack overflow。
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--version") {
+        // GUI 子系统从终端启动时显式接回父控制台；不初始化应用或数据目录。
+        use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+        println!("ClipLine {}", version::VERSION);
+        return;
+    }
     let handle = std::thread::Builder::new()
         .name("clipline-main".to_string())
         .stack_size(32 * 1024 * 1024)
@@ -136,6 +144,7 @@ fn run_app() {
         let theme = theme::ThemeId::from_key(&settings.theme);
         // 安装跨窗口全局状态，供设置窗口读写。
         app_state::install(cx, settings.clone());
+        shell::update::install(cx);
         notify::install(cx, &settings);
         // 先启动剪贴板监听并加载已有数据，再创建窗口，保证首帧就能读到已有卡片。
         clipboard::start();

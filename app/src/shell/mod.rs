@@ -8,3 +8,4 @@ pub mod autostart;
 pub mod i18n;
 pub mod settings;
 pub mod theme;
+pub mod update;

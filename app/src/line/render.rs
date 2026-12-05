@@ -2535,7 +2535,17 @@ impl Render for LineView {
                 })
                 .cursor_pointer()
                 .text_size(fs(12.))
+                // 按钮保持绝对定位，红点以按钮自身为坐标原点。
                 .child("⚙")
+                .children(cx.global::<crate::shell::update::Badge>().0.then(|| {
+                    div()
+                        .absolute()
+                        .top(px(3.))
+                        .right(px(3.))
+                        .size(px(6.))
+                        .rounded_full()
+                        .bg(rgb(0xd7643e))
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _event, _window, _cx| {

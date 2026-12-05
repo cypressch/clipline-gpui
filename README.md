@@ -15,7 +15,7 @@ Windows 剪贴板历史工具。复制的文字、链接、颜色、图片、文
 前身是 Tauri v2 + WebView 的旧版 ClipLine，这一版用 Rust + GPUI 重写，直接 GPU 绘制，不再是网页套壳。
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.1.0-8A5A87">
+  <img alt="GitHub release" src="https://img.shields.io/github/v/release/cypressch/clipline-gpui?color=8A5A87">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-edition%202024-CE422B?logo=rust&logoColor=white">
   <img alt="GPUI" src="https://img.shields.io/badge/GPUI-0.3.15-C0352B">
   <img alt="gpui-kit" src="https://img.shields.io/badge/gpui--kit-0.12.0-2B6CB0">
@@ -119,10 +119,14 @@ Windows 剪贴板历史工具。复制的文字、链接、颜色、图片、文
 | 批量操作 | 点左上「多选」并展开操作，或右键已选卡片。合并粘贴无法安全发送到目标时只复制 |
 | 管理分类 | 底栏「＋分类」进管理面板：增减、改名、改色 |
 | 打开设置 | 底栏右下 ⚙，或托盘右键菜单 |
-| 直接进设置页 | `clipline-gpui.exe --settings` |
+| 直接进设置页 | `ClipLine-GPUI.exe --settings` |
 | 调整通知与音效 | 设置 → 通知与音效；通知默认右上、3 秒；时长只有选中项用强调色，悬停纸票右上叉号可见关闭说明。卡片复制成功也弹纸票，图片显示缩略图，文件显示首项缩略图或类型图标。启动/复制/粘贴音效默认关闭 |
 
 外部音效放入数据目录的 `sound/`（或 exe 同级的 `sound/`），支持 WAV、OGG、FLAC。点「重扫」后可选择并试听。同名文件以数据目录为准。复制通知会在桌面显示简短内容；不想显示时，可单独关掉「复制内容预览」。粘贴音效响应 `Ctrl+V` 或 `Shift+Insert`，不判断目标程序是否成功粘贴。
+
+## 版本与更新
+
+在「设置 → 关于」的版本卡查看当前版本或手动检查；在「版本更新」选择每天、每三天、每周（默认）或永不自动检查。发现新版只亮红点，不弹通知。可在关于页下载并校验官方便携版；安装目录不可写时，改为打开发布页。「数据与帮助」可打开或复制数据目录路径、打开日志，以及访问项目主页和反馈入口。
 
 ## 从源码构建
 
@@ -133,7 +137,7 @@ Windows 剪贴板历史工具。复制的文字、链接、颜色、图片、文
 | Windows 10 / 11 x64 | 只支持 Windows，Win32 相关代码没有跨平台分支 |
 | Visual Studio 2022 | 装「使用 C++ 的桌面开发」工作负载，需要其中的 `vcvars64.bat`、`cl.exe` 和 Windows SDK |
 | Rust | stable ≥ **1.100**（工程用 edition 2024）；仓库根的 `rust-toolchain.toml` 钉住 1.100.1，容器/CI 照它装即可，工具链 `x86_64-pc-windows-msvc` |
-| 磁盘空间 | 构建产物默认写到 `D:\SDK\cargo-target\clipline-gpui`（见 `.cargo/config.toml` 的 `target-dir`），可以改成自己的盘 |
+| 磁盘空间 | 构建产物默认写到 `D:\SDK\cargo-target\clipline-gpui`（见 `.cargo/config.toml` 的 `target-dir`），可以改成自己的盘；根 `Cargo.toml` 已把依赖调试符号关掉、`incremental` 关掉，空缓存跑一遍 `check`+`test` 约 2–3 GB（默认口径曾到 28 GB） |
 
 不需要预装 SQLite：`rusqlite` 用 `bundled` 特性自带源码编译，但要靠上面的 MSVC 工具链来编。
 
@@ -145,17 +149,19 @@ cd clipline-gpui
 
 scripts\build.bat check            :: cargo check
 scripts\build.bat test             :: 单元测试
-scripts\release.bat                :: 构建 release 并复制到 dist\
+scripts\release.bat                :: 构建 release，输出到 dist\
 ```
 
-产物：`dist\clipline-gpui.exe`（约 30 MB，无外部运行时依赖），双击即用。
+产物：`dist\ClipLine-GPUI.exe`（约 30 MB，无外部运行时依赖），双击即用；同目录还有 `ClipLine-GPUI.exe.sha256` 与 `version.txt`。
 
 ### 说明
 
 - 所有构建脚本内部先调 `vcvars64.bat` 再转给 cargo。直接在普通终端裸跑 `cargo build` 很可能报找不到 `link.exe` / SDK，那是环境没进，不是代码问题。
+- 发布时只改根 `Cargo.toml` 的 `workspace.package.version`。关于页、Windows 文件属性、日志、`--version` 和更新比较都继承该值；`release.bat` 固定生成 `dist\ClipLine-GPUI.exe`（发布资产与自更新都按这个名字找）、`.sha256` 校验文件与 `version.txt`。
 - `scripts/` 下只有 `build.bat` / `release.bat` 入库；本机的 PowerShell 辅助脚本（注入、截图、查窗口、造数据）全部在 `scripts/ps1/`，已被 `.gitignore` 忽略，不随仓库分发。
 - 运行时的数据目录是便携式的，按这个顺序找：`CLIPLINE_DATA_DIR` 环境变量 → exe 同级的 `ClipLineData\` → `%LOCALAPPDATA%`。首次启动会建库并写默认 `settings.json`。
 - `dist/`、`target/`、设计稿目录里的临时截图、`scripts/ps1/` 都不入库。
+- 构建产物是纯缓存：空间紧张时 `cargo clean` 直接清空 target，下次构建重新编译（依赖源码仍在 `CARGO_HOME`，不用联网）。要更小的调试构建，可在根 `Cargo.toml` 把 `[profile.dev] debug` 改成 `false`。
 - 架构与分层规范见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)，改代码前先读；技术验证结论见 [`docs/SPIKE.md`](docs/SPIKE.md)。
 - 文档分工：可行性论证在 [`docs/FEASIBILITY.md`](docs/FEASIBILITY.md)；每个功能怎么落地 / 踩过什么坑在 [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md)（索引，正文按日期拆在 [`docs/implementation/`](docs/implementation/)，编号 16.x 不变）；还没做与未验在 [`docs/BACKLOG.md`](docs/BACKLOG.md)。
 - 方案与设计说明统一放 `docs/`（设计相关的在 [`docs/design/`](docs/design/README.md)）；[`design/`](design/clipline-rope/) 只放 `.html` / `.css` 设计稿本体，**不放 md**。

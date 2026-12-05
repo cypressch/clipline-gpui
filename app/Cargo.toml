@@ -14,6 +14,8 @@ svgtypes = "0.16"
 rusqlite = { version = "0.43", features = ["bundled"] }
 # 图片/图标按内容寻址落盘，需要内容指纹
 sha2 = "0.10"
+semver = "1"
+tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
 # 入库前把 PNG/BMP 重编码成 WebP：libwebp 直编，比 image 自带的 WebP 编码器省内存
 webp = "0.3"
@@ -35,6 +37,7 @@ windows = { version = "0.62", features = [
   "Win32_System_SystemServices",
   "Win32_System_SystemInformation",
   "Win32_UI_Shell",
+  "Win32_Networking_WinHttp",
   "Win32_System_Threading",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_System_DataExchange",

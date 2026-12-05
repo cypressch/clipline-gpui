@@ -17,6 +17,7 @@ fn main() {
 
     let manifest_dir = PathBuf::from(env("CARGO_MANIFEST_DIR"));
     let out_dir = PathBuf::from(env("OUT_DIR"));
+    emit_build_stamp(&manifest_dir);
     let version = env("CARGO_PKG_VERSION");
     let (major, minor, patch) = version_parts(&version);
     let icon = manifest_dir.join("assets").join("icon.ico");
@@ -45,7 +46,7 @@ BEGIN
       VALUE "FileVersion", "{version}"
       VALUE "InternalName", "clipline-gpui"
       VALUE "LegalCopyright", "Apache-2.0"
-      VALUE "OriginalFilename", "clipline-gpui.exe"
+      VALUE "OriginalFilename", "ClipLine-GPUI.exe"
       VALUE "ProductName", "ClipLine"
       VALUE "ProductVersion", "{version}"
     END
@@ -83,14 +84,50 @@ END
     println!("cargo:rustc-link-arg={}", res_path.display());
 }
 
+fn emit_build_stamp(dir: &Path) {
+    let output = |args: &[&str]| {
+        let result = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .ok()?;
+        result
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&result.stdout).trim().to_owned())
+    };
+    for file in ["HEAD", "packed-refs"] {
+        if let Some(path) = output(&["rev-parse", "--path-format=absolute", "--git-path", file]) {
+            if Path::new(&path).exists() {
+                println!("cargo:rerun-if-changed={path}");
+            }
+        }
+    }
+    if let Some(reference) = output(&["symbolic-ref", "-q", "HEAD"]) {
+        if let Some(path) = output(&[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            &reference,
+        ]) {
+            if Path::new(&path).exists() {
+                println!("cargo:rerun-if-changed={path}");
+            }
+        }
+    }
+    if let Some(stamp) = output(&["show", "-s", "--format=%cs · %h", "HEAD"]) {
+        println!("cargo:rustc-env=CLIPLINE_BUILD_STAMP={stamp}");
+    }
+}
+
 /// 读一个必需的环境变量；缺了就立刻炸，别让打包产物悄悄少东西。
 fn env(key: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| panic!("缺少环境变量 {key}（只能在 cargo 构建里运行）"))
 }
 
-/// 把 "0.1.0" 拆成 (major, minor, patch)；带预发布后缀时只取数字部分。
+/// 把版本拆成 (major, minor, patch)；带预发布后缀时只取数字部分。
 fn version_parts(version: &str) -> (u32, u32, u32) {
-    let core = version.split(['-', '+']).next().unwrap_or("0.0.0");
+    let core = version.split(['-', '+']).next().unwrap_or_default();
     let mut parts = core.split('.').map(|part| part.parse::<u32>().unwrap_or(0));
     (
         parts.next().unwrap_or(0),
@@ -117,5 +154,7 @@ fn find_rc_exe() -> PathBuf {
         .collect();
     // 版本目录按名字排序取最后一个，基本就是最新 SDK。
     candidates.sort();
-    candidates.pop().unwrap_or_else(|| Path::new("rc.exe").to_path_buf())
+    candidates
+        .pop()
+        .unwrap_or_else(|| Path::new("rc.exe").to_path_buf())
 }

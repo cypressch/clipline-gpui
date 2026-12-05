@@ -29,11 +29,7 @@ impl Render for SettingsView {
         let palette = theme::palette_with_accent(theme_now, &settings.accent);
         set_current_palette(palette);
 
-        // 左侧导航：Mac 风格，选中项暖粉底；未实现的两项标「待定」且不可点。
-        let pending = match lang {
-            Lang::Zh => "待定",
-            Lang::En => "Soon",
-        };
+        // 左侧只列出已实现的页面。
         let mut sidebar = div()
             .w(px(200.))
             .h_full()
@@ -97,44 +93,18 @@ impl Render for SettingsView {
                                         Page::Notify => "♪",
                                         Page::Look => "◐",
                                         Page::Data => "⛁",
+                                        Page::About => "ⓘ",
                                     }),
                             ),
                     )
                     .child(page.title(lang))
+                    .children((page == Page::About && cx.global::<crate::shell::update::Badge>().0)
+                        .then(|| super::pages::about::update_dot()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.page = page;
+                        crate::shell::update::viewing(cx, page == Page::About);
                         cx.notify();
                     })),
-            );
-        }
-        for label in match lang {
-            Lang::Zh => ["便签", "关于"],
-            Lang::En => ["Notes", "About"],
-        } {
-            sidebar = sidebar.child(
-                div()
-                    .h(px(36.))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_size(px(13.))
-                    .text_color(palette.ink_soft)
-                    .child(label)
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .px(px(6.))
-                            .py(px(1.))
-                            .bg(theme::with_alpha(palette.ink_soft, 18))
-                            .rounded_tl(px(999.))
-                            .rounded_tr(px(999.))
-                            .rounded_bl(px(999.))
-                            .rounded_br(px(999.))
-                            .text_size(px(11.))
-                            .text_color(palette.ink_soft)
-                            .child(pending),
-                    ),
             );
         }
         sidebar = sidebar.child(div().flex_1()).child(
@@ -143,7 +113,7 @@ impl Render for SettingsView {
                 .pb_4()
                 .text_size(px(10.5))
                 .text_color(palette.ink_soft)
-                .child("晾衣绳主题 · v1.12"),
+                .child(format!("ClipLine · v{}", crate::version::VERSION)),
         );
 
         // 右侧内容。
@@ -155,6 +125,7 @@ impl Render for SettingsView {
             Page::Data => self.page_data(content, &settings, lang, palette, cx),
             Page::Invoke => self.page_invoke(content, &settings, lang, palette, window, cx),
             Page::General => self.page_general(content, &settings, lang, palette, cx),
+            Page::About => super::pages::about::render(content, &settings, lang, palette, cx),
         };
 
         // 重压进度：跑着的时候每 250ms 刷一帧，跑完自己退。
@@ -179,9 +150,11 @@ impl Render for SettingsView {
             .detach();
         }
         let page_title = current_page.title(lang);
-        let subtitle = match lang {
-            Lang::Zh => "修改即时预览；保存保留，取消还原本次修改。",
-            Lang::En => "Changes apply immediately. Save keeps them; Cancel reverts them.",
+        let subtitle = match (current_page, lang) {
+            (Page::About, Lang::Zh) => "版本信息与更新设置；此页操作即时生效。",
+            (Page::About, Lang::En) => "Version and updates. Actions on this page apply immediately.",
+            (_, Lang::Zh) => "修改即时预览；保存保留，取消还原本次修改。",
+            (_, Lang::En) => "Changes apply immediately. Save keeps them; Cancel reverts them.",
         };
         let titlebar = div()
             .h(px(44.))

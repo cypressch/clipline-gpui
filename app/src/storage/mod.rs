@@ -51,6 +51,12 @@ pub struct Settings {
     /// 置顶区上一次明确选择的状态；旧配置默认展开。
     #[serde(default)]
     pub top_collapsed: bool,
+    #[serde(default)]
+    pub update_check: crate::platform::update::Frequency,
+    #[serde(default)]
+    pub update_last_check: u64,
+    #[serde(default)]
+    pub update_skipped: String,
     /// 呼出快捷键。
     pub hotkey_clip: String,
     #[serde(default = "quick_enabled")]
@@ -193,6 +199,9 @@ impl Default for Settings {
             category_card_style: default_category_card_style(),
             note_card_style: default_note_card_style(),
             top_collapsed: false,
+            update_check: Default::default(),
+            update_last_check: 0,
+            update_skipped: String::new(),
             hotkey_clip: "Ctrl+Alt+F9".to_string(),
             quick_paste: quick_enabled(),
             quick_paste_mode: quick_mode(),

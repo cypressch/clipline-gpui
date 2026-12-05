@@ -290,6 +290,7 @@ impl LineView {
     /// 按主题创建视图。
     pub fn new(theme: ThemeId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // 订阅全局设置：主题变化时刷新调色板。
+        cx.observe_global::<crate::shell::update::Badge>(|_, cx| cx.notify()).detach();
         let sub = cx.observe_global::<app_state::AppState>(|this, cx| {
             let state = app_state::read(cx);
             this.palette = crate::shell::theme::palette_with_accent(state.theme, &state.settings.accent);

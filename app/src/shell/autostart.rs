@@ -15,7 +15,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// 当前可执行文件路径。
 fn exe_path() -> PathBuf {
-    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("clipline-gpui.exe"))
+    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("ClipLine-GPUI.exe"))
 }
 
 /// 查询是否已开启开机自启动。

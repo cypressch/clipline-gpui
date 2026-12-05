@@ -329,6 +329,7 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
 
         // 数据管理页：概览、保留规则、旧版数据、数据操作、数据位置。
         "data" => ("数据管理", "Data"),
+        "about" => ("关于", "About"),
         "data_overview" => ("数据概览", "Overview"),
         "data_overview_desc" => (
             "打开本页时算一次，不自动刷新；量目录时会吃一点 CPU。",

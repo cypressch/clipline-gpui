@@ -13,3 +13,22 @@ license = "Apache-2.0"
 [workspace.dependencies]
 # 锁定与 gpui-pre 0.3.15 配套的组件库版本（见 FEASIBILITY.md 6.2 / P-08）
 gpui-kit = "0.12.0"
+
+# 构建体积：D 盘只有 100G，默认 debug 符号 + incremental 一次构建就吃掉 20G 以上。
+# 依赖不带调试符号，本包只留行号表；关掉 incremental 换盘空间。release 去掉符号表。
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test]
+debug = "line-tables-only"
+incremental = false
+
+[profile.test.package."*"]
+debug = false
+
+[profile.release]
+strip = "symbols"

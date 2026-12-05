@@ -1,4 +1,6 @@
-//! 设置窗的四个页面：每个文件只管一页的渲染。
+//! 设置页面：每个模块负责一页。
+
+pub(crate) mod about;
 
 pub(crate) mod clipboard;
 pub(crate) mod data;
