@@ -156,6 +156,7 @@ pub(super) fn card(
     badge: usize,
     multi: bool,
     binding: Option<String>,
+    corner_push: f32,
     x: Pixels,
     y: Pixels,
     body: AnyElement,
@@ -256,12 +257,12 @@ pub(super) fn card(
     if topped { element = element.child(super::top::stripe()); }
     if let Some(button) = top_button { element = element.child(button); }
 
-    // 编号徽标：悬停时淡出，让位给右上角关闭按钮。
+    // 键帽保留并滑开，普通编号才在悬停时隐藏。
     if !multi && let Some(binding) = binding {
-        element = element.child(div().absolute().right(px(if hovered { 36. } else { 8. }))
-            .top(px(if hovered { 3. } else { 7. })).size(px(24.)).rounded(px(6.))
+        element = element.child(div().absolute().right(px(8. + 28. * corner_push))
+            .top(px(7. - 4. * corner_push)).size(px(24.)).rounded(px(6.))
             .bg(rgb(0xFFFFFF)).border_1().border_color(rgb(0xCFC9C4))
-            .shadow(vec![BoxShadow::new(px(0.), px(if hovered { 1. } else { 2. }), rgb(0xCFC9C4).into())])
+            .shadow(vec![BoxShadow::new(px(0.), px(2. - corner_push), rgb(0xCFC9C4).into())])
             .flex().items_center().justify_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(0x2A2826)).child(badge.to_string()).id("quick-cap")
             .tooltip(move |_, cx| cx.new(|_| super::multi::Hint(binding.clone())).into()));
@@ -294,7 +295,7 @@ pub(super) fn card(
     }
     // 已收藏：右下角常驻红星（悬停时让位给收藏按钮）。
     if pinned && !hovered {
-        // 已收藏：红底白星的“布标”，内圈一圈细白边呼应设计稿的缝边。
+        // 已收藏只保留红底白星，不再画内侧白圈。
         element = element.child(
             div()
                 .absolute()
@@ -311,23 +312,9 @@ pub(super) fn card(
                 .rounded_bl(rs(999.))
                 .rounded_br(rs(999.))
                 .shadow_sm()
-                .child(
-                    div()
-                        .w(px(16.))
-                        .h(px(16.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .border_1()
-                        .border_color(rgba(0xFFFFFF99))
-                        .rounded_tl(rs(999.))
-                        .rounded_tr(rs(999.))
-                        .rounded_bl(rs(999.))
-                        .rounded_br(rs(999.))
-                        .text_xs()
-                        .text_color(rgb(0xFFFFFF))
-                        .child("★"),
-                ),
+                .text_xs()
+                .text_color(rgb(0xFFFFFF))
+                .child("★"),
         );
     }
     // 来源徽标：卡片左下角，标出这条内容是从哪个应用复制来的。

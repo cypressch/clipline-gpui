@@ -259,9 +259,9 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         "note_card_style" => ("备注展示", "Note display"),
         "note_style_strip" => ("纸底便签", "Bottom strip"),
         "note_style_stub" => ("卡下票根", "Hanging stub"),
-        "note_editor" => ("备注输入", "Note editor"),
-        "note_editor_paper" => ("便签纸", "Note paper"),
-        "note_editor_receipt" => ("小票", "Receipt"),
+        "category_color_picker" => ("染色样卡", "Dye swatch"),
+        "category_color_invalid" => ("请输入有效的 HEX、RGB 或 HSL 色值", "Enter a valid HEX, RGB or HSL color"),
+        "category_color_apply" => ("用此颜色", "Use color"),
         "retention" => ("卡片保留", "Keep cards"),
         "show_source" => ("显示来源信息", "Show source app"),
         "show_source_desc" => (

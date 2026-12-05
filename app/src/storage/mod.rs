@@ -48,8 +48,9 @@ pub struct Settings {
     /// 旧值 topbar 已下线，读到时按 edge 算）。
     #[serde(default = "default_note_card_style")]
     pub note_card_style: String,
-    /// 备注输入：paper（便签纸 420×300，默认）/ receipt（小票 320 宽）。    #[serde(default = "default_note_editor")]
-    pub note_editor: String,
+    /// 置顶区上一次明确选择的状态；旧配置默认展开。
+    #[serde(default)]
+    pub top_collapsed: bool,
     /// 呼出快捷键。
     pub hotkey_clip: String,
     #[serde(default = "quick_enabled")]
@@ -64,6 +65,8 @@ pub struct Settings {
     pub lang: String,
     /// 晾衣绳出现在：cursor（跟随鼠标）/ top（主屏顶部）。
     pub line_display: String,
+    /// 60 / 90 / 120 FPS；0 跟随当前屏幕刷新率。
+    pub animation_fps: u16,
     /// 底部胶囊 + 设置按钮的透明度（百分比，60–100）。
     pub dock_opacity: u8,
     /// 字体族：system / pingfang / sourcehan / mono。
@@ -147,11 +150,6 @@ fn default_note_card_style() -> String {
     "strip".to_string()
 }
 
-/// 备注输入默认「便签纸」。
-fn default_note_editor() -> String {
-    "paper".to_string()
-}
-
 impl Settings {
     /// 卡片上限：`0` 表示不限制，返回 `None`；非零值钳到合法区间。
     pub fn max_items(&self) -> Option<usize> {
@@ -192,7 +190,7 @@ impl Default for Settings {
             show_source: default_show_source(),
             category_card_style: default_category_card_style(),
             note_card_style: default_note_card_style(),
-            note_editor: default_note_editor(),
+            top_collapsed: false,
             hotkey_clip: "Ctrl+Alt+F9".to_string(),
             quick_paste: quick_enabled(),
             quick_paste_mode: quick_mode(),
@@ -200,6 +198,7 @@ impl Default for Settings {
             quick_keys: quick_keys(),
             lang: "auto".to_string(),
             line_display: "cursor".to_string(),
+            animation_fps: crate::motion::DEFAULT_FPS,
             dock_opacity: 85,
             font_family: "system".to_string(),
             font_scale: 100,
@@ -442,6 +441,16 @@ mod storage_tests {
         assert!(!writable_for_data(&blocker.join("ClipLineData")));
         let _ = std::fs::remove_file(&blocker);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn top_collapse_survives_settings_roundtrip() {
+        let old: Settings = serde_json::from_str(r#"{"note_editor":"receipt"}"#).unwrap();
+        assert!(!old.top_collapsed);
+        let saved = Settings { top_collapsed: true, ..old };
+        let json = serde_json::to_string(&saved).unwrap();
+        assert!(!json.contains("note_editor"));
+        assert!(serde_json::from_str::<Settings>(&json).unwrap().top_collapsed);
     }
 
     /// 上限钳制：0 是不限制（也是默认值）、太小抬到下限、太大压到上限、正常值原样。

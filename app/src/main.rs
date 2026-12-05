@@ -16,6 +16,7 @@ mod line;
 mod migrate;
 mod notify;
 mod preview;
+mod motion;
 mod platform;
 mod storage;
 
@@ -45,7 +46,8 @@ fn line_window_options(app: &mut App) -> WindowOptions {
         window_decorations: Some(WindowDecorations::Client),
         // 创建时不抢焦点，避免打断用户正在操作的程序。
         focus: false,
-        show: true,
+        // 启动只驻留托盘，第一次呼出仍走 show_rope。
+        show: false,
         // PopUp 在 Windows 上对应 WS_EX_TOPMOST | WS_EX_TOOLWINDOW（置顶、不占任务栏）。
         kind: WindowKind::PopUp,
         is_movable: false,

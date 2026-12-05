@@ -73,9 +73,10 @@ pub struct SettingsView {
     /// 全局设置订阅：切语言 / 主题时本窗口重绘。
     _sub: Option<Subscription>,
     /// 打开动效进度（0→1）。
-    enter: f32,
+    frames: crate::motion::FrameClock,
+    opened: std::time::Instant,
+    key_motion: Option<std::time::Instant>,
     /// 是否已经启动过打开动效。
-    anim_started: bool,
     /// 打开时的设置快照，「取消」时回滚。
     snapshot: storage::Settings,
     autostart_at_open: bool,
@@ -137,8 +138,9 @@ impl SettingsView {
             rejected: None,
             autostart_enabled,
             _sub: None,
-            enter: 0.0,
-            anim_started: false,
+            frames: Default::default(),
+            opened: std::time::Instant::now(),
+            key_motion: None,
             snapshot: app_state::read(cx).settings.clone(),
             autostart_at_open: autostart_enabled,
             footer_error: None,
@@ -193,6 +195,7 @@ impl SettingsView {
         self.quick_capture = slot;
         self.status = None;
         self.rejected = None;
+        self.key_motion = Some(std::time::Instant::now());
         crate::platform::hotkey_capture::start();
         cx.spawn(async move |this, cx| {
             loop {
@@ -261,8 +264,11 @@ impl SettingsView {
             crate::platform::hotkey_capture::cancel();
             self.capturing = false;
         }
-        let snapshot = &self.snapshot;
-        let live_hotkey = app_state::read(cx).settings.hotkey_clip.clone();
+        let mut snapshot = self.snapshot.clone();
+        let live = &app_state::read(cx).settings;
+        // 设置窗口的取消只撤销该窗口能改动的项目。
+        snapshot.top_collapsed = live.top_collapsed;
+        let live_hotkey = live.hotkey_clip.clone();
         if self.autostart_enabled != self.autostart_at_open {
             autostart::set(self.autostart_at_open)?;
             self.autostart_enabled = self.autostart_at_open;
@@ -270,7 +276,7 @@ impl SettingsView {
         if live_hotkey != snapshot.hotkey_clip {
             crate::platform::hotkey::rebind(&snapshot.hotkey_clip)?;
         }
-        if let Err(err) = storage::save_settings(snapshot) {
+        if let Err(err) = storage::save_settings(&snapshot) {
             if live_hotkey != snapshot.hotkey_clip {
                 crate::platform::hotkey::rebind(&live_hotkey)
                     .map_err(|restore_err| format!("{err}; {restore_err}"))?;
@@ -278,10 +284,11 @@ impl SettingsView {
             return Err(err);
         }
         let notify_changed = app_state::read(cx).settings.notify_enabled != snapshot.notify_enabled;
-        crate::platform::hotkey::configure_quick(snapshot);
-        app_state::install(cx, snapshot.clone());
+        crate::platform::hotkey::configure_quick(&snapshot);
+        let notify_enabled = snapshot.notify_enabled;
+        app_state::install(cx, snapshot);
         if notify_changed {
-            crate::notify::set_enabled(snapshot.notify_enabled, cx);
+            crate::notify::set_enabled(notify_enabled, cx);
         }
         Ok(())
     }
@@ -299,6 +306,7 @@ impl SettingsView {
                     Ok(()) => {
                         self.status = Some(format!("{} {}", i18n::t(lang, "rebound"), spec));
                         self.status_ok = true;
+                        self.key_motion = Some(std::time::Instant::now());
                         self.rejected = None;
                     }
                     Err(err) => {
@@ -314,6 +322,7 @@ impl SettingsView {
                 self.status_ok = false;
                 // 先把被拒的组合键挂在绳上，2.4s 后回落旧值，只留红色提示。
                 self.rejected = Some(spec.to_string());
+                self.key_motion = Some(std::time::Instant::now());
                 let target = spec.to_string();
                 cx.spawn(async move |this, cx| {
                     cx.background_executor()

@@ -15,29 +15,11 @@ use super::{Page, SettingsView, TrafficDot};
 impl Render for SettingsView {
     /// 渲染设置窗口：左侧页面栏 + 右侧对应页面。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // 打开动效：从右下角方向轻微上浮 + 淡入（16ms 一帧，0.28s 完成）。
-        if !self.anim_started {
-            self.anim_started = true;
-            let started = std::time::Instant::now();
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(16))
-                        .await;
-                    let keep = this.update(cx, |view, cx| {
-                        let t = (started.elapsed().as_secs_f32() / 0.28).min(1.0);
-                        view.enter = 1.0 - (1.0 - t).powi(3);
-                        cx.notify();
-                        t < 1.0
-                    });
-                    if !matches!(keep, Ok(true)) {
-                        break;
-                    }
-                }
-            })
-            .detach();
+        let t = (self.opened.elapsed().as_secs_f32() / 0.28).min(1.0);
+        let enter = 1.0 - (1.0 - t).powi(3);
+        if t < 1.0 {
+            self.frames.request(window, cx);
         }
-        let enter = self.enter;
         let maximized = self.restore_frame.is_some();
         let corner = px(if maximized { 0. } else { 14. });
         let current_page = self.page;
@@ -171,7 +153,7 @@ impl Render for SettingsView {
             Page::Clipboard => self.page_clipboard(content, &settings, lang),
             Page::Notify => self.page_notify(content, &settings, lang, palette, cx),
             Page::Data => self.page_data(content, &settings, lang, palette, cx),
-            Page::Invoke => self.page_invoke(content, &settings, lang, palette, cx),
+            Page::Invoke => self.page_invoke(content, &settings, lang, palette, window, cx),
             Page::General => self.page_general(content, &settings, lang, palette, cx),
         };
 

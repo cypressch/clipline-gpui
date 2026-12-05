@@ -11,7 +11,17 @@ pub(super) const AMBER: u32 = 0xC08A2E;
 
 impl LineView {
     pub(super) fn toggle_top_collapse(&mut self, cx: &mut Context<Self>) {
-        self.top_collapsed = !self.top_collapsed;
+        self.set_top_collapsed(!self.top_collapsed, cx);
+        let collapsed = self.top_collapsed;
+        let updated = app_state::update(cx, |settings| settings.top_collapsed = collapsed);
+        if let Err(err) = crate::storage::save_settings(&updated) {
+            eprintln!("保存置顶展开状态失败：{err}");
+        }
+    }
+
+    /// 临时展开也走同一段动效，但不覆盖明确选择的偏好。
+    fn set_top_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        self.top_collapsed = collapsed;
         self.top_transition = Some(Instant::now());
         self.page = 0;
         self.scroll_offset = 0.;
@@ -57,9 +67,6 @@ impl LineView {
                 } else {
                     notify::notice(Class::Result, "nt_untopped", "");
                 }
-                if !self.items.iter().any(|item| item.topped_at.is_some()) {
-                    self.top_collapsed = false;
-                }
             }
             None => notify::notice(Class::Error, "nt_top_error", ""),
         }
@@ -86,7 +93,7 @@ impl LineView {
                 .find(|item| Some(item.id) == self.jump_pending && self.card_passes_filters(item))
             {
                 if item.topped_at.is_some() && self.top_collapsed {
-                    self.toggle_top_collapse(cx);
+                    self.set_top_collapsed(false, cx);
                 } else if item.topped_at.is_none() && self.date_fold {
                     // 更新过时间的普通卡已归入今日。
                     let range = super::range_of(item.ts);
@@ -154,6 +161,8 @@ pub(super) fn capsule(
     n: usize,
     compact: bool,
     collapsed: bool,
+    push: Pixels,
+    visible: bool,
     lang: Lang,
     palette: Palette,
     cx: &mut Context<LineView>,
@@ -162,11 +171,12 @@ pub(super) fn capsule(
         .id("top-fold")
         .absolute()
         .left(px(12.))
-        .max_w(px(116.))
+        .opacity((push.as_f32() / super::slide::TOOLBAR_PUSH).clamp(0., 1.))
+        .max_w(push - px(4.))
         .overflow_hidden()
         .top(px(14.))
         .h(px(24.))
-        .px(px(8.))
+        .px(px(8.).min((push - px(4.)) / 2.))
         .rounded_full()
         .bg(palette.card)
         .shadow_sm()
@@ -215,7 +225,11 @@ pub(super) fn capsule(
             })
             .into()
         })
-        .on_click(cx.listener(|view, _, _, cx| view.toggle_top_collapse(cx)))
+        .on_click(cx.listener(move |view, _, _, cx| {
+            if visible {
+                view.toggle_top_collapse(cx);
+            }
+        }))
 }
 
 struct TopTip(&'static str);

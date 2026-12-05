@@ -11,6 +11,7 @@ use gpui_kit::*;
 pub(crate) mod cards;
 pub(crate) mod category;
 mod catpick;
+mod dye;
 pub(crate) mod clip;
 pub(crate) mod fileicon;
 mod fold;
@@ -22,6 +23,7 @@ pub(crate) mod peekimg;
 mod render;
 mod top;
 mod multi;
+mod slide;
 mod wind;
 
 use cards::{card, item_missing, parse_hex_color, temp_text_file};
@@ -42,6 +44,7 @@ use crate::storage::timefmt;
 
 /// 绳子与卡片的主视图。
 pub struct LineView {
+    frames: crate::motion::FrameClock,
     /// 当前主题调色板。
     palette: Palette,
     /// 本次按下是否落在卡片/按钮上；是的话不触发「点空白关闭」。
@@ -49,10 +52,10 @@ pub struct LineView {
     /// 当前要展示的剪贴板记录（来自监听线程）。
     items: Vec<clipboard::ClipItem>,
     /// 刚刚复制成功的卡片 id 与起始时刻：卡片正中那块「已复制」纸片的动效按它算进度。
-    copied: Option<(u64, Instant)>,
+    copied: HashMap<u64, Instant>,
     /// 单击复制先挂在这里，等一个双击间隔再真的写剪贴板。
     /// 双击的第一下也是一次单击，不等就变成「想编辑却把内容复制走」。
-    pending_copy: Option<PendingCopy>,
+    pending_copy: HashMap<u64, Instant>,
     /// 悬停中的卡片 id，用于显示四角操作。
     hovered: Option<u64>,
     /// 点击四角按钮时置位，避免同一次点击也触发卡片复制。
@@ -167,6 +170,11 @@ pub struct LineView {
     cat_color: i64,
     /// 分类名输入框。
     cat_name: Entity<InputState>,
+    cat_scroll: ScrollHandle,
+    dye_input: Entity<InputState>,
+    _dye_sub: Subscription,
+    dye_drag: Option<dye::DyeArea>,
+    dye_hsv: (f32, f32, f32),
     /// 管理面板里拖拽排序的进度（被拖的行、目标行、是否真拖起来了）。
     cat_row_drag: Option<category::CatRowDrag>,
     /// 底栏胶囊拖拽排序的进度（被拖的胶囊）。
@@ -216,6 +224,9 @@ pub struct LineView {
     layout_slots: usize,
     top_collapsed: bool,
     top_transition: Option<Instant>,
+    toolbar_slide: Option<slide::Slide>,
+    toolbar_top_count: usize,
+    card_slides: HashMap<u64, slide::CardSlides>,
     jump_pending: Option<u64>,
     top_flash: Option<(u64, Instant, bool)>,
     /// 新卡片落绳动画：卡片 id 与起始时刻。
@@ -255,17 +266,6 @@ fn pill_dx_clamped(dx: f32, max: f32) -> f32 {
 /// 搜索框在窗口内的范围（prepaint 时记录，根层按下时判断是否点在搜索框里）。
 static SEARCH_BOUNDS: std::sync::Mutex<Option<(f32, f32, f32, f32)>> =
     std::sync::Mutex::new(None);
-
-/// 挂起中的单击复制：等双击窗口过去再落盘。
-#[derive(Clone, Copy)]
-struct PendingCopy {
-    /// 目标卡片 id。
-    id: u64,
-    /// 点击位置（复制飞回的终点）。
-    at: Point<Pixels>,
-    /// 点击时刻，用来辨认「还是同一次单击」。
-    start: Instant,
-}
 
 /// 复制飞回动画：从卡片中心飞向鼠标落点，随后淡出。
 #[derive(Clone, Copy)]
@@ -359,6 +359,16 @@ impl LineView {
         let cat_name = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::shell::i18n::t(lang, "category_name_hint"))
         });
+        let dye_input = cx.new(|cx| InputState::new(window, cx).placeholder("#C0553B"));
+        let dye_sub = cx.subscribe_in(&dye_input, window, |this, _, event, window, cx| {
+            if this.cat_picker {
+                match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter { .. } => this.apply_dye(window, cx),
+                    _ => {}
+                }
+            }
+        });
         // 备注输入框：单行（Enter 保存、Esc 关、改动即回显）。
         let note_editor = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::shell::i18n::t(lang, "note_placeholder"))
@@ -389,7 +399,9 @@ impl LineView {
                 if crate::platform::esc_hook::take_escape() {
                     let _ = this.update(cx, |view, cx| {
                         // 分类管理面板在最上层（画在菜单/预览之后）：先关它。
-                        if view.cat_manager {
+                        if view.cat_picker {
+                            view.close_dye(cx);
+                        } else if view.cat_manager {
                             view.close_cat_manager(cx);
                         } else if view.cat_pick.is_some() {
                             // 再下一层是「添加到分类」弹窗。
@@ -495,6 +507,7 @@ impl LineView {
         })
         .detach();
         Self {
+            frames: Default::default(),
             palette: crate::shell::theme::palette_with_accent(
                 theme,
                 &app_state::read(cx).settings.accent,
@@ -505,8 +518,8 @@ impl LineView {
             pill_dx: 0.,
             pill_max_dx: 0.,
             items,
-            copied: None,
-            pending_copy: None,
+            copied: HashMap::new(),
+            pending_copy: HashMap::new(),
             hovered: None,
             skip_card_click: false,
             drag_origin: None,
@@ -563,6 +576,11 @@ impl LineView {
             cat_editing: None,
             cat_color: crate::line::category::DEFAULT_CATEGORY_COLOR,
             cat_name,
+            cat_scroll: ScrollHandle::new(),
+            dye_input,
+            _dye_sub: dye_sub,
+            dye_drag: None,
+            dye_hsv: (0., 0., 0.),
             cat_row_drag: None,
             pill_drag: None,
             hovered_pill: None,
@@ -591,8 +609,11 @@ impl LineView {
             batch_category: None,
             rows_total: 0,
             layout_slots: 0,
-            top_collapsed: false,
+            top_collapsed: app_state::read(cx).settings.top_collapsed,
             top_transition: None,
+            toolbar_slide: None,
+            toolbar_top_count: 0,
+            card_slides: HashMap::new(),
             jump_pending: None,
             top_flash: None,
             drop_in: None,
@@ -642,7 +663,7 @@ impl LineView {
     }
 
     /// 推进一帧滚动动画：按经过时间做 ease-out 插值，完成即停。
-    fn advance_scroll(&mut self, cx: &mut Context<Self>) {
+    fn advance_scroll(&mut self) {
         let Some(start) = self.scroll_anim_start else {
             self.scroll_animating = false;
             return;
@@ -666,7 +687,6 @@ impl LineView {
             self.scroll_animating = false;
             self.scroll_anim_start = None;
         }
-        cx.notify();
     }
 
     /// A·「拨一下绳」：筛选变化后整排抖一次（类型胶囊 / 分类胶囊 / 再点一次取消）。
@@ -840,35 +860,27 @@ impl LineView {
     ///
     /// 双击的第一下在 gpui 里就是一次普通单击（click_count=1），当场复制就会
     /// 「想进编辑却把内容复制走了」。所以挂到 pending_copy，等双击窗口过去再落；
-    /// 期间要么双击（begin_edit 会取消）、要么点了别的卡（id/时刻不同，本次作废）。
-    fn queue_copy(&mut self, item: &clipboard::ClipItem, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let pending = PendingCopy {
-            id: item.id,
-            at,
-            start: Instant::now(),
-        };
-        self.pending_copy = Some(pending);
+    /// 双击只取消同一卡的单击；另一张卡的单击继续排队。
+    fn queue_copy(&mut self, id: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let start = Instant::now();
+        self.pending_copy.insert(id, start);
         let wait = crate::platform::global_click::double_click_ms();
-        let item = item.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(wait))
                 .await;
             let _ = this.update(cx, |view, cx| {
-                // 期间双击进了编辑 / 又点了别的卡：这次单击作废。
-                let still = view
-                    .pending_copy
-                    .map(|current| current.id == item.id && current.start == pending.start)
-                    .unwrap_or(false);
-                if !still {
+                if view.pending_copy.get(&id) != Some(&start) {
                     return;
                 }
-                view.pending_copy = None;
-                if view.copy_item(&item, cx) {
-                    if let Some(from) = view.card_centers.get(&item.id).copied() {
+                view.pending_copy.remove(&id);
+                if let Some(item) = view.items.iter().find(|card| card.id == id).cloned()
+                    && view.copy_item(&item, cx)
+                {
+                    if let Some(from) = view.card_centers.get(&id).copied() {
                         view.fly = Some(FlyGhost {
                             from,
-                            to: pending.at,
+                            to: at,
                             start: Instant::now(),
                         });
                         cx.notify();
@@ -1011,7 +1023,8 @@ impl LineView {
                 crate::notify::copied(item, None);
                 // 粘贴次数：卡片被复制回剪贴板就算一次。
                 self.record_card_copy(&[item.id], cx);
-                self.copied = Some((item.id, Instant::now()));
+                let at = Instant::now();
+                self.copied.insert(item.id, at);
                 cx.notify();
                 let id = item.id;
                 cx.spawn(async move |this, cx| {
@@ -1019,8 +1032,8 @@ impl LineView {
                         .timer(std::time::Duration::from_millis(1120))
                         .await;
                     let _ = this.update(cx, |view, cx| {
-                        if view.copied.map(|(id, _)| id) == Some(id) {
-                            view.copied = None;
+                        if view.copied.get(&id) == Some(&at) {
+                            view.copied.remove(&id);
                             cx.notify();
                         }
                     });
@@ -1072,7 +1085,7 @@ impl LineView {
         self.editor_saved = None;
         self.editor_esc_warn = None;
         // 双击进编辑：把第一下点击挂起的复制取消掉。
-        self.pending_copy = None;
+        self.pending_copy.remove(&id);
         // 双击/点 ✎ 时卡片自己也收到了按下（会武装 drag_origin）。进了编辑页面键就
         // 交回稿纸，这个残留必须清掉：在稿纸里按住左键框选文字时鼠标一移 > 6px 就会
         // 被拖出逻辑接手，启动 OLE 模态拖拽 → 卡死闪退。

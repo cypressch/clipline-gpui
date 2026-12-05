@@ -33,7 +33,11 @@ pub const DEFAULT_CATEGORY_COLOR: i64 = CATEGORY_COLORS[0] as i64;
 
 /// 分类色从一个存储值取出来：合法就是它，非法（老数据/0）退回第一档。
 pub fn color_of(stored: i64) -> u32 {
-    let value = stored as u32;
+    // 标志位区分任意新色（含纯黑和低位蓝色）与旧数据中的小整数。
+    if (0x1000000..=0x1FFFFFF).contains(&stored) {
+        return stored as u32 & 0xFFFFFF;
+    }
+    let value = u32::try_from(stored).unwrap_or(0);
     if CATEGORY_COLORS.contains(&value) {
         value
     } else if value > 0xFF && value <= 0xFFFFFF {
@@ -44,17 +48,8 @@ pub fn color_of(stored: i64) -> u32 {
     }
 }
 
-/// 自定义取色的色相档数（12 档，每档 30°）。
-pub(crate) const PICKER_HUES: usize = 12;
-/// 自定义取色的明度三档：原色 / 提亮 / 压暗。
-const PICKER_VALUES: [f32; 3] = [1.0, 0.78, 0.55];
-/// 自定义取色的饱和度：压到 0.52，跟八色一样偏灰，不丢一排荧光色出来。
-const PICKER_SAT: f32 = 0.52;
-
 /// HSV → #RRGGBB（h 0–360，s/v 0–1）。
-///
-/// 自定义取色只画**纯色块**，不用渐变（GPUI 没渐变），所以只需要这一个换算。
-fn hsv_rgb(hue: f32, sat: f32, value: f32) -> u32 {
+pub(super) fn hsv_rgb(hue: f32, sat: f32, value: f32) -> u32 {
     let h = ((hue % 360.0) + 360.0) % 360.0;
     let c = value * sat;
     let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
@@ -71,15 +66,23 @@ fn hsv_rgb(hue: f32, sat: f32, value: f32) -> u32 {
     (to(r) << 16) | (to(g) << 8) | to(b)
 }
 
-/// 自定义取色面板里第 `hue` 列（0..PICKER_HUES）、第 `value` 行（0..3）的色值。
-pub(crate) fn picker_color(hue: usize, value: usize) -> u32 {
-    let hue = hue as f32 * 360.0 / PICKER_HUES as f32;
-    hsv_rgb(hue, PICKER_SAT, PICKER_VALUES[value.min(PICKER_VALUES.len() - 1)])
-}
-
 /// 分类管理面板里一行的高度与行间距（拖拽折算目标行用）。
 pub(crate) const MANAGER_ROW_H: f32 = 32.;
 pub(crate) const MANAGER_ROW_GAP: f32 = 2.;
+
+/// 屏幕位移与滚动距离之和决定插入行；钳制到列表首尾。
+fn row_destination(from: usize, distance: f32, last: usize) -> usize {
+    let steps = (distance / (MANAGER_ROW_H + MANAGER_ROW_GAP)).round();
+    ((from as f32 + steps).max(0.0) as usize).min(last)
+}
+
+/// 指针停在边缘时连续滚动；离两端越近速度越快。
+fn edge_velocity(y: f32, top: f32, bottom: f32) -> f32 {
+    const EDGE: f32 = 24.;
+    let up = ((top + EDGE - y) / EDGE).clamp(0., 1.);
+    let down = ((y - bottom + EDGE) / EDGE).clamp(0., 1.);
+    (up - down) * 420.
+}
 
 /// 管理面板里正在被拖的一行。
 pub(crate) struct CatRowDrag {
@@ -89,6 +92,8 @@ pub(crate) struct CatRowDrag {
     pub(crate) from: usize,
     /// 按下时的 y（窗口坐标）。
     pub(crate) start_y: f32,
+    start_offset: f32,
+    started: Instant,
     /// 当前 y（窗口坐标）：跟手浮影按它画。
     pub(crate) cur_y: f32,
     /// 目标行号（松手就插到这里）。
@@ -363,7 +368,7 @@ pub(crate) fn manager_row(
     id: String,
     on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_delete: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    // 按下：拖拽排序的入口之一（面板自己也判一次，两条路都开着）。
+    // 唯一的起拖入口是实际命中的行，列表滚动时仍拿同一张标签。
     on_drag_start: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     // 这一行正在被拖：变淡，表示「被拎起来了」。
     drag_src: bool,
@@ -373,7 +378,8 @@ pub(crate) fn manager_row(
     let color = rgb(color_of(category.color));
     let mut row = div()
         .id(ElementId::Name(id.into()))
-        .h(px(32.))
+        .h(px(MANAGER_ROW_H))
+        .flex_shrink_0()
         .px(px(8.))
         .flex()
         .items_center()
@@ -506,9 +512,9 @@ pub(crate) fn manager_buttons(
 mod tests {
     // 注意：这里不能 use super::*（会把 gpui_kit 的 test 宏带进来，顶掉内建 #[test]）。
     use super::{
-        color_of, hsv_rgb, picker_color, right_press_is_drag, right_up_action, CardStyle,
-        NoteStyle, RightUp, BOOKMARK_LEFT, BOOKMARK_W, CATEGORY_COLORS, LABEL_LEFT_WITH_BOOKMARK,
-        PICKER_HUES,
+        color_of, edge_velocity, hsv_rgb, right_press_is_drag, right_up_action, row_destination,
+        CardStyle, NoteStyle, RightUp, BOOKMARK_LEFT, BOOKMARK_W, CATEGORY_COLORS,
+        LABEL_LEFT_WITH_BOOKMARK,
     };
 
     /// 自定义取色：HSV 换算给确定值，网格不靠眼睛验；自定义色不能被 `color_of` 折回默认色。
@@ -518,16 +524,21 @@ mod tests {
         assert_eq!(hsv_rgb(0., 1., 1.), 0xFF0000);
         assert_eq!(hsv_rgb(120., 1., 1.), 0x00FF00);
         assert_eq!(hsv_rgb(240., 1., 1.), 0x0000FF);
-        // 12 色相 × 3 明度：每格都是合法 24 位色，且不是八色里的任何一个（自定义才有意义）。
-        for tone in 0..3 {
-            for hue in 0..PICKER_HUES {
-                let color = picker_color(hue, tone);
-                assert!(color > 0xFF && color <= 0xFFFFFF, "非法色值 {color:06X}");
-            }
-        }
-        // 自定义色必须原样活下来（存库后读回来不能变默认砖红）。
-        let custom = picker_color(5, 1);
-        assert_eq!(color_of(custom as i64), custom);
+        assert_eq!(color_of(0x1000000), 0);
+        assert_eq!(color_of(0x10000FF), 0x0000FF);
+        assert_eq!(color_of(0x36789A), 0x36789A);
+    }
+
+    #[test]
+    fn drag_target_accounts_for_scroll_and_clamps_at_both_ends() {
+        assert_eq!(row_destination(9, 0., 9), 9);
+        assert_eq!(row_destination(9, -34., 9), 8);
+        assert_eq!(row_destination(2, 2. * 34., 9), 4);
+        assert_eq!(row_destination(2, -1000., 9), 0);
+        assert_eq!(row_destination(2, 1000., 9), 9);
+        assert!(edge_velocity(15., 10., 150.) > 0.);
+        assert_eq!(edge_velocity(80., 10., 150.), 0.);
+        assert!(edge_velocity(145., 10., 150.) < 0.);
     }
 
     /// 牛皮标签：实底分类色 + 按亮度选字色（2026-11-28 修订 4）。
@@ -705,6 +716,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
     /// 打开分类管理面板（新建态）。
     pub(crate) fn open_cat_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cat_manager = true;
+        self.cat_scroll = ScrollHandle::new();
         self.cat_editing = None;
         self.cat_status = None;
         self.cat_color = DEFAULT_CATEGORY_COLOR;
@@ -728,10 +740,8 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
         self.cat_manager = false;
         self.cat_manager_bounds = None;
         self.cat_row_drag = None;
-        self.cat_picker = false;
+        self.close_dye(cx);
         self.cat_status = None;
-        // 面板关了就别留下拖拽的残留。
-        self.cat_row_drag = None;
         cx.notify();
     }
 
@@ -797,18 +807,55 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
 
     /// 管理面板：按住一行开始拖。按下这一刻还不算拖（位移 >6px 才算），
     /// 所以「点一下选中」和「拖动排序」共用同一块区域。
-    pub(crate) fn cat_row_drag_start(&mut self, id: i64, y: f32, cx: &mut Context<Self>) {
+    pub(crate) fn cat_row_drag_start(&mut self, id: i64, y: f32, window: &Window, cx: &mut Context<Self>) {
+        let period = crate::motion::window_interval(window);
         let Some(from) = self.categories.iter().position(|cat| cat.id == id) else {
             return;
         };
+        self.skip_row_click = false;
+        let started = Instant::now();
         self.cat_row_drag = Some(CatRowDrag {
             id,
             from,
             start_y: y,
+            start_offset: self.cat_scroll.offset().y.as_f32(),
+            started,
             cur_y: y,
             target: from,
             moved: false,
         });
+        // 指针停住时也继续滚；释放在面板外时由左键状态兜底。
+        cx.spawn(async move |this, cx| {
+            let mut previous = started;
+            loop {
+                cx.background_executor().timer(period).await;
+                let now = Instant::now();
+                let dt = (now - previous).as_secs_f32().min(0.05);
+                previous = now;
+                let active = this.update(cx, |view, cx| {
+                    let Some(drag) = &view.cat_row_drag else { return false; };
+                    if drag.started != started { return false; }
+                    if !crate::platform::win_frame::left_button_down() {
+                        view.finish_cat_row_drag(cx);
+                        return false;
+                    }
+                    if drag.moved {
+                        let y = drag.cur_y;
+                        let bounds = view.cat_scroll.bounds();
+                        let mut offset = view.cat_scroll.offset();
+                        let next = (offset.y.as_f32() + edge_velocity(y, bounds.top().as_f32(), bounds.bottom().as_f32()) * dt)
+                            .clamp(-view.cat_scroll.max_offset().y.as_f32(), 0.);
+                        if next != offset.y.as_f32() {
+                            offset.y = px(next);
+                            view.cat_scroll.set_offset(offset);
+                            view.update_cat_row_drag(y, cx);
+                        }
+                    }
+                    true
+                }).unwrap_or(false);
+                if !active { break; }
+            }
+        }).detach();
         cx.notify();
     }
 
@@ -824,8 +871,8 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
             drag.moved = true;
         }
         // 按「行高 + 行间距」折算要插到第几行，再夹进合法范围。
-        let steps = (dy / (MANAGER_ROW_H + MANAGER_ROW_GAP)).round();
-        drag.target = ((drag.from as f32 + steps).max(0.0) as usize).min(last);
+        let distance = dy + drag.start_offset - self.cat_scroll.offset().y.as_f32();
+        drag.target = row_destination(drag.from, distance, last);
         if drag.moved {
             cx.notify();
         }
@@ -842,7 +889,10 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
         }
         // 拖过之后这一下松手不能再被当成「选中这一行」。
         self.skip_row_click = true;
-        self.cat_reorder(drag.id, drag.target, cx);
+        if drag.from != drag.target {
+            self.cat_reorder(drag.id, drag.target, cx);
+        }
+        cx.notify();
     }
 
     /// 底栏胶囊：按住开始拖（同样位移 >6px 才算拖，没动就是点一下筛选）。
@@ -942,14 +992,23 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
         } else {
             format!("Filed to \"{name}\"")
         };
-        self.cat_toast = Some((text, Instant::now()));
+        let started = Instant::now();
+        self.cat_toast = Some((text, started));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(900)).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.cat_toast.as_ref().is_some_and(|(_, at)| *at == started) {
+                    cx.notify();
+                }
+            });
+        }).detach();
         // 1.2s 后自己散掉。
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(1200))
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.cat_toast.is_some() {
+                if view.cat_toast.as_ref().is_some_and(|(_, at)| *at == started) {
                     view.cat_toast = None;
                     cx.notify();
                 }
@@ -1003,39 +1062,10 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
 
     /// 播一次拖拽起始动效：光环从卡片外沿扩 12px 散掉，跟随提示 90ms 淡入。
     ///
-    /// 只活 DRAG_ANIM_S 秒，16ms 一帧推（≈15 帧），拖拽一结束立刻停——
-    /// 静止时零重绘的硬指标不受影响，动效也只在这一下发生。
+    /// 由绳内帧时钟推进，松手或播放完毕即停。
     fn start_drag_anim(&mut self, cx: &mut Context<Self>) {
         self.drag_anim = Some(Instant::now());
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(16))
-                    .await;
-                let keep = this
-                    .update(cx, |view, cx| {
-                        // 松手/取消就立刻停，不用把动效走完。
-                        let alive = view.cat_drag_card.is_some();
-                        let running = view
-                            .drag_anim
-                            .map(|start| start.elapsed().as_secs_f32() < DRAG_ANIM_S)
-                            .unwrap_or(false);
-                        if !alive || !running {
-                            view.drag_anim = None;
-                            cx.notify();
-                            return false;
-                        }
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !keep {
-                    break;
-                }
-            }
-        })
-        .detach();
     }
 
     /// 松手：落在分类上就归类，落在空白就是取消。
@@ -1062,6 +1092,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
         palette: Palette,
         width: Pixels,
         height: Pixels,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.cat_manager {
@@ -1086,7 +1117,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
             .as_ref()
             .filter(|drag| drag.moved)
             .map(|drag| (drag.id, drag.target, drag.cur_y));
-        let mut rows = div().flex().flex_col().gap(px(MANAGER_ROW_GAP));
+        let mut rows = div().flex().flex_col().flex_shrink_0().gap(px(MANAGER_ROW_GAP));
         for (index, category) in self.categories.clone().into_iter().enumerate() {
             let count = *self.category_counts.get(&category.id).unwrap_or(&0);
             let selected = self.cat_editing == Some(category.id);
@@ -1101,16 +1132,22 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                 format!("cat-row-{id}"),
                 cx.listener(move |this, _, window, cx| {
                     // 拖过之后那一下松手不算「选中」。
-                    if this.skip_row_click {
+                    if this.skip_row_click || this.cat_row_drag.as_ref().is_some_and(|drag| drag.moved) {
                         this.skip_row_click = false;
                         return;
                     }
                     let picked = this.categories.iter().find(|cat| cat.id == id).cloned();
                     this.cat_begin_edit(picked.as_ref(), window, cx);
                 }),
-                cx.listener(move |this, _, _, cx| this.cat_delete(id, cx)),
-                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
-                    this.cat_row_drag_start(id, event.position.y.as_f32(), cx);
+                cx.listener(move |this, _, _, cx| {
+                    if !this.skip_row_click && !this.cat_row_drag.as_ref().is_some_and(|drag| drag.moved) {
+                        this.cat_delete(id, cx);
+                    }
+                }),
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if !this.cat_picker && this.cat_scroll.bounds().contains(&event.position) {
+                        this.cat_row_drag_start(id, event.position.y.as_f32(), window, cx);
+                    }
                 }),
                 drag_src,
                 drop_line,
@@ -1125,9 +1162,6 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                     .child(crate::shell::i18n::t(lang, "category_empty")),
             );
         }
-
-        // 每一行的坐标用算术算：行高 32 + 间距 2，列表顶 = 面板顶 + 12(内边) + 20(标题) + 6(间距)。
-        // （元素的 on_mouse_down / prepaint 子节点 bounds 在面板里不可靠，所以按下用算术定位。）
 
         let editing_label = if self.cat_editing.is_some() {
             crate::shell::i18n::t(lang, "category_edit")
@@ -1144,84 +1178,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                 .find(|category| category.id == id)
                 .map(|category| (cur_y - top, category.clone()))
         });
-        // 自定义取色面板（挂着色板上方弹出）：12 色相 × 3 明度，格格都是纯色块。
-        let picker = if self.cat_picker {
-            let current = color_of(self.cat_color);
-            let mut grid = div().flex().flex_col().gap(px(2.));
-            for tone in 0..PICKER_VALUES.len() {
-                let mut line = div().flex().items_center().gap(px(2.));
-                for hue in 0..PICKER_HUES {
-                    let value = picker_color(hue, tone);
-                    let mut cell = div()
-                        .id(ElementId::Name(format!("pick-{value:06X}").into()))
-                        .w(px(14.))
-                        .h(px(14.))
-                        .bg(rgb(value))
-                        .rounded_tl(rs(3.))
-                        .rounded_tr(rs(3.))
-                        .rounded_bl(rs(3.))
-                        .rounded_br(rs(3.))
-                        .cursor_pointer();
-                    if value == current {
-                        cell = cell.border_2().border_color(rgb(0xFFFFFF));
-                    } else {
-                        cell = cell.hover(move |style| {
-                            style.border_1().border_color(with_alpha(palette.ink, 120))
-                        });
-                    }
-                    line = line.child(cell.on_click(cx.listener(move |this, _, _, cx| {
-                        // 选完就关：这颗颜色已经落到回显条与色点上，不用一直开。
-                        this.cat_color = value as i64;
-                        this.cat_picker = false;
-                        cx.notify();
-                    })));
-                }
-                grid = grid.child(line);
-            }
-            Some(
-                div()
-                    .absolute()
-                    .left(px(12.))
-                    .bottom(px(92.))
-                    .p(px(8.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .bg(palette.card)
-                    .rounded_tl(rs(8.))
-                    .rounded_tr(rs(8.))
-                    .rounded_bl(rs(8.))
-                    .rounded_br(rs(8.))
-                    .shadow_lg()
-                    .border_1()
-                    .border_color(with_alpha(palette.ink_soft, 46))
-                    .occlude()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(10.))
-                            .child(
-                                div()
-                                    .text_size(fs(10.))
-                                    .text_color(palette.ink_soft)
-                                    .child("自定义取色"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(fs(10.))
-                                    .text_color(palette.ink)
-                                    .child(format!("#{current:06X}")),
-                            ),
-                    )
-                    .child(grid)
-                    .into_any_element(),
-            )
-        } else {
-            None
-        };
-
+        let picker = self.cat_picker.then(|| self.render_dye(lang, palette, window, cx));
         let mut panel = div()
             .absolute()
             .left(px(left))
@@ -1241,26 +1198,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                    // 面板自己的按下不再传给下面的卡片/空白。
-                    this.swallow_blank = true;
-                    // 行拖拽的入口放在面板自己身上：根层的 mouse_down 在面板（occlude）上不一定收到。
-                    let py = event.position.y.as_f32();
-                    // 行区用算术定位：列表顶 = 面板顶 + 12 + 20(标题) + 6(间距)，行高 32 + 间距 2。
-                    let hit = this.cat_manager_bounds.and_then(|bounds| {
-                        let top = bounds.origin.y.as_f32() + 38.0;
-                        let height = this.categories.len() as f32 * (MANAGER_ROW_H + MANAGER_ROW_GAP);
-                        if py < top || py > top + height || this.categories.is_empty() {
-                            return None;
-                        }
-                        let index = ((py - top) / (MANAGER_ROW_H + MANAGER_ROW_GAP)) as usize;
-                        let index = index.min(this.categories.len() - 1);
-                        this.categories.get(index).map(|cat| cat.id)
-                    });
-                    if let Some(id) = hit {
-                        this.cat_row_drag_start(id, py, cx);
-                    }
-                }),
+                cx.listener(|this, _, _, _| this.swallow_blank = true),
             )
             // 拖动中的位移与松手也由面板接（根层在 occlude 后收不到，旧实现就卡在这里）。
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
@@ -1315,6 +1253,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                     .flex_1()
                     .min_h(px(68.))
                     .overflow_y_scroll()
+                    .track_scroll(&self.cat_scroll)
                     .child(rows),
             )
             .child(div().h(px(1.)).bg(with_alpha(palette.ink_soft, 40)))
@@ -1514,13 +1453,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                             })),
                     ),
                 };
-                row = row.child(cell.on_click(cx.listener(move |this, _, _, cx| {
-                    // 按「浮层自身开没开」反转，不能按「已选自定义色」判：
-                    // 选过一次之后 custom.is_some() 恒真，旧写法里 open 永远为真，
-                    // 于是永远只会做「关」，再点也弹不出取色格。
-                    this.cat_picker = !picker_open;
-                    cx.notify();
-                })));
+                row = row.child(cell.on_click(cx.listener(|this, _, window, cx| this.open_dye(window, cx))));
                 row
             })
             .child(
@@ -1539,7 +1472,10 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
 
         // 自定义取色面板：浮在色板上方（不占布局，弹出来盖住预览条）。
         if let Some(picker) = picker {
-            panel = panel.child(picker);
+            panel = panel
+                .child(div().id("dye-dismiss").absolute().inset_0().occlude()
+                    .on_click(cx.listener(|this, _, _, cx| this.close_dye(cx))))
+                .child(picker);
         }
         // 拖行跟手浮影：放在最后，永远在最上层。
         if let Some((cur_y, category)) = ghost {
@@ -1547,7 +1483,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                 div()
                     .absolute()
                     .left(px(12.))
-                    .top(px(cur_y - top - MANAGER_ROW_H / 2.0))
+                    .top(px(cur_y - MANAGER_ROW_H / 2.0))
                     .w(px(PANEL_W - 24.))
                     .h(px(MANAGER_ROW_H))
                     .px(px(8.))
@@ -1602,7 +1538,12 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                         .map(|bounds| bounds.contains(&event.position))
                         .unwrap_or(true);
                     if !inside {
-                        this.close_cat_manager(cx);
+                        if this.cat_picker {
+                            this.close_dye(cx);
+                            cx.stop_propagation();
+                        } else {
+                            this.close_cat_manager(cx);
+                        }
                     }
                 }),
             );

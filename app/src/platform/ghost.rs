@@ -11,12 +11,12 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, FillRect, SelectObject,
+    BeginPaint, MonitorFromPoint, MONITOR_DEFAULTTONEAREST, CreateFontW, CreateSolidBrush, DeleteObject, EndPaint, FillRect, SelectObject,
     SetBkMode, SetTextColor, TextOutW, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, HGDIOBJ,
     OUT_DEFAULT_PRECIS, PAINTSTRUCT, TRANSPARENT,
 };
@@ -150,7 +150,7 @@ unsafe extern "system" fn ghost_proc(
     }
 }
 
-/// 后台线程：注册窗口类、创建分层窗口，然后每 16ms 跟随光标移动，直到收到停止信号。
+/// 后台线程：注册窗口类、创建分层窗口，然后按所设帧率跟随光标移动，直到收到停止信号。
 fn ghost_thread(running: Arc<AtomicBool>) {
     unsafe {
         let Ok(instance) = GetModuleHandleW(None) else {
@@ -186,9 +186,17 @@ fn ghost_thread(running: Arc<AtomicBool>) {
         let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 235, LWA_ALPHA);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
+        let mut last_monitor = None;
+        let mut period = Duration::from_nanos(16_666_667);
         while running.load(Ordering::Relaxed) {
+            let frame = Instant::now();
             let mut point = POINT::default();
             let _ = GetCursorPos(&mut point);
+            let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+            if last_monitor != Some(monitor) {
+                period = crate::motion::monitor_interval(monitor);
+                last_monitor = Some(monitor);
+            }
             let _ = SetWindowPos(
                 hwnd,
                 Some(HWND_TOPMOST),
@@ -204,7 +212,7 @@ fn ghost_thread(running: Arc<AtomicBool>) {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            std::thread::sleep(Duration::from_millis(16));
+            std::thread::sleep(period.saturating_sub(frame.elapsed()));
         }
 
         let _ = DestroyWindow(hwnd);

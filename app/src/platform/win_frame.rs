@@ -109,28 +109,7 @@ fn fit_hwnd_to_monitor(hwnd: HWND, monitor: HMONITOR, client_height: f32) -> Res
 const DROP_MS: u64 = 260;
 /// 绳子「收上去」的退场时长：比入场快一点，收比放利落。
 const PULL_MS: u64 = 150;
-/// 一帧的目标间隔：1000/60 ≈ 16.67ms，用微秒算，不要用 16ms（见 wait_until）。
-const SLIDE_FRAME_US: u64 = 16_667;
 
-/// 等到指定时刻：先睡到「差一点」，再自旋收尾。
-///
-/// 为什么不能只用 `thread::sleep(16ms)`：Windows 默认计时器粒度是 15.625ms，
-/// `sleep(16)` 实际会睡 17~22ms（实测），一帧差 1~6ms —— 动画只有 50 帧上下而且每帧不等长，
-/// 看着就是「卡」。睡前减 2ms、剩下用 `spin_loop` 顶（一帧最多烧 2ms 自旋，整段动画 ≤260ms）。
-fn wait_until(deadline: std::time::Instant) {
-    loop {
-        let now = std::time::Instant::now();
-        if now >= deadline {
-            return;
-        }
-        let left = deadline - now;
-        if left > std::time::Duration::from_millis(2) {
-            std::thread::sleep(left - std::time::Duration::from_millis(2));
-        } else {
-            std::hint::spin_loop();
-        }
-    }
-}
 
 /// 当前「界面层认为绳子是开着的」：显示/隐藏动画期间窗口本身仍可见，
 /// 所以呼出快捷键不能拿 IsWindowVisible 当开关依据，否则动画途中再按一次会变成连按收起。
@@ -173,32 +152,29 @@ fn slide_window(
     to_y: i32,
     x: i32,
     ms: u64,
+    period: std::time::Duration,
     ease: fn(f32) -> f32,
     hide_at_end: bool,
     home_y: i32,
 ) {
+    use std::time::{Duration, Instant};
     let generation = SLIDE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     std::thread::spawn(move || {
         use std::sync::atomic::Ordering;
         // HWND 是 Win32 不透明句柄（内部就是个指针），跨线程用 usize 传；
         // 窗口归主线程所有，这里只对它调 SetWindowPos/ShowWindow 这两个线程安全的接口。
         let hwnd = HWND(hwnd_value as *mut core::ffi::c_void);
-        // 帧数按 60Hz 栅格取最近值：260ms → 16 帧（16.25ms/帧）、150ms → 9 帧。
-        let total_us = ms * 1000;
-        let frames = ((total_us + SLIDE_FRAME_US / 2) / SLIDE_FRAME_US).max(1);
-        let start = std::time::Instant::now();
-        for frame in 0..=frames {
+        let duration = Duration::from_millis(ms);
+        let start = Instant::now();
+        let mut tick = start + period;
+        loop {
+            // Rust 的 Windows sleep 使用高精度等待定时器（系统支持时）。
+            std::thread::sleep(tick.saturating_duration_since(Instant::now()));
             if SLIDE_GEN.load(Ordering::Relaxed) != generation {
-                return; // 被更新的动画顶掉了
+                return;
             }
-            // 帧拍在固定时刻上，位置按「真实过了多少时间」算：
-            // 某一帧被 UI 线程拖慢时直接跳过那一段，整段动画不会跟着变长（旧实现按帧号算，
-            // sleep 一超时整段就慢 20%，速度还越走越不一致）。
-            if frame > 0 {
-                wait_until(start + std::time::Duration::from_micros(frame * total_us / frames));
-            }
-            let elapsed = start.elapsed().as_micros() as u64;
-            let progress = elapsed.min(total_us) as f32 / total_us as f32;
+            let now = Instant::now();
+            let progress = ((now - start).as_secs_f32() / duration.as_secs_f32()).min(1.0);
             let y = from_y + ((to_y - from_y) as f32 * ease(progress)).round() as i32;
             unsafe {
                 let _ = SetWindowPos(
@@ -211,8 +187,16 @@ fn slide_window(
                     SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
                 );
             }
+            if progress >= 1.0 {
+                break;
+            }
+            // 掉帧只跳过旧节拍，不追着连续提交几帧。
+            tick += period;
+            while tick <= Instant::now() {
+                tick += period;
+            }
         }
-        if hide_at_end {
+        if hide_at_end && SLIDE_GEN.load(Ordering::Relaxed) == generation {
             unsafe {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
@@ -244,6 +228,7 @@ pub fn show_rope(hwnd: HWND) {
         return;
     };
     let height = home.bottom - home.top;
+    let period = crate::motion::native_interval(hwnd);
     unsafe {
         let _ = SetWindowPos(
             hwnd,
@@ -262,6 +247,7 @@ pub fn show_rope(hwnd: HWND) {
         home.top,
         home.left,
         DROP_MS,
+        period,
         ease_out_cubic,
         false,
         home.top,
@@ -291,6 +277,7 @@ pub fn hide_rope(hwnd: HWND) {
         current.top - height,
         current.left,
         PULL_MS,
+        crate::motion::native_interval(hwnd),
         ease_in_cubic,
         true,
         current.top,

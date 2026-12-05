@@ -251,6 +251,7 @@ impl WorkArea {
 }
 
 pub(super) struct Ticket {
+    frames: crate::motion::FrameClock,
     pub class: Class,
     pub updated: Instant,
     pub closing: bool,
@@ -283,6 +284,7 @@ impl Ticket {
         reduced: bool,
     ) -> Self {
         Self {
+            frames: Default::default(),
             class,
             title,
             detail,
@@ -509,13 +511,13 @@ impl Render for Ticket {
         } else if let Some(start) = self.exit {
             let t = (start.elapsed().as_secs_f32() / 0.140).min(1.);
             if t < 1. {
-                window.request_animation_frame();
+                self.frames.request(window, cx);
             }
             (-6. * t, 1. - t)
         } else if let Some(start) = self.opened {
             let t = (start.elapsed().as_secs_f32() / 0.120).min(1.);
             if t < 1. {
-                window.request_animation_frame();
+                self.frames.request(window, cx);
             }
             (-8. * (1. - t).powi(3), 1. - (1. - t).powi(3))
         } else {

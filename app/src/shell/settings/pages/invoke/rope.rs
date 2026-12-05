@@ -1,7 +1,5 @@
 //! 绳段与动效：两笔贝塞尔绳、捕获呼吸、成功落位、失败轻抖。
 
-use std::time::Duration;
-
 use gpui_kit::*;
 
 use crate::shell::theme::{self, Palette};
@@ -47,37 +45,20 @@ pub(super) fn rope(palette: Palette) -> impl IntoElement {
     .inset_0()
 }
 
-/// 木夹：12×20 的小夹子，中缝 + 绳槽，压在键帽顶上。
-/// `opened` 用于失败态：夹子往上翘开，读作「夹不住了」。
-pub(super) fn breathing(line: Div) -> AnyElement {
-    line.with_animation(
-        ElementId::Name("invoke-breath".into()),
-        Animation::new(Duration::from_millis(2400)).repeat(),
-        |el, t| el.mt(px((t * std::f32::consts::TAU).sin() * 1.5)),
-    )
-    .into_any_element()
+pub(super) fn breathing(line: Div, elapsed: f32) -> AnyElement {
+    line.mt(px((elapsed / 2.4 * std::f32::consts::TAU).sin() * 1.5))
+        .into_any_element()
 }
 
 /// 成功：新键帽从上方落位。
-pub(super) fn dropping(caps: Div, hotkey: &str) -> AnyElement {
-    caps.with_animation(
-        ElementId::Name(format!("invoke-drop-{hotkey}").into()),
-        Animation::new(Duration::from_millis(260)).with_easing(|t| 1.0 - (1.0 - t).powi(3)),
-        |el, t| el.top(px(CAP_TOP - 9.0 * (1.0 - t))).opacity(t),
-    )
-    .into_any_element()
+pub(super) fn dropping(caps: Div, elapsed: f32) -> AnyElement {
+    let t = 1.0 - (1.0 - (elapsed / 0.26).min(1.0)).powi(3);
+    caps.top(px(CAP_TOP - 9.0 * (1.0 - t))).opacity(t).into_any_element()
 }
 
 /// 失败：整段绳轻抖两下。
-pub(super) fn shaking(line: Div, status: &str) -> AnyElement {
-    line.with_animation(
-        ElementId::Name(format!("invoke-bad-{status}").into()),
-        Animation::new(Duration::from_millis(260)),
-        |el, t| {
-            el.ml(px(-2.0
-                * (t * std::f32::consts::TAU * 2.0).sin()
-                * (1.0 - t)))
-        },
-    )
-    .into_any_element()
+pub(super) fn shaking(line: Div, elapsed: f32) -> AnyElement {
+    let t = (elapsed / 0.26).min(1.0);
+    line.ml(px(-2.0 * (t * std::f32::consts::TAU * 2.0).sin() * (1.0 - t)))
+        .into_any_element()
 }

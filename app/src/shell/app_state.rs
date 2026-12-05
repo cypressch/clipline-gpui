@@ -18,7 +18,9 @@ pub struct AppState {
 impl Global for AppState {}
 
 /// 用启动时读到的设置安装全局状态。
-pub fn install(cx: &mut App, settings: Settings) {
+pub fn install(cx: &mut App, mut settings: Settings) {
+    settings.animation_fps = crate::motion::normalize(settings.animation_fps);
+    crate::motion::configure(settings.animation_fps);
     let theme = ThemeId::from_key(&settings.theme);
     cx.set_global(AppState { settings, theme });
 }
@@ -44,12 +46,7 @@ pub fn set_theme(cx: &mut App, theme: ThemeId) -> Settings {
 pub fn update(cx: &mut App, change: impl FnOnce(&mut Settings)) -> Settings {
     let mut settings = cx.global::<AppState>().settings.clone();
     change(&mut settings);
-    let theme = ThemeId::from_key(&settings.theme);
-    // 主题可能一起被改了，这里统一重算。
-    cx.set_global(AppState {
-        settings: settings.clone(),
-        theme,
-    });
+    install(cx, settings.clone());
     settings
 }
 

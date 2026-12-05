@@ -237,6 +237,7 @@ pub fn hint_opacity(elapsed: f32) -> f32 {
 
 /// 预览卡视图。
 pub struct PreviewCard {
+    frames: crate::motion::FrameClock,
     /// 图片文件。
     path: PathBuf,
     /// 名字（含扩展名）。
@@ -357,6 +358,7 @@ impl PreviewCard {
         })
         .detach();
         Self {
+            frames: Default::default(),
             large: peekimg::is_large(width, height),
             path: target.path,
             name,
@@ -788,10 +790,7 @@ impl Render for PreviewCard {
         // 入场 120ms 淡入：期间逐帧预约，之后自己停（静态零重绘）。
         let alpha = (self.opened_at.elapsed().as_secs_f32() / 0.12).clamp(0.0, 1.0);
         if alpha < 1.0 {
-            let weak = cx.weak_entity();
-            window.on_next_frame(move |_window, app| {
-                let _ = weak.update(app, |_view, cx| cx.notify());
-            });
+            self.frames.request(window, cx);
         }
         let (card_w, card_h) = self.window_size();
         let (image_w, image_h) = self.image_size();
@@ -943,11 +942,8 @@ impl Render for PreviewCard {
                     .occlude()
                     .child(crate::shell::i18n::t(lang, "preview_hint")),
             );
-            // 淡出要逐帧画：只有这一段会预约帧，结束后回到静态零重绘。
-            let weak = cx.weak_entity();
-            window.on_next_frame(move |_window, app| {
-                let _ = weak.update(app, |_view, cx| cx.notify());
-            });
+            // 淡出结束后回到静态零重绘。
+            self.frames.request(window, cx);
         }
         // 大图才露的「用系统看图器打开」：应用内最多 3M 像素，要看 1:1 就走外壳。
         if self.large {

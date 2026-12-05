@@ -82,70 +82,18 @@ impl Render for LineView {
         // 胶囊/设置按钮的透明度由设置页控制（60–100%）。
         let dock_alpha = ((app_state::read(cx).settings.dock_opacity.clamp(60, 100) as u32) * 255 / 100) as u32;
         let dock_bg = crate::shell::theme::with_alpha(self.palette.card, dock_alpha as u8);
-        // 滚动动画按帧推进：每渲染一帧就预约下一帧，与合成器刷新对齐。
+        // 同一视图的动效合用一次帧请求；完成状态在本帧绘制前收尾。
         if self.scroll_animating {
-            let weak = cx.weak_entity();
-            window.on_next_frame(move |_window, app| {
-                let _ = weak.update(app, |view, cx| view.advance_scroll(cx));
-            });
+            self.advance_scroll();
         }
-        // 反馈动效（拨一下绳 / 捏一下）：同样逐帧预约，跑完自己清零停帧。
-        if self.jolt.active() {
-            let weak = cx.weak_entity();
-            window.on_next_frame(move |_window, app| {
-                let _ = weak.update(app, |view, cx| {
-                    view.settle_jolt();
-                    cx.notify();
-                });
-            });
-        }
-        // 预览开合同样按帧推进：定时器会在帧中间触发，看着就卡；
-        // 这里跟滚动一样用 on_next_frame，与合成器刷新对齐。
-        if self.preview_at.is_some() || self.preview_closing.is_some() {
-            let weak = cx.weak_entity();
-            window.on_next_frame(move |_window, app| {
-                let _ = weak.update(app, |view, cx| {
-                    view.settle_preview_anim();
-                    cx.notify();
-                });
-            });
-        }
-        // 备注输入条（120ms 出现 / 140ms 收起）：同样逐帧预约，状态清完就停帧。
-        if self.note_at.is_some() || self.note_closing.is_some() {
-            let weak = cx.weak_entity();
-            window.on_next_frame(move |_window, app| {
-                let _ = weak.update(app, |view, cx| {
-                    view.settle_note_anim();
-                    cx.notify();
-                });
-            });
-        }
-        // 右键菜单开合（120ms 出现 / 90ms 收起）也走逐帧预约，走完自动停帧。
-        if let Some(menu) = self.menu {
-            if menu.closing.is_some() || menu.opened.elapsed().as_secs_f32() < 0.12 {
-                let weak = cx.weak_entity();
-                window.on_next_frame(move |_window, app| {
-                    let _ = weak.update(app, |view, cx| {
-                        view.settle_menu_anim();
-                        cx.notify();
-                    });
-                });
-            }
-        }
-        // 编辑浮层（稿纸卡）：出现 / 关闭 / 保存回落都按帧推进，全部跑完就停帧。
-        // 「已保存 ✓」会驻留 600ms，但回落只有 160ms，不能为它一直刷。
-        let bounce_active = self
-            .editor_saved
-            .map(|start| start.elapsed().as_secs_f32() < 0.16)
-            .unwrap_or(false);
-        if self.editor_at.is_some() || self.editor_closing.is_some() || bounce_active {
-            let weak = cx.weak_entity();
-            window.on_next_frame(move |_window, app| {
-                let _ = weak.update(app, |view, cx| {
-                    view.settle_editor_anim();
-                    cx.notify();
-                });
-            });
+        let animating = self.scroll_animating
+            | (self.jolt.active() && self.settle_jolt())
+            | self.settle_preview_anim()
+            | self.settle_note_anim()
+            | self.settle_menu_anim()
+            | self.settle_editor_anim();
+        if animating {
+            self.frames.request(window, cx);
         }
         // 启动后清一次焦点：搜索框默认不聚焦，空格才用来预览。
         if !self.blurred_once {
@@ -250,37 +198,16 @@ impl Render for LineView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    // 底栏胶囊 / 管理面板的行：按在它们身上就开始拖排序。
-                    // 这里不用元素自己的 on_mouse_down（实测那条路径在面板/胶囊上不生效），
-                    // 而是靠渲染时记下的命中矩形在根层统一判定。
+                    // 底栏胶囊由根层接管；分类管理面板的行用列表自身的命中区域。
                     let px_now = event.position.x.as_f32();
-                    let py_now = event.position.y.as_f32();
-                    // 管理面板里按在行上：行区用算术定位（面板顶 + 12 + 20 + 6，行高 34）。
-                    if this.cat_manager {
-                        let hit = this.cat_manager_bounds.and_then(|bounds| {
-                            let top = bounds.origin.y.as_f32() + 38.0;
-                            let height =
-                                this.categories.len() as f32 * (crate::line::category::MANAGER_ROW_H + crate::line::category::MANAGER_ROW_GAP);
-                            if py_now < top || py_now > top + height || this.categories.is_empty() {
-                                return None;
-                            }
-                            let index =
-                                ((py_now - top) / (crate::line::category::MANAGER_ROW_H + crate::line::category::MANAGER_ROW_GAP)) as usize;
-                            this.categories.get(index.min(this.categories.len() - 1)).map(|c| c.id)
-                        });
-                        if let Some(id) = hit {
-                            this.cat_row_drag_start(id, py_now, cx);
-                            return;
-                        }
-                    }
+
                     // 胶囊的按下靠「悬停到哪颗」判定（悬停在胶囊上时会记 hovered_pill），不靠算坐标。
-                    if this.pill_drag.is_none() {
+                    if !this.cat_manager && this.pill_drag.is_none() {
                         if let Some(id) = this.hovered_pill {
                             this.pill_drag_start(id, px_now, cx);
                             return;
                         }
                     }
-                    let _ = py_now;
                     // 点搜索框以外的地方：清掉搜索框焦点，空格才能回到「预览」。
                     let inside_search = {
                         let b = SEARCH_BOUNDS.lock().unwrap();
@@ -296,17 +223,8 @@ impl Render for LineView {
                         crate::platform::esc_hook::set_search_focused(false);
                         window.blur(cx);
                     }
-                    // 分类管理面板在最上层：点外面只关面板，这一下不再往卡片上派。
+                    // 分类管理面板自行处理内外点击，不让根层关闭下一层。
                     if this.cat_manager {
-                        // 范围还没算出来（同一帧刚打开）时视为在内部，避免这一下把它关掉。
-                        let inside = this
-                            .cat_manager_bounds
-                            .map(|bounds| bounds.contains(&event.position))
-                            .unwrap_or(true);
-                        this.swallow_blank = false;
-                        if !inside {
-                            this.close_cat_manager(cx);
-                        }
                         return;
                     }
                     // 「添加到分类」弹窗：同上（Esc 也关它，见 take_escape 那条链）。
@@ -495,7 +413,7 @@ impl Render for LineView {
                 // OLE 拖拽是模态循环，不能在事件派发中途直接进入，交给 defer 在本次派发结束后启动。
                 this.dragged = true;
                 // 开始拖出：这次点击不算单击复制。
-                this.pending_copy = None;
+                this.pending_copy.remove(&id);
                 cx.defer_in(window, move |_this, window, cx| {
                     match crate::platform::drag_out::begin_file_drag(window, &paths) {
                         Ok(dropped) => eprintln!("DRAG out id={id} dropped={dropped}"),
@@ -577,8 +495,7 @@ impl Render for LineView {
         if transition.is_some_and(|t| t >= transition_limit) { self.top_transition = None; }
         if flash.is_some_and(|(_, t, _)| t >= if prefs.reduced_motion { 0.42 } else { 0.52 }) { self.top_flash = None; }
         if self.top_flash.is_some() || self.top_transition.is_some() {
-            let weak = cx.weak_entity();
-            window.on_next_frame(move |_, app| { let _ = weak.update(app, |_, cx| cx.notify()); });
+            self.frames.request(window, cx);
         }
         // 动画结束后把位移对齐到当前页，避免筛选变化后残留越界。
         if !self.scroll_animating {
@@ -618,6 +535,8 @@ impl Render for LineView {
             .w(px(stage_w))
             .h_full()
             .overflow_hidden();
+        let slide_now = Instant::now();
+        let mut sliding_controls = false;
         for (index, item) in visible_items.iter().enumerate().skip(first).take(max_cards + 2) {
             let Some(item) = *item else {
                 let x = px(block_inset + PITCH * index as f32 - offset);
@@ -707,7 +626,7 @@ impl Render for LineView {
                 // Ctrl / Shift + 点击 = 多选，不复制也不拖出。
                 if this.multi || event.modifiers.control || event.modifiers.shift {
                     this.skip_card_click = true;
-                    this.pending_copy = None;
+                    this.pending_copy.remove(&press_item.id);
                     this.drag_origin = None;
                     if event.click_count == 1 {
                         this.multi = true;
@@ -783,8 +702,21 @@ impl Render for LineView {
                     cx.notify();
                 }
             });
-            // 悬停操作：只在四角显示图标（预览左上 / 删除右上 / 收藏右下），没有按钮底。
-            let actions = if !self.multi && self.hovered == Some(item.id) && !drag_target {
+            let show_actions = !self.multi && self.hovered == Some(item.id) && !drag_target;
+            let number = index + 1 - usize::from(stack);
+            let binding = quick.as_ref().and_then(|(keys, registered)| {
+                (number <= 9 && registered[number - 1]).then(|| format!("{} · {}", keys[number - 1], crate::shell::i18n::t(lang, "quick_paste")))
+            });
+            let (corner_push, pin_right, moving) = self.card_slides.entry(item.id).or_default().update(
+                show_actions,
+                item.topped_at.is_some(),
+                item.pinned,
+                slide_now,
+                prefs.reduced_motion || self.multi || (binding.is_none() && item.topped_at.is_none()),
+            );
+            sliding_controls |= moving;
+            // 键帽及图钉滑出按钮的命中区后，才让对应按钮接收点击。
+            let actions = if show_actions {
                 let preview_id = item.id;
                 let remove_id = item.id;
                 let pin_id = item.id;
@@ -862,8 +794,9 @@ impl Render for LineView {
                     } else {
                         div().into_any_element()
                     })
-                    .child(
+                    .children((binding.is_none() || 8. + 28. * corner_push >= 28.).then(|| {
                         icon("✕")
+                            .opacity(if binding.is_some() { (28. * corner_push - 20.) / 8. } else { 1. })
                             .absolute()
                             .right(px(4.))
                             .top(px(4.))
@@ -883,10 +816,11 @@ impl Render for LineView {
                                     this.hovered = None;
                                 }
                                 cx.notify();
-                            })),
-                    )
-                    .child(
+                            }))
+                    }))
+                    .children((pin_right >= 28.).then(|| {
                         icon(if pinned { "★" } else { "☆" })
+                            .opacity((pin_right - 28.) / 4.)
                             .absolute()
                             .right(px(4.))
                             .bottom(px(4.))
@@ -907,8 +841,8 @@ impl Render for LineView {
                                     item.pinned = new_state;
                                 }
                                 cx.notify();
-                            })),
-                    )
+                            }))
+                    }))
                     .into_any_element()
             } else {
                 div().into_any_element()
@@ -1163,7 +1097,7 @@ impl Render for LineView {
                 }
             };
             // 点击卡片把内容写回剪贴板，并短暂显示「已复制」。
-            let click_item = (*item).clone();
+            let id = item.id;
             let on_click = cx.listener(move |this, event: &ClickEvent, _window, cx| {
                 // 刚完成一次拖出：这次松手不算点击复制。
                 if this.dragged {
@@ -1181,7 +1115,7 @@ impl Render for LineView {
                 }
                 // 复制要等一个双击间隔再落（queue_copy）：双击的第一下也算单击，
                 // 当场复制就成了「想进编辑却把内容复制走」。
-                this.queue_copy(&click_item, event.position(), cx);
+                this.queue_copy(id, event.position(), cx);
             });
             card_centers.insert(item.id, point(center, y + px(75.)));
             // 分类标记与备注常驻展示。
@@ -1280,22 +1214,17 @@ impl Render for LineView {
                         .child(mark),
                 );
             }
-            let top_button = (!self.multi && (item.topped_at.is_some() || self.hovered == Some(item.id))).then(|| {
+            let top_button = (!self.multi && (item.topped_at.is_some() || show_actions)).then(|| {
                 let id = item.id;
                 let active = item.topped_at.is_some();
-                div().id(("top-card", id)).absolute().right(px(if self.hovered == Some(id) { 32. } else { 33. }))
-                    .bottom(px(if self.hovered == Some(id) { 4. } else { 5. }))
-                    .size(px(if self.hovered == Some(id) { 24. } else { 22. })).rounded_full()
+                div().id(("top-card", id)).absolute().right(px(pin_right))
+                    .bottom(px(4.)).size(px(22. + 2. * corner_push)).rounded_full()
                     .bg(if active { rgb(super::top::AMBER) } else { rgb(0xFFFFFF) }).shadow_sm()
                     .flex().items_center().justify_center().cursor_pointer()
                     .child(super::top::pin_glyph(12., if active { rgb(0xFFFFFF) } else { rgb(super::top::AMBER) }))
                     .on_mouse_down(MouseButton::Left, cx.listener(|view, _, _, _| { view.skip_card_click = true; view.swallow_blank = true; }))
                     .on_click(cx.listener(move |view, _, _, cx| { cx.stop_propagation(); view.skip_card_click = false; view.change_top(&[id], !active, false, cx); }))
                     .into_any_element()
-            });
-            let number = index + 1 - usize::from(stack);
-            let binding = quick.as_ref().and_then(|(keys, registered)| {
-                (number <= 9 && registered[number - 1]).then(|| format!("{} · {}", keys[number - 1], crate::shell::i18n::t(lang, "quick_paste")))
             });
             let paper = card(
                 palette,
@@ -1304,6 +1233,7 @@ impl Render for LineView {
                 number,
                 self.multi,
                 binding,
+                corner_push,
                 px(0.),
                 y - hover_top,
                 body,
@@ -1319,9 +1249,7 @@ impl Render for LineView {
                 } else {
                     None
                 },
-                self.copied.and_then(|(id, at)| {
-                    (id == item.id).then(|| at.elapsed().as_secs_f32())
-                }),
+                self.copied.get(&item.id).map(|at| at.elapsed().as_secs_f32()),
                 crate::shell::i18n::t(lang, "copied"),
                 palette.accent,
                 self.selected.contains(&item.id),
@@ -1415,15 +1343,27 @@ impl Render for LineView {
                 );
             }
         }
+        self.card_slides.retain(|id, _| self.card_bounds.contains_key(id));
         if self.hovered.is_some_and(|id| !self.card_bounds.contains_key(&id)) {
             self.hovered = None;
         }
         layer = layer.child(cards_surface);
+        let compact = fold::board_left(width.as_f32()) < 132.;
+        let target_push = if topped.is_empty() { 0. } else { slide::TOOLBAR_PUSH };
+        let (push, moving) = self.toolbar_slide.get_or_insert_with(|| slide::Slide::new(target_push, slide_now))
+            .update(target_push, slide_now, prefs.reduced_motion);
         if !topped.is_empty() {
-            let compact = fold::board_left(width.as_f32()) < 132.;
-            layer = layer.child(super::top::capsule(topped.len(), compact, self.top_collapsed, lang, palette, cx));
+            self.toolbar_top_count = topped.len();
         }
-        layer = layer.child(self.multi_toolbar(width, lang, palette, cx));
+        if push > 4. {
+            layer = layer.child(super::top::capsule(
+                self.toolbar_top_count, compact, self.top_collapsed, px(push), !topped.is_empty(), lang, palette, cx,
+            ));
+        }
+        layer = layer.child(self.multi_toolbar(width, px(push), lang, palette, cx));
+        if moving || sliding_controls {
+            self.frames.request(window, cx);
+        }
         // 消失边界的阴影：卡片滑到舞台边不是被硬切，而是「滑进影子里」。
         //
         // 两段黑色线性渐变（外侧 17% → 内侧透明），画在卡片之后、其他元素之前：
@@ -1441,11 +1381,7 @@ impl Render for LineView {
             .map(|start| edge_shade(start.elapsed().as_secs_f32()))
             .unwrap_or(0.0);
         if shade > 0.0 {
-            // 浓度还在变：逐帧预约；退到 0 之后不再约帧（静态零重绘）。
-            let weak = cx.weak_entity();
-            window.on_next_frame(move |_window, app| {
-                let _ = weak.update(app, |_view, cx| cx.notify());
-            });
+            self.frames.request(window, cx);
         }
         let shade_left = linear_gradient(
             90.,
@@ -1963,19 +1899,8 @@ impl Render for LineView {
             layer = layer.child(card);
         }
         // 切换/绳结这些动效还在跑：逐帧预约（跑完自己停，静止零重绘）。
-        if switching.is_some() || knot_animating {
-            let weak = cx.weak_entity();
-            window.on_next_frame(move |_window, app| {
-                let _ = weak.update(app, |_view, cx| cx.notify());
-            });
-        }
-        // 复制提示（卡片正中的「绳子 + 夹子 + 已复制纸片」）在播：逐帧预约。
-        // 1.12s 后由 `copy_item` 里的定时器清掉 `copied`，这里自然停。
-        if self.copied.is_some() {
-            let weak = cx.weak_entity();
-            window.on_next_frame(move |_window, app| {
-                let _ = weak.update(app, |_view, cx| cx.notify());
-            });
+        if switching.is_some() || knot_animating || !self.copied.is_empty() {
+            self.frames.request(window, cx);
         }
         // 复制飞回：一个小色块从卡片飞向鼠标位置，再淡出。
         if let Some(fly) = self.fly {
@@ -2000,10 +1925,7 @@ impl Render for LineView {
                         .rounded_br(rs(6.))
                         .opacity(1.0 - progress),
                 );
-                let weak = cx.weak_entity();
-                window.on_next_frame(move |_window, app| {
-                    let _ = weak.update(app, |_view, cx| cx.notify());
-                });
+                self.frames.request(window, cx);
             }
         }
         // 没有内容时给一句提示，避免空窗口看起来像坏了。
@@ -2406,7 +2328,17 @@ impl Render for LineView {
                         this.items.retain(|item| !invalid_ids.contains(&item.id));
                         // 选中的失效卡片一并从选择集里清掉。
                         this.selected.retain(|id| !invalid_ids.contains(id));
-                        this.undo_toast = Some((before, Instant::now(), removed));
+                        let started = Instant::now();
+                        this.undo_toast = Some((before, started, removed));
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
+                            let _ = this.update(cx, |view, cx| {
+                                if view.undo_toast.as_ref().is_some_and(|(_, at, _)| *at == started) {
+                                    view.undo_toast = None;
+                                    cx.notify();
+                                }
+                            });
+                        }).detach();
                         this.page = 0;
                         this.scroll_offset = 0.0;
                         this.scroll_target = 0.0;
@@ -2546,11 +2478,7 @@ impl Render for LineView {
                                 )),
                         ),
                 );
-                // 记住剩余时间靠持续重绘判断超时。
-                let weak = cx.weak_entity();
-                window.on_next_frame(move |_window, app| {
-                    let _ = weak.update(app, |_view, cx| cx.notify());
-                });
+                // 提示到期由创建它的定时器唤醒，不持续重绘。
             }
         }
         // 字体族：设置项只做几档预设，跟随系统时不动。
@@ -2574,13 +2502,16 @@ impl Render for LineView {
         }
         // 分类管理面板：浮在左侧，盖住卡片。
         if let Some(panel) =
-            self.render_cat_manager(lang, palette, width, window.viewport_size().height, cx)
+            self.render_cat_manager(lang, palette, width, window.viewport_size().height, window, cx)
         {
             layer = layer.child(panel);
         }
         // 归类提示（1.2s）：挂在底栏正上方，淡入淡出由时间决定。
         if let Some((text, start)) = self.cat_toast.clone() {
             let t = start.elapsed().as_secs_f32();
+            if t < 0.12 || (0.9..1.2).contains(&t) {
+                self.frames.request(window, cx);
+            }
             let alpha = (t / 0.12).clamp(0.0, 1.0) * (1.0 - ((t - 0.9) / 0.3).clamp(0.0, 1.0));
             layer = layer.child(
                 div()
@@ -2646,6 +2577,11 @@ impl Render for LineView {
                         .find(|category| category.id == id)
                         .map(|category| category.name.clone())
                 });
+                if self.drag_anim.is_some_and(|t| t.elapsed().as_secs_f32() < super::category::DRAG_ANIM_S) {
+                    self.frames.request(window, cx);
+                } else {
+                    self.drag_anim = None;
+                }
                 let (hint, fg, bg) = match (&target_name, lang) {
                     (Some(name), crate::shell::i18n::Lang::Zh) => (
                         format!("松手归入「{name}」"),

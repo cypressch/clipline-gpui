@@ -499,7 +499,7 @@ fn merge_settings(current: &Settings, old: &Settings) -> Settings {
         // 下面四项是本轮新增（P3），旧版没有这几个字段，一律沿用当前值。
         category_card_style: current.category_card_style.clone(),
         note_card_style: current.note_card_style.clone(),
-        note_editor: current.note_editor.clone(),
+        top_collapsed: current.top_collapsed,
         hotkey_clip: pick(&current.hotkey_clip, &old.hotkey_clip, &defaults.hotkey_clip),
         lang: pick(&current.lang, &old.lang, &defaults.lang),
         line_display: pick(

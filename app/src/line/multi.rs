@@ -93,6 +93,7 @@ impl LineView {
     pub(super) fn multi_toolbar(
         &self,
         width: Pixels,
+        push: Pixels,
         lang: Lang,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -112,7 +113,7 @@ impl LineView {
                 .child(label)
         };
         let swallow = || cx.listener(|view, _, _, _| view.swallow_blank = true);
-        // 第二排仍从左侧对齐；首排在置顶胶囊右侧。
+        // 第二排保持左对齐；首排整组随置顶胶囊让位。
         let layer = div()
             .absolute()
             .left(px(12.))
@@ -121,7 +122,7 @@ impl LineView {
             .h(px(0.));
         let mut controls = div()
             .absolute()
-            .left(px(120.))
+            .left(push)
             .top_0()
             .flex()
             .gap(px(4.))
@@ -143,7 +144,7 @@ impl LineView {
                         view.selected.clear();
                         view.selection_anchor = None;
                     }
-                    view.pending_copy = None;
+                    view.pending_copy.clear();
                     cx.notify();
                 })),
             );

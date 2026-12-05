@@ -55,6 +55,7 @@ impl SettingsView {
         settings: &Settings,
         lang: Lang,
         palette: Palette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let current_hotkey = settings.hotkey_clip.clone();
@@ -70,6 +71,11 @@ impl SettingsView {
         });
         let status_ok = self.status_ok;
         let rejecting = self.rejected.is_some();
+        let elapsed = self.key_motion.map_or(0.26, |at| at.elapsed().as_secs_f32());
+        let motion = if settings.reduced_motion { None } else { Some(elapsed) };
+        if motion.is_some_and(|t| capturing || ((status_ok || rejecting) && t < 0.26)) {
+            self.frames.request(window, cx);
+        }
         let button_label = if capturing {
             i18n::t(lang, "capturing")
         } else {
@@ -115,6 +121,7 @@ impl SettingsView {
                 status.as_deref(),
                 status_ok,
                 rejecting,
+                motion,
                 rebind_button,
             ))
             .child(self.quick_section(settings, lang, palette, cx))
@@ -412,6 +419,7 @@ fn page(
     status: Option<&str>,
     status_ok: bool,
     rejecting: bool,
+    motion: Option<f32>,
     rebind_button: impl IntoElement,
 ) -> Div {
     let tone = if capturing {
@@ -496,14 +504,14 @@ fn page(
         ));
     let caps: AnyElement = match tone {
         Tone::Capturing => caps.opacity(0.38).into_any_element(),
-        Tone::Ok => dropping(caps, hotkey),
+        Tone::Ok => dropping(caps, motion.unwrap_or(0.26)),
         _ => caps.into_any_element(),
     };
 
     let line = div().absolute().inset_0().child(rope(palette)).child(caps);
     let line: AnyElement = match tone {
-        Tone::Capturing => breathing(line),
-        Tone::Bad if rejecting => shaking(line, status.unwrap_or_default()),
+        Tone::Capturing if motion.is_some() => breathing(line, motion.unwrap_or_default()),
+        Tone::Bad if rejecting => shaking(line, motion.unwrap_or(0.26)),
         _ => line.into_any_element(),
     };
 

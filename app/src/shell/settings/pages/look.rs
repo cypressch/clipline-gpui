@@ -591,18 +591,6 @@ impl SettingsView {
                 let _ = storage::save_settings(&updated);
             },
         );
-        let note_editor = segmented(
-            "note-editor",
-            vec![
-                ("paper".into(), i18n::t(lang, "note_editor_paper").to_string()),
-                ("receipt".into(), i18n::t(lang, "note_editor_receipt").to_string()),
-            ],
-            settings.note_editor.clone(),
-            |value, _window, cx| {
-                let updated = app_state::update(cx, |s| s.note_editor = value);
-                let _ = storage::save_settings(&updated);
-            },
-        );
         content = content
             .child(
                 div()
@@ -613,8 +601,7 @@ impl SettingsView {
                     .child(i18n::t(lang, "category_section")),
             )
             .child(row(i18n::t(lang, "category_card_style"), card_style))
-            .child(row(i18n::t(lang, "note_card_style"), note_style))
-            .child(row(i18n::t(lang, "note_editor"), note_editor));
+            .child(row(i18n::t(lang, "note_card_style"), note_style));
         content
     }
 }
