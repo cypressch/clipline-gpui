@@ -1,4 +1,5 @@
 //! 通知偏好与音效设置；目录扫描不在界面线程执行。
+use crate::shell::theme::rs;
 use crate::{
     notify::{
         self,
@@ -139,7 +140,7 @@ impl SettingsView {
             .flex_col()
             .gap(px(5.))
             .p(px(5.))
-            .rounded(px(9.))
+            .rounded(rs(9.))
             .bg(p.panel)
             .shadow_sm();
         for (r, line) in options.chunks(3).enumerate() {
@@ -152,7 +153,7 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(5.))
+                    .rounded(rs(5.))
                     .border_1()
                     .border_color(if current { p.accent } else { p.rope })
                     .when(!current && key != "screen", |cell| cell.border_dashed())
@@ -166,7 +167,7 @@ impl SettingsView {
                     .child(if key == "screen" {
                         div().child(t(key))
                     } else {
-                        div().size(px(5.)).rounded(px(2.)).bg(if current {
+                        div().size(px(5.)).rounded(rs(2.)).bg(if current {
                             p.accent
                         } else {
                             p.rope
@@ -339,7 +340,7 @@ impl SettingsView {
                 inactive(sound_name(path))
                     .px_2()
                     .py_1()
-                    .rounded_full()
+                    .rounded(rs(14.))
                     .bg(p.card)
             }));
         content
@@ -370,7 +371,7 @@ impl Render for PositionTip {
         div()
             .px_2()
             .py_1()
-            .rounded_md()
+            .rounded(rs(6.))
             .bg(rgb(0x292423))
             .text_color(rgb(0xFFFFFF))
             .child(self.0)
@@ -437,7 +438,7 @@ fn sound_row(
                         .color(p.rope.into()).foreground(p.ink.into())
                         .hover(theme::with_alpha(p.accent, 46).into())
                         .active(theme::with_alpha(p.accent, 72).into()))
-                    .rounded(px(4.))
+                    .rounded(rs(4.))
                     .h(px(28.))
                     .outline()
                     .accessibility_label(label.clone())

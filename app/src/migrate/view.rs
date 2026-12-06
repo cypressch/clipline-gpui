@@ -10,6 +10,7 @@
 //! 新目录已有数据时额外提供「覆盖 / 跳过 / 合并」三选一，默认合并（最不容易丢数据）。
 //! 旧目录只读，导入只往新目录写。
 
+use crate::shell::theme::rs;
 use gpui_kit::*;
 
 use crate::migrate::{self, Conflict};
@@ -140,10 +141,7 @@ fn pill(
         .text_size(px(12.5))
         .border_1()
         .border_color(border)
-        .rounded_tl(px(999.))
-        .rounded_tr(px(999.))
-        .rounded_bl(px(999.))
-        .rounded_br(px(999.))
+        .rounded(rs(14.))
         .cursor_pointer()
         .hover(move |style| match kind {
             PillKind::Primary => style.opacity(0.9),
@@ -209,10 +207,10 @@ fn paper_card(palette: Palette, title: &str, lines: Vec<String>) -> Div {
         .gap_1()
         .p(px(12.))
         .bg(palette.card)
-        .rounded_tl(px(10.))
-        .rounded_tr(px(10.))
-        .rounded_bl(px(10.))
-        .rounded_br(px(10.))
+        .rounded_tl(rs(10.))
+        .rounded_tr(rs(10.))
+        .rounded_bl(rs(10.))
+        .rounded_br(rs(10.))
         .border_1()
         .border_color(theme::with_alpha(palette.ink_soft, 40))
         .child(div().text_size(px(12.5)).child(title.to_string()));
@@ -360,10 +358,7 @@ impl Render for MigrationView {
                     .items_center()
                     .justify_center()
                     .bg(rgb(0xFF5F57))
-                    .rounded_tl(px(999.))
-                    .rounded_tr(px(999.))
-                    .rounded_bl(px(999.))
-                    .rounded_br(px(999.))
+                    .rounded(rs(6.))
                     .group("migrate-close")
                     .child(dot_glyph("✕", 0x4C0000, self.close_hover))
                     .cursor_pointer()
@@ -397,10 +392,10 @@ impl Render for MigrationView {
                     .gap_3()
                     .p(px(18.))
                     .bg(palette.panel)
-                    .rounded_tl(px(14.))
-                    .rounded_tr(px(14.))
-                    .rounded_bl(px(14.))
-                    .rounded_br(px(14.))
+                    .rounded_tl(rs(14.))
+                    .rounded_tr(rs(14.))
+                    .rounded_bl(rs(14.))
+                    .rounded_br(rs(14.))
                     .overflow_hidden()
                     .child(title)
                     .child(

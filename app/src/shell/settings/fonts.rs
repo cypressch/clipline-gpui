@@ -1,168 +1,66 @@
-//! 字体选择浮层：字体列表、搜索与翻页。
-//!
-//! 浮层画在面板最上层，避免被后面的滑杆/滚动区遮住。
+//! 字体选择区跟随设置正文滚动，不覆盖触发按钮或其他设置行。
 
-use gpui_kit::component::Sizable;
+use gpui_kit::component::{Sizable, input::Input};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::shell::app_state;
-use crate::shell::i18n::Lang;
-use crate::shell::settings::SettingsView;
-use crate::shell::theme;
+use super::SettingsView;
+use super::widgets::{ActionTone, paper_action};
+use crate::shell::{app_state, i18n::Lang, theme::{self, Palette, rs}};
 use crate::storage;
 
 impl SettingsView {
-    /// 字体下拉浮层；没展开时返回 None。
-    pub(crate) fn font_overlay(
-        &mut self,
-        lang: Lang,
-        palette: theme::Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let settings = app_state::read(cx).settings.clone();
-        let _ = lang;
-        // 字体选择浮层：画在面板最上层，避免被后面的滑杆/滚动区遮住。
-        let mut font_overlay: Option<AnyElement> = None;
-        if self.font_menu_open {
-            let query = self.font_input.read(cx).value().to_string().to_lowercase();
-            let fonts = crate::platform::fonts::system_fonts();
-            let filtered: Vec<&String> = fonts
-                .iter()
-                .filter(|name| query.is_empty() || name.to_lowercase().contains(&query))
-                .collect();
-            let per_page = 10usize;
-            let pages = filtered.len().div_ceil(per_page).max(1);
-            let page = self.font_page.min(pages - 1);
-            let mut list = div().flex().flex_col().h(px(280.));
-            for name in filtered.iter().skip(page * per_page).take(per_page) {
-                let n = (*name).clone();
-                let active = settings.font_family.eq_ignore_ascii_case(name);
-                list = list.child(
-                    div()
-                        .id(ElementId::Name(format!("font-pick-{name}").into()))
-                        .h(px(28.))
-                        .px_2()
-                        .flex()
-                        .items_center()
-                        .rounded_tl(px(6.))
-                        .rounded_tr(px(6.))
-                        .rounded_bl(px(6.))
-                        .rounded_br(px(6.))
-                        .text_size(px(12.))
-                        .text_color(if active {
-                            palette.accent
-                        } else {
-                            palette.ink_soft
-                        })
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme::with_alpha(palette.ink_soft, 18)))
-                        .child(n.clone())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let updated = app_state::update(cx, |s| s.font_family = n.clone());
-                            let _ = storage::save_settings(&updated);
-                            this.font_menu_open = false;
-                            cx.notify();
-                        })),
-                );
-            }
-            if filtered.is_empty() {
-                list = list.child(
-                    div()
-                        .px_2()
-                        .py_3()
-                        .text_size(px(11.))
-                        .text_color(palette.ink_soft)
-                        .child("没有匹配的字体"),
-                );
-            }
-            let mut pager = div().flex().items_center().justify_between().pt(px(4.));
-            if pages > 1 {
-                let prev_page = page.saturating_sub(1);
-                let next_page = (page + 1).min(pages - 1);
-                pager = pager
-                    .child(
-                        div()
-                            .id(ElementId::Name("font-prev".into()))
-                            .px_2()
-                            .py_1()
-                            .rounded_tl(px(6.))
-                            .rounded_tr(px(6.))
-                            .rounded_bl(px(6.))
-                            .rounded_br(px(6.))
-                            .text_size(px(11.))
-                            .text_color(palette.ink_soft)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme::with_alpha(palette.ink_soft, 18)))
-                            .child("‹ 上一页")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.font_page = prev_page;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(palette.ink_soft)
-                            .child(format!("{}/{}", page + 1, pages)),
-                    )
-                    .child(
-                        div()
-                            .id(ElementId::Name("font-next".into()))
-                            .px_2()
-                            .py_1()
-                            .rounded_tl(px(6.))
-                            .rounded_tr(px(6.))
-                            .rounded_bl(px(6.))
-                            .rounded_br(px(6.))
-                            .text_size(px(11.))
-                            .text_color(palette.ink_soft)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme::with_alpha(palette.ink_soft, 18)))
-                            .child("下一页 ›")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.font_page = next_page;
-                                cx.notify();
-                            })),
-                    );
-            }
-            let card = div()
-                .absolute()
-                .right(px(24.))
-                .top(px(96.))
-                .w(px(320.))
-                .p_2()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .bg(palette.card)
-                .border_1()
-                .border_color(theme::with_alpha(palette.ink_soft, 40))
-                .rounded_tl(px(10.))
-                .rounded_tr(px(10.))
-                .rounded_bl(px(10.))
-                .rounded_br(px(10.))
-                .shadow_lg()
-                .on_mouse_down(MouseButton::Left, |_, _, _| {})
-                .child(
-                    gpui_kit::component::input::Input::new(&self.font_input)
-                        .appearance(false)
-                        .bordered(false)
-                        .xsmall()
-                        .w_full(),
-                )
-                .child(list)
-                .child(pager);
-            font_overlay = Some(
-                div()
-                    .absolute()
-                    .left(px(0.))
-                    .right(px(0.))
-                    .top(px(0.))
-                    .bottom(px(0.))
-                    .child(card)
-                    .into_any_element(),
-            );
+    pub(super) fn font_options(&self, lang: Lang, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let zh = matches!(lang, Lang::Zh);
+        let system = if zh { "跟随系统" } else { "Follow system" };
+        let current = &app_state::read(cx).settings.font_family;
+        let query = self.font_input.read(cx).value().to_lowercase();
+        let fonts: Vec<_> = std::iter::once(("system", system))
+            .chain(crate::platform::fonts::system_fonts().iter().map(|name| (name.as_str(), name.as_str())))
+            .filter(|(key, label)| key.to_lowercase().contains(&query) || label.to_lowercase().contains(&query))
+            .collect();
+        let per_page = 6;
+        let pages = fonts.len().div_ceil(per_page).max(1);
+        let page = self.font_page.min(pages - 1);
+        let active = current.clone();
+        let mut panel = div().w_full().flex().flex_col().gap_1().p_2()
+            .rounded(rs(10.)).border_1().border_color(palette.rope).bg(palette.card)
+            .child(Input::new(&self.font_input).xsmall().w_full());
+        for &(key, label) in fonts.iter().skip(page * per_page).take(per_page) {
+            let selected = active.eq_ignore_ascii_case(key);
+            panel = panel.child(div().id(ElementId::Name(format!("font-option-{key}").into()))
+                .h(px(26.)).px_2().flex().items_center().gap_2().rounded(rs(6.))
+                .text_size(px(12.)).text_color(palette.ink).cursor_pointer()
+                .when(selected, |d| d.bg(theme::with_alpha(palette.accent, 48)))
+                .hover(move |s| s.bg(theme::with_alpha(palette.accent, 35)))
+                .active(|s| s.opacity(0.75))
+                .child(div().flex_1().min_w_0().truncate().child(label.to_owned()))
+                .children(selected.then(|| div().flex_shrink_0().child("✓")))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let updated = app_state::update(cx, |s| s.font_family = key.to_owned());
+                    let _ = storage::save_settings(&updated);
+                    this.font_menu_open = false;
+                    cx.notify();
+                })));
         }
-        font_overlay
+        if fonts.is_empty() {
+            panel = panel.child(div().p_2().text_xs().text_color(palette.ink_soft)
+                .child(if zh { "没有匹配的字体" } else { "No matching fonts" }));
+        }
+        if pages > 1 {
+            let pager = |id, label, target, enabled, cx: &mut Context<Self>| {
+                paper_action(id, palette, ActionTone::Paper, enabled).child(label)
+                    .when(enabled, |d| d.on_click(cx.listener(move |this, _, _, cx| {
+                        this.font_page = target;
+                        cx.notify();
+                    })))
+                    .opacity(if enabled { 1. } else { 0.55 })
+            };
+            panel = panel.child(div().flex().flex_wrap().items_center().justify_between().gap_1()
+                .child(pager("font-prev", if zh { "‹ 上一页" } else { "‹ Prev" }, page.saturating_sub(1), page > 0, cx))
+                .child(div().text_xs().child(format!("{}/{}", page + 1, pages)))
+                .child(pager("font-next", if zh { "下一页 ›" } else { "Next ›" }, page + 1, page + 1 < pages, cx)));
+        }
+        panel
     }
 }

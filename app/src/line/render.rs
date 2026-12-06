@@ -36,7 +36,6 @@ fn hanging_card_y(center: f32, width: Pixels) -> Pixels {
 
 // 投放提示和目标高亮共用半高圆角，确保两端是完整半圆。
 const DROP_PILL_H: Pixels = px(24.);
-const DROP_PILL_RADIUS: Pixels = px(12.);
 
 /// 计数吊牌几何（稿：40×24，left 136 / top −30 —— 卡外右上角）。
 const TAG_W: f32 = 40.0;
@@ -77,9 +76,7 @@ fn pill_row_width(categories: &[crate::storage::model::Category]) -> f32 {
 impl Render for LineView {
     /// 渲染绳子与示例卡片。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // 文字/圆角整体缩放系数（设置页控制，保持原有相对大小）。
         let prefs = app_state::read(cx).settings.clone();
-        super::set_scales(prefs.font_scale, prefs.radius_scale);
         if self.layout_scale != scale::percent() {
             self.layout_scale = scale::percent();
             self.page = 0;
@@ -809,10 +806,7 @@ impl Render for LineView {
                         .items_center()
                         .justify_center()
                         .bg(rgb(0xFFFFFF))
-                        .rounded_tl(rs(999.))
-                        .rounded_tr(rs(999.))
-                        .rounded_bl(rs(999.))
-                        .rounded_br(rs(999.))
+                        .rounded(rs(12.))
                         .shadow_sm()
                         .text_xs()
                         .text_color(palette.ink_soft)
@@ -1316,9 +1310,14 @@ impl Render for LineView {
             let top_button = (!self.multi && (item.topped_at.is_some() || show_actions)).then(|| {
                 let id = item.id;
                 let active = item.topped_at.is_some();
+                let amber = rgb(super::top::AMBER);
+                let pulse = flash.map_or(0., |(_, t, _)| (1. - t / 0.32).max(0.));
                 div().id(("top-card", id)).absolute().right(px(pin_right))
-                    .bottom(px(4.)).size(px(22. + 2. * corner_push)).rounded_full()
-                    .bg(if active { rgb(super::top::AMBER) } else { rgb(0xFFFFFF) }).shadow_sm()
+                    .bottom(px(4.)).size(px(22. + 2. * corner_push)).rounded(rs(11. + corner_push))
+                    .bg(if active { amber } else { rgb(0xFFFFFF) }).shadow_sm()
+                    .border_1().border_color(with_alpha(amber, (pulse * 200.) as u8))
+                    .hover(move |s| s.bg(if active { rgb(0x96661C) } else { rgb(0xFFF2D4) }).border_color(amber))
+                    .active(|s| s.bg(rgb(0xF4CB81)))
                     .flex().items_center().justify_center().cursor_pointer()
                     .child(super::top::pin_glyph(12., if active { rgb(0xFFFFFF) } else { rgb(super::top::AMBER) }))
                     .on_mouse_down(MouseButton::Left, cx.listener(|view, _, _, _| { view.skip_card_click = true; view.swallow_blank = true; }))
@@ -1474,7 +1473,9 @@ impl Render for LineView {
         }
         if push > 4. {
             layer = layer.child(super::top::capsule(
-                self.toolbar_top_count, compact, self.top_collapsed, px(push), !topped.is_empty(), lang, palette, cx,
+                self.toolbar_top_count, compact, self.top_collapsed, px(push), !topped.is_empty(),
+                if self.top_collapsed { flash.map_or(0., |(_, t, _)| (1. - t / 0.32).max(0.)) } else { 0. },
+                lang, palette, cx,
             ));
         }
         layer = layer.child(self.multi_toolbar(width, px(push), lang, palette, cx));
@@ -1593,10 +1594,7 @@ impl Render for LineView {
                         div()
                             .w(px(8.))
                             .h(px(8.))
-                            .rounded_tl(rs(999.))
-                            .rounded_tr(rs(999.))
-                            .rounded_bl(rs(999.))
-                            .rounded_br(rs(999.))
+                            .rounded(rs(4.))
                             .bg(tint),
                     )
                     .child(
@@ -1615,10 +1613,7 @@ impl Render for LineView {
                             .ml_auto()
                             .flex()
                             .items_center()
-                            .rounded_tl(rs(999.))
-                            .rounded_tr(rs(999.))
-                            .rounded_bl(rs(999.))
-                            .rounded_br(rs(999.))
+                            .rounded(rs(12.))
                             .bg(palette.accent)
                             .text_size(fs(11.5))
                             .text_color(rgb(0xFFFFFF))
@@ -1781,10 +1776,7 @@ impl Render for LineView {
                                 .px(px(9.))
                                 .flex()
                                 .items_center()
-                                .rounded_tl(rs(999.))
-                                .rounded_tr(rs(999.))
-                                .rounded_bl(rs(999.))
-                                .rounded_br(rs(999.))
+                                .rounded(rs(10.))
                                 .bg(palette.accent)
                                 .text_size(fs(10.5))
                                 .text_color(rgb(0xFFFFFF))
@@ -2075,10 +2067,7 @@ impl Render for LineView {
                     .px_2()
                     .flex()
                     .items_center()
-                    .rounded_tl(rs(999.))
-                    .rounded_tr(rs(999.))
-                    .rounded_bl(rs(999.))
-                    .rounded_br(rs(999.))
+                    .rounded(rs(12.))
                     .bg(if selected { palette.accent } else { rgba(0xFFFFFF00) })
                     .text_size(fs(11.))
                     .text_color(if selected { rgb(0xFFFFFF) } else { palette.ink_soft })
@@ -2207,7 +2196,7 @@ impl Render for LineView {
                                 div()
                                     .absolute()
                                     .inset_0()
-                                    .rounded(DROP_PILL_RADIUS)
+                                    .rounded(rs(12.))
                                     .border_2()
                                     .border_color(palette.accent),
                             )
@@ -2238,10 +2227,7 @@ impl Render for LineView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_tl(rs(999.))
-                    .rounded_tr(rs(999.))
-                    .rounded_bl(rs(999.))
-                    .rounded_br(rs(999.))
+                    .rounded(rs(12.))
                     .text_size(fs(13.))
                     .text_color(palette.ink_soft)
                     .cursor_pointer()
@@ -2302,10 +2288,7 @@ impl Render for LineView {
                     } else {
                         rgb(0xF3F0EE)
                     })
-                    .rounded_tl(rs(999.))
-                    .rounded_tr(rs(999.))
-                    .rounded_bl(rs(999.))
-                    .rounded_br(rs(999.))
+                    .rounded(rs(12.))
                     .cursor_text()
                     .on_children_prepainted(|bounds, _window, _cx| {
                         if let Some(b) = bounds.last() {
@@ -2345,10 +2328,7 @@ impl Render for LineView {
                 .px_2()
                 .flex()
                 .items_center()
-                .rounded_tl(rs(999.))
-                .rounded_tr(rs(999.))
-                .rounded_bl(rs(999.))
-                .rounded_br(rs(999.))
+                .rounded(rs(12.))
                 .bg(if self.date_fold { palette.accent } else { rgba(0xFFFFFF00) })
                 .text_size(fs(11.))
                 .text_color(if self.date_fold { rgb(0xFFFFFF) } else { palette.ink_soft })
@@ -2385,10 +2365,7 @@ impl Render for LineView {
                 .px_2()
                 .flex()
                 .items_center()
-                .rounded_tl(rs(999.))
-                .rounded_tr(rs(999.))
-                .rounded_bl(rs(999.))
-                .rounded_br(rs(999.))
+                .rounded(rs(12.))
                 .bg(if favorites_only { palette.accent } else { rgba(0xFFFFFF00) })
                 .text_size(fs(11.))
                 .text_color(if favorites_only { rgb(0xFFFFFF) } else { palette.ink_soft })
@@ -2419,10 +2396,7 @@ impl Render for LineView {
                     .px_2()
                     .flex()
                     .items_center()
-                    .rounded_tl(rs(999.))
-                    .rounded_tr(rs(999.))
-                    .rounded_bl(rs(999.))
-                    .rounded_br(rs(999.))
+                    .rounded(rs(12.))
                     .bg(palette.panel)
                     .text_size(fs(11.))
                     .text_color(palette.accent)
@@ -2472,7 +2446,7 @@ impl Render for LineView {
         };
         bar_buttons = bar_buttons
             .child(div().flex_1())
-            .children((!needle.is_empty()).then(|| div().px(px(6.)).rounded(px(5.)).bg(palette.card)
+            .children((!needle.is_empty()).then(|| div().px(px(6.)).rounded(rs(5.)).bg(palette.card)
                 .text_xs().text_color(palette.ink).child(match lang {
                     crate::shell::i18n::Lang::Zh => format!("⌕ 本页 {page_hit_count} 处"),
                     crate::shell::i18n::Lang::En => format!("⌕ {page_hit_count} on page"),
@@ -2501,10 +2475,7 @@ impl Render for LineView {
                         .gap_1()
                         .px_2()
                         .bg(dock_bg)
-                        .rounded_tl(rs(999.))
-                        .rounded_tr(rs(999.))
-                        .rounded_bl(rs(999.))
-                        .rounded_br(rs(999.))
+                        .rounded(rs(17.5))
                         .shadow_md()
                         .child(bar_buttons),
                 ),
@@ -2543,7 +2514,7 @@ impl Render for LineView {
                         .top(px(3.))
                         .right(px(3.))
                         .size(px(6.))
-                        .rounded_full()
+                        .rounded(rs(3.))
                         .bg(rgb(0xd7643e))
                 }))
                 .on_mouse_down(
@@ -2589,10 +2560,7 @@ impl Render for LineView {
                                 .px_3()
                                 .py_1()
                                 .bg(palette.panel)
-                                .rounded_tl(rs(999.))
-                                .rounded_tr(rs(999.))
-                                .rounded_bl(rs(999.))
-                                .rounded_br(rs(999.))
+                                .rounded(rs(10.))
                                 .shadow_md()
                                 .child(div().text_sm().text_color(palette.ink).child(text))
                                 .child(Button::new("toast-undo").label(crate::shell::i18n::t(lang, "undo")).on_click(
@@ -2661,10 +2629,7 @@ impl Render for LineView {
                             .flex()
                             .items_center()
                             .bg(with_alpha(palette.ink, 220))
-                            .rounded_tl(rs(999.))
-                            .rounded_tr(rs(999.))
-                            .rounded_bl(rs(999.))
-                            .rounded_br(rs(999.))
+                            .rounded(rs(13.))
                             .text_size(fs(11.))
                             .text_color(rgb(0xFFFFFF))
                             .child(text),
@@ -2756,7 +2721,7 @@ impl Render for LineView {
                                 .items_center()
                                 .gap_1()
                                 .bg(bg)
-                                .rounded(DROP_PILL_RADIUS)
+                                .rounded(rs(12.))
                                 .shadow_md()
                                 .text_size(fs(11.))
                                 .text_color(fg)
@@ -2764,10 +2729,7 @@ impl Render for LineView {
                                     div()
                                         .w(px(6.))
                                         .h(px(6.))
-                                        .rounded_tl(rs(999.))
-                                        .rounded_tr(rs(999.))
-                                        .rounded_bl(rs(999.))
-                                        .rounded_br(rs(999.))
+                                        .rounded(rs(3.))
                                         .bg(dot),
                                 )
                                 .child(hint),

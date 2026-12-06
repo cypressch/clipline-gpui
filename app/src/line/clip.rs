@@ -307,12 +307,9 @@ fn band(top: f32, height: f32, bleed: f32) -> Div {
         .h(px(height))
 }
 
-/// 整圆（GPUI 没有 border-radius:50%，用超大半径）。
-fn circle(d: Div) -> Div {
-    d.rounded_tl(px(999.))
-        .rounded_tr(px(999.))
-        .rounded_bl(px(999.))
-        .rounded_br(px(999.))
+/// 圆形装饰以短边的一半为基准，随主题圆角缩放。
+fn circle(left: f32, top: f32, width: f32, height: f32) -> Div {
+    layer(left, top, width, height).rounded(rs(width.min(height) / 2.))
 }
 
 /// 卡片顶部的夹子（不参与风动补偿）。
@@ -466,7 +463,7 @@ fn plastic(palette: Palette) -> AnyElement {
         )
         // 指孔：内部亮一档 + 上沿一圈暗，才读成「孔」而不是黑点
         .child({
-            let mut hole = circle(layer(5., 4., 7., 8.)).bg(rgba(0xFFFFFF8C));
+            let mut hole = circle(5., 4., 7., 8.).bg(rgba(0xFFFFFF8C));
             hole = hole.child(
                 div()
                     .absolute()
@@ -485,8 +482,8 @@ fn plastic(palette: Palette) -> AnyElement {
         .child(band(18.8, 0.5, 0.).bg(rgba(0x0000002E)))
         // 线圈：中间那一圈
         .child(
-            circle(layer(6., 15.5, 5., 5.)).bg(rgba(0xFFFFFF99)).child(
-                circle(layer(0.9, 0.9, 3.2, 3.2)).bg(rgb(0x8C9299)),
+            circle(6., 15.5, 5., 5.).bg(rgba(0xFFFFFF99)).child(
+                circle(0.9, 0.9, 3.2, 3.2).bg(rgb(0x8C9299)),
             ),
         )
         // 下颚：比上颚深一档
@@ -567,9 +564,9 @@ fn leather(palette: Palette) -> AnyElement {
         )
         .child(band(18.5, 1., 1.).bg(rgba(0xFFFFFF29)))
         // 铆钉：跟主题（取 peg_top 与 peg_bottom 之间，不再用固定黄铜）
-        .child(circle(layer(5.6, 25.7, 5.4, 5.4)).bg(rgba(0x3E342E59)))
+        .child(circle(5.6, 25.7, 5.4, 5.4).bg(rgba(0x3E342E59)))
         .child(
-            circle(layer(6.3, 26.3, 4.4, 4.4))
+            circle(6.3, 26.3, 4.4, 4.4)
                 .bg(mix(palette.peg_top, palette.peg_bottom, 0.35)),
         )
         .into_any_element()
@@ -602,8 +599,8 @@ pub(super) fn preview_clip(palette: Palette) -> AnyElement {
         .w(px(PV_W))
         .h(px(PV_H))
         // 铜环：外圈铜色 + 内圈纸色（洞）
-        .child(circle(layer(4., 4., 22., 22.)).bg(rgb(BRASS_MID)).child(
-            circle(layer(3., 3., 16., 16.)).bg(rgb(PAPER)),
+        .child(circle(4., 4., 22., 22.).bg(rgb(BRASS_MID)).child(
+            circle(3., 3., 16., 16.).bg(rgb(PAPER)),
         ))
         // 环里的绳：必须画在环洞**之后**，否则被纸色圆片盖住，环里看不出穿绳
         .child(layer(7., 14., 16., 2.).bg(palette.rope))
@@ -648,7 +645,7 @@ pub(super) fn preview_clip(palette: Palette) -> AnyElement {
                 .rounded_tr(rs(2.)),
         )
         // 铆钉（固定黄铜，跟环与压条一套）
-        .child(circle(layer(13., 24., 4., 4.)).bg(rgb(BRASS_LIGHT)))
+        .child(circle(13., 24., 4., 4.).bg(rgb(BRASS_LIGHT)))
         .into_any_element()
 }
 

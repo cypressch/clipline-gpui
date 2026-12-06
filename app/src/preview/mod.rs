@@ -18,7 +18,8 @@ use std::time::Instant;
 use gpui_kit::*;
 
 use crate::line::peekimg;
-use crate::line::{fs, rs};
+use crate::line::fs;
+use crate::shell::theme::rs;
 use crate::shell::app_state;
 use crate::shell::theme::Palette;
 
@@ -905,7 +906,7 @@ impl Render for PreviewCard {
                 .items_center()
                 .justify_center()
                 .bg(rgba(0x141210A6))
-                .rounded(rs(999.))
+                .rounded(rs(14.))
                 .text_size(fs(14.))
                 .text_color(rgb(0xFFFFFF))
                 .cursor_pointer()
@@ -932,7 +933,7 @@ impl Render for PreviewCard {
                     .flex()
                     .items_center()
                     .bg(rgba(PANEL_BG))
-                    .rounded(rs(999.))
+                    .rounded(rs(12.))
                     .text_size(fs(12.))
                     .text_color(rgba(PANEL_LABEL_INK))
                     .opacity(hint)
@@ -960,7 +961,7 @@ impl Render for PreviewCard {
                     .border_1()
                     // 边框跟主题走（原来的 #E4DAD1 在深色主题里发脏）。
                     .border_color(palette.ink.opacity(0.12))
-                    .rounded(rs(999.))
+                    .rounded(rs(15.))
                     .shadow_sm()
                     .text_size(fs(12.))
                     .text_color(palette.ink)

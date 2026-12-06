@@ -2,6 +2,7 @@
 //!
 //! 页面正文在 pages/ 下；这里只负责「窗口」和页面切换。
 
+use crate::shell::theme::rs;
 use gpui_kit::*;
 
 use crate::shell::app_state;
@@ -21,7 +22,7 @@ impl Render for SettingsView {
             self.frames.request(window, cx);
         }
         let maximized = self.restore_frame.is_some();
-        let corner = px(if maximized { 0. } else { 14. });
+        let corner = rs(if maximized { 0. } else { 14. });
         let current_page = self.page;
         let settings = app_state::read(cx).settings.clone();
         let lang = i18n::resolve(&settings.lang);
@@ -50,10 +51,10 @@ impl Render for SettingsView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .rounded_tl(px(8.))
-                    .rounded_tr(px(8.))
-                    .rounded_bl(px(8.))
-                    .rounded_br(px(8.))
+                    .rounded_tl(rs(8.))
+                    .rounded_tr(rs(8.))
+                    .rounded_bl(rs(8.))
+                    .rounded_br(rs(8.))
                     .text_size(px(13.))
                     .bg(if active {
                         theme::with_alpha(palette.accent, 30)
@@ -101,6 +102,9 @@ impl Render for SettingsView {
                     .children((page == Page::About && cx.global::<crate::shell::update::Badge>().0)
                         .then(|| super::pages::about::update_dot()))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.page != page {
+                            this.font_menu_open = false;
+                        }
                         this.page = page;
                         crate::shell::update::viewing(cx, page == Page::About);
                         cx.notify();
@@ -185,10 +189,7 @@ impl Render for SettingsView {
                             .items_center()
                             .justify_center()
                             .bg(rgb(0xFF5F57))
-                            .rounded_tl(px(999.))
-                            .rounded_tr(px(999.))
-                            .rounded_bl(px(999.))
-                            .rounded_br(px(999.))
+                            .rounded_full()
                             .group("traffic-close")
                             .child(dot_glyph(TrafficDot::Close, 0x4C0000, self.hovered_dot))
                             .cursor_pointer()
@@ -213,10 +214,7 @@ impl Render for SettingsView {
                             .items_center()
                             .justify_center()
                             .bg(rgb(0xFEBC2E))
-                            .rounded_tl(px(999.))
-                            .rounded_tr(px(999.))
-                            .rounded_bl(px(999.))
-                            .rounded_br(px(999.))
+                            .rounded_full()
                             .group("traffic-min")
                             .child(dot_glyph(TrafficDot::Min, 0x985712, self.hovered_dot))
                             .cursor_pointer()
@@ -238,10 +236,7 @@ impl Render for SettingsView {
                             .items_center()
                             .justify_center()
                             .bg(rgb(0x28C840))
-                            .rounded_tl(px(999.))
-                            .rounded_tr(px(999.))
-                            .rounded_bl(px(999.))
-                            .rounded_br(px(999.))
+                            .rounded_full()
                             .group("traffic-zoom")
                             .child(dot_glyph(TrafficDot::Zoom, 0x0B650D, self.hovered_dot))
                             .cursor_pointer()
@@ -266,10 +261,10 @@ impl Render for SettingsView {
                             .w(px(18.))
                             .h(px(18.))
                             .bg(palette.accent)
-                            .rounded_tl(px(5.))
-                            .rounded_tr(px(5.))
-                            .rounded_bl(px(5.))
-                            .rounded_br(px(5.))
+                            .rounded_tl(rs(5.))
+                            .rounded_tr(rs(5.))
+                            .rounded_bl(rs(5.))
+                            .rounded_br(rs(5.))
                             .relative()
                             .child(
                                 div()
@@ -279,10 +274,10 @@ impl Render for SettingsView {
                                     .w(px(10.))
                                     .h(px(9.))
                                     .bg(rgb(0xFFF9F2))
-                                    .rounded_tl(px(2.))
-                                    .rounded_tr(px(2.))
-                                    .rounded_bl(px(2.))
-                                    .rounded_br(px(2.)),
+                                    .rounded_tl(rs(2.))
+                                    .rounded_tr(rs(2.))
+                                    .rounded_bl(rs(2.))
+                                    .rounded_br(rs(2.)),
                             )
                             .child(
                                 div()
@@ -292,10 +287,10 @@ impl Render for SettingsView {
                                     .w(px(3.))
                                     .h(px(6.))
                                     .bg(rgb(0xF2CDBB))
-                                    .rounded_tl(px(1.))
-                                    .rounded_tr(px(1.))
-                                    .rounded_bl(px(1.))
-                                    .rounded_br(px(1.)),
+                                    .rounded_tl(rs(1.))
+                                    .rounded_tr(rs(1.))
+                                    .rounded_bl(rs(1.))
+                                    .rounded_br(rs(1.)),
                             ),
                     )
                     .child(
@@ -387,9 +382,7 @@ impl Render for SettingsView {
                     .child(content),
             )
             .child(footer);
-        // 字体选择浮层：画在面板最上层，避免被后面的滑杆/滚动区遮住。
-        let font_overlay = self.font_overlay(lang, palette, cx);
-        let mut panel = div()
+        let panel = div()
             .w_full()
             .h_full()
             .flex()
@@ -411,9 +404,6 @@ impl Render for SettingsView {
                     .child(sidebar)
                     .child(content_area),
             );
-        if let Some(overlay) = font_overlay {
-            panel = panel.child(overlay);
-        }
         // 面板铺满窗口，避免窗口边缘出现多余留白。
         // 边缘八条热区最后画：拖拽改大小要在最上层，且不挡面板内部交互。
         let mut root = div()

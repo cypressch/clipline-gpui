@@ -177,10 +177,7 @@ pub(crate) fn pill(
         .flex()
         .items_center()
         .gap_1()
-        .rounded_tl(rs(999.))
-        .rounded_tr(rs(999.))
-        .rounded_bl(rs(999.))
-        .rounded_br(rs(999.))
+        .rounded(rs(12.))
         .bg(if selected { base } else { with_alpha(panel, 0) })
         .text_size(fs(11.))
         .text_color(if selected { rgb(0xFFFFFF) } else { ink_soft })
@@ -196,10 +193,7 @@ pub(crate) fn pill(
             div()
                 .w(px(6.))
                 .h(px(6.))
-                .rounded_tl(rs(999.))
-                .rounded_tr(rs(999.))
-                .rounded_bl(rs(999.))
-                .rounded_br(rs(999.))
+                .rounded(rs(3.))
                 .bg(if selected { rgb(0xFFFFFF) } else { base }),
         )
         .child(category.name.clone())
@@ -221,10 +215,7 @@ pub(crate) fn add_pill(
         .flex()
         .items_center()
         .gap_1()
-        .rounded_tl(rs(999.))
-        .rounded_tr(rs(999.))
-        .rounded_bl(rs(999.))
-        .rounded_br(rs(999.))
+        .rounded(rs(12.))
         .bg(rgba(0x00000000))
         .border_1()
         .border_color(with_alpha(accent, 90))
@@ -332,10 +323,7 @@ pub(crate) fn card_mark(
                         } else {
                             rgb(0xFFFFFF)
                         })
-                        .rounded_tl(rs(999.))
-                        .rounded_tr(rs(999.))
-                        .rounded_bl(rs(999.))
-                        .rounded_br(rs(999.)),
+                        .rounded(rs(2.5)),
                 )
                 .child(name)
                 .into_any_element()
@@ -415,10 +403,7 @@ pub(crate) fn manager_row(
                 .w(px(10.))
                 .h(px(10.))
                 .bg(color)
-                .rounded_tl(rs(999.))
-                .rounded_tr(rs(999.))
-                .rounded_bl(rs(999.))
-                .rounded_br(rs(999.)),
+                .rounded(rs(5.)),
         )
         .child(
             div()
@@ -441,10 +426,7 @@ pub(crate) fn manager_row(
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_tl(rs(999.))
-                .rounded_tr(rs(999.))
-                .rounded_bl(rs(999.))
-                .rounded_br(rs(999.))
+                .rounded(rs(9.))
                 .text_size(fs(10.))
                 .text_color(palette.ink_soft)
                 .cursor_pointer()
@@ -468,10 +450,7 @@ pub(crate) fn manager_buttons(
         .px(px(14.))
         .flex()
         .items_center()
-        .rounded_tl(rs(999.))
-        .rounded_tr(rs(999.))
-        .rounded_bl(rs(999.))
-        .rounded_br(rs(999.))
+        .rounded(rs(13.))
         .text_size(fs(12.));
     save = if save_enabled {
         save.bg(rgb(0xD05E85))
@@ -494,10 +473,7 @@ pub(crate) fn manager_buttons(
                 .px(px(14.))
                 .flex()
                 .items_center()
-                .rounded_tl(rs(999.))
-                .rounded_tr(rs(999.))
-                .rounded_bl(rs(999.))
-                .rounded_br(rs(999.))
+                .rounded(rs(13.))
                 .text_size(fs(12.))
                 .text_color(rgb(0x2E2A2C))
                 .bg(rgb(0xFFFFFF))
@@ -1234,10 +1210,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_tl(rs(999.))
-                            .rounded_tr(rs(999.))
-                            .rounded_bl(rs(999.))
-                            .rounded_br(rs(999.))
+                            .rounded(rs(10.))
                             .text_size(fs(11.))
                             .text_color(palette.ink_soft)
                             .cursor_pointer()
@@ -1280,19 +1253,13 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                     .items_center()
                     .gap_1()
                     .bg(rgb(color))
-                    .rounded_tl(rs(999.))
-                    .rounded_tr(rs(999.))
-                    .rounded_bl(rs(999.))
-                    .rounded_br(rs(999.))
+                    .rounded(rs(10.))
                     .child(
                         div()
                             .w(px(5.))
                             .h(px(5.))
                             .bg(rgb(0xFFFFFF))
-                            .rounded_tl(rs(999.))
-                            .rounded_tr(rs(999.))
-                            .rounded_bl(rs(999.))
-                            .rounded_br(rs(999.)),
+                            .rounded(rs(2.5)),
                     )
                     .child(
                         div()
@@ -1365,10 +1332,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_tl(rs(999.))
-                        .rounded_tr(rs(999.))
-                        .rounded_bl(rs(999.))
-                        .rounded_br(rs(999.))
+                        .rounded(rs(9.))
                         .bg(rgb(value))
                         .cursor_pointer()
                         .hover(|style| style.border_2().border_color(rgb(0xFFFFFF)));
@@ -1387,10 +1351,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                                     .items_center()
                                     .justify_center()
                                     .bg(rgb(0xFFFFFF))
-                                    .rounded_tl(rs(999.))
-                                    .rounded_tr(rs(999.))
-                                    .rounded_bl(rs(999.))
-                                    .rounded_br(rs(999.))
+                                    .rounded(rs(6.))
                                     .child(
                                         div()
                                             .text_size(fs(8.))
@@ -1423,10 +1384,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_tl(rs(999.))
-                    .rounded_tr(rs(999.))
-                    .rounded_bl(rs(999.))
-                    .rounded_br(rs(999.))
+                    .rounded(rs(9.))
                     .cursor_pointer();
                 if picker_open {
                     cell = cell.border_2().border_color(with_alpha(palette.accent, 200));
@@ -1509,10 +1467,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                             .w(px(10.))
                             .h(px(10.))
                             .bg(rgb(color_of(category.color)))
-                            .rounded_tl(rs(999.))
-                            .rounded_tr(rs(999.))
-                            .rounded_bl(rs(999.))
-                            .rounded_br(rs(999.)),
+                            .rounded(rs(5.)),
                     )
                     .child(
                         div()

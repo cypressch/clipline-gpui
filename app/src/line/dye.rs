@@ -81,14 +81,14 @@ impl LineView {
         let fade = |angle, a: Rgba, b: Rgba| linear_gradient(angle, linear_color_stop(a, 0.), linear_color_stop(b, 1.));
         let area = |id: &'static str, top, height, kind: DyeArea| {
             div().id(id).absolute().left(px(INSET)).top(px(top)).w(px(W)).h(px(height))
-                .overflow_hidden().rounded(px(4.)).cursor_crosshair()
+                .overflow_hidden().rounded(rs(4.)).cursor_crosshair()
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     this.dye_drag = Some(kind);
                     this.sample_dye(kind, e.position, window, cx);
                 }))
         };
         let marker = |x: f32, y: f32, color| div().absolute().left(px(x.clamp(5., W - 5.) - 5.))
-            .top(px(y - 5.)).size(px(10.)).rounded_full().border_2().border_color(rgb(0xFFFFFF))
+            .top(px(y - 5.)).size(px(10.)).rounded(rs(5.)).border_2().border_color(rgb(0xFFFFFF))
             .bg(rgb(color)).shadow_sm();
         let mix = area("dye-mix", MIX_Y, H, DyeArea::Mix)
             .bg(fade(90., rgb(0xFFFFFF), rgb(hsv_rgb(h, 1., 1.))))
@@ -99,7 +99,7 @@ impl LineView {
                 rgb(hsv_rgb(i as f32 * 60., 1., 1.)), rgb(hsv_rgb((i + 1) as f32 * 60., 1., 1.))))))
             .child(marker(h / 360. * W, HUE_H / 2., hsv_rgb(h,1.,1.)));
         div().id("dye-paper").absolute().left(px(PAPER_X)).top(px(PAPER_Y)).w(px(PAPER_W)).h(px(PAPER_H))
-            .bg(palette.card).border_1().border_color(with_alpha(palette.ink_soft, 75)).rounded(px(8.)).shadow_lg().occlude()
+            .bg(palette.card).border_1().border_color(with_alpha(palette.ink_soft, 75)).rounded(rs(8.)).shadow_lg().occlude()
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
                 if let Some(kind) = this.dye_drag {
                     if crate::platform::win_frame::left_button_down() {
@@ -110,21 +110,21 @@ impl LineView {
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.dye_drag = None))
             .child(div().absolute().top(px(5.)).left(px(9.)).w(px(244.)).flex().justify_between().items_center()
                 .child(div().flex().items_center().gap(px(6.))
-                    .child(div().w(px(13.)).h(px(6.)).rounded_full().bg(palette.peg_top))
+                    .child(div().w(px(13.)).h(px(6.)).rounded(rs(3.)).bg(palette.peg_top))
                     .child(div().text_size(fs(12.)).text_color(palette.ink).child(t(lang, "category_color_picker"))))
                 .child(div().id("dye-close").px(px(4.)).cursor_pointer().text_size(fs(12.)).text_color(palette.ink_soft)
                     .child("✕").on_click(cx.listener(|this, _, _, cx| this.close_dye(cx)))))
             .child(mix).child(hue)
             .child(div().absolute().top(px(147.)).left(px(12.)).w(px(W)).flex().gap(px(6.)).items_center()
-                .child(div().size(px(20.)).rounded(px(4.)).border_1().border_color(palette.ink_soft).bg(rgb(valid.unwrap_or_else(|| hsv_rgb(h,s,v)))))
+                .child(div().size(px(20.)).rounded(rs(4.)).border_1().border_color(palette.ink_soft).bg(rgb(valid.unwrap_or_else(|| hsv_rgb(h,s,v)))))
                 .child(div().flex_1().min_w(px(0.)).h(px(25.)).flex().items_center()
-                    .rounded(px(4.)).border_1()
+                    .rounded(rs(4.)).border_1()
                     .border_color(if focused { palette.accent } else { with_alpha(palette.rope, 125) })
                     .bg(palette.panel)
                     .child(Input::new(&self.dye_input).appearance(false).bordered(false)
                         .focus_bordered(false).text_color(palette.ink).font_family("Consolas")
                         .text_size(fs(11.))))
-                .child(div().id("dye-apply").px(px(7.)).py(px(4.)).rounded_full().text_size(fs(11.))
+                .child(div().id("dye-apply").px(px(7.)).py(px(4.)).rounded(rs(10.)).text_size(fs(11.))
                     .text_color(palette.ink).bg(with_alpha(palette.accent, if valid.is_some() { 55 } else { 15 }))
                     .cursor_pointer().child(t(lang, "category_color_apply"))
                     .on_click(cx.listener(|this, _, window, cx| this.apply_dye(window, cx)))))

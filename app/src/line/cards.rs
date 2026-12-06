@@ -265,16 +265,16 @@ pub(super) fn card(
         if active { element = element.shadow(vec![BoxShadow::new(px(0.), px(0.), amber.into()).spread_radius(px(2.))]); }
         if !multi {
             element = element.child(div().absolute().right(px(8. + 28. * corner_push)).top(px(7.))
-                .w(px(36.)).h(px(18.)).rounded(px(4.)).border_1().border_color(amber)
+                .w(px(36.)).h(px(18.)).rounded(rs(4.)).border_1().border_color(amber)
                 .bg(palette.card).text_color(palette.ink).text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD)
                 .flex().items_center().justify_center().gap(px(3.))
                 .child(div().text_color(amber).child("⌕"))
                 .child(if count > 9 { "9+".into() } else { count.to_string() })
-                .children(deep.then(|| div().absolute().right(px(1.)).top(px(1.)).size(px(4.)).rounded_full().bg(amber))));
+                .children(deep.then(|| div().absolute().right(px(1.)).top(px(1.)).size(px(4.)).rounded(rs(2.)).bg(amber))));
         }
     } else if !multi && let Some(binding) = binding {
         element = element.child(div().absolute().right(px(8. + 28. * corner_push))
-            .top(px(7. - 4. * corner_push)).size(px(24.)).rounded(px(6.))
+            .top(px(7. - 4. * corner_push)).size(px(24.)).rounded(rs(6.))
             .bg(rgb(0xFFFFFF)).border_1().border_color(rgb(0xCFC9C4))
             .shadow(vec![BoxShadow::new(px(0.), px(2. - corner_push), rgb(0xCFC9C4).into())])
             .flex().items_center().justify_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)
@@ -304,7 +304,7 @@ pub(super) fn card(
     }
     if multi && hovered && !selected {
         element = element.child(div().absolute().right(px(8.)).top(px(8.)).size(px(16.))
-            .rounded_full().border_1().border_color(accent).text_color(accent).text_xs()
+            .rounded(rs(8.)).border_1().border_color(accent).text_color(accent).text_xs()
             .flex().items_center().justify_center().child("✓"));
     }
     // 已收藏：右下角常驻红星（悬停时让位给收藏按钮）。
@@ -321,10 +321,7 @@ pub(super) fn card(
                 .items_center()
                 .justify_center()
                 .bg(palette.accent)
-                .rounded_tl(rs(999.))
-                .rounded_tr(rs(999.))
-                .rounded_bl(rs(999.))
-                .rounded_br(rs(999.))
+                .rounded(rs(11.))
                 .shadow_sm()
                 .text_xs()
                 .text_color(rgb(0xFFFFFF))
@@ -389,10 +386,7 @@ pub(super) fn card(
                 .bg(rgb(0xFFFDFB))
                 .border_1()
                 .border_color(rgba(0xCEC2C0CC))
-                .rounded_tl(rs(999.))
-                .rounded_tr(rs(999.))
-                .rounded_bl(rs(999.))
-                .rounded_br(rs(999.))
+                .rounded(rs(10.))
                 .shadow_sm()
                 .text_size(fs(8.))
                 .text_color(palette.ink_soft)
@@ -412,7 +406,7 @@ pub(super) fn card(
     if selected {
         element = element
             .child(div().absolute().inset(px(-2.)).rounded(rs(12.)).border_2().border_color(accent))
-            .child(div().absolute().left(px(8.)).right(px(8.)).top(px(3.)).h(px(4.)).rounded_full().bg(accent))
+            .child(div().absolute().left(px(8.)).right(px(8.)).top(px(3.)).h(px(4.)).rounded(rs(2.)).bg(accent))
             .child(
                 div()
                     .absolute()
@@ -524,10 +518,7 @@ pub(super) fn card(
                     div()
                         .w(px(14.))
                         .h(px(14.))
-                        .rounded_tl(rs(999.))
-                        .rounded_tr(rs(999.))
-                        .rounded_bl(rs(999.))
-                        .rounded_br(rs(999.))
+                        .rounded(rs(7.))
                         .bg(accent)
                         .flex()
                         .items_center()

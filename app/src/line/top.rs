@@ -61,10 +61,14 @@ impl LineView {
                             now + std::time::Duration::from_millis(220)
                         };
                         self.top_flash = Some((ids[0], start, false));
+                    } else {
+                        // 卡片被收进封套后，让置顶计数接续反馈。
+                        self.top_flash = Some((ids[0], Instant::now(), false));
                     }
                 } else if all {
                     notify::count(Class::Result, "nt_top_all_off", n);
                 } else {
+                    self.top_flash = Some((ids[0], Instant::now(), false));
                     notify::notice(Class::Result, "nt_untopped", "");
                 }
             }
@@ -150,7 +154,7 @@ pub(super) fn stripe() -> Div {
         .top(cs(12.))
         .bottom(cs(12.))
         .w(cs(3.))
-        .rounded_full()
+        .rounded(rs(1.5))
         .bg(rgb(AMBER))
 }
 
@@ -164,6 +168,7 @@ pub(super) fn capsule(
     collapsed: bool,
     push: Pixels,
     visible: bool,
+    pulse: f32,
     lang: Lang,
     palette: Palette,
     cx: &mut Context<LineView>,
@@ -178,9 +183,11 @@ pub(super) fn capsule(
         .top(px(14.))
         .h(px(24.))
         .px(px(8.).min((push - px(4.)) / 2.))
-        .rounded_full()
+        .rounded(rs(12.))
         .bg(palette.card)
         .shadow_sm()
+        .when(pulse > 0., |d| d.shadow(vec![BoxShadow::new(px(0.), px(0.), crate::shell::theme::with_alpha(rgb(AMBER), (pulse * 175.) as u8).into())
+            .spread_radius(px(2.))]))
         .cursor_pointer()
         .hover(|s| s.bg(rgb(0xFDF3E3)).text_color(rgb(0x8A6118)))
         .flex()
@@ -239,7 +246,7 @@ impl Render for TopTip {
         div()
             .px_2()
             .py_1()
-            .rounded_md()
+            .rounded(rs(6.))
             .bg(rgb(0x292423))
             .text_color(rgb(0xFFFFFF))
             .child(self.0)
@@ -257,7 +264,7 @@ pub(super) fn envelope(
 ) -> Div {
     let n = items.len();
     use super::scale::cs;
-    let top_radius = cs(16.);
+    let top_radius = rs(cs(16.).as_f32());
     let sheet = |delta, color| {
         div()
             .absolute()
@@ -265,7 +272,7 @@ pub(super) fn envelope(
             .top(cs(delta))
             .w(cs(180.))
             .h(cs(204.))
-            .rounded(cs(10.))
+            .rounded(rs(cs(10.).as_f32()))
             .rounded_tl(top_radius)
             .rounded_tr(top_radius)
             .bg(color)
@@ -320,7 +327,7 @@ pub(super) fn envelope(
                 .top(px(6.))
                 .h(px(18.))
                 .px(px(6.))
-                .rounded_full()
+                .rounded(rs(9.))
                 .flex()
                 .items_center()
                 .bg(rgb(AMBER))
@@ -397,7 +404,7 @@ pub(super) fn envelope(
                 .right(px(4.))
                 .bottom(px(4.))
                 .size(px(24.))
-                .rounded_full()
+                .rounded(rs(12.))
                 .bg(rgb(0xFDF3E3))
                 .flex()
                 .items_center()

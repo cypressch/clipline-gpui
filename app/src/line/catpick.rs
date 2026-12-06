@@ -268,10 +268,7 @@ impl LineView {
                     div()
                         .w(px(10.))
                         .h(px(10.))
-                        .rounded_tl(rs(999.))
-                        .rounded_tr(rs(999.))
-                        .rounded_bl(rs(999.))
-                        .rounded_br(rs(999.))
+                        .rounded(rs(5.))
                         .border_1()
                         .border_color(with_alpha(palette.ink_soft, 140)),
                 )
@@ -320,10 +317,7 @@ impl LineView {
                         div()
                             .w(px(10.))
                             .h(px(10.))
-                            .rounded_tl(rs(999.))
-                            .rounded_tr(rs(999.))
-                            .rounded_bl(rs(999.))
-                            .rounded_br(rs(999.))
+                            .rounded(rs(5.))
                             .bg(dot),
                     )
                     .child(

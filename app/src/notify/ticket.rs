@@ -1,4 +1,5 @@
 //! 纸票与工作区定位；只在入场/退场时请求动画帧。
+use crate::shell::theme::rs;
 use super::Class;
 use crate::{
     clipboard::{ClipItem, Kind},
@@ -533,7 +534,7 @@ impl Render for Ticket {
                 .flex()
                 .justify_center()
                 .items_center()
-                .rounded(px(5.))
+                .rounded(rs(5.))
                 .border_1()
                 .border_color(line)
                 .bg(p.panel);
@@ -582,10 +583,10 @@ impl Render for Ticket {
             .left(px(GUTTER))
             .w(px(PAPER_WIDTH))
             .h(px(paper_h))
-            .rounded_tl(px(10.))
-            .rounded_tr(px(10.))
-            .rounded_bl(px(10.))
-            .rounded_br(px(10.))
+            .rounded_tl(rs(10.))
+            .rounded_tr(rs(10.))
+            .rounded_bl(rs(10.))
+            .rounded_br(rs(10.))
             .border_1()
             .border_color(line)
             .bg(p.card)
@@ -598,7 +599,7 @@ impl Render for Ticket {
                     .top(px(10.))
                     .w(px(3.))
                     .h(px(paper_h - 20.))
-                    .rounded(px(2.))
+                    .rounded(rs(2.))
                     .bg(rgb(shade)),
             )
             .child(preview.unwrap_or_else(|| {
@@ -632,7 +633,7 @@ impl Render for Ticket {
                     .right(px(4.))
                     .top(px(4.))
                     .size(px(20.))
-                    .rounded_full()
+                    .rounded(rs(10.))
                     .border_1()
                     .border_color(line)
                     .bg(p.panel)
@@ -658,7 +659,7 @@ impl Render for Ticket {
                             .flex()
                             .justify_center()
                             .items_center()
-                            .rounded(px(5.))
+                            .rounded(rs(5.))
                             .border_1()
                             .border_color(line)
                             .bg(p.panel)
@@ -695,7 +696,7 @@ impl Render for Ticket {
                             .top(px(PAPER_TOP - 2.))
                             .w(px(56.))
                             .h(px(2.))
-                            .rounded_full()
+                            .rounded(rs(1.))
                             .bg(p.rope),
                     )
                     .child(paper)
@@ -706,7 +707,7 @@ impl Render for Ticket {
                             .top_0()
                             .w(px(18.))
                             .h(px(20.))
-                            .rounded(px(3.))
+                            .rounded(rs(3.))
                             .bg(rgb(0xC0553B))
                             .overflow_hidden()
                             .child(

@@ -40,7 +40,7 @@ enum Page {
 impl Page {
     /// 左侧栏展示的全部页面。
     fn all() -> [Page; 7] {
-        [Page::General, Page::Invoke, Page::Clipboard, Page::Notify, Page::Look, Page::Data, Page::About]
+        [Page::General, Page::Look, Page::Invoke, Page::Clipboard, Page::Notify, Page::Data, Page::About]
     }
 
     /// 页面的本地化名称。

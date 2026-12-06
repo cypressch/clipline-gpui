@@ -4,7 +4,26 @@
 //! 粉色作为**新增项**加入并默认选中；共 6 套。这里只定义自绘部分（绳、夹子、
 //! 纸卡、底栏）需要的颜色，组件库主题另配。
 
-use gpui_kit::Rgba;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use gpui_kit::{App, Pixels, Rgba, component::Theme, px};
+
+static RADIUS_SCALE: AtomicU8 = AtomicU8::new(100);
+
+/// 用设计稿的实际半径缩放；胶囊传半高而不是 999px，否则渲染时总会钳成满圆。
+pub(crate) fn rs(base: f32) -> Pixels {
+    px(base * f32::from(RADIUS_SCALE.load(Ordering::Relaxed)) / 100.)
+}
+
+/// 在设置广播前同步自绘控件和组件库（下拉菜单、输入框等）。
+pub(super) fn set_radius_scale(cx: &mut App, percent: u8) {
+    if RADIUS_SCALE.swap(percent, Ordering::Relaxed) != percent {
+        Theme::update(cx, |theme| {
+            theme.radius = rs(6.);
+            theme.radius_lg = rs(8.);
+        });
+    }
+}
 
 /// 一套主题的调色板。
 /// M1 先把完整 token 定义出来，peg_top / ink_soft / accent / panel 会在后续界面用到。

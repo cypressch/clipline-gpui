@@ -1364,8 +1364,7 @@ fn rope_element(rope_color: Rgba) -> impl IntoElement {
 
 /// 晾衣绳文字整体缩放（百分比）。
 static TEXT_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
-/// 圆角整体缩放（百分比）。
-static RADIUS_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
+use crate::shell::theme::rs;
 
 /// 按当前字号百分比缩放一个像素值。
 pub(crate) fn fs(value: f32) -> gpui_kit::Pixels {
@@ -1373,16 +1372,9 @@ pub(crate) fn fs(value: f32) -> gpui_kit::Pixels {
     gpui_kit::px(value * scale)
 }
 
-/// 按当前圆角百分比缩放一个像素值。
-pub(crate) fn rs(value: f32) -> gpui_kit::Pixels {
-    let scale = RADIUS_SCALE.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
-    gpui_kit::px(value * scale)
-}
-
-/// 渲染前同步缩放系数（钳制到设置允许范围）。
-pub(crate) fn set_scales(font_scale: u8, radius_scale: u8) {
+/// 在应用设置时同步字号（钳制到设置允许范围）。
+pub(crate) fn set_font_scale(font_scale: u8) {
     TEXT_SCALE.store(font_scale.clamp(90, 130) as u32, std::sync::atomic::Ordering::Relaxed);
-    RADIUS_SCALE.store(radius_scale.clamp(50, 200) as u32, std::sync::atomic::Ordering::Relaxed);
 }
 
 

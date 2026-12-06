@@ -6,6 +6,7 @@
 mod keycap;
 mod rope;
 
+use crate::shell::theme::rs;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -36,10 +37,10 @@ const CAP_TOP: f32 = 64.0;
 
 /// 四角同一个圆角值（gpui 没有单值圆角，这里收个口）。
 fn round(el: Div, r: f32) -> Div {
-    el.rounded_tl(px(r))
-        .rounded_tr(px(r))
-        .rounded_bl(px(r))
-        .rounded_br(px(r))
+    el.rounded_tl(rs(r))
+        .rounded_tr(rs(r))
+        .rounded_bl(rs(r))
+        .rounded_br(rs(r))
 }
 
 fn pill(color: Rgba, size: f32) -> Div {
@@ -206,7 +207,7 @@ impl SettingsView {
                         .items_center()
                         .justify_between()
                         .gap(px(4.))
-                        .rounded(px(8.))
+                        .rounded(rs(8.))
                         .border_1()
                         .border_color(border)
                         .bg(palette.card)
@@ -288,7 +289,7 @@ impl SettingsView {
                 .child(
                     div()
                         .relative()
-                        .rounded(px(14.))
+                        .rounded(rs(14.))
                         .border_1()
                         .border_color(border)
                         .bg(palette.card)
@@ -358,7 +359,7 @@ fn quick_cap(label: &str, palette: Palette, compact: bool, marked: bool) -> Div 
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(6.))
+        .rounded(rs(6.))
         .border_1()
         .border_color(edge)
         .bg(palette.card)

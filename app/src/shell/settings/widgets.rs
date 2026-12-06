@@ -2,6 +2,7 @@
 //!
 //! 这里只放「跨页复用」的小控件；单页专用的东西留在各自页面文件里。
 
+use crate::shell::theme::rs;
 use gpui_kit::{prelude::FluentBuilder, *};
 
 use crate::shell::theme::{self, Palette};
@@ -93,7 +94,7 @@ pub(crate) enum ActionTone {
 
 pub(crate) fn action_peg(palette: Palette, dyed: bool) -> Div {
     let color = if dyed { palette.accent } else { palette.peg_top };
-    div().flex_shrink_0().w(px(7.)).h(px(12.)).rounded(px(2.))
+    div().flex_shrink_0().w(px(7.)).h(px(12.)).rounded(rs(2.))
         .bg(color).border_1().border_color(if dyed { color } else { palette.rope })
         .flex().items_center().child(div().w_full().h(px(1.)).bg(theme::with_alpha(palette.ink, 105)))
 }
@@ -118,7 +119,7 @@ pub(crate) fn paper_action(
         _ => 46,
     };
     div().id(id).h(px(28.)).px(px(9.)).flex().items_center().gap(px(6.))
-        .rounded(px(4.)).border_1().border_color(edge).bg(face)
+        .rounded(rs(4.)).border_1().border_color(edge).bg(face)
         .text_color(palette.ink).text_size(px(12.))
         .when(matches!(tone, ActionTone::Primary | ActionTone::Selected | ActionTone::Armed), |d| {
             d.font_weight(FontWeight::SEMIBOLD)
@@ -205,7 +206,7 @@ pub(crate) fn segmented<T: Clone + PartialEq + 'static>(
                         .px(px(8.))
                         .flex()
                         .items_center()
-                        .rounded(px(4.))
+                        .rounded(rs(4.))
                         .border_1()
                         .border_color(if selected { palette.accent } else { palette.rope })
                         .bg(if selected { theme::with_alpha(palette.accent, 32) } else { palette.card })
@@ -216,7 +217,7 @@ pub(crate) fn segmented<T: Clone + PartialEq + 'static>(
                         .hover(move |tag| tag.border_color(palette.accent))
                         .active(|tag| tag.opacity(0.8))
                         .child(div().absolute().top(px(-6.)).left(px(9.)).w(px(9.)).h(px(7.))
-                            .rounded(px(2.)).bg(if selected { palette.accent } else { palette.peg_top }))
+                            .rounded(rs(2.)).bg(if selected { palette.accent } else { palette.peg_top }))
                         .child(label)
                         .on_click(move |_, window, cx| pick(value.clone(), window, cx)),
                 )
@@ -224,10 +225,29 @@ pub(crate) fn segmented<T: Clone + PartialEq + 'static>(
 }
 
 thread_local! {
-    static SLIDER_ORIGIN: std::cell::Cell<Option<(&'static str, f32)>> = const { std::cell::Cell::new(None) };
+    static ACTIVE_SLIDER: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
-/// 绳子风格滑杆：虚线麻绳轨道 + 木夹把手，拖动改值。
+const SLIDER_INSET: f32 = 6.;
+
+fn slider_value(x: f32, width: f32, min: u8, max: u8) -> u8 {
+    let fraction = ((x - SLIDER_INSET) / (width - 2. * SLIDER_INSET).max(1.)).clamp(0., 1.);
+    min + (fraction * f32::from(max - min)).round() as u8
+}
+
+#[cfg(test)]
+#[::core::prelude::v1::test]
+fn slider_reaches_both_ends_inside_the_hit_area() {
+    for x in [0., 1., 6.] {
+        assert_eq!(slider_value(x, 200., 50, 200), 50);
+    }
+    assert_eq!(slider_value(100., 200., 50, 200), 125);
+    for x in [194., 198., 199.] {
+        assert_eq!(slider_value(x, 200., 50, 200), 200);
+    }
+}
+
+/// 绳子风格滑杆：端点按木夹中心计算，松手或离开热区就结束拖动。
 pub(crate) fn rope_slider(
     id: &'static str,
     value: u8,
@@ -238,7 +258,15 @@ pub(crate) fn rope_slider(
 ) -> impl IntoElement {
     let width = 200.0f32;
     let frac = (value.saturating_sub(min) as f32) / ((max - min).max(1) as f32);
-    let peg_left = (frac * width - 6.0).clamp(0.0, width - 12.0);
+    let peg_left = frac * (width - 2. * SLIDER_INSET);
+    let origin = std::rc::Rc::new(std::cell::Cell::new(0.));
+    let layout_origin = origin.clone();
+    let down_origin = origin.clone();
+    let stop = move || {
+        if ACTIVE_SLIDER.get() == Some(id) {
+            ACTIVE_SLIDER.set(None);
+        }
+    };
     let mut track = div().flex().items_center().gap_1().h(px(2.));
     for _ in 0..22 {
         track = track.child(div().w(px(6.)).h(px(2.)).bg(palette.rope));
@@ -251,9 +279,17 @@ pub(crate) fn rope_slider(
         .gap_3()
         .child(
             div()
+                .on_children_prepainted(move |bounds, _, _| {
+                    if let Some(track) = bounds.first() {
+                        layout_origin.set(track.origin.x.as_f32());
+                    }
+                })
+                .id(id)
                 .relative()
                 .w(px(width))
+                .flex_shrink_0()
                 .h(px(24.))
+                .cursor_pointer()
                 .child(
                     div()
                         .absolute()
@@ -267,35 +303,39 @@ pub(crate) fn rope_slider(
                         .absolute()
                         .left(px(peg_left))
                         .top(px(1.))
-                        .w(px(12.))
+                        .w(px(2. * SLIDER_INSET))
                         .h(px(22.))
                         .bg(palette.accent)
-                        .rounded_tl(px(6.))
-                        .rounded_tr(px(6.))
-                        .rounded_bl(px(6.))
-                        .rounded_br(px(6.))
+                        .rounded_tl(rs(6.))
+                        .rounded_tr(rs(6.))
+                        .rounded_bl(rs(6.))
+                        .rounded_br(rs(6.))
                         .border_1()
                         .border_color(theme::with_alpha(palette.card, 220))
                         .shadow_sm(),
                 )
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                    let x = event.position.x.as_f32();
-                    SLIDER_ORIGIN.set(Some((id, x - frac * width)));
-                    let v = min as f32 + ((x - (x - frac * width)) / width) * (max - min) as f32;
-                    down(v.round().clamp(min as f32, max as f32) as u8, window, cx);
+                    ACTIVE_SLIDER.set(Some(id));
+                    let next = slider_value(event.position.x.as_f32() - down_origin.get(), width, min, max);
+                    if next != value {
+                        down(next, window, cx);
+                    }
                 })
                 .on_mouse_move(move |event, window, cx| {
-                    let Some((drag_id, origin)) = SLIDER_ORIGIN.get() else {
-                        return;
-                    };
-                    if drag_id != id {
-                        return;
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        stop();
+                    } else if ACTIVE_SLIDER.get() == Some(id) {
+                        let next = slider_value(event.position.x.as_f32() - origin.get(), width, min, max);
+                        if next != value {
+                            moved(next, window, cx);
+                        }
                     }
-                    let v = min as f32
-                        + ((event.position.x.as_f32() - origin) / width) * (max - min) as f32;
-                    moved(v.round().clamp(min as f32, max as f32) as u8, window, cx);
                 })
-                .on_mouse_up(MouseButton::Left, |_, _, _| SLIDER_ORIGIN.set(None)),
+                .on_mouse_up(MouseButton::Left, move |_, _, _| stop())
+                .on_mouse_up_out(MouseButton::Left, move |_, _, _| stop())
+                .on_hover(move |hovered, _, _| {
+                    if !hovered { stop(); }
+                }),
         )
         .child(
             div()
@@ -303,10 +343,7 @@ pub(crate) fn rope_slider(
                 .px(px(8.))
                 .py(px(2.))
                 .bg(theme::with_alpha(palette.ink_soft, 18))
-                .rounded_tl(px(999.))
-                .rounded_tr(px(999.))
-                .rounded_bl(px(999.))
-                .rounded_br(px(999.))
+                .rounded(rs(9.))
                 .text_size(px(11.))
                 .text_color(palette.ink_soft)
                 .child(format!("{value}%")),
@@ -316,9 +353,9 @@ pub(crate) fn rope_slider(
 /// 48×26 热区内画两端带绳结的细绳。木夹左关右开，夹面用 O / I 辅助辨认。
 pub(super) fn switch_track(id: &str, on: bool, p: Palette, enabled: bool) -> Stateful<Div> {
     let mark = if on {
-        div().w(px(2.)).h(px(7.)).rounded(px(1.)).bg(p.ink)
+        div().w(px(2.)).h(px(7.)).rounded(rs(1.)).bg(p.ink)
     } else {
-        div().size(px(7.)).rounded_full().border_1().border_color(p.ink)
+        div().size(px(7.)).rounded(rs(3.5)).border_1().border_color(p.ink)
     };
     div()
         .id(ElementId::Name(id.into()))
@@ -331,10 +368,10 @@ pub(super) fn switch_track(id: &str, on: bool, p: Palette, enabled: bool) -> Sta
                 .hover(move |s| s.bg(theme::with_alpha(p.ink_soft, 22)))
                 .active(|s| s.opacity(0.75))
         })
-        .rounded(px(4.))
+        .rounded(rs(4.))
         .child(div().absolute().left(px(2.)).right(px(2.)).top(px(12.)).h(px(2.)).bg(p.rope))
         .children([1., 43.].map(|left| {
-            div().absolute().left(px(left)).top(px(11.)).size(px(4.)).rounded_full().bg(p.rope)
+            div().absolute().left(px(left)).top(px(11.)).size(px(4.)).rounded(rs(2.)).bg(p.rope)
         }))
         .child(
             div()
@@ -348,11 +385,11 @@ pub(super) fn switch_track(id: &str, on: bool, p: Palette, enabled: bool) -> Sta
                 .items_center()
                 .justify_center()
                 .gap(px(3.))
-                .rounded(px(3.))
+                .rounded(rs(3.))
                 .border_1()
                 .border_color(if on { p.accent } else { p.rope })
                 .bg(p.card)
                 .child(mark)
-                .child(div().w(px(10.)).h(px(3.)).rounded(px(1.)).bg(if on { p.accent } else { p.peg_top })),
+                .child(div().w(px(10.)).h(px(3.)).rounded(rs(1.)).bg(if on { p.accent } else { p.peg_top })),
         )
 }

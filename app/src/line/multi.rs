@@ -24,7 +24,7 @@ impl Render for Hint {
         div()
             .px(px(8.))
             .py(px(4.))
-            .rounded(px(6.))
+            .rounded(rs(6.))
             .bg(rgb(0x32302E))
             .text_color(rgb(0xFFFFFF))
             .text_size(px(11.))
@@ -102,7 +102,7 @@ impl LineView {
             div()
                 .h(px(24.))
                 .px(px(8.))
-                .rounded_full()
+                .rounded(rs(12.))
                 .shadow_sm()
                 .flex()
                 .items_center()
@@ -223,7 +223,7 @@ impl LineView {
                             .left(relative(0.5))
                             .w(px(3.))
                             .h(px(6.))
-                            .rounded(px(1.))
+                            .rounded(rs(1.))
                             .bg(rgb(0xC9A981)),
                     )
                     .text_color(if action == Action::Delete {

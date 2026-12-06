@@ -21,6 +21,9 @@ impl Global for AppState {}
 pub fn install(cx: &mut App, mut settings: Settings) {
     settings.animation_fps = crate::motion::normalize(settings.animation_fps);
     crate::motion::configure(settings.animation_fps);
+    crate::line::set_font_scale(settings.font_scale);
+    settings.radius_scale = settings.radius_scale.clamp(50, 200);
+    super::theme::set_radius_scale(cx, settings.radius_scale);
     crate::line::scale::set(settings.card_scale);
     settings.card_scale = crate::line::scale::percent();
     let theme = ThemeId::from_key(&settings.theme);

@@ -5,6 +5,7 @@
 //! 2. 保留规则改完不立刻删，要再点一次「立即清理」并二次确认；
 //! 3. 清空与重置都是两级上膛（点→确认→再确认），重置不留备份、不可回退。
 
+use crate::shell::theme::rs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -761,10 +762,10 @@ fn card(palette: Palette, body: impl IntoElement) -> Div {
         .gap_2()
         .p(px(12.))
         .bg(palette.card)
-        .rounded_tl(px(10.))
-        .rounded_tr(px(10.))
-        .rounded_bl(px(10.))
-        .rounded_br(px(10.))
+        .rounded_tl(rs(10.))
+        .rounded_tr(rs(10.))
+        .rounded_bl(rs(10.))
+        .rounded_br(rs(10.))
         .border_1()
         .border_color(theme::with_alpha(palette.ink_soft, 40))
         .child(body)
@@ -816,7 +817,7 @@ fn tally_row(item: Tally, total: usize, palette: Palette) -> Div {
         )
         .child(
             div().w(px(BAR)).h(px(4.)).bg(theme::with_alpha(palette.ink_soft, 40)).child(
-                div().w(px(fill)).h(px(4.)).bg(color).rounded_tl(px(999.)).rounded_tr(px(999.)).rounded_bl(px(999.)).rounded_br(px(999.)),
+                div().w(px(fill)).h(px(4.)).bg(color).rounded(rs(2.)),
             ),
         )
 }

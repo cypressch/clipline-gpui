@@ -1,6 +1,7 @@
 //! 关于页：纸卡版本签、麻绳频率签与更新操作。
 
-use super::super::widgets::{button, button_ghost, segmented};
+use crate::shell::theme::rs;
+use super::super::widgets::{ActionTone, button, button_ghost, paper_action, segmented};
 use crate::{
     platform::{
         shell_open,
@@ -13,10 +14,11 @@ use crate::{
     },
     storage, version,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 pub(in crate::shell::settings) fn update_dot() -> Div {
-    div().size(px(6.)).rounded_full().bg(rgb(0xd7643e))
+    div().size(px(6.)).rounded(rs(3.)).bg(rgb(0xd7643e))
 }
 
 fn title(text: &'static str) -> Div {
@@ -54,7 +56,7 @@ fn logo(p: Palette) -> Div {
         .relative()
         .size(px(62.))
         .flex_shrink_0()
-        .rounded(px(14.))
+        .rounded(rs(14.))
         .bg(theme::with_alpha(p.accent, 35))
         .border_1()
         .border_color(theme::with_alpha(p.accent, 55))
@@ -65,7 +67,7 @@ fn logo(p: Palette) -> Div {
                 .right(px(7.))
                 .top(px(16.))
                 .h(px(2.))
-                .rounded_full()
+                .rounded(rs(1.))
                 .bg(p.rope),
         )
         .child(
@@ -75,7 +77,7 @@ fn logo(p: Palette) -> Div {
                 .top(px(19.))
                 .w(px(24.))
                 .h(px(30.))
-                .rounded(px(4.))
+                .rounded(rs(4.))
                 .bg(p.card)
                 .border_1()
                 .border_color(border(p))
@@ -97,7 +99,7 @@ fn logo(p: Palette) -> Div {
                 .top(px(11.))
                 .w(px(8.))
                 .h(px(13.))
-                .rounded(px(3.))
+                .rounded(rs(3.))
                 .bg(linear_gradient(
                     180.,
                     linear_color_stop(p.peg_top, 0.),
@@ -120,13 +122,13 @@ fn tag(text: &'static str, dot: bool, p: Palette) -> Div {
         .gap(px(4.))
         .px(px(9.))
         .py(px(2.))
-        .rounded_full()
+        .rounded(rs(9.))
         .text_size(px(11.))
         .text_color(p.ink_soft)
         .bg(p.card)
         .border_1()
         .border_color(border(p))
-        .children(dot.then(|| div().size(px(5.)).rounded_full().bg(rgb(0xcd923b))))
+        .children(dot.then(|| div().size(px(5.)).rounded(rs(2.5)).bg(rgb(0xcd923b))))
         .child(text)
 }
 
@@ -195,7 +197,7 @@ fn primary_button(
         .h(px(34.))
         .px(px(20.))
         .text_size(px(13.))
-        .rounded(px(8.))
+        .rounded(rs(8.))
         .shadow_sm()
         .active(|s| s.opacity(0.75))
 }
@@ -210,7 +212,7 @@ fn secondary_button(
         .h(px(34.))
         .px(px(20.))
         .text_size(px(13.))
-        .rounded(px(8.))
+        .rounded(rs(8.))
         .active(|s| s.opacity(0.75))
 }
 
@@ -244,14 +246,28 @@ pub(in crate::shell::settings) fn render(
         };
         format!("{}{ago}", tr("上次检查：", "Last checked: "))
     };
-    let check_label = tr("检查更新", "Check for updates");
+    let check_label = if busy {
+        tr("检查中…", "Checking…")
+    } else {
+        tr("检查更新", "Check for updates")
+    };
+    let check_button = paper_action("about-check", p, ActionTone::Primary, !busy)
+        .h(px(34.))
+        .px(px(14.))
+        .rounded(rs(8.))
+        .bg(p.card.blend(theme::with_alpha(p.accent, if busy { 42 } else { 92 })))
+        .text_size(px(13.))
+        .child(check_label)
+        .when(!busy, |d| d.hover(move |s| {
+            s.bg(p.card.blend(theme::with_alpha(p.accent, 116)))
+        }).on_click(|_, _, cx| update::check(cx, true)));
     let path = storage::data_dir();
     let version_card = row()
         .gap(px(18.))
         .px(px(20.))
         .py(px(18.))
         .overflow_hidden()
-        .rounded(px(14.))
+        .rounded(rs(14.))
         .bg(paper(p))
         .border_1()
         .border_color(border(p))
@@ -264,13 +280,13 @@ pub(in crate::shell::settings) fn render(
                     row()
                         .child(div().text_size(px(19.)).font_weight(FontWeight::SEMIBOLD).child("ClipLine"))
                         .child(
-                            div().px_2().py(px(2.)).rounded_full()
+                            div().px_2().py(px(2.)).rounded(rs(9.))
                                 .bg(theme::with_alpha(p.accent, 30)).text_color(p.ink)
                                 .text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)
                                 .font_family("Consolas").child(format!("v{}", version::VERSION)),
                         )
                         .child(
-                            div().px(px(7.)).py(px(1.)).rounded_full().border_1().border_color(border(p))
+                            div().px(px(7.)).py(px(1.)).rounded(rs(9.)).border_1().border_color(border(p))
                                 .text_size(px(10.5)).text_color(p.ink_soft)
                                 .child(if version::CHANNEL == "portable" { tr("便携版", "Portable") } else { "dev" }),
                         ),
@@ -289,12 +305,7 @@ pub(in crate::shell::settings) fn render(
         )
         .child(
             div().flex().flex_col().ml_auto().flex_shrink_0().items_end().gap(px(6.))
-                .child(if busy {
-                    div().h(px(34.)).px(px(20.)).flex().items_center().rounded(px(8.))
-                        .bg(border(p)).text_size(px(13.)).text_color(p.ink_soft).child(check_label).into_any_element()
-                } else {
-                    primary_button("about-check", check_label, p, |_, _, cx| update::check(cx, true)).into_any_element()
-                })
+                .child(check_button)
                 .child(slim(stamp, p)),
         );
 
@@ -398,7 +409,7 @@ pub(in crate::shell::settings) fn render(
             row()
                 .mt(px(12.))
                 .min_h(px(24.))
-                .child(div().size(px(8.)).rounded_full().bg(color))
+                .child(div().size(px(8.)).rounded(rs(4.)).bg(color))
                 .child(
                     div()
                         .text_size(px(12.5))
@@ -447,7 +458,7 @@ pub(in crate::shell::settings) fn render(
                                 .w(px(240.))
                                 .max_w_full()
                                 .h(px(4.))
-                                .rounded_full()
+                                .rounded(rs(2.))
                                 .overflow_hidden()
                                 .child(div().size_full().flex().gap(px(4.)).children(
                                     (0..24).map(|_| {
@@ -461,7 +472,7 @@ pub(in crate::shell::settings) fn render(
                                         .top_0()
                                         .h_full()
                                         .w(relative(percent))
-                                        .rounded_full()
+                                        .rounded(rs(2.))
                                         .bg(p.accent),
                                 ),
                         )
@@ -534,7 +545,7 @@ pub(in crate::shell::settings) fn render(
             .pt(px(14.))
             .pb(px(13.))
             .overflow_hidden()
-            .rounded(px(10.))
+            .rounded(rs(10.))
             .bg(paper(p))
             .border_1()
             .border_color(border(p))

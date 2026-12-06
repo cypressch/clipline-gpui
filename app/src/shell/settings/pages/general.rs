@@ -1,3 +1,4 @@
+use crate::shell::theme::rs;
 use gpui_kit::*;
 
 use crate::shell::app_state;
@@ -94,13 +95,13 @@ impl SettingsView {
                 (if matches!(lang, Lang::Zh) { "恢复默认" } else { "Reset" }, scale::default_percent()),
             ].map(|(label, value)| {
                 div().id(ElementId::Name(format!("card-scale-{label}").into()))
-                    .px(px(8.)).h(px(24.)).flex().items_center().rounded(px(8.))
+                    .px(px(8.)).h(px(24.)).flex().items_center().rounded(rs(8.))
                     .border_1().border_color(palette.rope).cursor_pointer()
                     .hover(move |d| d.border_color(palette.accent)).active(|d| d.opacity(0.8))
                     .child(label).on_click(move |_, window, cx| set_scale(value, window, cx))
             })))
             .child(div().relative().mt(px(12.)).w(px(paper_w)).max_w_full().h(px(paper_h))
-                .rounded(px(10. * percent as f32 / 100.)).bg(palette.card)
+                .rounded(rs(10. * percent as f32 / 100.)).bg(palette.card)
                 .border_1().border_color(palette.rope).p(px(14.))
                 .child(div().absolute().top(px(-12.)).left(relative(0.5)).ml(px(-8.5))
                     .child(crate::line::clip::peg_element(palette, crate::line::clip::ClipStyle::from_key(&settings.clip_style))))

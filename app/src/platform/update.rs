@@ -321,8 +321,23 @@ fn bytes(url: &str, limit: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+const CHECK_RETRIES: usize = 3;
+
+/// 只重试版本元数据请求，不重试解析、下载或安装；留出短暂恢复时间。
+fn retry_check<T>(mut fetch: impl FnMut() -> Result<T, String>, mut wait: impl FnMut(Duration)) -> Result<T, String> {
+    for attempt in 0..CHECK_RETRIES {
+        match fetch() {
+            // 4xx 通常需要处理权限、限流或 URL，不在这里重复请求。
+            Err(err) if err != "HTTP 408" && err.starts_with("HTTP 4") => return Err(err),
+            Err(_) => wait(Duration::from_millis(250 << attempt)),
+            ok => return ok,
+        }
+    }
+    fetch()
+}
+
 pub fn check(skipped: &str) -> Result<Option<Available>, String> {
-    let json = bytes(API, 1024 * 1024)?;
+    let json = retry_check(|| bytes(API, 1024 * 1024), std::thread::sleep)?;
     let release = serde_json::from_slice(&json).map_err(|e| e.to_string())?;
     let writable = std::env::current_exe()
         .ok()
@@ -462,6 +477,27 @@ pub fn restart(staged: &Verified) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_recovers_from_first_request_failure() {
+        let mut results = [Err("HTTP 503".into()), Ok(42)].into_iter();
+        let mut delays = Vec::new();
+        assert_eq!(retry_check(|| results.next().unwrap(), |d| delays.push(d)), Ok(42));
+        assert_eq!(delays, [Duration::from_millis(250)]);
+    }
+
+    #[test]
+    fn check_stops_after_three_retries_or_on_client_error() {
+        for (error, expected_calls) in [("timeout", 4), ("HTTP 408", 4), ("HTTP 403", 1), ("HTTP 429", 1)] {
+            let mut calls = 0;
+            let result = retry_check::<()>(|| {
+                calls += 1;
+                Err(error.into())
+            }, |_| {});
+            assert_eq!(result, Err(error.into()));
+            assert_eq!(calls, expected_calls);
+        }
+    }
 
     #[test]
     fn frequencies_and_old_settings() {

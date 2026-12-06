@@ -1,3 +1,4 @@
+use crate::shell::theme::rs;
 use gpui_kit::*;
 
 use crate::line::clip::{mix, peg_element, ClipStyle};
@@ -73,10 +74,10 @@ impl SettingsView {
                         .w(px(46.))
                         .h(px(34.))
                         .bg(palette.card)
-                        .rounded_tl(px(3.))
-                        .rounded_tr(px(3.))
-                        .rounded_bl(px(3.))
-                        .rounded_br(px(3.))
+                        .rounded_tl(rs(3.))
+                        .rounded_tr(rs(3.))
+                        .rounded_bl(rs(3.))
+                        .rounded_br(rs(3.))
                         .shadow_sm(),
                 )
                 .child(
@@ -87,10 +88,10 @@ impl SettingsView {
                         .w(px(46.))
                         .h(px(34.))
                         .bg(palette.card)
-                        .rounded_tl(px(3.))
-                        .rounded_tr(px(3.))
-                        .rounded_bl(px(3.))
-                        .rounded_br(px(3.))
+                        .rounded_tl(rs(3.))
+                        .rounded_tr(rs(3.))
+                        .rounded_bl(rs(3.))
+                        .rounded_br(rs(3.))
                         .shadow_sm(),
                 )
                 .child(
@@ -101,10 +102,10 @@ impl SettingsView {
                         .w(px(5.))
                         .h(px(12.))
                         .bg(palette.peg_bottom)
-                        .rounded_tl(px(2.))
-                        .rounded_tr(px(2.))
-                        .rounded_bl(px(2.))
-                        .rounded_br(px(2.)),
+                        .rounded_tl(rs(2.))
+                        .rounded_tr(rs(2.))
+                        .rounded_bl(rs(2.))
+                        .rounded_br(rs(2.)),
                 )
                 .child(
                     div()
@@ -114,10 +115,10 @@ impl SettingsView {
                         .w(px(5.))
                         .h(px(12.))
                         .bg(palette.peg_bottom)
-                        .rounded_tl(px(2.))
-                        .rounded_tr(px(2.))
-                        .rounded_bl(px(2.))
-                        .rounded_br(px(2.)),
+                        .rounded_tl(rs(2.))
+                        .rounded_tr(rs(2.))
+                        .rounded_bl(rs(2.))
+                        .rounded_br(rs(2.)),
                 );
             grid = grid.child(
                 div()
@@ -132,10 +133,10 @@ impl SettingsView {
                     } else {
                         theme::with_alpha(palette.ink_soft, 40)
                     })
-                    .rounded_tl(px(10.))
-                    .rounded_tr(px(10.))
-                    .rounded_bl(px(10.))
-                    .rounded_br(px(10.))
+                    .rounded_tl(rs(10.))
+                    .rounded_tr(rs(10.))
+                    .rounded_bl(rs(10.))
+                    .rounded_br(rs(10.))
                     .overflow_hidden()
                     .cursor_pointer()
                     .hover(|s| s.shadow_md())
@@ -214,8 +215,8 @@ impl SettingsView {
                         .w(px(70.))
                         .bottom(px(0.))
                         .bg(palette.card)
-                        .rounded_tl(px(3.))
-                        .rounded_tr(px(3.))
+                        .rounded_tl(rs(3.))
+                        .rounded_tr(rs(3.))
                         .shadow_sm(),
                 )
                 .child(
@@ -239,10 +240,10 @@ impl SettingsView {
                     } else {
                         theme::with_alpha(palette.ink_soft, 40)
                     })
-                    .rounded_tl(px(10.))
-                    .rounded_tr(px(10.))
-                    .rounded_bl(px(10.))
-                    .rounded_br(px(10.))
+                    .rounded_tl(rs(10.))
+                    .rounded_tr(rs(10.))
+                    .rounded_bl(rs(10.))
+                    .rounded_br(rs(10.))
                     .overflow_hidden()
                     .cursor_pointer()
                     .hover(|s| s.shadow_md())
@@ -305,10 +306,7 @@ impl SettingsView {
                             .w(px(20.))
                             .h(px(20.))
                             .bg(rgb(color))
-                            .rounded_tl(px(999.))
-                            .rounded_tr(px(999.))
-                            .rounded_bl(px(999.))
-                            .rounded_br(px(999.))
+                            .rounded(rs(2.))
                             .border_1()
                             .border_color(if selected {
                                 palette.ink
@@ -354,10 +352,10 @@ impl SettingsView {
                     .items_center()
                     .justify_center()
                     .bg(rgb(color))
-                    .rounded_tl(px(8.))
-                    .rounded_tr(px(8.))
-                    .rounded_bl(px(8.))
-                    .rounded_br(px(8.))
+                    .rounded_tl(rs(8.))
+                    .rounded_tr(rs(8.))
+                    .rounded_bl(rs(8.))
+                    .rounded_br(rs(8.))
                     .border_1()
                     .border_color(if selected {
                         palette.ink
@@ -370,10 +368,10 @@ impl SettingsView {
                             .w(px(11.))
                             .h(px(12.))
                             .bg(rgb(0xFFF9F2))
-                            .rounded_tl(px(2.))
-                            .rounded_tr(px(2.))
-                            .rounded_bl(px(2.))
-                            .rounded_br(px(2.)),
+                            .rounded_tl(rs(2.))
+                            .rounded_tr(rs(2.))
+                            .rounded_bl(rs(2.))
+                            .rounded_br(rs(2.)),
                     )
                     .on_click(cx.listener(move |_, _, _, cx| {
                         let updated = app_state::update(cx, |s| s.accent = key.clone());
@@ -393,13 +391,13 @@ impl SettingsView {
             "Font family for the rope UI."
         };
         let current_font = if settings.font_family == "system" {
-            "跟随系统".to_string()
+            if matches!(lang, Lang::Zh) { "跟随系统" } else { "Follow system" }.to_string()
         } else {
             settings.font_family.clone()
         };
-        let mut font_control = div()
-            .relative()
+        let font_control = div()
             .w(px(280.))
+            .max_w_full()
             .flex()
             .flex_col()
             .gap_1()
@@ -415,14 +413,13 @@ impl SettingsView {
                             .flex_shrink_0()
                             .text_size(px(12.))
                             .text_color(palette.ink_soft)
-                            .child("⌄"),
+                            .child(if self.font_menu_open { "⌃" } else { "⌄" }),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.font_menu_open = !this.font_menu_open;
                         cx.notify();
                     })),
             );
-        let _ = &mut font_control;
         let font_scale_label = if matches!(lang, Lang::Zh) {
             "字号"
         } else {
@@ -548,8 +545,12 @@ impl SettingsView {
                     }),
                 ),
             ))
-            // 字体放最后：下拉菜单向上展开时能盖住上面的滑杆行。
             .child(row_desc(font_label, font_desc, font_control));
+        // 列表占用正文高度，后续设置向下排，不挡住字体入口。
+        if self.font_menu_open {
+            content = content.child(div().w_full().flex().justify_end()
+                .child(div().w(px(280.)).max_w_full().child(self.font_options(lang, palette, cx))));
+        }
         // 分类与备注：四行分段（P3）
         let card_style = segmented(
             "category-card-style",

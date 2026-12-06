@@ -125,10 +125,7 @@ pub(super) fn card_note(style: NoteStyle, body: &str, palette: Palette, needle: 
                     .w(px(5.))
                     .h(px(5.))
                     .bg(accent)
-                    .rounded_tl(rs(999.))
-                    .rounded_tr(rs(999.))
-                    .rounded_bl(rs(999.))
-                    .rounded_br(rs(999.));
+                    .rounded(rs(2.5));
                 dot = if left { dot.left(px(4.)) } else { dot.right(px(4.)) };
                 dot.into_any_element()
             };
@@ -476,10 +473,7 @@ impl LineView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_tl(rs(999.))
-                    .rounded_tr(rs(999.))
-                    .rounded_bl(rs(999.))
-                    .rounded_br(rs(999.))
+                    .rounded(rs(10.))
                     .text_size(fs(11.))
                     .text_color(rgb(0xFFFFFF))
                     // 没改动就置灰：原样不变的保存没意义。
@@ -504,10 +498,7 @@ impl LineView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_tl(rs(999.))
-                    .rounded_tr(rs(999.))
-                    .rounded_bl(rs(999.))
-                    .rounded_br(rs(999.))
+                    .rounded(rs(10.))
                     .text_size(fs(11.))
                     .text_color(palette.ink_soft)
                     .cursor_pointer()
