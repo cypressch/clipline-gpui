@@ -8,12 +8,12 @@ use crate::{
         app_state,
         i18n::{self, Lang},
         settings::{SettingsView, widgets::*},
-        theme::Palette,
+        theme::{self, Palette},
     },
     storage::{self, Settings},
 };
 use component::{
-    button::Button,
+    button::{Button, ButtonCustomVariant, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
 };
 use gpui_kit::{prelude::FluentBuilder, *};
@@ -186,28 +186,17 @@ impl SettingsView {
             }
             grid = grid.child(cells);
         }
-        let duration_key = match s.notify_duration_ms {
-            2000 => "nt_2s",
-            5000 => "nt_5s",
-            0 => "nt_until_close",
-            _ => "nt_3s",
-        };
-        let durations = ["nt_2s", "nt_3s", "nt_5s", "nt_until_close"];
+        let durations = [(2000, "nt_2s"), (3000, "nt_3s"), (5000, "nt_5s"), (0, "nt_until_close")];
+        let (duration_ms, duration_key) = durations
+            .into_iter()
+            .find(|&(ms, _)| ms == s.notify_duration_ms)
+            .unwrap_or((3000, "nt_3s"));
         let duration = if enabled {
             segmented(
                 "notify-duration",
-                durations.iter().map(|&k| (k.into(), t(k).into())).collect(),
-                duration_key.into(),
-                |key, _, cx| {
-                    save(cx, |s| {
-                        s.notify_duration_ms = match key.as_str() {
-                            "nt_2s" => 2000,
-                            "nt_5s" => 5000,
-                            "nt_until_close" => 0,
-                            _ => 3000,
-                        }
-                    })
-                },
+                durations.map(|(ms, key)| (ms, t(key).to_owned())),
+                duration_ms,
+                |ms, _, cx| save(cx, |s| s.notify_duration_ms = ms),
             )
             .into_any_element()
         } else {
@@ -273,6 +262,7 @@ impl SettingsView {
                 &self.sound_files,
                 lang,
                 p,
+                cx,
             ));
             let (volume_key, volume_field): (&str, fn(&mut Settings) -> &mut u8) = match cue {
                 Cue::Startup => continue,
@@ -407,6 +397,7 @@ fn sound_row(
     files: &SoundFiles,
     lang: Lang,
     p: Palette,
+    cx: &App,
 ) -> impl IntoElement {
     let (on, value, _) = cue.prefs(s);
     let selected = cue.selection(value);
@@ -440,9 +431,19 @@ fn sound_row(
                 save(cx, |s| *flag(s) = !on)
             }))
             .child(
+                // 保留菜单原有的键盘导航、焦点恢复和当前项勾选。
                 Button::new(format!("{key}-file"))
+                    .custom(ButtonCustomVariant::new(cx)
+                        .color(p.rope.into()).foreground(p.ink.into())
+                        .hover(theme::with_alpha(p.accent, 46).into())
+                        .active(theme::with_alpha(p.accent, 72).into()))
+                    .rounded(px(4.))
+                    .h(px(28.))
                     .outline()
-                    .label(label)
+                    .accessibility_label(label.clone())
+                    .child(action_peg(p, false))
+                    .child(div().min_w_0().truncate().child(label))
+                    .dropdown_caret(true)
                     .max_w(px(180.))
                     .dropdown_menu(move |menu, _, _| {
                         options.iter().fold(

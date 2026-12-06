@@ -25,7 +25,7 @@ app/src/
 │   └── settings/        设置窗（按「壳 / 页面 / 构件」拆）
 │       ├── mod.rs       页面枚举、SettingsView 状态与改键逻辑、open()
 │       ├── window.rs    Render：标题栏（红绿灯）、侧栏、内容区、底栏、打开动效
-│       ├── widgets.rs   行、分段按钮、绳子滑杆、当前调色板
+│       ├── widgets.rs   行、木夹纸签单选、绳扣开关、操作札、绳子滑杆、当前调色板
 │       ├── fonts.rs     字体下拉浮层
 │       ├── resize.rs    边框/四角热区拖拽改大小（自绘，跟手循环）
 │       └── pages/

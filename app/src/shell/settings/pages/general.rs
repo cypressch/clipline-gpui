@@ -52,31 +52,18 @@ impl SettingsView {
             Lang::Zh => ("动画帧率限制", "限制呼出、收回和其他动画的帧率；也可跟随当前屏幕。", "屏幕刷新率"),
             Lang::En => ("Animation frame rate limit", "Caps window and UI animations, or follows the current display.", "Display refresh rate"),
         };
-        let fps = div()
-            .flex().flex_wrap().gap(px(4.)).pt(px(4.)).relative()
-            .child(div().absolute().left_0().right_0().top(px(4.)).h(px(2.)).bg(palette.rope))
-            .children([(60, "60"), (90, "90"), (120, "120"), (0, screen)].map(|(value, label)| {
-                let selected = value == settings.animation_fps;
-                div()
-                    .id(ElementId::Name(format!("animation-fps-{value}").into()))
-                    .relative().mt(px(3.)).px(px(8.)).h(px(25.))
-                    .flex().items_center().rounded(px(4.)).border_1()
-                    .border_color(if selected { palette.accent } else { palette.rope })
-                    .bg(if selected { crate::shell::theme::with_alpha(palette.accent, 32) } else { palette.card })
-                    .text_color(palette.ink).text_size(px(12.))
-                    .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                    .cursor_pointer().hover(move |tag| tag.border_color(palette.accent))
-                    .active(|tag| tag.opacity(0.8))
-                    .child(div().absolute().top(px(-6.)).left(px(9.)).w(px(9.)).h(px(7.))
-                        .rounded(px(2.)).bg(if selected { palette.accent } else { palette.peg_top }))
-                    .child(label)
-                    .on_click(move |_, _, cx| {
-                        let updated = app_state::update(cx, |s| s.animation_fps = value);
-                        if let Err(err) = storage::save_settings(&updated) {
-                            eprintln!("保存动画帧率失败：{err}");
-                        }
-                    })
-            }));
+        let fps = segmented(
+            "animation-fps",
+            [(60, "60"), (90, "90"), (120, "120"), (0, screen)]
+                .map(|(value, label)| (value, label.to_owned())),
+            settings.animation_fps,
+            |value, _, cx| {
+                let updated = app_state::update(cx, |s| s.animation_fps = value);
+                if let Err(err) = storage::save_settings(&updated) {
+                    eprintln!("保存动画帧率失败：{err}");
+                }
+            },
+        );
         let autostart_on = self.autostart_enabled;
         let opacity = rope_slider(
             "dock-opacity",

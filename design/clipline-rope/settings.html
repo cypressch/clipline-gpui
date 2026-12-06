@@ -139,60 +139,64 @@
   .row-control { flex: 0 0 auto; padding-top: 2px; }
 
   /* 控件 */
-  .select {
-    position: relative;
-    height: 30px; min-width: 148px;
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: 0 10px;
-    background: #fff;
-    border: 1px solid rgba(221, 218, 214, .95);
-    border-radius: 7px;
-    box-shadow: 0 1px 2px rgba(62, 52, 46, .05);
-    font-size: 12px;
-  }
-  .select svg { color: var(--muted); }
+  .select { min-width: 120px; }
+  :is(.select, .font-trigger) > span:first-child { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .select svg { flex-shrink: 0; color: var(--muted); }
+  /* 绳扣：两端打结的细绳，木夹左关右开 */
   .toggle {
-    display: inline-block;
-    width: 42px; height: 24px; border-radius: 999px;
-    background: var(--primary);
-    position: relative;
-    box-shadow: inset 0 0 0 1px rgba(0,0,0,.05);
+    display: inline-block; position: relative; flex: 0 0 auto;
+    width: 48px; height: 26px; border-radius: 4px; cursor: pointer;
+    background: radial-gradient(circle at 3px 13px, var(--rope) 2px, transparent 2px),
+                radial-gradient(circle at 45px 13px, var(--rope) 2px, transparent 2px);
+  }
+  .toggle::before {
+    content: ""; position: absolute; left: 2px; right: 2px; top: 12px;
+    height: 2px; background: var(--rope);
   }
   .toggle::after {
-    content: ""; position: absolute; top: 2px; right: 2px;
-    width: 20px; height: 20px; border-radius: 50%;
-    background: #fff;
-    box-shadow: 0 1px 3px rgba(0,0,0,.22);
+    content: ""; position: absolute; top: 3px; left: 25px;
+    width: 16px; height: 20px; border-radius: 3px;
+    border: 1px solid var(--primary);
+    background: linear-gradient(var(--ink) 0 0) center 3px / 2px 7px no-repeat,
+                linear-gradient(var(--primary) 0 0) center 13px / 10px 3px no-repeat, #fff;
   }
-  /* 风与动效：默认关态轨道、hover、键盘焦点、总闸禁用态 */
-  .toggle.off { background: #E8E7E8; }
-  .toggle.off::after { right: auto; left: 2px; }
-  .toggle { cursor: pointer; }
-  .toggle:hover { opacity: .9; }
+  .toggle.off::after {
+    left: 7px; border-color: var(--rope);
+    background: radial-gradient(circle at center 6.5px, transparent 2px, var(--ink) 2.5px, var(--ink) 3px, transparent 3.5px),
+                linear-gradient(#C9BFAE 0 0) center 13px / 10px 3px no-repeat, #fff;
+  }
+  .toggle:hover { background-color: rgba(128, 128, 128, .09); }
+  .toggle:active { opacity: .75; }
   .toggle:focus-visible { outline: 2px solid rgba(192,53,43,.35); outline-offset: 2px; }
   .row.disabled { opacity: .5; }
   .row.disabled .toggle { pointer-events: none; }
   .row-hint { margin-left: 6px; font-size: 10.5px; color: var(--muted); font-weight: 400; }
-  .segmented {
-    display: inline-flex; padding: 2px;
-    background: #E9E9E9;
-    border-radius: 8px;
-    gap: 2px;
+  /* 木夹纸签：绳段随每一行纸签一起折行 */
+  :is(.segmented, .fps-chips, .freq-chips) {
+    display: inline-flex; flex-wrap: wrap; row-gap: 4px; max-width: 100%;
   }
-  .seg {
-    height: 26px; padding: 0 12px;
-    border-radius: 6px;
-    font-size: 12px;
-    color: var(--ink-2);
+  :is(.segmented .seg, .fps-chips .chip, .freq-chips button) {
+    position: relative; margin: 7px 2px 0; height: 25px; padding: 0 8px;
+    border: 1px solid var(--rope); border-radius: 4px;
+    background: #fff; color: var(--ink); font-size: 12px; cursor: pointer;
     display: inline-flex; align-items: center;
   }
-  .seg:not(.active):hover { background: rgba(128, 128, 128, .15); }
-  .seg.active { background: var(--primary); color: #fff; box-shadow: 0 1px 3px rgba(192, 53, 43, .35); }
-  /* 六档 Retention 行：数字多，字略小、内距收一点，一行放得下 */
-  .seg.tight { padding: 0 9px; font-size: 11.5px; }
-  .segmented.disabled { pointer-events: none; background: #F1EDEA; }
-  .segmented.disabled .seg { color: var(--muted); }
-  .segmented.disabled .seg.active { color: #fff; }
+  :is(.segmented .seg, .fps-chips .chip, .freq-chips button)::before {
+    content: ""; position: absolute; left: -3px; right: -3px; top: -4px;
+    height: 2px; background: var(--rope);
+  }
+  :is(.segmented .seg, .fps-chips .chip, .freq-chips button)::after {
+    content: ""; position: absolute; left: 8px; top: -7px;
+    width: 9px; height: 7px; border-radius: 2px; background: #C9BFAE;
+  }
+  :is(.segmented .seg, .fps-chips .chip, .freq-chips button).active {
+    border-color: var(--primary); background: color-mix(in srgb, var(--primary) 13%, transparent);
+    font-weight: 600;
+  }
+  :is(.segmented .seg, .fps-chips .chip, .freq-chips button).active::after { background: var(--primary); }
+  :is(.segmented .seg, .fps-chips .chip, .freq-chips button):hover { border-color: var(--primary); }
+  :is(.segmented .seg, .fps-chips .chip, .freq-chips button):active { opacity: .8; }
+  .segmented.disabled { pointer-events: none; opacity: .5; }
   /* 分类与备注：一行一个选择 */
   .opt-row { display: flex; align-items: center; gap: 14px; margin-top: 10px; flex-wrap: wrap; }
   .opt-label { font-size: 12px; color: var(--ink-2); min-width: 92px; }
@@ -230,13 +234,6 @@
   .about-chips span { font-size: 11px; color: var(--ink-2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-pill); padding: 2px 9px; }
   .about-chips span i { font-style: normal; color: var(--amber); margin-right: 4px; }
   .about-freq { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); }
-  .freq-chips { display: inline-flex; gap: 4px; position: relative; padding-top: 4px; }
-  .freq-chips::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 2px; background: var(--rope); }
-  .freq-chips button { position: relative; margin-top: 3px; height: 24px; padding: 0 9px; display: inline-flex; align-items: center; border: 1px solid var(--line-strong); border-radius: 4px; background: #fff; font-size: 11.5px; color: var(--ink); cursor: pointer; }
-  .freq-chips button::before { content: ""; position: absolute; left: 8px; top: -6px; width: 8px; height: 7px; border-radius: 2px; background: #C9BFAE; }
-  .freq-chips button:hover { border-color: var(--rope); }
-  .freq-chips button.active { border-color: var(--primary); background: rgba(192,53,43,.10); font-weight: 600; }
-  .freq-chips button.active::before { background: var(--primary); }
   .upd-state { display: flex; align-items: center; gap: 8px; margin-top: 12px; min-height: 24px; }
   .upd-dot { width: 8px; height: 8px; border-radius: 50%; background: #4A7C59; flex: 0 0 auto; }
   .upd-state[data-state="checking"] .upd-dot { background: var(--amber); }
@@ -331,7 +328,7 @@
   }
   .danger:hover { transform: translateY(-1px); background: #FFFBF9; box-shadow: 0 3px 8px rgba(62, 52, 46, .10); }
   .danger:active { transform: translateY(1px); box-shadow: none; }
-  .danger.armed { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .danger.armed { background: color-mix(in srgb, var(--primary) 40%, var(--surface)); border-color: var(--primary); color: var(--ink); font-weight: 600; }
 
   /* ── 通知与音效页 ─────────────────────────────────── */
   .notify-page { margin-top: 4px; }
@@ -415,7 +412,6 @@
   .notify-page [data-needs-notify].disabled .rope-slider input,
   .notify-page [data-needs-notify].disabled .select,
   .notify-page [data-needs-notify].disabled .nl-try { pointer-events: none; }
-  .danger.armed:hover { background: var(--primary-deep); border-color: var(--primary-deep); }
   .danger:disabled { opacity: .45; pointer-events: none; }
   .data-act-note { margin-top: 4px; font-size: 11.5px; color: var(--muted); }
   .data-act-note.ok { color: var(--green); }
@@ -456,46 +452,7 @@
   .invoke-head-main { min-width: 0; }
 
   /* 改键：纸片按钮。常态几乎无阴影，hover 抬起 1px，按下压回并抽掉阴影 */
-  .rebind {
-    flex: 0 0 auto; margin-top: 2px;
-    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    min-width: 76px; height: 32px; padding: 0 14px;
-    background: var(--surface);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-xs);
-    color: var(--ink);
-    font-size: var(--fs-12);
-    box-shadow: 0 1px 2px rgba(62, 52, 46, .06);
-    transition: transform .14s cubic-bezier(.2,.8,.2,1), box-shadow .14s ease,
-                border-color .14s ease, background-color .14s ease, color .14s ease;
-  }
-  .rebind:hover {
-    transform: translateY(-1px);
-    border-color: var(--rope);
-    background: #FFFDFB;
-    box-shadow: 0 3px 8px rgba(62, 52, 46, .10);
-  }
-  .rebind:active {
-    transform: translateY(1px);
-    background: var(--surface-2);
-    box-shadow: none;
-  }
-  /* 捕获态：唯一用 primary-soft 的地方，前面一颗呼吸点 */
-  .rebind.waiting {
-    background: var(--primary-soft);
-    border-color: rgba(192, 53, 43, .40);
-    color: var(--primary-deep);
-    box-shadow: none;
-    transform: none;
-  }
-  .rebind.waiting:hover { transform: none; background: var(--primary-soft); border-color: rgba(192, 53, 43, .40); box-shadow: none; }
-  .rebind.waiting::before {
-    content: "";
-    width: 6px; height: 6px; border-radius: 50%;
-    background: var(--primary);
-    animation: dotPulse 1.2s ease-in-out infinite;
-  }
-  @keyframes dotPulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+  .rebind { flex: 0 0 auto; margin-top: 2px; }
 
   /* 绳段展示区：一块纸，两根线的绳，夹子夹着键帽挂在上面 */
   .tray {
@@ -710,7 +667,7 @@
   .demo-chip.on { border-style: solid; border-color: rgba(192, 53, 43, .35); background: var(--primary-soft); color: var(--primary-deep); }
 
   @media (prefers-reduced-motion: reduce) {
-    .tray.capturing .rope-wrap, .tray.bad, .cap.empty, .peg.ghost, .rebind.waiting::before { animation: none; }
+    .tray.capturing .rope-wrap, .tray.bad, .cap.empty, .peg.ghost { animation: none; }
     .tray.ok .key .cap { animation-duration: .01ms; }
   }
 
@@ -807,21 +764,6 @@
     font-size: 11px; text-align: center; font-variant-numeric: tabular-nums;
   }
 
-  /* 动画帧率：绳上纸签 + 小木夹（与实现一致） */
-  .fps-chips { position: relative; display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; }
-  .fps-chips::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 2px; background: var(--rope); }
-  .fps-chips .chip {
-    position: relative; margin-top: 3px; height: 25px; padding: 0 8px;
-    display: inline-flex; align-items: center; border: 1px solid var(--line-strong);
-    border-radius: 4px; background: #fff; font-size: 12px; color: var(--ink); cursor: pointer;
-  }
-  .fps-chips .chip::before {
-    content: ""; position: absolute; left: 9px; top: -6px; width: 9px; height: 7px;
-    border-radius: 2px; background: #C9BFAE;
-  }
-  .fps-chips .chip.active { border-color: var(--primary); background: rgba(192,53,43,.10); font-weight: 600; }
-  .fps-chips .chip.active::before { background: var(--primary); }
-  .fps-chips .chip:hover { border-color: var(--rope); }
   /* 卡片缩放：滑杆 + 刻度 + 1% 步进钮 */
   .scale-row { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
   .scale-row .line { display: flex; align-items: center; gap: 8px; }
@@ -833,14 +775,7 @@
 
   /* 字体下拉：可搜索 */
   .font-picker { position: relative; margin-top: 10px; width: 280px; }
-  .font-trigger {
-    width: 100%; height: 32px; padding: 0 10px;
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    background: #fff; border: 1px solid #E5E1DE; border-radius: 8px;
-    font-size: 12px; color: var(--ink); cursor: pointer;
-    box-shadow: 0 1px 2px rgba(62,52,46,.05);
-  }
-  .font-trigger:hover { border-color: #D9D0C7; }
+  .font-trigger { width: 100%; }
   .font-menu {
     position: absolute; right: 0; top: 38px; z-index: 20;
     width: 280px; padding: 8px;
@@ -877,26 +812,39 @@
     border-top: 1px solid rgba(221, 218, 214, .8);
     background: #FBFAF8;
   }
-  .btn { height: 34px; padding: 0 20px; border-radius: 8px; font-size: 13px; }
-  .btn.ghost { background: #F1EDEA; color: var(--ink-2); }
-  .btn.primary { background: var(--primary); color: #fff; box-shadow: 0 2px 6px rgba(192,53,43,.30); }
-  .btn.primary:hover { background: var(--primary-deep); }
+  /* 操作札：夹子在左，单选纸签则挂在上方的绳上。 */
+  :is(.btn, .rebind, .qp-mod, .select, .font-trigger, .nl-try, .data-rescan, .danger, .pick:where(.qp-cell .cap)) {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 28px; padding: 0 9px; border: 1px solid var(--rope);
+    border-radius: 4px; background: var(--surface); color: var(--ink);
+    font-size: 12px; cursor: pointer; box-shadow: none; transition: none;
+  }
+  :is(.btn, .rebind, .qp-mod, .select, .font-trigger, .nl-try, .data-rescan, .danger, .pick:where(.qp-cell .cap))::before {
+    content: ""; flex: 0 0 auto; width: 7px; height: 12px;
+    border: 1px solid var(--rope); border-radius: 2px;
+    background: linear-gradient(var(--ink-2), var(--ink-2)) center / 100% 1px no-repeat, #C9BFAE;
+  }
+  :is(.btn.primary, .rebind, .qp-mod.on, .danger) { border-color: var(--primary); }
+  :is(.btn.primary, .rebind) { background: color-mix(in srgb, var(--primary) 25%, var(--surface)); font-weight: 600; }
+  :is(.rebind.waiting, .qp-mod.on) { background: color-mix(in srgb, var(--primary) 13%, var(--surface)); font-weight: 600; }
+  :is(.btn.primary, .rebind, .qp-mod.on, .danger)::before { background-color: var(--primary); border-color: var(--primary); }
+  :is(.btn, .rebind, .qp-mod, .select, .font-trigger, .nl-try, .data-rescan, .danger):not(.waiting, :disabled):hover {
+    border-color: var(--primary); background: color-mix(in srgb, var(--primary) 18%, var(--surface));
+    color: var(--ink); transform: none; box-shadow: none;
+  }
+  :is(.btn.primary, .rebind):not(.waiting, :disabled):hover { background: color-mix(in srgb, var(--primary) 32%, var(--surface)); }
+  :is(.btn, .rebind, .qp-mod, .select, .font-trigger, .nl-try, .data-rescan, .danger):not(.waiting, :disabled):active { opacity: .75; transform: none; }
+  .footer .btn { height: 34px; padding: 0 14px; font-size: 13px; }
+  .rebind { height: 32px; min-width: 76px; }
+  .rebind.waiting { cursor: default; }
+  .danger.armed:not(:disabled):hover { background: color-mix(in srgb, var(--primary) 48%, var(--surface)); }
+  .qp-mod { font-family: var(--mono); }
   /* ── 快捷粘贴（呼出与快捷键页新增段）─────────────── */
   .qp { margin-top: 22px; padding-top: 18px; border-top: 1px dashed rgba(217, 212, 208, .9); }
   .qp-body { transition: opacity .16s ease; }
   .qp-body.dim { opacity: .5; pointer-events: none; }
   .qp-mods { display: flex; gap: 6px; }
-  .qp-mod {
-    height: 28px; padding: 0 14px;
-    border-radius: var(--r-pill);
-    border: 1px solid var(--line-strong);
-    background: var(--surface);
-    font-family: var(--mono); font-size: var(--fs-12); color: var(--ink-2);
-    cursor: pointer;
-    transition: background-color .14s ease, border-color .14s ease, color .14s ease;
-  }
-  .qp-mod:hover { border-color: var(--rope); background: #FFFDFB; }
-  .qp-mod.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+
   .qp-shelf {
     position: relative; margin-top: 10px;
     padding: 18px 14px 12px;
@@ -922,7 +870,7 @@
   .qp-cell .n { font-size: var(--fs-11); color: var(--muted); white-space: nowrap; }
   .qp-cell .caps { display: flex; gap: 3px; align-items: center; }
   .qp-cell .cap { min-width: 26px; height: 24px; padding: 0 7px; font-size: 10.5px; box-shadow: 0 1px 0 var(--line); }
-  .qp-cell .cap.pick { background: var(--primary-soft); border-color: rgba(192,53,43,.5); color: var(--primary-deep); line-height: 1; }
+  .qp-cell .cap.pick { height: 22px; padding: 0 5px; border-radius: 4px; box-shadow: none; line-height: 1; }
   .qp-cell .bad { font-size: 10px; color: var(--primary); }
   .qp-cell.bad { border-color: rgba(192,53,43,.45); background: #FFF7F5; }
   .qp-hint { margin-top: 10px; font-size: var(--fs-11); color: var(--muted); }
@@ -994,7 +942,11 @@
             <div class="row-desc">界面文案跟随系统，也可以在下方手动切换中英文。</div>
           </div>
           <div class="row-control">
-            <div class="select"><span>跟随系统</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10l5 5 5-5"/></svg></div>
+            <div class="segmented">
+              <button class="seg active">跟随系统</button>
+              <button class="seg">简体中文</button>
+              <button class="seg">English</button>
+            </div>
           </div>
         </div>
 
@@ -1003,16 +955,19 @@
             <div class="row-title">开机自启动</div>
             <div class="row-desc">登录系统后自动在后台待命，不占任务栏。</div>
           </div>
-          <div class="row-control"><span class="toggle" role="switch" aria-checked="true"></span></div>
+          <div class="row-control"><button class="toggle" type="button" role="switch" aria-label="开机自启动" aria-checked="true" id="autostartToggle"></button></div>
         </div>
 
         <div class="row">
           <div class="row-main">
             <div class="row-title">晾衣绳出现在</div>
-            <div class="row-desc">跟随鼠标：在哪块屏幕顶边呼出，就在哪块屏幕放下；选定的显示器未连接时改用主显示器。</div>
+            <div class="row-desc">跟随鼠标所在屏幕，或固定在主屏顶部。</div>
           </div>
           <div class="row-control">
-            <div class="select"><span>跟随鼠标</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 10l5 5 5-5"/></svg></div>
+            <div class="segmented">
+              <button class="seg active">跟随鼠标</button>
+              <button class="seg">主屏顶部</button>
+            </div>
           </div>
         </div>
 
@@ -1903,7 +1858,13 @@
         card.classList.add('active');
       });
     });
-    /* 分段控件：点哪段就换哪段（分类与备注那几行都是这种） */
+    const autostartToggle = document.getElementById('autostartToggle');
+    autostartToggle.addEventListener('click', () => {
+      const off = autostartToggle.classList.toggle('off');
+      autostartToggle.setAttribute('aria-checked', String(!off));
+    });
+
+    /* 木夹纸签：点哪张就选哪张 */
     document.querySelectorAll('.segmented:not(.disabled)').forEach((seg) => {
       seg.querySelectorAll('.seg').forEach((b) => {
         b.addEventListener('click', () => {

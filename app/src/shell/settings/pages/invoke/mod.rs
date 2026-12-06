@@ -81,35 +81,18 @@ impl SettingsView {
         } else {
             i18n::t(lang, "rebind")
         };
-        let border = theme::with_alpha(palette.ink_soft, 65);
-        let rebind_button = div()
-            .id("rebind")
+        let rebind_button = widgets::paper_action(
+            "rebind", palette,
+            if capturing { widgets::ActionTone::Selected } else { widgets::ActionTone::Primary },
+            !self.capturing,
+        )
             .h(px(32.))
             .min_w(px(76.))
             .flex_shrink_0()
-            .px(px(14.))
-            .flex()
-            .gap(px(6.))
-            .items_center()
             .justify_center()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(border)
-            .bg(palette.card)
-            .text_color(palette.ink)
-            .text_size(px(12.))
-            .shadow_sm()
-            .when(capturing, |d| {
-                d.bg(theme::with_alpha(palette.accent, 20))
-                    .border_color(palette.accent)
-                    .text_color(palette.accent)
-                    .child(pill(palette.accent, 6.))
-            })
+            .when(self.capturing && !capturing, |d| d.opacity(0.5))
             .when(!self.capturing, |d| {
-                d.cursor_pointer()
-                    .hover(move |d| d.border_color(palette.rope))
-                    .active(|d| d.opacity(0.8))
-                    .on_click(cx.listener(|this, _, _, cx| this.begin_capture(cx)))
+                d.on_click(cx.listener(|this, _, _, cx| this.begin_capture(cx)))
             })
             .child(button_label);
         content
@@ -238,7 +221,9 @@ impl SettingsView {
                                 .child(t("quick_slot").replace("{n}", &(slot + 1).to_string())),
                         )
                         .child(keys.when(!waiting, |d| {
-                            d.child(quick_cap(t("quick_pick"), palette, true, true))
+                            // 整张槽位可点；改键札只标入口，不另挂监听。
+                            d.child(widgets::paper_action(("quick-pick", slot), palette, widgets::ActionTone::Paper, false)
+                                .h(px(22.)).px(px(5.)).text_size(px(11.)).child(t("quick_pick")))
                         }))
                         .when(editable, |d| {
                             d.cursor_pointer()
@@ -264,33 +249,18 @@ impl SettingsView {
             for (bit, label) in [(1, "Ctrl"), (2, "Alt"), (4, "Shift")] {
                 let selected = settings.quick_mods & bit != 0;
                 mods = mods.child(
-                    div()
-                        .id(("quick-mod", bit as usize))
-                        .h(px(28.))
-                        .px(px(14.))
-                        .flex()
-                        .items_center()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(border)
-                        .bg(palette.card)
-                        .text_size(px(12.))
-                        .font_family("Consolas")
-                        .text_color(palette.ink)
-                        .child(label)
-                        .when(selected, |d| {
-                            d.bg(palette.accent)
-                                .border_color(palette.accent)
-                                .text_color(rgb(0xFFFFFF))
-                        })
-                        .when(editable && settings.quick_mods != bit, |d| {
-                            d.cursor_pointer()
-                                .hover(move |d| d.border_color(palette.rope))
-                                .active(|d| d.opacity(0.8))
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.change_quick(cx, |s| s.quick_mods ^= bit)
-                                }))
-                        }),
+                    widgets::paper_action(
+                        ("quick-mod", bit as usize), palette,
+                        if selected { widgets::ActionTone::Selected } else { widgets::ActionTone::Paper },
+                        editable && settings.quick_mods != bit,
+                    )
+                    .font_family("Consolas")
+                    .child(label)
+                    .when(editable && settings.quick_mods != bit, |d| {
+                        d.on_click(cx.listener(move |view, _, _, cx| {
+                            view.change_quick(cx, |s| s.quick_mods ^= bit)
+                        }))
+                    }),
                 );
                 if selected {
                     caps = caps
@@ -367,8 +337,7 @@ impl SettingsView {
                             .child(small(t("quick_desc"))),
                     )
                     .child(
-                        widgets::switch_track("quick-toggle", enabled, palette)
-                            .flex_shrink_0()
+                        widgets::switch_track("quick-toggle", enabled, palette, !self.capturing)
                             .when(!self.capturing, |d| {
                                 d.on_click(cx.listener(|view, _, _, cx| {
                                     view.change_quick(cx, |s| s.quick_paste = !s.quick_paste);

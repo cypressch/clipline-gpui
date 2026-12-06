@@ -1,6 +1,6 @@
 //! 关于页：纸卡版本签、麻绳频率签与更新操作。
 
-use super::super::widgets::{button, button_ghost};
+use super::super::widgets::{button, button_ghost, segmented};
 use crate::{
     platform::{
         shell_open,
@@ -307,60 +307,18 @@ pub(in crate::shell::settings) fn render(
             tr("全程本地", "Local"), tr("便携免安装", "Portable"), tr("零上传", "No uploads"), tr("开源 Apache-2.0", "Open source · Apache-2.0"),
         ].map(|label| tag(label, true, p))));
 
-    let mut picks = div().flex().items_center().gap(px(4.)).pt(px(7.)).child(
-        div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .top(px(4.))
-            .h(px(2.))
-            .bg(p.rope),
+    let picks = segmented(
+        "update-frequency",
+        [
+            (Frequency::Daily, tr("每天", "Daily")),
+            (Frequency::Three, tr("每三天", "Every 3 days")),
+            (Frequency::Weekly, tr("每周", "Weekly")),
+            (Frequency::Never, tr("永不更新", "Never")),
+        ]
+        .map(|(value, label)| (value, label.to_owned())),
+        s.update_check,
+        |freq, _, cx| update::frequency(cx, freq),
     );
-    for (freq, label) in [
-        (Frequency::Daily, tr("每天", "Daily")),
-        (Frequency::Three, tr("每三天", "Every 3 days")),
-        (Frequency::Weekly, tr("每周", "Weekly")),
-        (Frequency::Never, tr("永不更新", "Never")),
-    ] {
-        let selected = freq == s.update_check;
-        picks = picks.child(
-            div()
-                .id(label)
-                .h(px(24.))
-                .px(px(9.))
-                .rounded(px(4.))
-                .border_1()
-                .border_color(if selected { p.accent } else { border(p) })
-                .flex()
-                .items_center()
-                .text_size(px(11.5))
-                .bg(if selected {
-                    theme::with_alpha(p.accent, 26)
-                } else {
-                    p.card
-                })
-                .font_weight(if selected {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::NORMAL
-                })
-                .cursor_pointer()
-                .hover(move |style| style.border_color(if selected { p.accent } else { p.rope }))
-                .active(|style| style.opacity(0.75))
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(-6.))
-                        .left(px(8.))
-                        .w(px(8.))
-                        .h(px(7.))
-                        .rounded(px(2.))
-                        .bg(if selected { p.accent } else { p.rope }),
-                )
-                .child(label)
-                .on_click(move |_, _, cx| update::frequency(cx, freq)),
-        );
-    }
     let (headline, color) = match state {
         State::Idle if never => (
             tr(

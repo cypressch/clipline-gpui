@@ -9,7 +9,7 @@ use crate::shell::i18n::{self, Lang};
 use crate::shell::theme;
 use crate::storage;
 
-use super::widgets::set_current_palette;
+use super::widgets::{ActionTone, paper_action, set_current_palette};
 use super::{Page, SettingsView, TrafficDot};
 
 impl Render for SettingsView {
@@ -324,21 +324,8 @@ impl Render for SettingsView {
             Lang::Zh => "取消",
             Lang::En => "Cancel",
         };
-        let cancel_btn = div()
-            .id(ElementId::Name("cancel-settings".into()))
-            .h(px(34.))
-            .px(px(20.))
-            .flex()
-            .items_center()
-            .bg(theme::with_alpha(palette.ink_soft, 22))
-            .rounded_tl(px(8.))
-            .rounded_tr(px(8.))
-            .rounded_bl(px(8.))
-            .rounded_br(px(8.))
-            .text_size(px(13.))
-            .text_color(palette.ink)
-            .cursor_pointer()
-            .hover(|s| s.bg(theme::with_alpha(palette.ink_soft, 30)))
+        let cancel_btn = paper_action("cancel-settings", palette, ActionTone::Paper, true)
+            .h(px(34.)).px(px(14.)).text_size(px(13.))
             .child(cancel_label)
             .on_click(cx.listener(|this, _, window, cx| {
                 if let Err(err) = this.revert(cx) {
@@ -352,21 +339,8 @@ impl Render for SettingsView {
                 crate::platform::win_frame::restore_main_window(window);
                 window.remove_window();
             }));
-        let save_btn = div()
-            .id(ElementId::Name("save-settings".into()))
-            .h(px(34.))
-            .px(px(20.))
-            .flex()
-            .items_center()
-            .bg(palette.accent)
-            .rounded_tl(px(8.))
-            .rounded_tr(px(8.))
-            .rounded_bl(px(8.))
-            .rounded_br(px(8.))
-            .text_size(px(13.))
-            .text_color(rgb(0xFFFFFF))
-            .cursor_pointer()
-            .hover(|s| s.bg(palette.accent))
+        let save_btn = paper_action("save-settings", palette, ActionTone::Primary, true)
+            .h(px(34.)).px(px(14.)).text_size(px(13.))
             .child(save_label)
             .on_click(cx.listener(|this, _, window, cx| {
                 let settings = &app_state::read(cx).settings;

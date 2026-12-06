@@ -4,7 +4,7 @@ use crate::line::clip::{mix, peg_element, ClipStyle};
 use crate::shell::app_state;
 use crate::shell::i18n::{self, Lang};
 use crate::shell::settings::SettingsView;
-use crate::shell::settings::widgets::{rope_slider, row, row_desc, row_desc_with_hint, segmented, switch_track};
+use crate::shell::settings::widgets::{ActionTone, paper_action, rope_slider, row, row_desc, row_desc_with_hint, segmented, switch_track};
 use crate::shell::theme::{self, Palette, ThemeId};
 use crate::storage;
 use crate::storage::Settings;
@@ -404,24 +404,11 @@ impl SettingsView {
             .flex_col()
             .gap_1()
             .child(
-                div()
-                    .id(ElementId::Name("font-trigger".into()))
-                    .h(px(32.))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .bg(palette.card)
-                    .border_1()
-                    .border_color(theme::with_alpha(palette.ink_soft, 40))
-                    .rounded_tl(px(8.))
-                    .rounded_tr(px(8.))
-                    .rounded_bl(px(8.))
-                    .rounded_br(px(8.))
-                    .text_size(px(12.))
-                    .text_color(palette.ink)
-                    .cursor_pointer()
-                    .gap_2()
+                paper_action(
+                    "font-trigger", palette,
+                    if self.font_menu_open { ActionTone::Selected } else { ActionTone::Paper },
+                    true,
+                )
                     .child(div().min_w(px(0.)).flex_1().truncate().child(current_font))
                     .child(
                         div()
@@ -479,7 +466,7 @@ impl SettingsView {
             }),
         );
         // 偶发阵风开关：总闸（减少动效）开着时只画轨道、不挂点击。
-        let gust_switch = switch_track("wind-gusts", settings.wind_gusts, palette);
+        let gust_switch = switch_track("wind-gusts", settings.wind_gusts, palette, !settings.reduced_motion);
         let gust_switch = if settings.reduced_motion {
             gust_switch
         } else {
@@ -551,7 +538,7 @@ impl SettingsView {
             .child(row_desc(
                 i18n::t(lang, "reduced_motion"),
                 i18n::t(lang, "reduced_motion_desc"),
-                switch_track("reduced-motion", settings.reduced_motion, palette).on_click(
+                switch_track("reduced-motion", settings.reduced_motion, palette, true).on_click(
                     cx.listener(|this, _, _, cx| {
                         let on = !app_state::read(cx).settings.reduced_motion;
                         let updated = app_state::update(cx, |s| s.reduced_motion = on);

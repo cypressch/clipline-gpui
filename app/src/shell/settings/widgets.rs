@@ -1,4 +1,4 @@
-//! 设置页通用构件：行、分段按钮、绳子滑杆与当前调色板。
+//! 设置页通用构件：行、木夹纸签、绳扣开关、绳子滑杆与当前调色板。
 //!
 //! 这里只放「跨页复用」的小控件；单页专用的东西留在各自页面文件里。
 
@@ -6,17 +6,14 @@ use gpui_kit::{prelude::FluentBuilder, *};
 
 use crate::shell::theme::{self, Palette};
 
-/// Mac 风格开关（42×24 胶囊 + 20 圆点）：外观 + 点击回调都收在这里。
-///
-/// 抽出来是因为「剪贴板页的来源开关」和「常规页的自启开关」要一模一样，
-/// 两处各写一份样式迟早会走形。
+/// 绳扣开关：统一外观，各设置项保留自己的点击回调。
 pub(crate) fn switch(
     id: &str,
     on: bool,
     palette: Palette,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> impl IntoElement {
-    switch_track(id, on, palette).on_click(on_click)
+    switch_track(id, on, palette, true).on_click(on_click)
 }
 
 pub(crate) fn row(label: &str, control: impl IntoElement) -> impl IntoElement {
@@ -85,162 +82,145 @@ pub(super) fn settings_row(text: Div, control: impl IntoElement) -> Div {
         .child(div().flex().justify_end().min_w(px(0.)).max_w_full().child(control))
 }
 
-/// 设置页的小按钮：强调色实底胶囊，用在「重压」这类一次性动作上。
+#[derive(Clone, Copy)]
+pub(crate) enum ActionTone {
+    Paper,
+    Primary,
+    Warning,
+    Selected,
+    Armed,
+}
+
+pub(crate) fn action_peg(palette: Palette, dyed: bool) -> Div {
+    let color = if dyed { palette.accent } else { palette.peg_top };
+    div().flex_shrink_0().w(px(7.)).h(px(12.)).rounded(px(2.))
+        .bg(color).border_1().border_color(if dyed { color } else { palette.rope })
+        .flex().items_center().child(div().w_full().h(px(1.)).bg(theme::with_alpha(palette.ink, 105)))
+}
+
+/// 操作札的木夹在纸面左侧，和顶部带绳的单选纸签区分开。
+pub(crate) fn paper_action(
+    id: impl Into<ElementId>,
+    palette: Palette,
+    tone: ActionTone,
+    enabled: bool,
+) -> Stateful<Div> {
+    let (face, edge) = match tone {
+        ActionTone::Paper => (palette.card, palette.rope),
+        ActionTone::Primary => (theme::with_alpha(palette.accent, 64), palette.accent),
+        ActionTone::Warning => (palette.card, palette.accent),
+        ActionTone::Selected => (theme::with_alpha(palette.accent, 32), palette.accent),
+        ActionTone::Armed => (theme::with_alpha(palette.accent, 102), palette.accent),
+    };
+    let hover_alpha = match tone {
+        ActionTone::Primary => 82,
+        ActionTone::Armed => 122,
+        _ => 46,
+    };
+    div().id(id).h(px(28.)).px(px(9.)).flex().items_center().gap(px(6.))
+        .rounded(px(4.)).border_1().border_color(edge).bg(face)
+        .text_color(palette.ink).text_size(px(12.))
+        .when(matches!(tone, ActionTone::Primary | ActionTone::Selected | ActionTone::Armed), |d| {
+            d.font_weight(FontWeight::SEMIBOLD)
+        })
+        .child(action_peg(palette, !matches!(tone, ActionTone::Paper)))
+        .when(enabled, |d| d.cursor_pointer().hover(move |s| {
+            s.border_color(palette.accent).bg(theme::with_alpha(palette.accent, hover_alpha))
+        }).active(|s| s.opacity(0.75)))
+}
+
+/// 强调动作使用染色操作札。
 pub(crate) fn button(
     id: &str,
     label: &str,
     palette: Palette,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> Stateful<Div> {
-    div()
-        .id(ElementId::Name(id.into()))
-        .h(px(26.))
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .bg(palette.accent)
-        .text_color(rgb(0xFFFFFF))
-        .text_size(px(12.))
-        .rounded_tl(px(999.))
-        .rounded_tr(px(999.))
-        .rounded_bl(px(999.))
-        .rounded_br(px(999.))
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.9))
-        .on_click(move |event, window, cx| on_click(event, window, cx))
-        .child(label.to_string())
+    paper_action(ElementId::Name(id.into()), palette, ActionTone::Primary, true)
+        .on_click(on_click).child(label.to_string())
 }
 
-/// 设置页的次要按钮：灰底胶囊（「扫描」「重新检测」这类只读动作）。
+/// 次要动作使用中性纸面。
 pub(crate) fn button_ghost(
     id: &str,
     label: &str,
     palette: Palette,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> Stateful<Div> {
-    div()
-        .id(ElementId::Name(id.into()))
-        .h(px(26.))
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .bg(theme::with_alpha(palette.ink_soft, 22))
-        .text_color(palette.ink)
-        .text_size(px(12.))
-        .rounded_tl(px(999.))
-        .rounded_tr(px(999.))
-        .rounded_bl(px(999.))
-        .rounded_br(px(999.))
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::with_alpha(palette.ink_soft, 32)))
-        .on_click(move |event, window, cx| on_click(event, window, cx))
-        .child(label.to_string())
+    paper_action(ElementId::Name(id.into()), palette, ActionTone::Paper, true)
+        .on_click(on_click).child(label.to_string())
 }
 
-/// 危险动作的「常态」按钮：描边强调色 + 文字强调色，比实底收敛。
+/// 危险动作初次点击：强调边，不填色。
 pub(crate) fn button_danger(
     id: &str,
     label: &str,
     palette: Palette,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> Stateful<Div> {
-    div()
-        .id(ElementId::Name(id.into()))
-        .h(px(26.))
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .border_1()
-        .border_color(palette.accent)
-        .text_color(palette.accent)
-        .text_size(px(12.))
-        .rounded_tl(px(999.))
-        .rounded_tr(px(999.))
-        .rounded_bl(px(999.))
-        .rounded_br(px(999.))
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::with_alpha(palette.accent, 24)))
-        .on_click(move |event, window, cx| on_click(event, window, cx))
-        .child(label.to_string())
+    paper_action(ElementId::Name(id.into()), palette, ActionTone::Warning, true)
+        .on_click(on_click).child(label.to_string())
 }
 
-/// 危险动作的「已上膛」按钮：实底强调色，点下去就真删。
+/// 危险动作已确认到最后一级，再点击才执行。
 pub(crate) fn button_danger_armed(
     id: &str,
     label: &str,
     palette: Palette,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> Stateful<Div> {
-    div()
-        .id(ElementId::Name(id.into()))
-        .h(px(26.))
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .bg(palette.accent)
-        .text_color(rgb(0xFFFFFF))
-        .text_size(px(12.))
-        .rounded_tl(px(999.))
-        .rounded_tr(px(999.))
-        .rounded_bl(px(999.))
-        .rounded_br(px(999.))
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.9))
-        .on_click(move |event, window, cx| on_click(event, window, cx))
-        .child(label.to_string())
+    paper_action(ElementId::Name(id.into()), palette, ActionTone::Armed, true)
+        .on_click(on_click).child(label.to_string())
 }
 
-/// 简单的分段按钮组：选中项高亮。
-/// `key` 是这一组分段在页面里的唯一前缀：多组分段有同名选项（比如两处都有 `0`），
-/// 只用 `seg-{value}` 会撞 id，点了格子却派发到别的一组去。
-pub(crate) fn segmented(
+/// 木夹纸签单选组。`key` 区分页面内不同组；绳线跟着纸签换行。
+pub(crate) fn segmented<T: Clone + PartialEq + 'static>(
     key: &str,
-    options: Vec<(String, String)>,
-    current: String,
-    on_pick: impl Fn(String, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+    options: impl IntoIterator<Item = (T, String)>,
+    current: T,
+    on_pick: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> Div {
     let palette = current_palette();
     let on_pick = std::rc::Rc::new(on_pick);
-    let mut group = div()
+    div()
         .flex()
         .flex_wrap()
         .min_w(px(0.))
         .max_w_full()
-        .gap_1()
-        .p(px(2.))
-        .bg(rgb(if palette.card.r < 0.45 { 0x252525 } else { 0xE9E9E9 }))
-        .rounded_tl(px(8.))
-        .rounded_tr(px(8.))
-        .rounded_bl(px(8.))
-        .rounded_br(px(8.));
-    for (value, label) in options {
-        let selected = value == current;
-        let pick = on_pick.clone();
-        let value_for_click = value.clone();
-        let id = format!("seg-{key}-{value}");
-        group = group.child(
+        .gap_y(px(4.))
+        .children(options.into_iter().enumerate().map(|(index, (value, label))| {
+            let selected = value == current;
+            let pick = on_pick.clone();
+            // 每张纸签带一小段绳；相邻绳段无间隔，折行后也不会悬空。
             div()
-                .id(ElementId::Name(id.into()))
-                .h(px(26.))
-                .px(px(12.))
-                .flex()
-                .items_center()
-                .rounded_tl(px(6.))
-                .rounded_tr(px(6.))
-                .rounded_bl(px(6.))
-                .rounded_br(px(6.))
-                .text_size(px(12.))
-                .text_color(palette.ink)
-                .when(selected, |s| s.bg(palette.accent).text_color(rgb(0xFFFFFF)))
-                .cursor_pointer()
-                .when(!selected, |s| s.hover(|s| s.bg(rgba(0x80808026))))
-                .child(label)
-                .on_click(move |_, window, cx| {
-                    pick(value_for_click.clone(), window, cx);
-                }),
-        );
-    }
-    group
+                .relative()
+                .pt(px(7.))
+                .px(px(2.))
+                .child(div().absolute().left_0().right_0().top(px(4.)).h(px(2.)).bg(palette.rope))
+                .child(
+                    div()
+                        .id(ElementId::Name(format!("seg-{key}-{index}").into()))
+                        .relative()
+                        .h(px(25.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(if selected { palette.accent } else { palette.rope })
+                        .bg(if selected { theme::with_alpha(palette.accent, 32) } else { palette.card })
+                        .text_color(palette.ink)
+                        .text_size(px(12.))
+                        .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                        .cursor_pointer()
+                        .hover(move |tag| tag.border_color(palette.accent))
+                        .active(|tag| tag.opacity(0.8))
+                        .child(div().absolute().top(px(-6.)).left(px(9.)).w(px(9.)).h(px(7.))
+                            .rounded(px(2.)).bg(if selected { palette.accent } else { palette.peg_top }))
+                        .child(label)
+                        .on_click(move |_, window, cx| pick(value.clone(), window, cx)),
+                )
+        }))
 }
 
 thread_local! {
@@ -333,38 +313,46 @@ pub(crate) fn rope_slider(
         )
 }
 
-/// 设置页的小开关：42×24 药丸 + 20 白圆点，开时靠右并染强调色。
-///
-/// 只画外观，点击回调由调用方挂（不同行的持久化方式不一样）。
-pub(super) fn switch_track(id: &str, on: bool, palette: Palette) -> Stateful<Div> {
+/// 48×26 热区内画两端带绳结的细绳。木夹左关右开，夹面用 O / I 辅助辨认。
+pub(super) fn switch_track(id: &str, on: bool, p: Palette, enabled: bool) -> Stateful<Div> {
+    let mark = if on {
+        div().w(px(2.)).h(px(7.)).rounded(px(1.)).bg(p.ink)
+    } else {
+        div().size(px(7.)).rounded_full().border_1().border_color(p.ink)
+    };
     div()
         .id(ElementId::Name(id.into()))
-        .w(px(42.))
-        .h(px(24.))
-        .flex()
-        .items_center()
-        .when(on, |s| s.justify_end())
-        .when(!on, |s| s.justify_start())
-        .bg(if on {
-            palette.accent
-        } else {
-            theme::with_alpha(palette.ink_soft, 40)
+        .relative()
+        .w(px(48.))
+        .h(px(26.))
+        .flex_shrink_0()
+        .when(enabled, |s| {
+            s.cursor_pointer()
+                .hover(move |s| s.bg(theme::with_alpha(p.ink_soft, 22)))
+                .active(|s| s.opacity(0.75))
         })
-        .rounded_tl(px(999.))
-        .rounded_tr(px(999.))
-        .rounded_bl(px(999.))
-        .rounded_br(px(999.))
-        .px(px(2.))
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.9))
+        .rounded(px(4.))
+        .child(div().absolute().left(px(2.)).right(px(2.)).top(px(12.)).h(px(2.)).bg(p.rope))
+        .children([1., 43.].map(|left| {
+            div().absolute().left(px(left)).top(px(11.)).size(px(4.)).rounded_full().bg(p.rope)
+        }))
         .child(
             div()
-                .w(px(20.))
+                .absolute()
+                .left(px(if on { 25. } else { 7. }))
+                .top(px(3.))
+                .w(px(16.))
                 .h(px(20.))
-                .bg(rgb(0xFFFFFF))
-                .rounded_tl(px(999.))
-                .rounded_tr(px(999.))
-                .rounded_bl(px(999.))
-                .rounded_br(px(999.)),
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(3.))
+                .rounded(px(3.))
+                .border_1()
+                .border_color(if on { p.accent } else { p.rope })
+                .bg(p.card)
+                .child(mark)
+                .child(div().w(px(10.)).h(px(3.)).rounded(px(1.)).bg(if on { p.accent } else { p.peg_top })),
         )
 }

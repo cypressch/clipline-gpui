@@ -55,7 +55,7 @@ impl SettingsView {
                         if let Err(err) = storage::save_settings(&updated) { eprintln!("保存复制跳转失败：{err}"); }
                     }).into_any_element()
                 } else {
-                    super::super::widgets::switch_track("copy-jump", settings.copy_jump, palette).into_any_element()
+                    super::super::widgets::switch_track("copy-jump", settings.copy_jump, palette, false).into_any_element()
                 }, !settings.copy_to_front))
             .child(self.image_compress_row(settings, lang))
             .child(self.repack_row(lang))
