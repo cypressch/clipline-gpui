@@ -7,4 +7,18 @@ if errorlevel 1 (
   exit /b 1
 )
 cd /d "%~dp0.."
+REM Put --workspace before any arguments forwarded to the test binary.
+setlocal DisableDelayedExpansion
+set "cargo_args=%*"
+if /i "%1"=="check" goto check_workspace
+if /i "%1"=="test" goto test_workspace
 cargo %*
+exit /b %errorlevel%
+
+:check_workspace
+cargo check --workspace %cargo_args:~5%
+exit /b %errorlevel%
+
+:test_workspace
+cargo test --workspace %cargo_args:~4%
+exit /b %errorlevel%
