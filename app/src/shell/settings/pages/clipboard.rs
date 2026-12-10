@@ -4,9 +4,8 @@ use crate::shell::app_state;
 use crate::shell::i18n::{self, Lang};
 use crate::shell::settings::SettingsView;
 use crate::shell::settings::widgets::{button, row, row_desc, row_desc_with_hint, segmented, switch};
-use crate::storage;
-use crate::storage::repack;
-use crate::storage::Settings;
+use clip_store::repack;
+use clip_store::settings::Settings;
 
 impl SettingsView {
     /// 剪贴板页：滚动方式、来源开关、图片压缩档位与存量重压（保留规则搬到数据管理页了）。
@@ -20,7 +19,7 @@ impl SettingsView {
             settings.scroll_mode.clone(),
             |value, _window, cx| {
                 let updated = app_state::set_clip_prefs(cx, None, Some(value));
-                if let Err(err) = storage::save_settings(&updated) {
+                if let Err(err) = clip_store::settings::save_settings(&updated) {
                     eprintln!("保存滚动方式失败：{err}");
                 }
             },
@@ -30,7 +29,7 @@ impl SettingsView {
         let palette = crate::shell::settings::widgets::current_palette();
         let source_switch = switch("show-source", show_source, palette, move |_, _window, cx| {
             let updated = app_state::update(cx, move |settings| settings.show_source = !show_source);
-            if let Err(err) = storage::save_settings(&updated) {
+            if let Err(err) = clip_store::settings::save_settings(&updated) {
                 eprintln!("保存来源显示开关失败：{err}");
             }
         });
@@ -44,7 +43,7 @@ impl SettingsView {
             .child(row_desc(i18n::t(lang, "copy_to_front"), i18n::t(lang, "copy_to_front_desc"),
                 switch("copy-to-front", settings.copy_to_front, palette, |_, _, cx| {
                     let updated = app_state::update(cx, |s| s.copy_to_front = !s.copy_to_front);
-                    if let Err(err) = storage::save_settings(&updated) { eprintln!("保存复制置前失败：{err}"); }
+                    if let Err(err) = clip_store::settings::save_settings(&updated) { eprintln!("保存复制置前失败：{err}"); }
                 })))
             .child(row_desc_with_hint(i18n::t(lang, "copy_jump"),
                 (!settings.copy_to_front).then(|| i18n::t(lang, "copy_jump_need_prev")),
@@ -52,7 +51,7 @@ impl SettingsView {
                 if settings.copy_to_front {
                     switch("copy-jump", settings.copy_jump, palette, |_, _, cx| {
                         let updated = app_state::update(cx, |s| if s.copy_to_front { s.copy_jump = !s.copy_jump });
-                        if let Err(err) = storage::save_settings(&updated) { eprintln!("保存复制跳转失败：{err}"); }
+                        if let Err(err) = clip_store::settings::save_settings(&updated) { eprintln!("保存复制跳转失败：{err}"); }
                     }).into_any_element()
                 } else {
                     super::super::widgets::switch_track("copy-jump", settings.copy_jump, palette, false).into_any_element()
@@ -78,7 +77,7 @@ impl SettingsView {
                 let updated = app_state::update(cx, move |settings| {
                     settings.image_compress = value;
                 });
-                if let Err(err) = storage::save_settings(&updated) {
+                if let Err(err) = clip_store::settings::save_settings(&updated) {
                     eprintln!("保存图片压缩档位失败：{err}");
                 }
                 // 不需要手动重绘：上面那次全局广播会让设置窗跟着刷。

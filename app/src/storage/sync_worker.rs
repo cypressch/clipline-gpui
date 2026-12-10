@@ -1,5 +1,6 @@
 //! WebDAV 后台轮询：只连接已登记的目录，实际断点由同步游标和密文块保存。
 
+use crate::storage::db::sync::SyncDbExt as _;
 use std::{
     path::Path,
     sync::Mutex,
@@ -10,14 +11,21 @@ use std::{
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use super::{
-    SyncChunkSize, db,
-    sync_activity::{
-        Failure, ManualDav, Round, Transport, is_paused, set_dav_badge, set_manual_dav,
-    },
-    sync_dav::{Endpoint, Error as DavError, LogError, RUN},
-    sync_secret::{self, Slot},
-};
+use clip_store::settings::SyncChunkSize;
+use clip_store::db;
+use super::sync_activity::Failure;
+use super::sync_activity::ManualDav;
+use super::sync_activity::Round;
+use super::sync_activity::Transport;
+use super::sync_activity::is_paused;
+use super::sync_activity::set_dav_badge;
+use super::sync_activity::set_manual_dav;
+use super::sync_dav::Endpoint;
+use super::sync_dav::Error as DavError;
+use super::sync_dav::LogError;
+use super::sync_dav::RUN;
+use super::sync_secret;
+use super::sync_secret::Slot;
 
 struct Worker {
     thread: thread::Thread,
@@ -51,7 +59,7 @@ fn enqueue(slot: &mut Option<ManualRequest>, id: u64, namespace: String) -> bool
 }
 
 pub(crate) fn registered_for_push() -> bool {
-    load_config(&super::data_dir()).ok().is_some_and(|cfg| {
+    load_config(&clip_store::paths::data_dir()).ok().is_some_and(|cfg| {
         db::with(|db| db.dav_sync_state(&cfg.namespace))
             .and_then(Result::ok)
             .is_some_and(|state| state.3 != "pull")
@@ -59,7 +67,7 @@ pub(crate) fn registered_for_push() -> bool {
 }
 
 pub(crate) fn queue_card(id: u64) -> bool {
-    let Ok(cfg) = load_config(&super::data_dir()) else {
+    let Ok(cfg) = load_config(&clip_store::paths::data_dir()) else {
         return false;
     };
     let Ok(mut worker) = WORKER.lock() else {
@@ -128,7 +136,7 @@ pub(crate) type SyncDraft = [Zeroizing<String>; DRAFT_FIELDS];
 type DavDraft = [Zeroizing<String>; 3];
 
 pub(crate) fn save_form_draft(fields: [&str; DRAFT_FIELDS]) -> Result<(), &'static str> {
-    save_form_at(&super::data_dir(), fields)
+    save_form_at(&clip_store::paths::data_dir(), fields)
 }
 
 fn save_form_at(root: &Path, fields: [&str; DRAFT_FIELDS]) -> Result<(), &'static str> {
@@ -137,7 +145,7 @@ fn save_form_at(root: &Path, fields: [&str; DRAFT_FIELDS]) -> Result<(), &'stati
 }
 
 pub(crate) fn form_draft(device_name: &str) -> Result<SyncDraft, &'static str> {
-    form_at(&super::data_dir(), device_name)
+    form_at(&clip_store::paths::data_dir(), device_name)
 }
 
 fn form_at(root: &Path, device_name: &str) -> Result<SyncDraft, &'static str> {
@@ -192,7 +200,7 @@ pub(crate) fn test_connection(
     sync_password: &str,
 ) -> Result<ProbeResult, &'static str> {
     test_at(
-        &super::data_dir(),
+        &clip_store::paths::data_dir(),
         [endpoint, account, app_password],
         sync_password,
     )
@@ -234,7 +242,7 @@ pub(crate) fn configure(
         app_password: &'a str,
         sync_password: &'a str,
     }
-    let root = super::data_dir();
+    let root = clip_store::paths::data_dir();
     save_draft(&root, [endpoint, account, app_password])?;
     if sync_password.len() > 1024 || sync_password.chars().count() < 8 {
         return Err("登记同步目录需要至少 8 个字符的同步口令");
@@ -272,7 +280,7 @@ pub(crate) fn configure(
     })
     .ok_or("无法打开本机数据库")?
     .map_err(|_| "无法保存 WebDAV 配置")?;
-    crate::clipboard::reload_from_disk();
+    clip_store::hooks::reload_from_disk();
     drop(_run);
     nudge();
     Ok(())
@@ -334,7 +342,7 @@ pub(super) fn refresh_dav_badge(root: &Path) {
 }
 
 fn run() {
-    let root = super::data_dir();
+    let root = clip_store::paths::data_dir();
     if let Ok(_run) = RUN.lock() {
         refresh_dav_badge(&root);
     }
@@ -411,7 +419,7 @@ fn finish_manual(request: &ManualRequest, result: Result<bool, &'static str>) {
 }
 
 pub(crate) fn transfer(operation: Transfer, size: SyncChunkSize) -> Result<bool, &'static str> {
-    run_round(&super::data_dir(), operation, Some(size))
+    run_round(&clip_store::paths::data_dir(), operation, Some(size))
 }
 
 #[derive(Clone, Copy)]
@@ -421,7 +429,7 @@ pub(crate) enum RoundStatus {
 }
 
 pub(crate) fn configured_target() -> Option<(String, Option<RoundStatus>)> {
-    let config = load_config(&super::data_dir()).ok()?;
+    let config = load_config(&clip_store::paths::data_dir()).ok()?;
     // 地址也用于「打开云端」，只允许原有的 HTTPS 端点约束。
     Endpoint::parse(&config.endpoint).ok()?;
     let status = db::with(|db| {
@@ -453,7 +461,7 @@ mod tests {
         let mut pending = None;
         assert!(enqueue(&mut pending, 42, "folder".into()));
         assert!(run.try_lock().is_err());
-        let mut db = db::Db::open_at(Path::new(":memory:")).unwrap();
+        let mut db = crate::storage::open_sync_test_db(Path::new(":memory:")).unwrap();
         db.select_dav_root("folder", || Ok(())).unwrap();
         let mut card = clip_core::model::ClipItem::fresh(
             42,
@@ -644,7 +652,7 @@ fn run_round_locked(
             if state.3 == "pull" {
                 return Err(rusqlite::Error::InvalidQuery);
             }
-            super::prepare_sync_journal(db)?;
+            crate::storage::db::sync::prepare_sync_journal(db)?;
             Some(db.dav_card_seq(request.id)?)
         } else {
             None

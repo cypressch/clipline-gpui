@@ -472,7 +472,7 @@ impl LineView {
                         let value = (i32::from(previous) + steps).clamp(i32::from(card_scale::MIN), i32::from(card_scale::MAX)) as u8;
                         if value != previous {
                             let settings = app_state::update(cx, |settings| settings.card_scale = value);
-                            let _ = crate::storage::save_settings(&settings);
+                            let _ = clip_store::settings::save_settings(&settings);
                         }
                     });
                 }
@@ -593,7 +593,7 @@ impl LineView {
             page_size: 8,
             layout_scale: card_scale::percent(),
             preview: None,
-            images: peekimg::ImageCache::new(peekimg::DEFAULT_BUDGET),
+            images: peekimg::ImageCache::new(clip_store::IMAGE_CACHE_BUDGET),
             preview_bounds: None,
             preview_at: None,
             preview_closing: None,

@@ -13,7 +13,7 @@ use super::{Db, now_ms};
 use clip_core::model::{ClipItem, Kind, content_hash, preview};
 
 /// 列表摘要保留的字符数：卡片最多显示 24 字，留 160 足够覆盖预览标题。
-pub(super) const PREVIEW_CHARS: usize = 160;
+pub const PREVIEW_CHARS: usize = 160;
 
 impl Db {
     /// 插入一条卡片（id 由调用方给，uid 空着就补一个），顺带写文件路径与备注。
@@ -129,7 +129,7 @@ impl Db {
 
     /// 读出全部存活卡片（新的在前），并补上文件路径、备注与图片路径。
     pub fn load_items(&self) -> Vec<ClipItem> {
-        self.load_items_in(&crate::storage::data_dir())
+        self.load_items_in(&crate::paths::data_dir())
     }
 
     /// 装载「索引层」：**只取摘要，不取全文**。
@@ -144,8 +144,8 @@ impl Db {
         let assets = self.asset_paths();
         let apps = self.source_apps();
 
-        let card_head = super::sync::head_filter("item", "i.uid");
-        let image_head = super::sync::head_filter("image", "i.uid");
+        let card_head = super::journal::head_filter("item", "i.uid");
+        let image_head = super::journal::head_filter("image", "i.uid");
         let Ok(mut statement) = self.conn.prepare(
             &format!("WITH dav AS MATERIALIZED (
                 SELECT d.device_uid, COALESCE(c.push_seq, 0) AS push_seq
@@ -422,7 +422,7 @@ impl Db {
         }
     }
 
-    pub(in crate::storage) fn file_cards(&self) -> Result<Vec<(u64, String)>> {
+    pub fn file_cards(&self) -> Result<Vec<(u64, String)>> {
         Self::file_cards_in(&self.conn)
     }
 
@@ -432,10 +432,7 @@ impl Db {
             .collect()
     }
 
-    pub(in crate::storage) fn delete_file_cards(
-        &mut self,
-        expected: &[(u64, String)],
-    ) -> Result<bool> {
+    pub fn delete_file_cards(&mut self, expected: &[(u64, String)]) -> Result<bool> {
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -753,8 +750,8 @@ fn content_hash_for_id(db: &Db, id: u64, text: &str) -> u64 {
 #[cfg(test)]
 mod item_tests {
     use super::*;
-    use crate::storage::db::asset::AssetKind;
-    use crate::storage::db::asset::NewAsset;
+    use crate::db::asset::AssetKind;
+    use crate::db::asset::NewAsset;
 
     /// 每个用例一个临时目录，库文件与图片都落在里面。
     fn temp_db(name: &str) -> (PathBuf, Db) {
@@ -777,30 +774,6 @@ mod item_tests {
             None,
             None,
         )
-    }
-
-    #[test]
-    fn dav_card_badge_tracks_confirmed_version_and_selected_root() {
-        let (root, mut db) = temp_db("dav-card-badge");
-        db.start_sync_journal().unwrap();
-        let mut card = text_item(1, "first", 1);
-        db.insert_item(&mut card, "first").unwrap();
-        let synced = |db: &Db| db.load_items_in(&root)[0].dav_synced;
-        assert!(!synced(&db));
-        db.select_dav_root("first", || Ok(())).unwrap();
-        let (target, _, _, _) = db.dav_sync_state("first").unwrap();
-        assert!(!synced(&db));
-        let seq = |db: &Db| db.conn.query_row("SELECT max(seq) FROM sync_change", [], |r| r.get(0)).unwrap();
-        assert!(db.confirm_sync_push(target, seq(&db)).unwrap());
-        assert!(synced(&db));
-        db.select_dav_root("other", || Ok(())).unwrap();
-        assert!(!synced(&db));
-        db.select_dav_root("first", || Ok(())).unwrap();
-        assert!(synced(&db));
-        db.update_text(1, "second").unwrap();
-        assert!(!synced(&db));
-        assert!(db.confirm_sync_push(target, seq(&db)).unwrap());
-        assert!(synced(&db));
     }
 
     /// 插入后能原样读回来（含 id / uid / 正文 / 时间）。

@@ -268,7 +268,7 @@ impl Render for MigrationView {
                 ),
             },
         };
-        let new_dir = crate::storage::data_dir().display().to_string();
+        let new_dir = clip_store::paths::data_dir().display().to_string();
 
         let mut body = div()
             .flex()
@@ -452,7 +452,7 @@ impl MigrationView {
             Ok(report) => {
                 // 导入后立刻重载内存列表并广播设置，绳子窗口 300ms 内自动刷新。
                 crate::clipboard::reload_from_disk();
-                let (settings, warning) = crate::storage::load_settings();
+                let (settings, warning) = clip_store::settings::load_settings();
                 if let Some(warning) = warning {
                     eprintln!("导入后读取设置警告：{warning}");
                 }

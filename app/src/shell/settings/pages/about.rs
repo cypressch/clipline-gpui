@@ -2,18 +2,14 @@
 
 use crate::shell::theme::rs;
 use super::super::widgets::{ActionTone, button, button_ghost, paper_action, segmented};
-use crate::{
-    platform::{
-        shell_open,
-        update::{self as net, Frequency},
-    },
-    shell::{
-        i18n::Lang,
-        theme::{self, Palette},
-        update::{self, State},
-    },
-    storage,
-};
+use crate::platform::shell_open;
+use crate::platform::update::self as net;
+use clip_store::settings::Frequency;
+use crate::shell::i18n::Lang;
+use crate::shell::theme;
+use crate::shell::theme::Palette;
+use crate::shell::update;
+use crate::shell::update::State;
 use clip_core::version;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -223,7 +219,7 @@ fn secondary_button(
 
 pub(in crate::shell::settings) fn render(
     content: Div,
-    s: &storage::Settings,
+    s: &clip_store::settings::Settings,
     lang: Lang,
     p: Palette,
     cx: &App,
@@ -266,7 +262,7 @@ pub(in crate::shell::settings) fn render(
         .when(!busy, |d| d.hover(move |s| {
             s.bg(p.card.blend(theme::with_alpha(p.accent, 116)))
         }).on_click(|_, _, cx| update::check(cx, true)));
-    let path = storage::data_dir();
+    let path = clip_store::paths::data_dir();
     let version_card = row()
         .gap(px(18.))
         .px(px(20.))
@@ -645,7 +641,7 @@ pub(in crate::shell::settings) fn render(
     ), 11., 18., p).mt(px(10.)));
 
     let path_text = path.display().to_string();
-    let log = storage::log_dir().join("clipline.log");
+    let log = clip_store::paths::log_dir().join("clipline.log");
     let help = section()
         .child(title(tr("数据与帮助", "Data and help")))
         .child(help_row(

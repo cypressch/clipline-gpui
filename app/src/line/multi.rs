@@ -3,12 +3,12 @@ use crate::shell::{
     i18n::{Lang, t},
     settings::{self, SyncTab},
 };
-use crate::storage::{
-    SyncSettings,
-    sync_activity::{self, Transport},
-    sync_lan_service::{Peer, Presence},
-    timefmt,
-};
+use clip_store::settings::SyncSettings;
+use crate::storage::sync_activity;
+use crate::storage::sync_activity::Transport;
+use crate::storage::sync_lan_service::Peer;
+use crate::storage::sync_lan_service::Presence;
+use crate::storage::timefmt;
 use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

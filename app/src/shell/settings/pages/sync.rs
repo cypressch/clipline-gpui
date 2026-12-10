@@ -1,5 +1,7 @@
 //! 数据同步：按设计稿分节，未接通的能力不显示为可用。
 
+use crate::storage::db::sync::incoming::ConflictDbExt as _;
+use crate::storage::db::sync::SyncDbExt as _;
 use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
     prelude::FluentBuilder,
@@ -11,20 +13,27 @@ use super::super::{
     SettingsView,
     widgets::{ActionTone, paper_action, rope_slider_labeled, switch_track},
 };
-use crate::{
-    shell::{
-        app_state,
-        i18n::Lang,
-        theme::{self, Palette},
-    },
-    storage::{
-        self, SyncChunkSize, SyncSettings,
-        db::ConflictChoice,
-        sync_activity::{self, Outcome, Phase, Progress, Transport},
-        sync_lan_service::{self as lan, PairFailure, PairJob, PairState},
-        sync_worker::{self, ProbeResult, RoundStatus, Transfer},
-    },
-};
+use crate::shell::app_state;
+use crate::shell::i18n::Lang;
+use crate::shell::theme;
+use crate::shell::theme::Palette;
+use crate::storage;
+use clip_store::settings::SyncChunkSize;
+use clip_store::settings::SyncSettings;
+use crate::storage::db::sync::incoming::ConflictChoice;
+use crate::storage::sync_activity;
+use crate::storage::sync_activity::Outcome;
+use crate::storage::sync_activity::Phase;
+use crate::storage::sync_activity::Progress;
+use crate::storage::sync_activity::Transport;
+use crate::storage::sync_lan_service::self as lan;
+use crate::storage::sync_lan_service::PairFailure;
+use crate::storage::sync_lan_service::PairJob;
+use crate::storage::sync_lan_service::PairState;
+use crate::storage::sync_worker;
+use crate::storage::sync_worker::ProbeResult;
+use crate::storage::sync_worker::RoundStatus;
+use crate::storage::sync_worker::Transfer;
 
 #[derive(Default)]
 pub(crate) struct SyncPage {
@@ -49,7 +58,7 @@ pub(crate) struct SyncPage {
     activity: Option<sync_activity::Snapshot>,
     acknowledged: bool,
     conflicts: Option<u64>,
-    review: Option<Result<Option<storage::db::ConflictPreview>, ()>>,
+    review: Option<Result<Option<crate::storage::db::sync::ConflictPreview>, ()>>,
     review_loading: bool,
     review_choice: Option<ConflictChoice>,
     review_notice: Option<bool>,
@@ -150,7 +159,7 @@ pub(crate) fn device_icon(p: Palette, name: &str, side: f32) -> Div {
 }
 
 fn pending_conflicts() -> Option<u64> {
-    storage::db::with(|db| db.pending_sync_conflicts())?.ok()
+    clip_store::db::with(|db| db.pending_sync_conflicts())?.ok()
 }
 
 // 滑杆按实际 MB 标尺绘制，落点吸附到最近的协议档位。
@@ -1784,7 +1793,7 @@ impl SettingsView {
             let (ok, count, next) = cx
                 .background_executor()
                 .spawn(async move {
-                    let result = storage::db::with(|db| {
+                    let result = clip_store::db::with(|db| {
                         let ok = db.resolve_sync_conflict(id, choice).is_ok();
                         (
                             ok,
@@ -1826,7 +1835,7 @@ impl SettingsView {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    storage::db::with(|db| db.next_sync_conflict(after))
+                    clip_store::db::with(|db| db.next_sync_conflict(after))
                         .ok_or(())?
                         .map_err(|_| ())
                 })
@@ -1880,9 +1889,9 @@ impl SettingsView {
         lang: Lang,
         cx: &mut Context<Self>,
     ) -> bool {
-        let mut saved = storage::load_settings().0;
+        let mut saved = clip_store::settings::load_settings().0;
         saved.sync = options.clone();
-        match storage::save_settings(&saved) {
+        match clip_store::settings::save_settings(&saved) {
             Ok(()) => {
                 app_state::update(cx, |settings| settings.sync = options);
                 self.sync.status = None;

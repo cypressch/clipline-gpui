@@ -1,6 +1,6 @@
 //! 按字段同步设置；每个字段拥有独立版本链，不序列化完整设置。
 
-use super::Settings;
+use clip_store::settings::Settings;
 use serde::{Deserialize, Serialize};
 
 macro_rules! fields {
@@ -47,7 +47,7 @@ fields! {
     NotifyResult(bool) => "notify-result", notify_result, |_| true;
     NotifyError(bool) => "notify-error", notify_error, |_| true;
     RetentionDays(u32) => "retention-days", retention_days, |n| [0, 7, 14, 30, 90, 180].contains(n);
-    MaxItems(u32) => "max-items", max_items, |n: &u32| *n == 0 || (super::MAX_ITEMS_MIN..=super::MAX_ITEMS_MAX).contains(n);
+    MaxItems(u32) => "max-items", max_items, |n: &u32| *n == 0 || (clip_store::settings::MAX_ITEMS_MIN..=clip_store::settings::MAX_ITEMS_MAX).contains(n);
     QuickPaste(bool) => "quick-paste", quick_paste, |_| true;
     QuickPasteMode(String) => "quick-paste-mode", quick_paste_mode, |s: &String| matches!(s.as_str(), "uniform" | "custom");
 }

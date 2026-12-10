@@ -11,6 +11,6 @@ pub(crate) struct FileObject {
 
 impl FileObject {
     pub fn valid(&self) -> bool {
-        self.bytes > 12 && super::sync_crypto::fits_object(self.bytes, super::SyncChunkSize::Mb50)
+        self.bytes > 12 && super::sync_crypto::fits_object(self.bytes, clip_store::settings::SyncChunkSize::Mb50)
     }
 }

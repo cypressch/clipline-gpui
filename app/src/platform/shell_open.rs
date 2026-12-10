@@ -81,7 +81,7 @@ fn decodable_copy(path: &Path) -> Result<std::path::PathBuf, String> {
         return Ok(path.to_path_buf());
     }
     // 名字带内容指纹：同一张图反复打开不必重复解码写盘。
-    let stem = crate::storage::db::asset::sha256_hex(&bytes);
+    let stem = clip_store::db::asset::sha256_hex(&bytes);
     let target = dir.join(format!("{}.png", &stem[..16]));
     if !target.exists() {
         let mut buffer = std::io::Cursor::new(Vec::new());

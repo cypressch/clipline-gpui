@@ -7,8 +7,7 @@ use crate::shell::i18n::{self, Lang};
 use crate::shell::settings::SettingsView;
 use crate::shell::settings::widgets::{ActionTone, paper_action, rope_slider, row, row_desc, row_desc_with_hint, segmented, switch_track};
 use crate::shell::theme::{self, Palette, ThemeId};
-use crate::storage;
-use crate::storage::Settings;
+use clip_store::settings::Settings;
 
 impl SettingsView {
     /// look 页。
@@ -158,7 +157,7 @@ impl SettingsView {
                     )
                     .on_click(cx.listener(move |_, _, _, cx| {
                         let updated = app_state::set_theme(cx, theme);
-                        if let Err(err) = storage::save_settings(&updated) {
+                        if let Err(err) = clip_store::settings::save_settings(&updated) {
                             eprintln!("保存主题失败：{err}");
                         }
                     })),
@@ -266,7 +265,7 @@ impl SettingsView {
                     .on_click(cx.listener(move |_, _, _, cx| {
                         let key = key.clone();
                         let updated = app_state::update(cx, |s| s.clip_style = key);
-                        if let Err(err) = storage::save_settings(&updated) {
+                        if let Err(err) = clip_store::settings::save_settings(&updated) {
                             eprintln!("保存夹子款式失败：{err}");
                         }
                     })),
@@ -322,7 +321,7 @@ impl SettingsView {
                     )
                     .on_click(cx.listener(move |_, _, _, cx| {
                         let updated = app_state::update(cx, |s| s.accent = key_owned.clone());
-                        let _ = storage::save_settings(&updated);
+                        let _ = clip_store::settings::save_settings(&updated);
                         crate::platform::tray::refresh_icon(&updated.accent);
                     })),
             );
@@ -375,7 +374,7 @@ impl SettingsView {
                     )
                     .on_click(cx.listener(move |_, _, _, cx| {
                         let updated = app_state::update(cx, |s| s.accent = key.clone());
-                        let _ = storage::save_settings(&updated);
+                        let _ = clip_store::settings::save_settings(&updated);
                         crate::platform::tray::refresh_icon(&updated.accent);
                     })),
             );
@@ -438,7 +437,7 @@ impl SettingsView {
             palette,
             std::rc::Rc::new(|value, _window, cx| {
                 let updated = app_state::update(cx, |s| s.font_scale = value);
-                let _ = storage::save_settings(&updated);
+                let _ = clip_store::settings::save_settings(&updated);
             }),
         );
         let radius_label = if matches!(lang, Lang::Zh) {
@@ -459,7 +458,7 @@ impl SettingsView {
             palette,
             std::rc::Rc::new(|value, _window, cx| {
                 let updated = app_state::update(cx, |s| s.radius_scale = value);
-                let _ = storage::save_settings(&updated);
+                let _ = clip_store::settings::save_settings(&updated);
             }),
         );
         // 偶发阵风开关：总闸（减少动效）开着时只画轨道、不挂点击。
@@ -470,7 +469,7 @@ impl SettingsView {
             gust_switch.on_click(cx.listener(|this, _, _, cx| {
                 let on = !app_state::read(cx).settings.wind_gusts;
                 let updated = app_state::update(cx, |s| s.wind_gusts = on);
-                let _ = storage::save_settings(&updated);
+                let _ = clip_store::settings::save_settings(&updated);
                 this.status = None;
                 cx.notify();
             }))
@@ -539,7 +538,7 @@ impl SettingsView {
                     cx.listener(|this, _, _, cx| {
                         let on = !app_state::read(cx).settings.reduced_motion;
                         let updated = app_state::update(cx, |s| s.reduced_motion = on);
-                        let _ = storage::save_settings(&updated);
+                        let _ = clip_store::settings::save_settings(&updated);
                         this.status = None;
                         cx.notify();
                     }),
@@ -562,7 +561,7 @@ impl SettingsView {
             settings.category_card_style.clone(),
             |value, _window, cx| {
                 let updated = app_state::update(cx, |s| s.category_card_style = value);
-                let _ = storage::save_settings(&updated);
+                let _ = clip_store::settings::save_settings(&updated);
             },
         );
         let note_style = segmented(
@@ -576,7 +575,7 @@ impl SettingsView {
                 .into(),
             |value, _window, cx| {
                 let updated = app_state::update(cx, |s| s.note_card_style = value);
-                let _ = storage::save_settings(&updated);
+                let _ = clip_store::settings::save_settings(&updated);
             },
         );
         content = content

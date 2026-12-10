@@ -7,8 +7,7 @@ use crate::shell::i18n::{self, Lang};
 use crate::shell::settings::SettingsView;
 use crate::shell::settings::widgets::{rope_slider, row_desc, segmented, switch};
 use crate::shell::theme::Palette;
-use crate::storage;
-use crate::storage::Settings;
+use clip_store::settings::Settings;
 
 impl SettingsView {
     /// general 页。
@@ -30,7 +29,7 @@ impl SettingsView {
             settings.lang.clone(),
             |value, _window, cx| {
                 let updated = app_state::update(cx, |settings| settings.lang = value);
-                if let Err(err) = storage::save_settings(&updated) {
+                if let Err(err) = clip_store::settings::save_settings(&updated) {
                     eprintln!("保存语言失败：{err}");
                 }
             },
@@ -44,7 +43,7 @@ impl SettingsView {
             settings.line_display.clone(),
             |value, _window, cx| {
                 let updated = app_state::update(cx, |settings| settings.line_display = value);
-                if let Err(err) = storage::save_settings(&updated) {
+                if let Err(err) = clip_store::settings::save_settings(&updated) {
                     eprintln!("保存晾衣绳位置失败：{err}");
                 }
             },
@@ -60,7 +59,7 @@ impl SettingsView {
             settings.animation_fps,
             |value, _, cx| {
                 let updated = app_state::update(cx, |s| s.animation_fps = value);
-                if let Err(err) = storage::save_settings(&updated) {
+                if let Err(err) = clip_store::settings::save_settings(&updated) {
                     eprintln!("保存动画帧率失败：{err}");
                 }
             },
@@ -74,7 +73,7 @@ impl SettingsView {
             palette,
             std::rc::Rc::new(|value, _window, cx| {
                 let updated = app_state::update(cx, |s| s.dock_opacity = value);
-                let _ = storage::save_settings(&updated);
+                let _ = clip_store::settings::save_settings(&updated);
             }),
         );
         use clip_core::scale;
@@ -82,7 +81,7 @@ impl SettingsView {
             let value = value.clamp(scale::MIN, scale::MAX);
             if app_state::read(cx).settings.card_scale != value {
                 let updated = app_state::update(cx, |s| s.card_scale = value);
-                let _ = storage::save_settings(&updated);
+                let _ = clip_store::settings::save_settings(&updated);
             }
         };
         let percent = settings.card_scale;

@@ -1,14 +1,14 @@
 //! 同步日志块：从已固定的版本打包，密文与发送设备和起始水位绑定。
 #![allow(dead_code)]
 
-use super::{
-    SyncChunkSize,
-    db::{
-        Db,
-        sync::{Change, JournalRow},
-    },
-    sync_crypto::{self, Keys, Kind},
-};
+use crate::storage::db::sync::SyncDbExt as _;
+use clip_store::settings::SyncChunkSize;
+use clip_store::db::Db;
+use crate::storage::db::sync::Change;
+use crate::storage::db::sync::JournalRow;
+use super::sync_crypto;
+use super::sync_crypto::Keys;
+use super::sync_crypto::Kind;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -113,9 +113,9 @@ impl Batch {
     }
 
     /// 返回可发送的连续前缀，不得跨过尚未支持的记录。
-    pub(super) fn supported_prefix(mut self) -> Result<Self, super::db::sync::incoming::Error> {
+    pub(super) fn supported_prefix(mut self) -> Result<Self, crate::storage::db::sync::incoming::Error> {
         for (index, change) in self.changes.iter().enumerate() {
-            if let Err(error) = super::db::sync::incoming::validate_payload(change) {
+            if let Err(error) = crate::storage::db::sync::incoming::validate_payload(change) {
                 if index == 0 {
                     return Err(error);
                 }

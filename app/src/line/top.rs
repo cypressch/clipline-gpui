@@ -14,7 +14,7 @@ impl LineView {
         self.set_top_collapsed(!self.top_collapsed, cx);
         let collapsed = self.top_collapsed;
         let updated = app_state::update(cx, |settings| settings.top_collapsed = collapsed);
-        if let Err(err) = crate::storage::save_settings(&updated) {
+        if let Err(err) = clip_store::settings::save_settings(&updated) {
             eprintln!("保存置顶展开状态失败：{err}");
         }
     }

@@ -16,7 +16,7 @@ pub const PEG: &str = "peg";
 /// 扫描两级目录，不进入子目录和符号链接；存储完整文件名以区别同干名的格式。
 pub fn scan() -> BTreeMap<String, PathBuf> {
     let mut files = BTreeMap::new();
-    let local = crate::storage::data_dir().join("sound");
+    let local = clip_store::paths::data_dir().join("sound");
     let portable = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.join("sound")));
@@ -53,7 +53,7 @@ pub enum Cue {
 
 impl Cue {
     /// 音效开关、选择和音量都从同一个设置快照读取。
-    pub fn prefs(self, s: &crate::storage::Settings) -> (bool, &str, u8) {
+    pub fn prefs(self, s: &clip_store::settings::Settings) -> (bool, &str, u8) {
         match self {
             Self::Startup => (s.sound_startup, &s.sound_startup_file, 60),
             Self::Copy => (s.sound_copy, &s.sound_copy_file, s.sound_copy_volume),

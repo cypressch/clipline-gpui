@@ -19,8 +19,8 @@ use serde::Deserialize;
 
 use clip_core::model::{ClipItem, Kind};
 use clip_core::model::content_hash;
-use crate::storage::db::asset::AssetKind;
-use crate::storage::{self, Settings};
+use clip_store::db::asset::AssetKind;
+use clip_store::settings::Settings;
 
 /// 导入冲突策略。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,7 +146,7 @@ fn resolve_old_data_dir(root: &Path) -> PathBuf {
 
 /// 迁移状态文件路径（落在新数据目录下）。
 fn state_path() -> PathBuf {
-    storage::data_dir().join(".migrate.json")
+    clip_store::paths::data_dir().join(".migrate.json")
 }
 
 /// 旧版是否存在可迁移内容。
@@ -172,7 +172,7 @@ pub fn prompt_skipped() -> bool {
 
 /// 标记以后不再提示（导入成功后也用它，避免反复弹窗）。
 pub fn mark_skipped() {
-    let directory = storage::data_dir();
+    let directory = clip_store::paths::data_dir();
     let _ = std::fs::create_dir_all(&directory);
     let _ = std::fs::write(state_path(), r#"{"skip_prompt":true}"#);
 }
@@ -213,8 +213,8 @@ pub fn import(conflict: Conflict, legacy_file: Option<PathBuf>) -> Result<Report
     let mut report = Report::default();
     if has_old_data() {
         if let Some(root) = old_dir() {
-            let target = storage::data_dir();
-            let one = crate::storage::db::with(|db| import_into(db, &root, &target, conflict))
+            let target = clip_store::paths::data_dir();
+            let one = clip_store::db::with(|db| import_into(db, &root, &target, conflict))
                 .ok_or("数据库不可用")??;
             report.settings_written |= one.settings_written;
             report.items_added += one.items_added;
@@ -262,16 +262,16 @@ pub fn import_file(conflict: Conflict, file: &Path) -> Result<Report, String> {
     if data.clips.is_empty() {
         return Err("这个 data.json 里没有卡片".to_string());
     }
-    let new_root = storage::data_dir();
+    let new_root = clip_store::paths::data_dir();
     std::fs::create_dir_all(&new_root).map_err(|err| format!("创建新目录失败：{err}"))?;
     let old_data_dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut report = Report::default();
-    crate::storage::db::with(|db| {
+    clip_store::db::with(|db| {
         merge_clips(db, &data.clips, &old_data_dir, &new_root, conflict, &mut report)
     })
     .ok_or("数据库不可用")??;
     // 留底：改名不删，随时能退回去。用户自选的文件就落在它自己那个目录里。
-    let stamp = crate::storage::timefmt::day_and_time(crate::storage::db::now_ms());
+    let stamp = crate::storage::timefmt::day_and_time(clip_store::db::now_ms());
     let safe_stamp = stamp.replace([' ', ':', '/', '\\'], "-");
     let name = file
         .file_name()
@@ -288,14 +288,14 @@ pub fn import_file(conflict: Conflict, file: &Path) -> Result<Report, String> {
 /// 单测里新目录是临时目录，所以自己开一个库；真实导入走 `import_into` 的共享连接。
 #[cfg(test)]
 pub fn import_from(old_root: &Path, new_root: &Path, conflict: Conflict) -> Result<Report, String> {
-    let mut db = crate::storage::db::Db::open_at(&new_root.join("clipline.sqlite3"))
+    let mut db = clip_store::db::Db::open_at(&new_root.join("clipline.sqlite3"))
         .map_err(|err| format!("打开目标库失败：{err}"))?;
     import_into(&mut db, old_root, new_root, conflict)
 }
 
 /// 用已经打开的库执行导入（真实路径与单测共用这段逻辑）。
 pub fn import_into(
-    db: &mut crate::storage::db::Db,
+    db: &mut clip_store::db::Db,
     old_root: &Path,
     new_root: &Path,
     conflict: Conflict,
@@ -319,7 +319,7 @@ pub fn import_into(
 /// 自动找到的旧目录与用户手选的一份 `data.json` 共用这一段，
 /// 免得两条路各写一份去重 / 撞号 / 图片落盘逻辑又跑偏。
 fn merge_clips(
-    db: &mut crate::storage::db::Db,
+    db: &mut clip_store::db::Db,
     clips: &[OldClip],
     old_data_dir: &Path,
     new_root: &Path,
@@ -603,7 +603,7 @@ fn map_kind(clip: &OldClip) -> Kind {
 
 /// 把一条旧记录转换成新记录；图片拿不到时返回 None（计入跳过）。
 fn convert_clip(
-    db: &mut crate::storage::db::Db,
+    db: &mut clip_store::db::Db,
     clip: &OldClip,
     old_data_dir: &Path,
     new_root: &Path,
@@ -668,7 +668,7 @@ fn convert_clip(
 
 /// 把旧图片复制/解码到新 images 目录，返回新路径。
 fn import_image(
-    db: &mut crate::storage::db::Db,
+    db: &mut clip_store::db::Db,
     clip: &OldClip,
     old_data_dir: &Path,
     new_root: &Path,
@@ -700,10 +700,10 @@ fn import_image(
         let (width, height) = image::load_from_memory(&bytes)
             .map(|image| (image.width(), image.height()))
             .unwrap_or((0, 0));
-        if let Some(asset) = crate::storage::db::with(|db| {
+        if let Some(asset) = clip_store::db::with(|db| {
             db.store_asset(
                 &root,
-                crate::storage::db::asset::NewAsset {
+                clip_store::db::asset::NewAsset {
                     kind: AssetKind::Image,
                     bucket: "data/images",
                     bytes: &bytes,
@@ -730,7 +730,7 @@ fn import_image(
 
 /// 读文件 → 按内容指纹登记成资源，返回 (新绝对路径, uid)。
 fn import_asset_file(
-    db: &mut crate::storage::db::Db,
+    db: &mut clip_store::db::Db,
     root: &Path,
     source: &Path,
 ) -> Option<(PathBuf, String)> {
@@ -738,7 +738,7 @@ fn import_asset_file(
     let (width, height) = image::image_dimensions(source).unwrap_or((0, 0));
     let asset = db.store_asset(
         root,
-        crate::storage::db::asset::NewAsset {
+        clip_store::db::asset::NewAsset {
             kind: AssetKind::Image,
             bucket: "data/images",
             bytes: &bytes,
@@ -842,7 +842,7 @@ fn read_settings(root: &Path) -> Option<Settings> {
 /// 从临时目录的库读回卡片（只给单测用）。
 #[cfg(test)]
 fn read_items(root: &Path) -> Vec<ClipItem> {
-    let Ok(db) = crate::storage::db::Db::open_at(&root.join("clipline.sqlite3")) else {
+    let Ok(db) = clip_store::db::Db::open_at(&root.join("clipline.sqlite3")) else {
         return Vec::new();
     };
     db.load_items_in(root)
@@ -1009,7 +1009,7 @@ mod tests {
         );
         // 新库里先放一条内容相同的卡片，导入时应该被跳过。
         {
-            let mut seeded = crate::storage::db::Db::open_at(&new.join("clipline.sqlite3")).unwrap();
+            let mut seeded = clip_store::db::Db::open_at(&new.join("clipline.sqlite3")).unwrap();
             let mut item = ClipItem::fresh(
                 1,
                 Kind::Text,

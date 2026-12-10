@@ -107,32 +107,45 @@ fn upgrades_v1_database_to_v2() {
     assert_eq!(icon.as_deref(), Some("icon-code"));
     let icon_refs: i64 = db
         .conn
-        .query_row("SELECT ref_count FROM asset WHERE uid = 'icon-code'", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT ref_count FROM asset WHERE uid = 'icon-code'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(icon_refs, 1, "图标引用口径改为「被几个应用引用」");
 
     // 卡片数据与指针：有来源的两条指向同一应用，没来源的保持 NULL。
     let items = db.load_items_in(&root);
     assert_eq!(items.len(), 3);
-    let with_source: Vec<_> = items.iter().filter(|item| item.source.as_deref() == Some("Code")).collect();
+    let with_source: Vec<_> = items
+        .iter()
+        .filter(|item| item.source.as_deref() == Some("Code"))
+        .collect();
     assert_eq!(with_source.len(), 2);
     assert!(with_source.iter().all(|item| item.source_app_id > 0));
-    assert!(items.iter().any(|item| item.source.is_none() && item.source_app_id == 0));
+    assert!(
+        items
+            .iter()
+            .any(|item| item.source.is_none() && item.source_app_id == 0)
+    );
     // 图标路径能从 asset 还原出来（文件本身不存在也不影响这次断言）。
     assert!(with_source.iter().any(|item| item.source_icon.is_some()));
 
     // 分类：v1 的 uid 映射到新的代理键。
     let category_id: Option<i64> = db
         .conn
-        .query_row("SELECT category_id FROM item WHERE id = 1", [], |row| row.get(0))
+        .query_row("SELECT category_id FROM item WHERE id = 1", [], |row| {
+            row.get(0)
+        })
         .unwrap();
     let id: i64 = db
         .conn
-        .query_row("SELECT id FROM category WHERE uid = 'cat-work'", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT id FROM category WHERE uid = 'cat-work'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     assert_eq!(category_id, Some(id));
     // 留底快照在同一个目录里。

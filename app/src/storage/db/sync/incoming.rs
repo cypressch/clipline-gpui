@@ -2,14 +2,19 @@
 #![allow(dead_code)]
 
 use super::Change;
+use super::SyncDbExt as _;
+use crate::storage::sync_batch::Batch;
+use crate::storage::sync_batch::valid_device;
 use crate::storage::sync_files::FileObject;
 use crate::storage::sync_object::ImageObject;
-use crate::storage::{
-    db::{Db, item::PREVIEW_CHARS, new_uid, now_ms},
-    sync_batch::{Batch, valid_device},
-};
 use base64::Engine as _;
 use clip_core::model::{Kind, content_hash, preview};
+use clip_store::db::Db;
+use clip_store::db::item::PREVIEW_CHARS;
+use clip_store::db::journal::card_streams;
+use clip_store::db::journal::head_filter;
+use clip_store::db::new_uid;
+use clip_store::db::now_ms;
 use image::ImageDecoder as _;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Deserialize;
@@ -46,17 +51,235 @@ pub(crate) struct Applied {
     pub conflicts: usize,
 }
 
-impl Db {
-    /// 每个对端日志流有独立的设备行；WebDAV 根目录配置行不充当远端日志流。
-    pub(in crate::storage) fn sync_pull_cursor(
-        &self,
+/// 应用端同步操作，复用存储库的写连接。
+pub(in crate::storage) trait IncomingDbExt {
+    fn sync_pull_cursor(&self, target: i64, sender: &str) -> Result<i64, Error>;
+    fn apply_sync_batch(
+        &mut self,
         target: i64,
         sender: &str,
-    ) -> Result<i64, Error> {
-        pull_cursor(&self.conn, target, sender)
+        batch: &Batch,
+    ) -> Result<Applied, Error>;
+    fn apply_sync_batch_with_images(
+        &mut self,
+        target: i64,
+        sender: &str,
+        batch: &Batch,
+        images: &BTreeSet<ImageObject>,
+    ) -> Result<Applied, Error>;
+    fn cards_to_send(&self, ids: &[u64]) -> Result<Vec<SentCard>, Error>;
+    fn receive_sent_cards(&mut self, peer: &str, cards: Vec<SentCard>) -> Result<usize, Error>;
+}
+
+/// 应用界面用同一写连接提交冲突裁决。
+pub(crate) trait ConflictDbExt {
+    fn resolve_sync_conflict(&mut self, id: i64, choice: ConflictChoice) -> Result<(), Error>;
+}
+
+impl ConflictDbExt for Db {
+    fn resolve_sync_conflict(&mut self, id: i64, choice: ConflictChoice) -> Result<(), Error> {
+        let root = self.root().to_path_buf();
+        let publish_attachments = self.can_publish_attachments()?;
+        let tx = self.connection().unchecked_transaction()?;
+        let saved: Option<(String, String)> = tx.query_row(
+            "SELECT local_json ->> '$.change_id', remote_json FROM sync_conflict WHERE id = ?1 AND resolved_at IS NULL",
+            [id], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()?;
+        let (local_id, remote) = saved.ok_or(Error::Stale)?;
+        let remote: Change = serde_json::from_str(&remote)?;
+        let uid = card_uid(&tx, &remote.entity, &remote.uid)?;
+        let head = head_filter(&remote.entity, "?2");
+        let local = tx
+            .query_row(
+                &format!(
+                    "SELECT change_id, op, rev, payload, parent_change_id FROM sync_change AS ch
+                WHERE entity = ?1 AND {head} ORDER BY seq DESC LIMIT 1"
+                ),
+                params![remote.entity, uid],
+                |r| {
+                    Ok(Change {
+                        seq: 0,
+                        origin_device: String::new(),
+                        origin_seq: 0,
+                        at: 0,
+                        entity: remote.entity.clone(),
+                        uid: remote.uid.clone(),
+                        change_id: r.get(0)?,
+                        op: r.get(1)?,
+                        rev: r.get(2)?,
+                        payload: r.get(3)?,
+                        parent_change_id: r.get(4)?,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or(Error::Stale)?;
+        if local.change_id != local_id {
+            return Err(Error::Stale);
+        }
+        let (left, left_merge) = decode(&local)?;
+        let (right, right_merge) = decode(&remote)?;
+        if skip_file_change(&tx, &remote)? {
+            return Err(Error::Unsupported);
+        }
+        let attachment_conflict = matches!(remote.entity.as_str(), "image" | "asset")
+            || matches!(&left, Payload::Item(Item { kind: 3 | 4, .. }))
+            || matches!(&right, Payload::Item(Item { kind: 3 | 4, .. }))
+            || (matches!(remote.entity.as_str(), "note" | "top")
+                && tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM item WHERE uid = ?1 AND kind IN (3, 4))",
+                    [&remote.uid],
+                    |row| row.get::<_, bool>(0),
+                )?);
+        let publish_pins: bool =
+            tx.query_row(&format!("SELECT {}", super::PINS_ON), [], |r| r.get(0))?;
+        if (attachment_conflict && !publish_attachments)
+            || (remote.entity == "top" && !publish_pins)
+            || (remote.entity == "note" && !super::notes_scope_enabled(&tx)?)
+        {
+            return Err(Error::Unsupported);
+        }
+        let reference_delete = matches!(remote.entity.as_str(), "image" | "asset")
+            && (local.op == "del" || remote.op == "del");
+        if (!reference_delete && (!left.can_resolve() || !right.can_resolve()))
+            || (local.op == "del" && remote.op == "del")
+        {
+            return Err(Error::Unsupported);
+        }
+        if matches!((&left, &right), (Payload::Asset(a), Payload::Asset(b)) if a.kind != b.kind) {
+            return Err(Error::Unsupported);
+        }
+        let is_picture = matches!(&left, Payload::Item(Item { kind: 3, .. }))
+            || matches!(&right, Payload::Item(Item { kind: 3, .. }));
+        let image_head = if is_picture {
+            Some(image_head(&tx, &uid)?.ok_or(Error::MissingDependency)?)
+        } else {
+            None
+        };
+        if is_picture && has_image_conflict(&tx, &uid)? {
+            return Err(Error::Stale);
+        }
+        if matches!((&left, &right), (Payload::Item(a), Payload::Item(b)) if a.kind != b.kind && (a.kind >= 3 || b.kind >= 3))
+        {
+            return Err(Error::Unsupported);
+        }
+        let left_value = left_merge.map_or(local.payload, |merge| merge.value);
+        let right_value = right_merge.map_or(remote.payload, |merge| merge.value);
+        let mut copy = None;
+        let (op, value, label) = match choice {
+            ConflictChoice::Local => (local.op, left_value, "local"),
+            ConflictChoice::Remote => (remote.op, right_value, "remote"),
+            ConflictChoice::Both => {
+                if !matches!((&left, &right), (Payload::Item(a), Payload::Item(b)) if a.kind < 3 && b.kind < 3)
+                {
+                    return Err(Error::Unsupported);
+                }
+                copy = Some(right_value);
+                (local.op, left_value, "both")
+            }
+            ConflictChoice::MergeNotes => {
+                let (Payload::Note(a), Payload::Note(b)) = (left, right) else {
+                    return Err(Error::Unsupported);
+                };
+                let body = if a.body == b.body {
+                    a.body
+                } else {
+                    format!("{}\n\n{}", a.body, b.body)
+                };
+                (
+                    "put".into(),
+                    serde_json::json!({"body": body}).to_string(),
+                    "notes",
+                )
+            }
+        };
+        // 引用和共享资源的墓碑只允许裁决为保留，不能让现有卡片失去图片。
+        if reference_delete && op == "del" {
+            return Err(Error::Unsupported);
+        }
+        let (seq, device): (i64, String) = tx.query_row(
+            "SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'sync_change'), 0),
+                        COALESCE((SELECT MAX(seq) FROM sync_change), 0)) + 1,
+                 (SELECT value FROM meta WHERE key = 'device_id')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let now = now_ms();
+        let resolution_seq = seq
+            .checked_add(i64::from(copy.is_some()))
+            .ok_or(Error::Invalid)?;
+        let change = Change {
+            seq: resolution_seq,
+            change_id: format!("{device}:{resolution_seq}"),
+            origin_device: device.clone(),
+            origin_seq: resolution_seq,
+            parent_change_id: Some(local_id.clone()),
+            entity: remote.entity,
+            uid,
+            op,
+            rev: local
+                .rev
+                .max(remote.rev)
+                .checked_add(1)
+                .ok_or(Error::Invalid)?,
+            at: now,
+            payload: if remote.origin_device == DIRECT_ORIGIN && remote.origin_seq == 0 {
+                value
+            } else {
+                serde_json::to_string(&Resolution {
+                    other_parent: remote.change_id.clone(),
+                    value,
+                    image_head,
+                })?
+            },
+        };
+        if change.entity == "item" && change.op == "del" && has_child_conflict(&tx, &change.uid)? {
+            return Err(Error::Stale);
+        }
+        if skip_file_change(&tx, &change)? {
+            return Err(Error::Unsupported);
+        }
+        tx.execute("INSERT INTO temp.sync_applying VALUES (1)", [])?;
+        // 副本用独立 UID；先发副本再发裁决，分批时也不会先消掉对端正文。
+        if let Some(value) = copy {
+            let copy = Change {
+                seq,
+                change_id: format!("{device}:{seq}"),
+                origin_device: device,
+                origin_seq: seq,
+                parent_change_id: None,
+                entity: "item".into(),
+                uid: format!("both-{}", new_uid()),
+                op: "put".into(),
+                rev: 1,
+                at: now,
+                payload: value,
+            };
+            write_resolution(&tx, &root, &copy)?;
+        }
+        write_resolution(&tx, &root, &change)?;
+        close_pair(
+            &tx,
+            &change.entity,
+            &change.uid,
+            &local_id,
+            &remote.change_id,
+            now,
+            label,
+        )?;
+        tx.execute("DELETE FROM temp.sync_applying", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+impl IncomingDbExt for Db {
+    /// 每个对端日志流有独立的设备行；WebDAV 根目录配置行不充当远端日志流。
+    fn sync_pull_cursor(&self, target: i64, sender: &str) -> Result<i64, Error> {
+        pull_cursor(self.connection(), target, sender)
     }
 
-    pub(in crate::storage) fn apply_sync_batch(
+    fn apply_sync_batch(
         &mut self,
         target: i64,
         sender: &str,
@@ -65,7 +288,7 @@ impl Db {
         self.apply_sync_batch_with_images(target, sender, batch, &BTreeSet::new())
     }
 
-    pub(in crate::storage) fn apply_sync_batch_with_images(
+    fn apply_sync_batch_with_images(
         &mut self,
         target: i64,
         sender: &str,
@@ -75,7 +298,7 @@ impl Db {
         if !valid_device(sender) || batch.sender() != Some(sender) {
             return Err(Error::Invalid);
         }
-        let tx = self.conn.transaction()?;
+        let tx = self.connection().unchecked_transaction()?;
         if pull_cursor(&tx, target, sender)? != batch.after() {
             return Err(Error::Stale);
         }
@@ -102,7 +325,7 @@ impl Db {
             }
             apply(
                 &tx,
-                &self.root,
+                self.root(),
                 change,
                 &local_device,
                 now,
@@ -121,6 +344,153 @@ impl Db {
         tx.execute("DELETE FROM temp.sync_applying", [])?;
         tx.commit()?;
         Ok(applied)
+    }
+    /// 确认时重检本机版本；裁决、日志和冲突状态一次提交。
+    fn cards_to_send(&self, ids: &[u64]) -> Result<Vec<SentCard>, Error> {
+        if ids.is_empty() || ids.len() > CARD_SEND_LIMIT {
+            return Err(Error::Invalid);
+        }
+        let mut read = self.connection().prepare(&format!(
+            "SELECT i.uid, i.kind, i.text, i.content_hash, i.rev,
+                    CASE WHEN {} THEN (SELECT name FROM source_app WHERE id = i.source_app_id AND deleted_at IS NULL
+                       AND length(trim(name)) BETWEEN 1 AND 255 AND instr(name, '/') = 0
+                       AND instr(name, char(92)) = 0 AND instr(name, char(0)) = 0) END, i.paste_count
+             FROM item i WHERE i.id = ?1 AND i.deleted_at IS NULL AND i.kind BETWEEN 0 AND 2 AND octet_length(i.text) <= ?2",
+            super::SOURCE_ON,
+        ))?;
+        let mut remaining = CARD_SEND_BYTES;
+        ids.iter()
+            .map(|id| {
+                let card = read.query_row(params![*id as i64, remaining as i64], |r| {
+                    Ok(SentCard {
+                        uid: r.get(0)?,
+                        kind: r.get(1)?,
+                        text: r.get(2)?,
+                        content_hash: r.get(3)?,
+                        rev: r.get(4)?,
+                        source: r.get(5)?,
+                        paste_count: r.get(6)?,
+                    })
+                })?;
+                remaining -= card.text.len();
+                Ok(card)
+            })
+            .collect()
+    }
+
+    fn receive_sent_cards(&mut self, peer: &str, cards: Vec<SentCard>) -> Result<usize, Error> {
+        use sha2::{Digest, Sha256};
+        if !valid_device(peer)
+            || cards.is_empty()
+            || cards.len() > CARD_SEND_LIMIT
+            || cards.iter().map(|c| c.text.len()).sum::<usize>() > CARD_SEND_BYTES
+        {
+            return Err(Error::Invalid);
+        }
+        let tx = self.connection().unchecked_transaction()?;
+        let now = now_ms();
+        let mut inserted = 0;
+        for card in cards {
+            if !valid_device(&card.uid) || !(0..=2).contains(&card.kind) {
+                return Err(Error::Invalid);
+            }
+            // 同一设备的同一版正文重发不重复建卡，也不覆盖接收方的后续编辑。
+            let mut hash = Sha256::new();
+            hash.update(format!(
+                "clipline/direct-card/v1/{peer}/{}/{}/",
+                card.uid, card.kind
+            ));
+            hash.update(card.text.as_bytes());
+            let digest = hash.finalize();
+            let uid = format!("sent-{digest:x}");
+            if let (Some(fingerprint), Some(rev)) = (card.content_hash, card.rev) {
+                if rev <= 0
+                    || rev == i64::MAX
+                    || card
+                        .source
+                        .as_ref()
+                        .is_some_and(|s| s.chars().count() > 255 || s.contains(['/', '\\', '\0']))
+                    || card.paste_count.is_some_and(|n| n < 0)
+                {
+                    return Err(Error::Invalid);
+                }
+                let uid_or_alias = card_uid(&tx, "item", &card.uid)?;
+                let local: Option<(i64, i64, String, bool)> = tx
+                    .query_row(
+                        "SELECT kind, rev, text, deleted_at IS NOT NULL FROM item WHERE uid = ?1",
+                        [&uid_or_alias],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    )
+                    .optional()?;
+                if let Some((kind, local_rev, text, deleted)) = local {
+                    if !deleted && rev > local_rev && kind < 3 {
+                        if kind == card.kind && text == card.text {
+                            tx.execute(
+                                "UPDATE item SET rev = ?2 WHERE uid = ?1",
+                                params![uid_or_alias, rev],
+                            )?;
+                        } else if direct_conflict(&tx, &uid_or_alias, &uid, &card, local_rev, now)?
+                        {
+                            inserted += 1;
+                        }
+                    }
+                    continue;
+                }
+                // 哈希只缩小查找范围；仍比较正文，避免碰撞或错误指纹认领别的卡。
+                let same: Option<String> = tx.query_row(
+                    "SELECT uid FROM item WHERE kind = ?1 AND content_hash = ?2 AND text = ?3 AND deleted_at IS NULL
+                     ORDER BY id LIMIT 1",
+                    params![card.kind, fingerprint, card.text], |r| r.get(0),
+                ).optional()?;
+                if let Some(same) = same {
+                    tx.execute("INSERT OR IGNORE INTO sync_card_alias(remote_uid, local_uid) VALUES (?1, ?2)", params![card.uid, same])?;
+                    let source = card
+                        .source
+                        .as_deref()
+                        .and_then(|name| Db::source_app_upsert_at(&tx, name, "", false));
+                    inserted += tx.execute("UPDATE item SET source_app_id = COALESCE(source_app_id, ?2), paste_count = MAX(paste_count, ?3)
+                        WHERE uid = ?1 AND ((source_app_id IS NULL AND ?2 IS NOT NULL) OR paste_count < ?3)",
+                        params![same, source, card.paste_count.unwrap_or(0)])?;
+                    continue;
+                }
+            }
+            let known: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM item WHERE uid = ?1 UNION ALL
+                  SELECT 1 FROM sync_change WHERE entity = 'item' AND uid = ?1)",
+                [&uid],
+                |r| r.get(0),
+            )?;
+            if known {
+                continue;
+            }
+            let item = Payload::Item(Item {
+                kind: card.kind,
+                text: card.text,
+                ts: now,
+                pinned: 0,
+                category_uid: None,
+                paste_count: if card.rev.is_some() {
+                    card.paste_count.unwrap_or(0)
+                } else {
+                    0
+                },
+                files: None,
+                source: if card.rev.is_some() && card.content_hash.is_some() {
+                    card.source.map(|name| Source { name, icon: None })
+                } else {
+                    None
+                },
+            });
+            if item.write(&tx, self.root(), &uid, now, &BTreeSet::new(), None)? {
+                inserted += 1;
+                if let (Some(rev), Some(_)) = (card.rev, card.content_hash) {
+                    tx.execute("UPDATE item SET rev = ?2 WHERE uid = ?1", params![uid, rev])?;
+                    tx.execute("INSERT OR IGNORE INTO sync_card_alias(remote_uid, local_uid) VALUES (?1, ?2)", params![card.uid, uid])?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(inserted)
     }
 }
 
@@ -253,197 +623,17 @@ pub(crate) enum ConflictChoice {
     MergeNotes,
 }
 
-impl Db {
-    /// 确认时重检本机版本；裁决、日志和冲突状态一次提交。
-    pub(crate) fn resolve_sync_conflict(
-        &mut self,
-        id: i64,
-        choice: ConflictChoice,
-    ) -> Result<(), Error> {
-        let root = self.root.clone();
-        let publish_attachments = self.can_publish_attachments()?;
-        let tx = self.conn.transaction()?;
-        let saved: Option<(String, String)> = tx.query_row(
-            "SELECT local_json ->> '$.change_id', remote_json FROM sync_conflict WHERE id = ?1 AND resolved_at IS NULL",
-            [id], |r| Ok((r.get(0)?, r.get(1)?)),
-        ).optional()?;
-        let (local_id, remote) = saved.ok_or(Error::Stale)?;
-        let remote: Change = serde_json::from_str(&remote)?;
-        let uid = card_uid(&tx, &remote.entity, &remote.uid)?;
-        let head = super::head_filter(&remote.entity, "?2");
-        let local = tx.query_row(
-            &format!("SELECT change_id, op, rev, payload, parent_change_id FROM sync_change AS ch
-                WHERE entity = ?1 AND {head} ORDER BY seq DESC LIMIT 1"),
-            params![remote.entity, uid], |r| Ok(Change {
-                seq: 0, origin_device: String::new(), origin_seq: 0, at: 0,
-                entity: remote.entity.clone(), uid: remote.uid.clone(),
-                change_id: r.get(0)?, op: r.get(1)?, rev: r.get(2)?, payload: r.get(3)?, parent_change_id: r.get(4)?,
-            }),
-        ).optional()?.ok_or(Error::Stale)?;
-        if local.change_id != local_id {
-            return Err(Error::Stale);
-        }
-        let (left, left_merge) = decode(&local)?;
-        let (right, right_merge) = decode(&remote)?;
-        if skip_file_change(&tx, &remote)? {
-            return Err(Error::Unsupported);
-        }
-        let attachment_conflict = matches!(remote.entity.as_str(), "image" | "asset")
-            || matches!(&left, Payload::Item(Item { kind: 3 | 4, .. }))
-            || matches!(&right, Payload::Item(Item { kind: 3 | 4, .. }))
-            || (matches!(remote.entity.as_str(), "note" | "top")
-                && tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM item WHERE uid = ?1 AND kind IN (3, 4))",
-                    [&remote.uid],
-                    |row| row.get::<_, bool>(0),
-                )?);
-        let publish_pins: bool =
-            tx.query_row(&format!("SELECT {}", super::PINS_ON), [], |r| r.get(0))?;
-        if (attachment_conflict && !publish_attachments)
-            || (remote.entity == "top" && !publish_pins)
-            || (remote.entity == "note" && !super::notes_scope_enabled(&tx)?)
-        {
-            return Err(Error::Unsupported);
-        }
-        let reference_delete = matches!(remote.entity.as_str(), "image" | "asset")
-            && (local.op == "del" || remote.op == "del");
-        if (!reference_delete && (!left.can_resolve() || !right.can_resolve()))
-            || (local.op == "del" && remote.op == "del")
-        {
-            return Err(Error::Unsupported);
-        }
-        if matches!((&left, &right), (Payload::Asset(a), Payload::Asset(b)) if a.kind != b.kind) {
-            return Err(Error::Unsupported);
-        }
-        let is_picture = matches!(&left, Payload::Item(Item { kind: 3, .. }))
-            || matches!(&right, Payload::Item(Item { kind: 3, .. }));
-        let image_head = if is_picture {
-            Some(image_head(&tx, &uid)?.ok_or(Error::MissingDependency)?)
-        } else {
-            None
-        };
-        if is_picture && has_image_conflict(&tx, &uid)? {
-            return Err(Error::Stale);
-        }
-        if matches!((&left, &right), (Payload::Item(a), Payload::Item(b)) if a.kind != b.kind && (a.kind >= 3 || b.kind >= 3))
-        {
-            return Err(Error::Unsupported);
-        }
-        let left_value = left_merge.map_or(local.payload, |merge| merge.value);
-        let right_value = right_merge.map_or(remote.payload, |merge| merge.value);
-        let mut copy = None;
-        let (op, value, label) = match choice {
-            ConflictChoice::Local => (local.op, left_value, "local"),
-            ConflictChoice::Remote => (remote.op, right_value, "remote"),
-            ConflictChoice::Both => {
-                if !matches!((&left, &right), (Payload::Item(a), Payload::Item(b)) if a.kind < 3 && b.kind < 3)
-                {
-                    return Err(Error::Unsupported);
-                }
-                copy = Some(right_value);
-                (local.op, left_value, "both")
-            }
-            ConflictChoice::MergeNotes => {
-                let (Payload::Note(a), Payload::Note(b)) = (left, right) else {
-                    return Err(Error::Unsupported);
-                };
-                let body = if a.body == b.body {
-                    a.body
-                } else {
-                    format!("{}\n\n{}", a.body, b.body)
-                };
-                (
-                    "put".into(),
-                    serde_json::json!({"body": body}).to_string(),
-                    "notes",
-                )
-            }
-        };
-        // 引用和共享资源的墓碑只允许裁决为保留，不能让现有卡片失去图片。
-        if reference_delete && op == "del" {
-            return Err(Error::Unsupported);
-        }
-        let (seq, device): (i64, String) = tx.query_row(
-            "SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'sync_change'), 0),
-                        COALESCE((SELECT MAX(seq) FROM sync_change), 0)) + 1,
-                 (SELECT value FROM meta WHERE key = 'device_id')",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        let now = now_ms();
-        let resolution_seq = seq
-            .checked_add(i64::from(copy.is_some()))
-            .ok_or(Error::Invalid)?;
-        let change = Change {
-            seq: resolution_seq,
-            change_id: format!("{device}:{resolution_seq}"),
-            origin_device: device.clone(),
-            origin_seq: resolution_seq,
-            parent_change_id: Some(local_id.clone()),
-            entity: remote.entity,
-            uid,
-            op,
-            rev: local
-                .rev
-                .max(remote.rev)
-                .checked_add(1)
-                .ok_or(Error::Invalid)?,
-            at: now,
-            payload: if remote.origin_device == DIRECT_ORIGIN && remote.origin_seq == 0 {
-                value
-            } else {
-                serde_json::to_string(&Resolution {
-                    other_parent: remote.change_id.clone(), value, image_head,
-                })?
-            },
-        };
-        if change.entity == "item" && change.op == "del" && has_child_conflict(&tx, &change.uid)? {
-            return Err(Error::Stale);
-        }
-        if skip_file_change(&tx, &change)? {
-            return Err(Error::Unsupported);
-        }
-        tx.execute("INSERT INTO temp.sync_applying VALUES (1)", [])?;
-        // 副本用独立 UID；先发副本再发裁决，分批时也不会先消掉对端正文。
-        if let Some(value) = copy {
-            let copy = Change {
-                seq,
-                change_id: format!("{device}:{seq}"),
-                origin_device: device,
-                origin_seq: seq,
-                parent_change_id: None,
-                entity: "item".into(),
-                uid: format!("both-{}", new_uid()),
-                op: "put".into(),
-                rev: 1,
-                at: now,
-                payload: value,
-            };
-            write_resolution(&tx, &root, &copy)?;
-        }
-        write_resolution(&tx, &root, &change)?;
-        close_pair(
-            &tx,
-            &change.entity,
-            &change.uid,
-            &local_id,
-            &remote.change_id,
-            now,
-            label,
-        )?;
-        tx.execute("DELETE FROM temp.sync_applying", [])?;
-        tx.commit()?;
-        Ok(())
-    }
-}
-
 fn write_resolution(
     tx: &Transaction<'_>,
     root: &std::path::Path,
     change: &Change,
 ) -> Result<(), Error> {
     // 换到最小分块后，单条记录也必须能发送。
-    if !Batch::fits_alone(change, change.seq - 1, crate::storage::SyncChunkSize::Mb8)? {
+    if !Batch::fits_alone(
+        change,
+        change.seq - 1,
+        clip_store::settings::SyncChunkSize::Mb8,
+    )? {
         return Err(Error::Unsupported);
     }
     let (payload, resolution) = decode(change)?;
@@ -477,18 +667,21 @@ fn matching_card_resolution(
     remote: &Change,
     merge: &Resolution,
 ) -> rusqlite::Result<Option<(String, String, String)>> {
-    let filter = super::head_filter("item", "?1");
+    let filter = head_filter("item", "?1");
     tx.query_row(
-        &format!("SELECT change_id, op, payload FROM sync_change AS ch
+        &format!(
+            "SELECT change_id, op, payload FROM sync_change AS ch
          WHERE entity = 'item' AND {filter}
            AND parent_change_id IN (?2, ?3)
            AND CASE WHEN json_valid(payload) THEN
                (parent_change_id = ?2 AND payload ->> '$.other_parent' = ?3) OR
                (parent_change_id = ?3 AND payload ->> '$.other_parent' = ?2) END
-         ORDER BY seq DESC LIMIT 1"),
+         ORDER BY seq DESC LIMIT 1"
+        ),
         params![uid, remote.parent_change_id, merge.other_parent],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    ).optional()
+    )
+    .optional()
 }
 
 fn reconcile_card_resolution(
@@ -504,8 +697,16 @@ fn reconcile_card_resolution(
 ) -> Result<bool, Error> {
     let (local_id, local_op, local_payload) = local;
     let local: Resolution = serde_json::from_str(&local_payload)?;
-    let local_image = local.image_head.as_deref().map(|id| equivalent_change(tx, id)).transpose()?;
-    let remote_image = merge.image_head.as_deref().map(|id| equivalent_change(tx, id)).transpose()?;
+    let local_image = local
+        .image_head
+        .as_deref()
+        .map(|id| equivalent_change(tx, id))
+        .transpose()?;
+    let remote_image = merge
+        .image_head
+        .as_deref()
+        .map(|id| equivalent_change(tx, id))
+        .transpose()?;
     let same_result = local_op == remote.op
         && local_image == remote_image
         && serde_json::from_str::<serde_json::Value>(&local.value)?
@@ -521,7 +722,8 @@ fn reconcile_card_resolution(
             return Err(Error::MissingDependency);
         }
         let picture = resolution_image(tx, root, remote, &incoming, Some(merge))?;
-        changed = write_resolved_payload(tx, root, remote, incoming, picture, &BTreeSet::new(), now)?;
+        changed =
+            write_resolved_payload(tx, root, remote, incoming, picture, &BTreeSet::new(), now)?;
     }
     insert_change(tx, remote)?;
     let (loser, winner) = if remote_wins {
@@ -560,7 +762,8 @@ pub(super) fn recover_card_resolutions(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (id, uid, local_id, saved) in pending {
-        let (Some(local_id), Ok(remote)) = (local_id, serde_json::from_str::<Change>(&saved)) else {
+        let (Some(local_id), Ok(remote)) = (local_id, serde_json::from_str::<Change>(&saved))
+        else {
             continue;
         };
         let Ok((incoming, Some(merge))) = decode(&remote) else {
@@ -580,7 +783,7 @@ pub(super) fn recover_card_resolutions(
         if local.0 != local_id {
             continue;
         }
-        let filter = super::head_filter("item", "?1");
+        let filter = head_filter("item", "?1");
         let head: Option<String> = tx.query_row(
             &format!("SELECT change_id FROM sync_change AS ch WHERE entity = 'item' AND {filter} ORDER BY seq DESC LIMIT 1"),
             [&uid], |row| row.get(0),
@@ -588,7 +791,15 @@ pub(super) fn recover_card_resolutions(
         let now = now_ms();
         tx.execute_batch("SAVEPOINT recover_card_resolution")?;
         match reconcile_card_resolution(
-            tx, root, &uid, &remote, incoming, &merge, local, head.as_deref(), now,
+            tx,
+            root,
+            &uid,
+            &remote,
+            incoming,
+            &merge,
+            local,
+            head.as_deref(),
+            now,
         ) {
             Ok(_) => {
                 tx.execute(
@@ -605,8 +816,11 @@ pub(super) fn recover_card_resolutions(
 }
 
 fn equivalent_change(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<String> {
-    tx.query_row("SELECT COALESCE((SELECT same_as FROM sync_card_equivalent WHERE change_id = ?1), ?1)",
-        [id], |row| row.get(0))
+    tx.query_row(
+        "SELECT COALESCE((SELECT same_as FROM sync_card_equivalent WHERE change_id = ?1), ?1)",
+        [id],
+        |row| row.get(0),
+    )
 }
 
 fn card_uid(tx: &Transaction<'_>, entity: &str, uid: &str) -> Result<String, Error> {
@@ -644,8 +858,16 @@ fn matching_seed(
                      SELECT remote_uid FROM sync_card_alias WHERE local_uid = card.uid)))
          LIMIT 2",
     )?;
-    let mut rows = statement.query(params![item.kind, item.text, remote.uid, remote.origin_device])?;
-    let first = rows.next()?.map(|row| Ok::<_, rusqlite::Error>((row.get(0)?, row.get(1)?))).transpose()?;
+    let mut rows = statement.query(params![
+        item.kind,
+        item.text,
+        remote.uid,
+        remote.origin_device
+    ])?;
+    let first = rows
+        .next()?
+        .map(|row| Ok::<_, rusqlite::Error>((row.get(0)?, row.get(1)?)))
+        .transpose()?;
     Ok(if rows.next()?.is_some() { None } else { first })
 }
 
@@ -712,14 +934,22 @@ fn merge_imported_picture(
          LIMIT 2",
     )?;
     let mut rows = candidates.query(params![sha, local_device, origin])?;
-    let Some(row) = rows.next()? else { return Ok(()) };
+    let Some(row) = rows.next()? else {
+        return Ok(());
+    };
     let (local_uid, local_card, local_pic): (String, String, String) =
         (row.get(0)?, row.get(1)?, row.get(2)?);
     if rows.next()?.is_some() {
         return Ok(());
     }
-    tx.execute("INSERT INTO sync_card_alias(remote_uid, local_uid) VALUES (?1, ?2)", params![uid, local_uid])?;
-    tx.execute("INSERT INTO sync_card_equivalent(change_id, same_as) VALUES (?1, ?2), (?3, ?4)", params![card, local_card, pic, local_pic])?;
+    tx.execute(
+        "INSERT INTO sync_card_alias(remote_uid, local_uid) VALUES (?1, ?2)",
+        params![uid, local_uid],
+    )?;
+    tx.execute(
+        "INSERT INTO sync_card_equivalent(change_id, same_as) VALUES (?1, ?2), (?3, ?4)",
+        params![card, local_card, pic, local_pic],
+    )?;
     tx.execute("UPDATE item AS local SET paste_count = MAX(local.paste_count, ?2),
         source_app_id = COALESCE(local.source_app_id, incoming.source_app_id),
         text = CASE WHEN local.text = '' THEN incoming.text ELSE local.text END,
@@ -729,17 +959,25 @@ fn merge_imported_picture(
         FROM item AS incoming WHERE local.uid = ?1 AND incoming.uid = ?3", params![local_uid, paste_count, uid])?;
     release_image_refs(tx, uid, now)?;
     tx.execute("DELETE FROM item_image WHERE item_uid = ?1", [uid])?;
-    tx.execute("UPDATE item SET deleted_at = ?2 WHERE uid = ?1", params![uid, now])?;
+    tx.execute(
+        "UPDATE item SET deleted_at = ?2 WHERE uid = ?1",
+        params![uid, now],
+    )?;
     Ok(())
 }
 
 pub(super) fn recover_imported_pictures(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    let local_device: Option<String> = tx.query_row(
-        "SELECT value FROM meta WHERE key = 'device_id' AND EXISTS(
+    let local_device: Option<String> = tx
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'device_id' AND EXISTS(
             SELECT 1 FROM meta WHERE key = 'sync_journal_active' AND value = '1')",
-        [], |row| row.get(0),
-    ).optional()?;
-    let Some(local_device) = local_device else { return Ok(()) };
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(local_device) = local_device else {
+        return Ok(());
+    };
     let mut candidates = tx.prepare(
         "WITH pictures AS MATERIALIZED (
             SELECT i.uid, i.id, asset.sha256 FROM item i
@@ -750,7 +988,8 @@ pub(super) fn recover_imported_pictures(tx: &Transaction<'_>) -> rusqlite::Resul
              SELECT sha256 FROM pictures GROUP BY sha256 HAVING COUNT(*) > 1
          ) ORDER BY id",
     )?;
-    let uids = candidates.query_map([], |row| row.get::<_, String>(0))?
+    let uids = candidates
+        .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let now = now_ms();
     for uid in uids {
@@ -845,7 +1084,11 @@ fn apply(
     let uid = card_uid(tx, entity, wire_uid)?;
     let parent = parent_change_id.as_deref();
     // 手动投递可能先登记别名；后到的真实首版日志仍需关联等价父版本。
-    if uid != *wire_uid && parent.is_none() && let Payload::Item(item) = &incoming && item.kind < 3 {
+    if uid != *wire_uid
+        && parent.is_none()
+        && let Payload::Item(item) = &incoming
+        && item.kind < 3
+    {
         let seed: Option<String> = tx.query_row(
             "SELECT change_id FROM sync_change WHERE entity = 'item' AND uid = ?1 AND op = 'put'
              AND parent_change_id IS NULL AND payload ->> '$.kind' = ?2 AND payload ->> '$.text' = ?3
@@ -853,32 +1096,45 @@ fn apply(
         ).optional()?;
         if let Some(seed) = seed {
             insert_change(tx, remote)?;
-            tx.execute("INSERT INTO sync_card_equivalent(change_id, same_as) VALUES (?1, ?2)", params![change_id, seed])?;
+            tx.execute(
+                "INSERT INTO sync_card_equivalent(change_id, same_as) VALUES (?1, ?2)",
+                params![change_id, seed],
+            )?;
             return Ok(());
         }
     }
-    if uid == *wire_uid && parent.is_none()
-        && let Payload::Item(item) = &incoming && item.kind < 3
+    if uid == *wire_uid
+        && parent.is_none()
+        && let Payload::Item(item) = &incoming
+        && item.kind < 3
         && !wire_uid.starts_with("both-")
         && let Some((local_uid, seed)) = matching_seed(tx, remote, item)?
     {
-        tx.execute("INSERT INTO sync_card_alias(remote_uid, local_uid) VALUES (?1, ?2)", params![wire_uid, local_uid])?;
+        tx.execute(
+            "INSERT INTO sync_card_alias(remote_uid, local_uid) VALUES (?1, ?2)",
+            params![wire_uid, local_uid],
+        )?;
         insert_change(tx, remote)?;
-        tx.execute("INSERT INTO sync_card_equivalent(change_id, same_as) VALUES (?1, ?2)", params![change_id, seed])?;
+        tx.execute(
+            "INSERT INTO sync_card_equivalent(change_id, same_as) VALUES (?1, ?2)",
+            params![change_id, seed],
+        )?;
         let source = item.source_id(tx, root)?;
         let filled = tx.execute("UPDATE item SET source_app_id = ?2 WHERE uid = ?1 AND source_app_id IS NULL AND ?2 IS NOT NULL", params![local_uid, source])?;
-        if Payload::Paste(item.paste_count).write(tx, root, &local_uid, now, images, None)? || filled > 0 {
+        if Payload::Paste(item.paste_count).write(tx, root, &local_uid, now, images, None)?
+            || filled > 0
+        {
             applied.changed += 1;
         }
         return Ok(());
     }
-    let head_filter = super::head_filter(entity, "?2");
+    let head_filter = head_filter(entity, "?2");
     let current: Option<(String, i64, Option<String>)> = tx.query_row(
         &format!("SELECT change_id, rev, payload FROM sync_change AS ch WHERE entity = ?1 AND {head_filter} ORDER BY seq DESC LIMIT 1"),
         params![entity, uid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     ).optional()?;
     let streams = if matches!(entity.as_str(), "item" | "image" | "note" | "top" | "paste") {
-        super::card_streams("?3")
+        card_streams("?3")
     } else {
         "SELECT ?3".into()
     };
@@ -891,11 +1147,16 @@ fn apply(
     };
     let equivalent = |id: &str| equivalent_change(tx, id);
     let root_side = parent.is_none() && matches!(&incoming, Payload::Note(_) | Payload::Top(_));
-    if root_side && let Some((head, _, Some(value))) = &current
-        && serde_json::from_str::<serde_json::Value>(value)? == serde_json::from_str::<serde_json::Value>(payload)?
+    if root_side
+        && let Some((head, _, Some(value))) = &current
+        && serde_json::from_str::<serde_json::Value>(value)?
+            == serde_json::from_str::<serde_json::Value>(payload)?
     {
         insert_change(tx, remote)?;
-        tx.execute("INSERT INTO sync_card_equivalent(change_id, same_as) VALUES (?1, ?2)", params![change_id, head])?;
+        tx.execute(
+            "INSERT INTO sync_card_equivalent(change_id, same_as) VALUES (?1, ?2)",
+            params![change_id, head],
+        )?;
         return Ok(());
     }
     // 删卡会隐藏子项；若子项有待裁决版本，卡片必须继续可见。
@@ -917,7 +1178,8 @@ fn apply(
         if entity == "item"
             && let Some(local) = matching_card_resolution(tx, &uid, remote, merge)?
         {
-            if reconcile_card_resolution(tx, root, &uid, remote, incoming, merge, local, head, now)? {
+            if reconcile_card_resolution(tx, root, &uid, remote, incoming, merge, local, head, now)?
+            {
                 applied.changed += 1;
             }
             return Ok(());
@@ -929,13 +1191,14 @@ fn apply(
         let same_image = if let Some(expected) = &merge.image_head {
             let known_image: bool = tx.query_row(
                 &format!("SELECT EXISTS(SELECT 1 FROM sync_change WHERE change_id = ?1 AND entity = 'image' AND uid IN ({})
-                   UNION ALL SELECT 1 FROM sync_conflict WHERE remote_json ->> '$.change_id' = ?1 AND entity = 'image' AND uid = ?2)", super::card_streams("?2")),
+                   UNION ALL SELECT 1 FROM sync_conflict WHERE remote_json ->> '$.change_id' = ?1 AND entity = 'image' AND uid = ?2)", card_streams("?2")),
                 params![expected, uid], |r| r.get(0),
             )?;
             if !known_image {
                 return Err(Error::MissingDependency);
             }
-            image_head(tx, &uid)?.as_ref() == Some(&equivalent(expected)?) && !has_image_conflict(tx, &uid)?
+            image_head(tx, &uid)?.as_ref() == Some(&equivalent(expected)?)
+                && !has_image_conflict(tx, &uid)?
         } else {
             true
         };
@@ -1034,141 +1297,15 @@ impl SentCard {
 // 正文副本没有日志事件 ID；裁决时只继承真正存在的日志父版本。
 const DIRECT_ORIGIN: &str = "direct-card";
 
-impl Db {
-    pub(in crate::storage) fn cards_to_send(&self, ids: &[u64]) -> Result<Vec<SentCard>, Error> {
-        if ids.is_empty() || ids.len() > CARD_SEND_LIMIT {
-            return Err(Error::Invalid);
-        }
-        let mut read = self.conn.prepare(&format!(
-            "SELECT i.uid, i.kind, i.text, i.content_hash, i.rev,
-                    CASE WHEN {} THEN (SELECT name FROM source_app WHERE id = i.source_app_id AND deleted_at IS NULL
-                       AND length(trim(name)) BETWEEN 1 AND 255 AND instr(name, '/') = 0
-                       AND instr(name, char(92)) = 0 AND instr(name, char(0)) = 0) END, i.paste_count
-             FROM item i WHERE i.id = ?1 AND i.deleted_at IS NULL AND i.kind BETWEEN 0 AND 2 AND octet_length(i.text) <= ?2",
-            super::SOURCE_ON,
-        ))?;
-        let mut remaining = CARD_SEND_BYTES;
-        ids.iter()
-            .map(|id| {
-                let card = read.query_row(params![*id as i64, remaining as i64], |r| {
-                    Ok(SentCard {
-                        uid: r.get(0)?,
-                        kind: r.get(1)?,
-                        text: r.get(2)?,
-                        content_hash: r.get(3)?,
-                        rev: r.get(4)?,
-                        source: r.get(5)?,
-                        paste_count: r.get(6)?,
-                    })
-                })?;
-                remaining -= card.text.len();
-                Ok(card)
-            })
-            .collect()
-    }
-
-    pub(in crate::storage) fn receive_sent_cards(
-        &mut self,
-        peer: &str,
-        cards: Vec<SentCard>,
-    ) -> Result<usize, Error> {
-        use sha2::{Digest, Sha256};
-        if !valid_device(peer)
-            || cards.is_empty()
-            || cards.len() > CARD_SEND_LIMIT
-            || cards.iter().map(|c| c.text.len()).sum::<usize>() > CARD_SEND_BYTES
-        {
-            return Err(Error::Invalid);
-        }
-        let tx = self.conn.transaction()?;
-        let now = now_ms();
-        let mut inserted = 0;
-        for card in cards {
-            if !valid_device(&card.uid) || !(0..=2).contains(&card.kind) {
-                return Err(Error::Invalid);
-            }
-            // 同一设备的同一版正文重发不重复建卡，也不覆盖接收方的后续编辑。
-            let mut hash = Sha256::new();
-            hash.update(format!(
-                "clipline/direct-card/v1/{peer}/{}/{}/",
-                card.uid, card.kind
-            ));
-            hash.update(card.text.as_bytes());
-            let digest = hash.finalize();
-            let uid = format!("sent-{digest:x}");
-            if let (Some(fingerprint), Some(rev)) = (card.content_hash, card.rev) {
-                if rev <= 0 || rev == i64::MAX || card.source.as_ref().is_some_and(|s| {
-                    s.chars().count() > 255 || s.contains(['/', '\\', '\0'])
-                })
-                    || card.paste_count.is_some_and(|n| n < 0) {
-                    return Err(Error::Invalid);
-                }
-                let uid_or_alias = card_uid(&tx, "item", &card.uid)?;
-                let local: Option<(i64, i64, String, bool)> = tx.query_row(
-                    "SELECT kind, rev, text, deleted_at IS NOT NULL FROM item WHERE uid = ?1",
-                    [&uid_or_alias], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-                ).optional()?;
-                if let Some((kind, local_rev, text, deleted)) = local {
-                    if !deleted && rev > local_rev && kind < 3 {
-                        if kind == card.kind && text == card.text {
-                            tx.execute("UPDATE item SET rev = ?2 WHERE uid = ?1", params![uid_or_alias, rev])?;
-                        } else if direct_conflict(&tx, &uid_or_alias, &uid, &card, local_rev, now)? {
-                            inserted += 1;
-                        }
-                    }
-                    continue;
-                }
-                // 哈希只缩小查找范围；仍比较正文，避免碰撞或错误指纹认领别的卡。
-                let same: Option<String> = tx.query_row(
-                    "SELECT uid FROM item WHERE kind = ?1 AND content_hash = ?2 AND text = ?3 AND deleted_at IS NULL
-                     ORDER BY id LIMIT 1",
-                    params![card.kind, fingerprint, card.text], |r| r.get(0),
-                ).optional()?;
-                if let Some(same) = same {
-                    tx.execute("INSERT OR IGNORE INTO sync_card_alias(remote_uid, local_uid) VALUES (?1, ?2)", params![card.uid, same])?;
-                    let source = card.source.as_deref().and_then(|name| Db::source_app_upsert_at(&tx, name, "", false));
-                    inserted += tx.execute("UPDATE item SET source_app_id = COALESCE(source_app_id, ?2), paste_count = MAX(paste_count, ?3)
-                        WHERE uid = ?1 AND ((source_app_id IS NULL AND ?2 IS NOT NULL) OR paste_count < ?3)",
-                        params![same, source, card.paste_count.unwrap_or(0)])?;
-                    continue;
-                }
-            }
-            let known: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM item WHERE uid = ?1 UNION ALL
-                  SELECT 1 FROM sync_change WHERE entity = 'item' AND uid = ?1)",
-                [&uid],
-                |r| r.get(0),
-            )?;
-            if known {
-                continue;
-            }
-            let item = Payload::Item(Item {
-                kind: card.kind,
-                text: card.text,
-                ts: now,
-                pinned: 0,
-                category_uid: None,
-                paste_count: if card.rev.is_some() { card.paste_count.unwrap_or(0) } else { 0 },
-                files: None,
-                source: if card.rev.is_some() && card.content_hash.is_some() {
-                    card.source.map(|name| Source { name, icon: None })
-                } else { None },
-            });
-            if item.write(&tx, &self.root, &uid, now, &BTreeSet::new(), None)? {
-                inserted += 1;
-                if let (Some(rev), Some(_)) = (card.rev, card.content_hash) {
-                    tx.execute("UPDATE item SET rev = ?2 WHERE uid = ?1", params![uid, rev])?;
-                    tx.execute("INSERT OR IGNORE INTO sync_card_alias(remote_uid, local_uid) VALUES (?1, ?2)", params![card.uid, uid])?;
-                }
-            }
-        }
-        tx.commit()?;
-        Ok(inserted)
-    }
-}
-
-fn direct_conflict(tx: &Transaction<'_>, uid: &str, digest_uid: &str, card: &SentCard, local_rev: i64, now: i64) -> Result<bool, Error> {
-    let filter = super::head_filter("item", "?1");
+fn direct_conflict(
+    tx: &Transaction<'_>,
+    uid: &str,
+    digest_uid: &str,
+    card: &SentCard,
+    local_rev: i64,
+    now: i64,
+) -> Result<bool, Error> {
+    let filter = head_filter("item", "?1");
     let head: Option<(String, String)> = tx.query_row(
         &format!("SELECT change_id, payload FROM sync_change AS ch WHERE entity = 'item' AND {filter} ORDER BY seq DESC LIMIT 1"),
         [uid], |r| Ok((r.get(0)?, r.get(1)?)),
@@ -1177,14 +1314,24 @@ fn direct_conflict(tx: &Transaction<'_>, uid: &str, digest_uid: &str, card: &Sen
     let local: serde_json::Value = serde_json::from_str(&payload)?;
     let mut remote = if let Some(value) = local.get("value").and_then(|v| v.as_str()) {
         serde_json::from_str(value)?
-    } else { local.clone() };
+    } else {
+        local.clone()
+    };
     remote["kind"] = card.kind.into();
     remote["text"] = card.text.as_str().into();
     let rev = card.rev.ok_or(Error::Invalid)?;
     let change = Change {
-        seq: 0, change_id: format!("{DIRECT_ORIGIN}/{digest_uid}/{rev}"), origin_device: DIRECT_ORIGIN.into(),
-        origin_seq: 0, parent_change_id: None, entity: "item".into(), uid: uid.into(), op: "put".into(),
-        rev, at: now, payload: serde_json::to_string(&remote)?,
+        seq: 0,
+        change_id: format!("{DIRECT_ORIGIN}/{digest_uid}/{rev}"),
+        origin_device: DIRECT_ORIGIN.into(),
+        origin_seq: 0,
+        parent_change_id: None,
+        entity: "item".into(),
+        uid: uid.into(),
+        op: "put".into(),
+        rev,
+        at: now,
+        payload: serde_json::to_string(&remote)?,
     };
     Ok(tx.execute("INSERT INTO sync_conflict(entity, uid, local_rev, remote_rev, local_json, remote_json, created_at)
         SELECT 'item', ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS(
@@ -1216,23 +1363,56 @@ struct Source {
 }
 
 impl Item {
-    fn source_id(&self, tx: &Transaction<'_>, root: &std::path::Path) -> Result<Option<i64>, Error> {
-        use crate::storage::db::asset::{AssetKind, NewAsset};
-        let Some(source) = &self.source else { return Ok(None) };
+    fn source_id(
+        &self,
+        tx: &Transaction<'_>,
+        root: &std::path::Path,
+    ) -> Result<Option<i64>, Error> {
+        use clip_store::db::asset::AssetKind;
+        use clip_store::db::asset::NewAsset;
+        let Some(source) = &self.source else {
+            return Ok(None);
+        };
         let icon = source.icon.as_deref().and_then(|icon| {
-            let bytes = base64::engine::general_purpose::STANDARD.decode(icon).ok()?;
-            if bytes.len() > super::MAX_ICON_BYTES { return None; }
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(icon)
+                .ok()?;
+            if bytes.len() > super::MAX_ICON_BYTES {
+                return None;
+            }
             let decoder = image::codecs::png::PngDecoder::new(std::io::Cursor::new(&bytes)).ok()?;
             let (w, h) = decoder.dimensions();
-            if !(1..=512).contains(&w) || !(1..=512).contains(&h) { return None; }
+            if !(1..=512).contains(&w) || !(1..=512).contains(&h) {
+                return None;
+            }
             // 只落能完整解码的小 PNG；坏图不阻断正文或来源名称。
             let len = decoder.total_bytes() as usize;
             decoder.read_image(&mut vec![0; len]).ok()?;
-            Db::store_asset_at(tx, root, NewAsset { kind: AssetKind::Icon, bucket: "data/icons",
-                bytes: &bytes, width: 0, height: 0, ext: "png", codec: "kept", orig_bytes: 0, orig_ext: "", tier: "" })
+            Db::store_asset_at(
+                tx,
+                root,
+                NewAsset {
+                    kind: AssetKind::Icon,
+                    bucket: "data/icons",
+                    bytes: &bytes,
+                    width: 0,
+                    height: 0,
+                    ext: "png",
+                    codec: "kept",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "",
+                },
+            )
         });
-        Db::source_app_upsert_at(tx, &source.name, icon.as_ref().map_or("", |asset| asset.uid.as_str()), false)
-            .map(Some).ok_or(Error::Invalid)
+        Db::source_app_upsert_at(
+            tx,
+            &source.name,
+            icon.as_ref().map_or("", |asset| asset.uid.as_str()),
+            false,
+        )
+        .map(Some)
+        .ok_or(Error::Invalid)
     }
 }
 
@@ -1383,10 +1563,16 @@ impl Payload {
                     let item: Item = serde_json::from_str(raw)?;
                     if !(0..=4).contains(&item.kind)
                         || (item.kind == 4 && (!item.text.is_empty() || item.source.is_some()))
-                        || (item.kind == 3 && (item.text.chars().count() > 255 || item.text.contains(['/', '\\', '\0'])))
+                        || (item.kind == 3
+                            && (item.text.chars().count() > 255
+                                || item.text.contains(['/', '\\', '\0'])))
                         || item.source.as_ref().is_some_and(|s| {
-                            s.name.trim().is_empty() || s.name.chars().count() > 255 || s.name.contains(['/', '\\', '\0'])
-                                || s.icon.as_ref().is_some_and(|icon| icon.len() > super::MAX_ICON_BYTES.div_ceil(3) * 4)
+                            s.name.trim().is_empty()
+                                || s.name.chars().count() > 255
+                                || s.name.contains(['/', '\\', '\0'])
+                                || s.icon.as_ref().is_some_and(|icon| {
+                                    icon.len() > super::MAX_ICON_BYTES.div_ceil(3) * 4
+                                })
                         })
                         || item.files.as_ref().is_some_and(|files| {
                             item.kind != 4
@@ -1394,8 +1580,8 @@ impl Payload {
                                 || files.len() > 256
                                 || !files.iter().all(FileObject::valid)
                                 || files.iter().map(|f| f.bytes).sum::<u64>()
-                                    > super::super::super::sync_crypto::object_limit(
-                                        crate::storage::SyncChunkSize::Mb50,
+                                    > crate::storage::sync_crypto::object_limit(
+                                        clip_store::settings::SyncChunkSize::Mb50,
                                     )
                         })
                         || !(0..=1).contains(&item.pinned)
@@ -1617,12 +1803,16 @@ fn write_resolved_payload(
     }
     // 裁决可能从另一条分支收到，侧字段应与本机实际活跃版比较。
     let parent: Option<String> = if matches!(payload, Payload::Item(_)) {
-        let head = super::head_filter("item", "?1");
+        let head = head_filter("item", "?1");
         tx.query_row(
-            &format!("SELECT change_id FROM sync_change AS ch
-                WHERE entity = 'item' AND {head} ORDER BY seq DESC LIMIT 1"),
-            [&uid], |r| r.get(0),
-        ).optional()?
+            &format!(
+                "SELECT change_id FROM sync_change AS ch
+                WHERE entity = 'item' AND {head} ORDER BY seq DESC LIMIT 1"
+            ),
+            [&uid],
+            |r| r.get(0),
+        )
+        .optional()?
     } else {
         None
     };
@@ -1638,7 +1828,7 @@ fn has_image_conflict(tx: &Transaction<'_>, uid: &str) -> rusqlite::Result<bool>
 }
 
 fn image_head(tx: &Transaction<'_>, uid: &str) -> rusqlite::Result<Option<String>> {
-    let filter = super::head_filter("image", "?1");
+    let filter = head_filter("image", "?1");
     tx.query_row(&format!("SELECT change_id FROM sync_change AS ch WHERE entity = 'image' AND {filter} ORDER BY seq DESC LIMIT 1"), [uid], |r| r.get(0)).optional()
 }
 
@@ -1663,7 +1853,7 @@ fn resolution_image(
     }
     // 只沿已确认的引用分支找图片；反复删除、恢复可以产生连续墓碑。
     let uid = card_uid(tx, "image", &change.uid)?;
-    let streams = super::card_streams("?2");
+    let streams = card_streams("?2");
     let value: String = tx.query_row(
         &format!("WITH RECURSIVE chain AS (
             SELECT seq, op, parent_change_id, payload FROM sync_change WHERE change_id = ?1 AND entity = 'image' AND uid IN ({streams})
@@ -1762,28 +1952,40 @@ fn require_item(tx: &Transaction<'_>, uid: &str) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::{
-        SyncChunkSize,
-        sync_crypto::Keys,
-        sync_dav::{Error as DavError, LogError, walk_logs},
-    };
+    use crate::storage::sync_crypto::Keys;
+    use crate::storage::sync_dav::Error as DavError;
+    use crate::storage::sync_dav::LogError;
+    use crate::storage::sync_dav::walk_logs;
+    use clip_store::settings::SyncChunkSize;
 
     fn direct_card_db() -> Db {
-        let mut db = Db::open_at(std::path::Path::new(":memory:")).unwrap();
+        let mut db = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let hash = content_hash(Kind::Text, "original") as i64;
-        db.conn.execute("INSERT INTO item(uid,kind,text,content_hash,ts,updated_at) VALUES('card',0,'original',?1,1,1)", [hash]).unwrap();
+        db.connection().execute("INSERT INTO item(uid,kind,text,content_hash,ts,updated_at) VALUES('card',0,'original',?1,1,1)", [hash]).unwrap();
         db.start_sync_journal().unwrap();
         db
     }
 
     fn direct_card(uid: &str, body: &str, rev: i64) -> SentCard {
-        SentCard { uid: uid.into(), kind: 0, text: body.into(), content_hash: Some(content_hash(Kind::Text, body) as i64), rev: Some(rev), source: Some("Test editor".into()), paste_count: Some(3) }
+        SentCard {
+            uid: uid.into(),
+            kind: 0,
+            text: body.into(),
+            content_hash: Some(content_hash(Kind::Text, body) as i64),
+            rev: Some(rev),
+            source: Some("Test editor".into()),
+            paste_count: Some(3),
+        }
     }
 
     #[test]
     fn manual_card_same_uid_and_revision_does_not_replace_text() {
         let mut db = direct_card_db();
-        assert_eq!(db.receive_sent_cards("peer", vec![direct_card("card", "unexpected", 1)]).unwrap(), 0);
+        assert_eq!(
+            db.receive_sent_cards("peer", vec![direct_card("card", "unexpected", 1)])
+                .unwrap(),
+            0
+        );
         assert_eq!(text(&db), "original");
         assert_eq!(db.count_items(), 1);
     }
@@ -1792,24 +1994,39 @@ mod tests {
     fn manual_card_newer_conflict_preserves_both_texts_until_resolution() {
         let mut db = direct_card_db();
         for _ in 0..2 {
-            db.receive_sent_cards("peer", vec![direct_card("card", "remote edit", 2)]).unwrap();
+            db.receive_sent_cards("peer", vec![direct_card("card", "remote edit", 2)])
+                .unwrap();
         }
         assert_eq!(text(&db), "original");
         assert_eq!(db.count_items(), 1);
-        let (id, count): (i64, i64) = db.conn.query_row("SELECT min(id), count(*) FROM sync_conflict", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let (id, count): (i64, i64) = db
+            .connection()
+            .query_row("SELECT min(id), count(*) FROM sync_conflict", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
         assert_eq!(count, 1);
-        db.resolve_sync_conflict(id, ConflictChoice::Remote).unwrap();
+        db.resolve_sync_conflict(id, ConflictChoice::Remote)
+            .unwrap();
         assert_eq!(text(&db), "remote edit");
     }
 
     #[test]
     fn manual_card_equal_content_merges_alias_and_paste_count() {
         let mut db = direct_card_db();
-        db.receive_sent_cards("peer", vec![direct_card("other-card", "original", 1)]).unwrap();
+        db.receive_sent_cards("peer", vec![direct_card("other-card", "original", 1)])
+            .unwrap();
         assert_eq!(db.count_items(), 1);
-        let alias: String = db.conn.query_row("SELECT local_uid FROM sync_card_alias WHERE remote_uid='other-card'", [], |r| r.get(0)).unwrap();
+        let alias: String = db
+            .connection()
+            .query_row(
+                "SELECT local_uid FROM sync_card_alias WHERE remote_uid='other-card'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(alias, "card");
-        let (count, source): (i64, String) = db.conn.query_row("SELECT i.paste_count, s.name FROM item i JOIN source_app s ON s.id=i.source_app_id", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let (count, source): (i64, String) = db.connection().query_row("SELECT i.paste_count, s.name FROM item i JOIN source_app s ON s.id=i.source_app_id", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((count, source.as_str()), (3, "Test editor"));
     }
 
@@ -1819,24 +2036,46 @@ mod tests {
         let mut a = direct_card_db();
         let mut b = direct_card_db();
         let mut images = BTreeSet::new();
-        for (db, uid, bytes) in [(&mut a, "remote-photo", b"one"), (&mut b, "local-photo", b"two")] {
+        for (db, uid, bytes) in [
+            (&mut a, "remote-photo", b"one"),
+            (&mut b, "local-photo", b"two"),
+        ] {
             let asset = format!("{uid}-asset");
-            let object = ImageObject::new(&format!("{:x}", Sha256::digest(bytes)), 3, "image/png").unwrap();
-            db.conn.execute("INSERT INTO asset(uid,sha256,kind,rel_path,mime,bytes,ref_count,created_at,updated_at)
+            let object =
+                ImageObject::new(&format!("{:x}", Sha256::digest(bytes)), 3, "image/png").unwrap();
+            db.connection().execute("INSERT INTO asset(uid,sha256,kind,rel_path,mime,bytes,ref_count,created_at,updated_at)
                 VALUES(?1,?2,1,?3,'image/png',3,1,1,1)", params![asset, object.hex(), object.relative_path()]).unwrap();
-            db.conn.execute("INSERT INTO item(uid,kind,text,ts,updated_at) VALUES(?1,3,'photo',1,1)", [uid]).unwrap();
-            db.conn.execute("INSERT INTO item_image(item_uid,image_uid,updated_at) VALUES(?1,?2,1)", params![uid,asset]).unwrap();
+            db.connection()
+                .execute(
+                    "INSERT INTO item(uid,kind,text,ts,updated_at) VALUES(?1,3,'photo',1,1)",
+                    [uid],
+                )
+                .unwrap();
+            db.connection()
+                .execute(
+                    "INSERT INTO item_image(item_uid,image_uid,updated_at) VALUES(?1,?2,1)",
+                    params![uid, asset],
+                )
+                .unwrap();
             images.insert(object);
         }
         let peer = sender(&a);
         let target = add_peer(&b, &peer);
-        b.apply_sync_batch_with_images(target, &peer, &receive(&a, &peer, 0), &images).unwrap();
-        let pictures: i64 = b.conn.query_row("SELECT count(*) FROM item WHERE kind = 3 AND deleted_at IS NULL", [], |r| r.get(0)).unwrap();
+        b.apply_sync_batch_with_images(target, &peer, &receive(&a, &peer, 0), &images)
+            .unwrap();
+        let pictures: i64 = b
+            .connection()
+            .query_row(
+                "SELECT count(*) FROM item WHERE kind = 3 AND deleted_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(pictures, 2);
     }
 
     fn sender(db: &Db) -> String {
-        db.conn
+        db.connection()
             .query_row(
                 "SELECT value FROM meta WHERE key = 'device_id'",
                 [],
@@ -1846,14 +2085,14 @@ mod tests {
     }
 
     fn add_peer(db: &Db, peer: &str) -> i64 {
-        db.conn
+        db.connection()
             .execute(
                 "INSERT INTO sync_device(kind, device_uid, name, enabled, created_at, updated_at)
                          VALUES('webdav', ?1, ?1, 1, 0, 0)",
                 [peer],
             )
             .unwrap();
-        db.conn.last_insert_rowid()
+        db.connection().last_insert_rowid()
     }
 
     fn receive(source: &Db, sender: &str, after: i64) -> Batch {
@@ -1876,7 +2115,7 @@ mod tests {
     }
 
     fn text(db: &Db) -> String {
-        db.conn
+        db.connection()
             .query_row(
                 "SELECT text FROM item WHERE uid = 'card' AND deleted_at IS NULL",
                 [],
@@ -1888,49 +2127,109 @@ mod tests {
     #[test]
     fn independent_text_cards_keep_local_ids_and_share_later_edits() {
         let dir = tempfile::tempdir().unwrap();
-        let mut a = Db::open_at(&dir.path().join("a.db")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
         let b_path = dir.path().join("b.db");
-        let mut b = Db::open_at(&b_path).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
         let a_id = sender(&a);
         let b_id = sender(&b);
         let at_a = add_peer(&a, &b_id);
         let at_b = add_peer(&b, &a_id);
         for (db, uid) in [(&mut a, "a-card"), (&mut b, "b-card")] {
-            db.conn.execute("INSERT INTO item(id, uid, kind, text, ts, updated_at)
-                VALUES(42, ?1, 0, 'original', 1, 1)", [uid]).unwrap();
+            db.connection()
+                .execute(
+                    "INSERT INTO item(id, uid, kind, text, ts, updated_at)
+                VALUES(42, ?1, 0, 'original', 1, 1)",
+                    [uid],
+                )
+                .unwrap();
             db.start_sync_journal().unwrap();
         }
         let first_a = receive(&a, &a_id, 0);
         let first_b = receive(&b, &b_id, 0);
         // A 先编辑，B 仍可通过已发布首版找到 A 原来对应的那张卡。
-        a.conn.execute("UPDATE item SET text='edited by A', rev=rev+1 WHERE id=42", []).unwrap();
-        assert_eq!(a.apply_sync_batch(at_a, &b_id, &first_b).unwrap().conflicts, 0);
-        assert_eq!(b.apply_sync_batch(at_b, &a_id, &first_a).unwrap().conflicts, 0);
+        a.connection()
+            .execute(
+                "UPDATE item SET text='edited by A', rev=rev+1 WHERE id=42",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            a.apply_sync_batch(at_a, &b_id, &first_b).unwrap().conflicts,
+            0
+        );
+        assert_eq!(
+            b.apply_sync_batch(at_b, &a_id, &first_a).unwrap().conflicts,
+            0
+        );
         drop(b);
-        let mut b = Db::open_at(&b_path).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
         let after_a = first_a.changes().last().unwrap().seq;
         let after_b = first_b.changes().last().unwrap().seq;
         let edit_a = receive(&a, &a_id, after_a);
-        assert_eq!(b.apply_sync_batch(at_b, &a_id, &edit_a).unwrap().conflicts, 0);
-        let card = |db: &Db| db.conn.query_row(
-            "SELECT count(*), id, uid, text FROM item WHERE deleted_at IS NULL", [],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)),
-        ).unwrap();
+        assert_eq!(
+            b.apply_sync_batch(at_b, &a_id, &edit_a).unwrap().conflicts,
+            0
+        );
+        let card = |db: &Db| {
+            db.connection()
+                .query_row(
+                    "SELECT count(*), id, uid, text FROM item WHERE deleted_at IS NULL",
+                    [],
+                    |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                        ))
+                    },
+                )
+                .unwrap()
+        };
         assert_eq!(card(&b), (1, 42, "b-card".into(), "edited by A".into()));
-        b.conn.execute("UPDATE item SET text='edited by B', rev=rev+1 WHERE id=42", []).unwrap();
+        b.connection()
+            .execute(
+                "UPDATE item SET text='edited by B', rev=rev+1 WHERE id=42",
+                [],
+            )
+            .unwrap();
         let edit_b = receive(&b, &b_id, after_b);
-        assert_eq!(a.apply_sync_batch(at_a, &b_id, &edit_b).unwrap().conflicts, 0);
+        assert_eq!(
+            a.apply_sync_batch(at_a, &b_id, &edit_b).unwrap().conflicts,
+            0
+        );
         assert_eq!(card(&a), (1, 42, "a-card".into(), "edited by B".into()));
 
-        a.conn.execute("UPDATE item SET text='A concurrent', rev=rev+1 WHERE id=42", []).unwrap();
-        b.conn.execute("UPDATE item SET text='B concurrent', rev=rev+1 WHERE id=42", []).unwrap();
+        a.connection()
+            .execute(
+                "UPDATE item SET text='A concurrent', rev=rev+1 WHERE id=42",
+                [],
+            )
+            .unwrap();
+        b.connection()
+            .execute(
+                "UPDATE item SET text='B concurrent', rev=rev+1 WHERE id=42",
+                [],
+            )
+            .unwrap();
         let edit_a_second = receive(&a, &a_id, edit_a.changes().last().unwrap().seq);
         let edit_b_second = receive(&b, &b_id, edit_b.changes().last().unwrap().seq);
-        assert_eq!(a.apply_sync_batch(at_a, &b_id, &edit_b_second).unwrap().conflicts, 1);
-        assert_eq!(b.apply_sync_batch(at_b, &a_id, &edit_a_second).unwrap().conflicts, 1);
+        assert_eq!(
+            a.apply_sync_batch(at_a, &b_id, &edit_b_second)
+                .unwrap()
+                .conflicts,
+            1
+        );
+        assert_eq!(
+            b.apply_sync_batch(at_b, &a_id, &edit_a_second)
+                .unwrap()
+                .conflicts,
+            1
+        );
         let conflict = a.next_sync_conflict(0).unwrap().unwrap();
         assert!(conflict.can_resolve);
-        a.resolve_sync_conflict(conflict.id, ConflictChoice::Remote).unwrap();
+        a.resolve_sync_conflict(conflict.id, ConflictChoice::Remote)
+            .unwrap();
         let resolution = receive(&a, &a_id, edit_a_second.changes().last().unwrap().seq);
         b.apply_sync_batch(at_b, &a_id, &resolution).unwrap();
         assert_eq!(card(&a).3, "B concurrent");
@@ -1942,13 +2241,13 @@ mod tests {
     fn notes_scope_keeps_local_metadata_out_of_text_batches_and_resumes_new_edits() {
         let dir = tempfile::tempdir().unwrap();
         let a_path = dir.path().join("a.db");
-        let mut a = Db::open_at(&a_path).unwrap();
-        let mut b = Db::open_at(&dir.path().join("b.db")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&a_path).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&dir.path().join("b.db")).unwrap();
         let a_id = sender(&a);
         let b_target = add_peer(&b, &a_id);
         a.start_sync_journal().unwrap();
         b.start_sync_journal().unwrap();
-        a.conn.execute_batch("INSERT INTO category(id, uid, name, created_at, updated_at) VALUES(1, 'public-cat', 'Public', 1, 1);
+        a.connection().execute_batch("INSERT INTO category(id, uid, name, created_at, updated_at) VALUES(1, 'public-cat', 'Public', 1, 1);
             INSERT INTO item(id, uid, kind, text, ts, category_id, updated_at) VALUES(1, 'card', 0, 'first', 1, 1, 1);") .unwrap();
         a.set_note("card", "public note");
         let first = receive(&a, &a_id, 0);
@@ -1957,8 +2256,8 @@ mod tests {
         a.set_notes_scope(false).unwrap();
         b.set_notes_scope(false).unwrap();
         drop(a);
-        let mut a = Db::open_at(&a_path).unwrap();
-        a.conn.execute_batch("INSERT INTO category(id, uid, name, created_at, updated_at) VALUES(2, 'private-cat', 'Private', 2, 2);
+        let mut a = crate::storage::open_sync_test_db(&a_path).unwrap();
+        a.connection().execute_batch("INSERT INTO category(id, uid, name, created_at, updated_at) VALUES(2, 'private-cat', 'Private', 2, 2);
             UPDATE category SET name = 'Private rename' WHERE id = 1;
             UPDATE item SET category_id = 2 WHERE uid = 'card';") .unwrap();
         assert!(
@@ -1967,7 +2266,7 @@ mod tests {
                 .is_none()
         );
         a.set_note("card", "private note");
-        a.conn
+        a.connection()
             .execute("UPDATE item SET text = 'second' WHERE uid = 'card'", [])
             .unwrap();
         let off = receive(&a, &a_id, first.cursor());
@@ -1977,7 +2276,7 @@ mod tests {
         b.apply_sync_batch(b_target, &a_id, &off).unwrap();
         assert_eq!(text(&b), "second");
         assert_eq!(
-            b.conn
+            b.connection()
                 .query_row(
                     "SELECT body FROM item_note WHERE item_uid = 'card'",
                     [],
@@ -1994,7 +2293,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        a.conn
+        a.connection()
             .execute_batch(
                 "UPDATE category SET color = 3 WHERE id = 1;
             UPDATE item SET text = 'third' WHERE uid = 'card';",
@@ -2004,7 +2303,7 @@ mod tests {
         let on = receive(&a, &a_id, off.cursor());
         b.apply_sync_batch(b_target, &a_id, &on).unwrap();
         let view = |db: &Db| {
-            db.conn
+            db.connection()
                 .query_row(
                     "SELECT c.name, n.body FROM item i JOIN category c ON c.id = i.category_id
                 JOIN item_note n ON n.item_uid = i.uid WHERE i.uid = 'card'",
@@ -2020,7 +2319,7 @@ mod tests {
         let unassigned = receive(&a, &a_id, on.cursor());
         b.apply_sync_batch(b_target, &a_id, &unassigned).unwrap();
         assert!(
-            b.conn
+            b.connection()
                 .query_row(
                     "SELECT category_id IS NULL FROM item WHERE uid = 'card'",
                     [],
@@ -2034,9 +2333,12 @@ mod tests {
     fn notes_scope_does_not_publish_private_metadata_in_first_snapshot() {
         let dir = tempfile::tempdir().unwrap();
         for reopen_before_seed in [false, true] {
-            let mut db = Db::open_at(&dir.path().join(format!("{reopen_before_seed}.db"))).unwrap();
+            let mut db = crate::storage::open_sync_test_db(
+                &dir.path().join(format!("{reopen_before_seed}.db")),
+            )
+            .unwrap();
             db.set_notes_scope(false).unwrap();
-            db.conn.execute_batch("INSERT INTO category(id, uid, name, created_at, updated_at) VALUES(1, 'private-cat', 'Private', 1, 1);
+            db.connection().execute_batch("INSERT INTO category(id, uid, name, created_at, updated_at) VALUES(1, 'private-cat', 'Private', 1, 1);
                 INSERT INTO item(uid, kind, text, ts, category_id, updated_at) VALUES('card', 0, 'body', 1, 1, 1);").unwrap();
             db.set_note("card", "private note");
             if reopen_before_seed {
@@ -2054,11 +2356,11 @@ mod tests {
 
     #[test]
     fn settings_sync_merges_independent_fields_and_resolves_same_field_conflict() {
-        use crate::storage::Settings;
+        use clip_store::settings::Settings;
         let dir = tempfile::tempdir().unwrap();
-        let mut a = Db::open_at(&dir.path().join("a.db")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
         let b_path = dir.path().join("b.db");
-        let mut b = Db::open_at(&b_path).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let a_target = add_peer(&a, &b_id);
         let b_target = add_peer(&b, &a_id);
@@ -2109,7 +2411,7 @@ mod tests {
             1
         );
         drop(b);
-        let b = Db::open_at(&b_path).unwrap();
+        let b = crate::storage::open_sync_test_db(&b_path).unwrap();
         for (db, mut local, hotkey) in [(&a, left, "Ctrl+F8"), (&b, right, "Ctrl+F9")] {
             db.overlay_sync_settings(&mut local).unwrap();
             assert_eq!((local.theme.as_str(), local.radius_scale), ("silver", 120));
@@ -2120,11 +2422,11 @@ mod tests {
 
     #[test]
     fn disabled_settings_do_not_publish_or_apply_and_restart_from_new_edits() {
-        use crate::storage::Settings;
+        use clip_store::settings::Settings;
         let dir = tempfile::tempdir().unwrap();
-        let mut a = Db::open_at(&dir.path().join("a.db")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
         let b_path = dir.path().join("b.db");
-        let mut b = Db::open_at(&b_path).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let a_target = add_peer(&a, &b_id);
         let b_target = add_peer(&b, &a_id);
@@ -2141,7 +2443,7 @@ mod tests {
         let mut remote = defaults.clone();
         remote.theme = "linen".into();
         a.journal_settings(&defaults, &remote, false).unwrap();
-        a.conn
+        a.connection()
             .execute(
                 "INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card',0,'first',1,1)",
                 [],
@@ -2166,7 +2468,7 @@ mod tests {
         private.sync.sync_allowed_settings = true;
         b.journal_settings(&defaults, &private, true).unwrap();
         drop(b);
-        let mut b = Db::open_at(&b_path).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
         b.overlay_sync_settings(&mut private).unwrap();
         assert_eq!(private.theme, "graphite");
         let mut edit = private.clone();
@@ -2182,24 +2484,24 @@ mod tests {
     #[test]
     fn concurrent_paste_counts_converge_without_a_card_conflict() {
         let dir = tempfile::tempdir().unwrap();
-        let mut a = Db::open_at(&dir.path().join("a.db")).unwrap();
-        let mut b = Db::open_at(&dir.path().join("b.db")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&dir.path().join("b.db")).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let a_target = add_peer(&a, &b_id);
         let b_target = add_peer(&b, &a_id);
-        a.conn.execute("INSERT INTO item(uid, kind, text, preview, text_len, content_hash, ts, updated_at) VALUES('card',0,'text','text',4,42,1,1)", []).unwrap();
+        a.connection().execute("INSERT INTO item(uid, kind, text, preview, text_len, content_hash, ts, updated_at) VALUES('card',0,'text','text',4,42,1,1)", []).unwrap();
         a.start_sync_journal().unwrap();
         b.start_sync_journal().unwrap();
         let initial = receive(&a, &a_id, 0);
         b.apply_sync_batch(b_target, &a_id, &initial).unwrap();
-        a.conn
+        a.connection()
             .execute(
                 "UPDATE item SET paste_count = 3, last_pasted_at = 10 WHERE uid = 'card'",
                 [],
             )
             .unwrap();
         let card_id: i64 = b
-            .conn
+            .connection()
             .query_row("SELECT id FROM item WHERE uid = 'card'", [], |r| r.get(0))
             .unwrap();
         for _ in 0..7 {
@@ -2232,7 +2534,7 @@ mod tests {
         );
         for (db, when) in [(&a, 10), (&b, 20)] {
             let stats = db
-                .conn
+                .connection()
                 .query_row(
                     "SELECT paste_count, last_pasted_at, text FROM item WHERE uid = 'card'",
                     [],
@@ -2252,13 +2554,13 @@ mod tests {
     #[test]
     fn two_databases_apply_snapshot_increment_conflict_and_forwarded_duplicate() {
         let dir = tempfile::tempdir().unwrap();
-        let mut a = Db::open_at(&dir.path().join("a.db")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
         let b_path = dir.path().join("b.db");
-        let mut b = Db::open_at(&b_path).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let a_target = add_peer(&a, &b_id);
         let b_target = add_peer(&b, &a_id);
-        a.conn.execute_batch("INSERT INTO category(uid, name, created_at, updated_at) VALUES('cat', 'work', 1, 1);
+        a.connection().execute_batch("INSERT INTO category(uid, name, created_at, updated_at) VALUES('cat', 'work', 1, 1);
             INSERT INTO item(uid, kind, text, ts, pinned, category_id, updated_at) VALUES('card', 0, 'first', 1, 1, 1, 1);
             INSERT INTO item_note(item_uid, body, updated_at) VALUES('card', 'note', 1);
             INSERT INTO item_top(item_uid, topped_at, updated_at) VALUES('card', 1, 1);").unwrap();
@@ -2269,7 +2571,7 @@ mod tests {
             b.apply_sync_batch(b_target, &b_id, &first),
             Err(Error::Invalid)
         ));
-        a.conn
+        a.connection()
             .execute(
                 "UPDATE item SET text = 'second', paste_count = 4 WHERE uid = 'card'",
                 [],
@@ -2303,7 +2605,7 @@ mod tests {
             Err(LogError::Dav(DavError::Transport))
         ));
         assert_eq!(text(&b), "first");
-        assert_eq!(b.conn.query_row("SELECT c.uid, n.body, t.topped_at, i.pinned FROM item i JOIN category c ON c.id = i.category_id JOIN item_note n ON i.uid = n.item_uid JOIN item_top t ON i.uid = t.item_uid", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))).unwrap(), ("cat".into(), "note".into(), 1, 1));
+        assert_eq!(b.connection().query_row("SELECT c.uid, n.body, t.topped_at, i.pinned FROM item i JOIN category c ON c.id = i.category_id JOIN item_note n ON i.uid = n.item_uid JOIN item_top t ON i.uid = t.item_uid", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))).unwrap(), ("cat".into(), "note".into(), 1, 1));
         let forwarded = receive(&b, &b_id, 0);
         assert_eq!(
             forwarded
@@ -2322,7 +2624,7 @@ mod tests {
             Applied::default()
         );
         drop(b);
-        let mut b = Db::open_at(&b_path).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
         let after = b.sync_pull_cursor(b_target, &a_id).unwrap();
         assert_eq!(after, first.cursor());
         assert!(matches!(
@@ -2352,7 +2654,7 @@ mod tests {
         );
         assert_eq!(text(&b), "second");
         // 先应用一个无分叉的删除，确认只留墓碑，不牵动其它卡片。
-        a.conn
+        a.connection()
             .execute("DELETE FROM item_top WHERE item_uid = 'card'", [])
             .unwrap();
         let untop = receive(&a, &a_id, next.cursor());
@@ -2361,7 +2663,7 @@ mod tests {
             1
         );
         let tombstone: bool = b
-            .conn
+            .connection()
             .query_row(
                 "SELECT deleted_at IS NOT NULL FROM item_top WHERE item_uid = 'card'",
                 [],
@@ -2370,10 +2672,10 @@ mod tests {
             .unwrap();
         assert!(tombstone);
         assert_eq!(text(&b), "second");
-        b.conn
+        b.connection()
             .execute("UPDATE item SET text = 'local' WHERE uid = 'card'", [])
             .unwrap();
-        a.conn
+        a.connection()
             .execute("DELETE FROM item WHERE uid = 'card'", [])
             .unwrap();
         let deletion = receive(&a, &a_id, untop.cursor());
@@ -2399,13 +2701,13 @@ mod tests {
 
     #[test]
     fn conflict_review_reads_bounded_remote_text_without_resolving() {
-        let mut a = Db::open_at(std::path::Path::new(":memory:")).unwrap();
-        let mut b = Db::open_at(std::path::Path::new(":memory:")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut b = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let a_id = sender(&a);
         a.start_sync_journal().unwrap();
         b.start_sync_journal().unwrap();
         let target = add_peer(&b, &a_id);
-        a.conn
+        a.connection()
             .execute(
                 "INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'base', 1, 1)",
                 [],
@@ -2413,10 +2715,10 @@ mod tests {
             .unwrap();
         let batch = receive(&a, &a_id, 0);
         b.apply_sync_batch(target, &a_id, &batch).unwrap();
-        b.conn
+        b.connection()
             .execute("UPDATE item SET text = 'local' WHERE uid = 'card'", [])
             .unwrap();
-        a.conn
+        a.connection()
             .execute(
                 "UPDATE item SET text = ?1 WHERE uid = 'card'",
                 ["对".repeat(600)],
@@ -2434,13 +2736,13 @@ mod tests {
     }
 
     fn conflicting_text() -> (Db, Db, String, String, i64, i64, Batch) {
-        let mut a = Db::open_at(std::path::Path::new(":memory:")).unwrap();
-        let mut b = Db::open_at(std::path::Path::new(":memory:")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut b = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
         a.start_sync_journal().unwrap();
         b.start_sync_journal().unwrap();
-        a.conn
+        a.connection()
             .execute(
                 "INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'base', 1, 1)",
                 [],
@@ -2448,10 +2750,10 @@ mod tests {
             .unwrap();
         let base = receive(&a, &a_id, 0);
         b.apply_sync_batch(in_b, &a_id, &base).unwrap();
-        a.conn
+        a.connection()
             .execute("UPDATE item SET text = 'left' WHERE uid = 'card'", [])
             .unwrap();
-        b.conn
+        b.connection()
             .execute("UPDATE item SET text = 'right' WHERE uid = 'card'", [])
             .unwrap();
         let left = receive(&a, &a_id, base.cursor());
@@ -2464,7 +2766,7 @@ mod tests {
         let (_, mut b, _, _, _, _, _) = conflicting_text();
         let pick = b.next_sync_conflict(0).unwrap().unwrap();
         assert!(pick.can_resolve);
-        b.conn
+        b.connection()
             .execute("UPDATE item SET text = 'newer' WHERE uid = 'card'", [])
             .unwrap();
         assert!(matches!(
@@ -2479,19 +2781,21 @@ mod tests {
     #[test]
     fn card_deletion_and_edit_can_converge_to_either_version() {
         for choice in [ConflictChoice::Local, ConflictChoice::Remote] {
-            let mut a = Db::open_at(std::path::Path::new(":memory:")).unwrap();
-            let mut b = Db::open_at(std::path::Path::new(":memory:")).unwrap();
+            let mut a =
+                crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+            let mut b =
+                crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
             let (a_id, b_id) = (sender(&a), sender(&b));
             let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
             a.start_sync_journal().unwrap();
             b.start_sync_journal().unwrap();
-            a.conn.execute("INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'base', 1, 1)", []).unwrap();
+            a.connection().execute("INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'base', 1, 1)", []).unwrap();
             let base = receive(&a, &a_id, 0);
             b.apply_sync_batch(in_b, &a_id, &base).unwrap();
-            a.conn
+            a.connection()
                 .execute("DELETE FROM item WHERE uid = 'card'", [])
                 .unwrap();
-            b.conn
+            b.connection()
                 .execute("UPDATE item SET text = 'kept' WHERE uid = 'card'", [])
                 .unwrap();
             let deletion = receive(&a, &a_id, base.cursor());
@@ -2499,14 +2803,14 @@ mod tests {
             let pick = b.next_sync_conflict(0).unwrap().unwrap();
             assert!(pick.remote_deleted && pick.can_resolve && !pick.can_keep_both);
             if matches!(choice, ConflictChoice::Remote) {
-                b.conn.execute("INSERT INTO sync_conflict(entity, uid, local_rev, remote_rev, local_json, remote_json, created_at) VALUES ('note', 'card', 1, 2, '{}', '{}', 1)", []).unwrap();
+                b.connection().execute("INSERT INTO sync_conflict(entity, uid, local_rev, remote_rev, local_json, remote_json, created_at) VALUES ('note', 'card', 1, 2, '{}', '{}', 1)", []).unwrap();
                 assert!(b.next_sync_conflict(0).unwrap().unwrap().child_conflict);
                 assert!(matches!(
                     b.resolve_sync_conflict(pick.id, choice),
                     Err(Error::Stale)
                 ));
                 assert_eq!(text(&b), "kept");
-                b.conn
+                b.connection()
                     .execute(
                         "UPDATE sync_conflict SET resolved_at = 2 WHERE entity = 'note'",
                         [],
@@ -2517,13 +2821,13 @@ mod tests {
             let resolved = receive(&b, &b_id, 0);
             let keep = matches!(choice, ConflictChoice::Local);
             if !keep {
-                a.conn.execute("INSERT INTO sync_conflict(entity, uid, local_rev, remote_rev, local_json, remote_json, created_at) VALUES ('note', 'card', 1, 2, '{}', '{}', 1)", []).unwrap();
+                a.connection().execute("INSERT INTO sync_conflict(entity, uid, local_rev, remote_rev, local_json, remote_json, created_at) VALUES ('note', 'card', 1, 2, '{}', '{}', 1)", []).unwrap();
                 assert!(matches!(
                     a.apply_sync_batch(in_a, &b_id, &resolved),
                     Err(Error::MissingDependency)
                 ));
                 assert_eq!(a.sync_pull_cursor(in_a, &b_id).unwrap(), 0);
-                a.conn
+                a.connection()
                     .execute(
                         "UPDATE sync_conflict SET resolved_at = 2 WHERE entity = 'note'",
                         [],
@@ -2570,7 +2874,7 @@ mod tests {
                 b.apply_sync_batch(in_b, &a_id, &echo).unwrap(),
                 Applied::default()
             );
-            a.conn
+            a.connection()
                 .execute("UPDATE item SET text = 'after' WHERE uid = 'card'", [])
                 .unwrap();
             let next = receive(&a, &a_id, echo.cursor());
@@ -2595,30 +2899,29 @@ mod tests {
             let from_b = receive(&b, &b_id, right.cursor());
             let local = from_b.changes().last().unwrap();
             let remote = from_a.changes().last().unwrap();
-            let expected = if remote.change_id > local.change_id
-                || matches!(choice, ConflictChoice::Remote)
-            {
-                "left"
-            } else {
-                "right"
-            };
+            let expected =
+                if remote.change_id > local.change_id || matches!(choice, ConflictChoice::Remote) {
+                    "left"
+                } else {
+                    "right"
+                };
 
             // 模拟旧版已经把两条裁决记成冲突，并推进了拉取游标。
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("legacy.db");
-            b.conn
+            b.connection()
                 .execute("VACUUM INTO ?1", [path.to_str().unwrap()])
                 .unwrap();
-            let legacy = Db::open_at(&path).unwrap();
-            legacy.conn.execute(
+            let legacy = crate::storage::open_sync_test_db(&path).unwrap();
+            legacy.connection().execute(
                 "INSERT INTO sync_conflict(entity, uid, local_rev, remote_rev, local_json, remote_json, created_at)
                  VALUES ('item', 'card', ?1, ?2, json_object('change_id', ?3), ?4, 1)",
                 params![local.rev, remote.rev, local.change_id, serde_json::to_string(remote).unwrap()],
             ).unwrap();
-            legacy.conn.execute("UPDATE sync_cursor SET pull_seq = ?1, remote_change_id = ?2 WHERE device_row = ?3",
+            legacy.connection().execute("UPDATE sync_cursor SET pull_seq = ?1, remote_change_id = ?2 WHERE device_row = ?3",
                 params![from_a.cursor(), remote.change_id, in_b]).unwrap();
             drop(legacy);
-            let mut legacy = Db::open_at(&path).unwrap();
+            let mut legacy = crate::storage::open_sync_test_db(&path).unwrap();
             assert_eq!(legacy.pending_sync_conflicts().unwrap(), 0);
             assert_eq!(text(&legacy), expected);
             assert_eq!(
@@ -2632,8 +2935,11 @@ mod tests {
                 assert_eq!(db.pending_sync_conflicts().unwrap(), 0);
                 assert_eq!(text(db), expected);
             }
-            a.conn
-                .execute("UPDATE item SET text = 'edited on A' WHERE uid = 'card'", [])
+            a.connection()
+                .execute(
+                    "UPDATE item SET text = 'edited on A' WHERE uid = 'card'",
+                    [],
+                )
                 .unwrap();
             let next = receive(&a, &a_id, from_a.cursor());
             for receiver in [&mut b, &mut legacy] {
@@ -2642,8 +2948,11 @@ mod tests {
                 assert_eq!(receiver.pending_sync_conflicts().unwrap(), 0);
                 assert!(!receiver.load_items()[0].sync_conflict);
             }
-            b.conn
-                .execute("UPDATE item SET text = 'edited on B' WHERE uid = 'card'", [])
+            b.connection()
+                .execute(
+                    "UPDATE item SET text = 'edited on B' WHERE uid = 'card'",
+                    [],
+                )
                 .unwrap();
             let next = receive(&b, &b_id, from_b.cursor());
             a.apply_sync_batch(in_a, &b_id, &next).unwrap();
@@ -2659,22 +2968,28 @@ mod tests {
         a.apply_sync_batch(in_a, &b_id, &right).unwrap();
         for db in [&mut a, &mut b] {
             let pick = db.next_sync_conflict(0).unwrap().unwrap();
-            db.resolve_sync_conflict(pick.id, ConflictChoice::Local).unwrap();
+            db.resolve_sync_conflict(pick.id, ConflictChoice::Local)
+                .unwrap();
         }
         let from_a = receive(&a, &a_id, left.cursor());
         let from_b = receive(&b, &b_id, right.cursor());
         let (edited, receiver, edited_target, target, earlier, delayed) =
-            if from_a.changes().last().unwrap().change_id < from_b.changes().last().unwrap().change_id {
+            if from_a.changes().last().unwrap().change_id
+                < from_b.changes().last().unwrap().change_id
+            {
                 (&mut a, &mut b, in_a, in_b, &from_a, &from_b)
             } else {
                 (&mut b, &mut a, in_b, in_a, &from_b, &from_a)
             };
         let sender = earlier.sender().unwrap();
-        edited.conn
+        edited
+            .connection()
             .execute("UPDATE item SET text = 'newer' WHERE uid = 'card'", [])
             .unwrap();
         receiver.apply_sync_batch(target, sender, earlier).unwrap();
-        edited.apply_sync_batch(edited_target, delayed.sender().unwrap(), delayed).unwrap();
+        edited
+            .apply_sync_batch(edited_target, delayed.sender().unwrap(), delayed)
+            .unwrap();
         assert_eq!(text(edited), "newer");
         let next = receive(edited, sender, earlier.cursor());
         receiver.apply_sync_batch(target, sender, &next).unwrap();
@@ -2689,7 +3004,7 @@ mod tests {
         let card = db.next_sync_conflict(0).unwrap().unwrap();
         // 分类与卡片可能碰巧同名，不应点亮卡片的冲突标记。
         for entity in ["note", "category"] {
-            db.conn.execute(
+            db.connection().execute(
                 "INSERT INTO sync_conflict(entity, uid, local_rev, remote_rev, local_json, remote_json, created_at)
                  VALUES (?1, 'card', 1, 2, '{}', '{}', 1)",
                 [entity],
@@ -2698,7 +3013,7 @@ mod tests {
         db.resolve_sync_conflict(card.id, ConflictChoice::Local)
             .unwrap();
         assert!(db.load_items()[0].sync_conflict);
-        db.conn
+        db.connection()
             .execute(
                 "UPDATE sync_conflict SET resolved_at = 2 WHERE entity = 'note'",
                 [],
@@ -2716,7 +3031,7 @@ mod tests {
             .unwrap();
         let cards = |db: &Db| {
             let mut q = db
-                .conn
+                .connection()
                 .prepare("SELECT uid, text FROM item WHERE deleted_at IS NULL ORDER BY uid")
                 .unwrap();
             q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
@@ -2748,7 +3063,7 @@ mod tests {
         let pick = b.next_sync_conflict(0).unwrap().unwrap();
         b.resolve_sync_conflict(pick.id, ConflictChoice::Local)
             .unwrap();
-        a.conn
+        a.connection()
             .execute("UPDATE item SET text = 'third' WHERE uid = 'card'", [])
             .unwrap();
         let resolution = receive(&b, &b_id, 0);
@@ -2765,21 +3080,21 @@ mod tests {
     fn pins_scope_omits_private_snapshot_and_resumes_only_new_changes() {
         let dir = tempfile::tempdir().unwrap();
         let a_path = dir.path().join("a.db");
-        let mut a = Db::open_at(&a_path).unwrap();
-        let mut b = Db::open_at(&dir.path().join("b.db")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&a_path).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&dir.path().join("b.db")).unwrap();
         let a_id = sender(&a);
         let target = add_peer(&b, &a_id);
         a.set_pins_scope(false).unwrap();
-        a.conn.execute_batch("INSERT INTO item(id, uid, kind, text, ts, updated_at, pinned) VALUES(1, 'card', 0, 'base', 1, 1, 1);
+        a.connection().execute_batch("INSERT INTO item(id, uid, kind, text, ts, updated_at, pinned) VALUES(1, 'card', 0, 'base', 1, 1, 1);
             INSERT INTO item_top(item_uid, topped_at, updated_at) VALUES('card', 1, 1);").unwrap();
         drop(a);
-        a = Db::open_at(&a_path).unwrap();
+        a = crate::storage::open_sync_test_db(&a_path).unwrap();
         a.set_pins_scope(true).unwrap();
         a.start_sync_journal().unwrap();
         b.start_sync_journal().unwrap();
         b.set_pins_scope(false).unwrap();
         let state = |db: &Db| {
-            db.conn.query_row("SELECT pinned, EXISTS(SELECT 1 FROM item_top WHERE item_uid = 'card' AND deleted_at IS NULL) FROM item WHERE uid = 'card'", [], |r| Ok((r.get::<_, bool>(0)?, r.get::<_, bool>(1)?))).unwrap()
+            db.connection().query_row("SELECT pinned, EXISTS(SELECT 1 FROM item_top WHERE item_uid = 'card' AND deleted_at IS NULL) FROM item WHERE uid = 'card'", [], |r| Ok((r.get::<_, bool>(0)?, r.get::<_, bool>(1)?))).unwrap()
         };
         let first = receive(&a, &a_id, 0);
         assert_eq!(first.changes().len(), 1);
@@ -2787,7 +3102,7 @@ mod tests {
         assert_eq!(state(&a), (true, true));
         assert_eq!(state(&b), (false, false));
         a.set_pins_scope(false).unwrap();
-        a.conn
+        a.connection()
             .execute_batch(
                 "UPDATE item SET pinned = 0; DELETE FROM item_top;
             UPDATE item SET pinned = 1;
@@ -2799,22 +3114,28 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        b.conn.execute("UPDATE item SET pinned = 1", []).unwrap();
-        a.conn.execute("UPDATE item SET text = 'off'", []).unwrap();
+        b.connection()
+            .execute("UPDATE item SET pinned = 1", [])
+            .unwrap();
+        a.connection()
+            .execute("UPDATE item SET text = 'off'", [])
+            .unwrap();
         let off = receive(&a, &a_id, first.cursor());
         b.apply_sync_batch(target, &a_id, &off).unwrap();
         assert_eq!(state(&b), (true, false));
         assert_eq!(text(&b), "off");
         a.set_pins_scope(true).unwrap();
-        a.conn
+        a.connection()
             .execute_batch("DELETE FROM item_top; UPDATE item SET text = 'on';")
             .unwrap();
         let on = receive(&a, &a_id, off.cursor());
         assert_eq!(on.changes().len(), 1);
         b.apply_sync_batch(target, &a_id, &on).unwrap();
         assert_eq!(state(&b), (true, false));
-        b.conn.execute("UPDATE item SET pinned = 0", []).unwrap();
-        a.conn
+        b.connection()
+            .execute("UPDATE item SET pinned = 0", [])
+            .unwrap();
+        a.connection()
             .execute_batch(
                 "UPDATE item SET pinned = 0; UPDATE item SET pinned = 1;
             INSERT INTO item_top(item_uid, topped_at, updated_at) VALUES('card', 3, 3);",
@@ -2829,20 +3150,22 @@ mod tests {
     #[test]
     fn conflicting_pin_and_unpin_can_converge_to_either_version() {
         for choice in [ConflictChoice::Local, ConflictChoice::Remote] {
-            let mut a = Db::open_at(std::path::Path::new(":memory:")).unwrap();
-            let mut b = Db::open_at(std::path::Path::new(":memory:")).unwrap();
+            let mut a =
+                crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+            let mut b =
+                crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
             let (a_id, b_id) = (sender(&a), sender(&b));
             let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
             a.start_sync_journal().unwrap();
             b.start_sync_journal().unwrap();
-            a.conn.execute_batch("INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'base', 1, 1);
+            a.connection().execute_batch("INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'base', 1, 1);
                 INSERT INTO item_top(item_uid, topped_at, updated_at) VALUES('card', 1, 1);").unwrap();
             let first = receive(&a, &a_id, 0);
             b.apply_sync_batch(in_b, &a_id, &first).unwrap();
-            b.conn
+            b.connection()
                 .execute("UPDATE item_top SET topped_at = 2", [])
                 .unwrap();
-            a.conn.execute("DELETE FROM item_top", []).unwrap();
+            a.connection().execute("DELETE FROM item_top", []).unwrap();
             let change = receive(&a, &a_id, first.cursor());
             b.apply_sync_batch(in_b, &a_id, &change).unwrap();
             let entry = b.next_sync_conflict(0).unwrap().unwrap();
@@ -2859,7 +3182,7 @@ mod tests {
             a.apply_sync_batch(in_a, &b_id, &batch).unwrap();
             for db in [&a, &b] {
                 let pinned: bool = db
-                    .conn
+                    .connection()
                     .query_row(
                         "SELECT EXISTS(SELECT 1 FROM item_top WHERE deleted_at IS NULL)",
                         [],
@@ -2874,13 +3197,13 @@ mod tests {
     }
 
     fn conflicting_notes(delete_remote: bool) -> (Db, Db, String, i64) {
-        let mut a = Db::open_at(std::path::Path::new(":memory:")).unwrap();
-        let mut b = Db::open_at(std::path::Path::new(":memory:")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut b = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
         a.start_sync_journal().unwrap();
         b.start_sync_journal().unwrap();
-        a.conn
+        a.connection()
             .execute_batch(
                 "INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'base', 1, 1);
             INSERT INTO item_note(item_uid, body, updated_at) VALUES('card', 'base note', 1);",
@@ -2888,7 +3211,7 @@ mod tests {
             .unwrap();
         let base = receive(&a, &a_id, 0);
         b.apply_sync_batch(in_b, &a_id, &base).unwrap();
-        b.conn
+        b.connection()
             .execute("UPDATE item_note SET body = 'local'", [])
             .unwrap();
         let edit = if delete_remote {
@@ -2896,7 +3219,7 @@ mod tests {
         } else {
             "UPDATE item_note SET body = 'remote'"
         };
-        a.conn.execute(edit, []).unwrap();
+        a.connection().execute(edit, []).unwrap();
         let left = receive(&a, &a_id, base.cursor());
         b.apply_sync_batch(in_b, &a_id, &left).unwrap();
         (a, b, b_id, in_a)
@@ -2916,7 +3239,7 @@ mod tests {
             a.apply_sync_batch(in_a, &b_id, &batch).unwrap();
             for db in [&a, &b] {
                 let actual: Option<String> = db
-                    .conn
+                    .connection()
                     .query_row(
                         "SELECT body FROM item_note WHERE item_uid = 'card' AND deleted_at IS NULL",
                         [],
@@ -2936,7 +3259,7 @@ mod tests {
         let (mut a, mut b, b_id, in_a) = conflicting_notes(false);
         let pick = b.next_sync_conflict(0).unwrap().unwrap();
         let note = |db: &Db| {
-            db.conn
+            db.connection()
                 .query_row(
                     "SELECT body FROM item_note WHERE item_uid = 'card'",
                     [],
@@ -2956,11 +3279,11 @@ mod tests {
 
     #[test]
     fn webdav_pull_watermarks_are_scoped_to_the_root_and_sender() {
-        let mut a = Db::open_at(std::path::Path::new(":memory:")).unwrap();
-        let mut b = Db::open_at(std::path::Path::new(":memory:")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut b = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let a_id = sender(&a);
         a.start_sync_journal().unwrap();
-        a.conn.execute("INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'first', 1, 1)", []).unwrap();
+        a.connection().execute("INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'first', 1, 1)", []).unwrap();
         b.start_sync_journal().unwrap();
         let root_a = add_peer(&b, "root-a");
         add_peer(&b, "root-b");
@@ -2979,7 +3302,7 @@ mod tests {
             b.apply_sync_batch(stream_b, &a_id, &batch).unwrap(),
             Applied::default()
         );
-        b.conn
+        b.connection()
             .execute("UPDATE sync_device SET enabled = 0 WHERE id = ?1", [root_a])
             .unwrap();
         assert!(b.dav_pull_target("root-a", &a_id).is_err());
@@ -2996,25 +3319,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a_path = dir.path().join("a.db");
         let b_path = dir.path().join("b.db");
-        let mut a = Db::open_at(&a_path).unwrap();
-        let mut b = Db::open_at(&b_path).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&a_path).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
         let a_id = sender(&a);
         let target = add_peer(&b, &a_id);
         b.start_sync_journal().unwrap();
         let image =
             ImageObject::new(&format!("{:x}", Sha256::digest(b"image")), 5, "image/png").unwrap();
         a.set_attachment_scope(false).unwrap();
-        a.conn.execute("INSERT INTO asset(uid, sha256, kind, rel_path, mime, bytes, created_at, updated_at)
+        a.connection().execute("INSERT INTO asset(uid, sha256, kind, rel_path, mime, bytes, created_at, updated_at)
             VALUES('picture-bytes', ?1, 1, 'local', 'image/png', 5, 1, 1)", [image.hex()]).unwrap();
-        a.conn.execute_batch("INSERT INTO item(uid, kind, ts, updated_at) VALUES('before-seed', 3, 1, 1);
+        a.connection().execute_batch("INSERT INTO item(uid, kind, ts, updated_at) VALUES('before-seed', 3, 1, 1);
             INSERT INTO item_image(item_uid, image_uid, updated_at) VALUES('before-seed', 'picture-bytes', 1);").unwrap();
         a.set_attachment_scope(true).unwrap();
         a.start_sync_journal().unwrap();
         assert!(Batch::read(&a, 0, SyncChunkSize::Mb8).unwrap().is_none());
         a.set_attachment_scope(false).unwrap();
         drop(a);
-        let a = Db::open_at(&a_path).unwrap();
-        a.conn
+        let a = crate::storage::open_sync_test_db(&a_path).unwrap();
+        a.connection()
             .execute_batch(
                 "INSERT INTO item(uid, kind, ts, updated_at) VALUES('file', 4, 1, 1);
             INSERT INTO item_note(item_uid, body, updated_at) VALUES('file', 'private', 1);
@@ -3029,7 +3352,7 @@ mod tests {
         assert_eq!(text(&b), "public");
 
         a.set_attachment_scope(true).unwrap();
-        a.conn.execute_batch("UPDATE item SET paste_count = 3 WHERE uid = 'file';
+        a.connection().execute_batch("UPDATE item SET paste_count = 3 WHERE uid = 'file';
             UPDATE item_note SET body = 'still local' WHERE item_uid = 'file';
             UPDATE item SET pinned = 1 WHERE uid = 'before-seed';
             INSERT INTO item(uid, kind, ts, updated_at) VALUES('new-picture', 3, 3, 3);
@@ -3049,7 +3372,7 @@ mod tests {
         assert_eq!(a.count_items(), 4);
 
         a.set_attachment_scope(false).unwrap();
-        a.conn.execute_batch("UPDATE item SET pinned = 1, paste_count = 4 WHERE uid = 'new-picture';
+        a.connection().execute_batch("UPDATE item SET pinned = 1, paste_count = 4 WHERE uid = 'new-picture';
             INSERT INTO item_note(item_uid, body, updated_at) VALUES('new-picture', 'private edit', 4);").unwrap();
         assert!(
             Batch::read(&a, next.cursor(), SyncChunkSize::Mb8)
@@ -3057,13 +3380,13 @@ mod tests {
                 .is_none()
         );
         a.set_attachment_scope(true).unwrap();
-        a.conn.execute_batch("INSERT INTO category(id, uid, name, created_at, updated_at) VALUES(1, 'cat', 'Public', 5, 5);
+        a.connection().execute_batch("INSERT INTO category(id, uid, name, created_at, updated_at) VALUES(1, 'cat', 'Public', 5, 5);
             UPDATE item SET category_id = 1 WHERE uid = 'new-picture';
             UPDATE item SET paste_count = 5 WHERE uid = 'new-picture';").unwrap();
         let edits = receive(&a, &a_id, next.cursor());
         b.apply_sync_batch(target, &a_id, &edits).unwrap();
         let state = b
-            .conn
+            .connection()
             .query_row(
                 "SELECT pinned, paste_count, category_id FROM item WHERE uid = 'new-picture'",
                 [],
@@ -3083,25 +3406,48 @@ mod tests {
 
     #[test]
     fn card_names_and_sources_follow_scope_and_survive_pull() {
-        use crate::storage::{SyncSettings, db::asset::{AssetKind, NewAsset}};
+        use clip_store::db::asset::AssetKind;
+        use clip_store::db::asset::NewAsset;
+        use clip_store::settings::SyncSettings;
         let dir = tempfile::tempdir().unwrap();
-        let mut a = Db::open_at(&dir.path().join("a/a.db")).unwrap();
-        let mut b = Db::open_at(&dir.path().join("b/b.db")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a/a.db")).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&dir.path().join("b/b.db")).unwrap();
         let a_id = sender(&a);
         let target = add_peer(&b, &a_id);
         let pixels = image::RgbaImage::from_fn(2, 1, |x, _| image::Rgba([5, 7, 9, x as u8 * 255]));
         let mut png = std::io::Cursor::new(Vec::new());
         pixels.write_to(&mut png, image::ImageFormat::Png).unwrap();
-        let icon = Db::store_asset_at(&a.conn, &a.root, NewAsset {
-            kind: AssetKind::Icon, bucket: "data/icons", bytes: png.get_ref(), width: 0,
-            height: 0, ext: "png", codec: "kept", orig_bytes: 0, orig_ext: "", tier: "",
-        }).unwrap();
+        let icon = Db::store_asset_at(
+            a.connection(),
+            a.root(),
+            NewAsset {
+                kind: AssetKind::Icon,
+                bucket: "data/icons",
+                bytes: png.get_ref(),
+                width: 0,
+                height: 0,
+                ext: "png",
+                codec: "kept",
+                orig_bytes: 0,
+                orig_ext: "",
+                tier: "",
+            },
+        )
+        .unwrap();
         let source = a.source_app_upsert("Editor", &icon.uid).unwrap();
         let add = |db: &Db, kind: i64, uid: &str, text: &str| {
-            db.conn.execute("INSERT INTO item(uid, kind, text, ts, updated_at, source_app_id)
-                VALUES(?1, ?2, ?3, 1, 1, ?4)", params![uid, kind, text, source]).unwrap();
+            db.connection()
+                .execute(
+                    "INSERT INTO item(uid, kind, text, ts, updated_at, source_app_id)
+                VALUES(?1, ?2, ?3, 1, 1, ?4)",
+                    params![uid, kind, text, source],
+                )
+                .unwrap();
         };
-        let mut scope = SyncSettings { publish_source_icons: true, ..SyncSettings::default() };
+        let mut scope = SyncSettings {
+            publish_source_icons: true,
+            ..SyncSettings::default()
+        };
         a.set_source_scope(&scope).unwrap();
         add(&a, 0, "private", "private text");
         a.start_sync_journal().unwrap();
@@ -3114,8 +3460,11 @@ mod tests {
         add(&a, 2, "color", "#112233");
         add(&a, 3, "picture", r"C:\Users\Local\原图.png");
         let batch = receive(&a, &a_id, 0);
-        let payloads: BTreeMap<_, serde_json::Value> = batch.changes().iter()
-            .map(|ch| (ch.uid.as_str(), serde_json::from_str(&ch.payload).unwrap())).collect();
+        let payloads: BTreeMap<_, serde_json::Value> = batch
+            .changes()
+            .iter()
+            .map(|ch| (ch.uid.as_str(), serde_json::from_str(&ch.payload).unwrap()))
+            .collect();
         assert!(payloads["private"].get("source").is_none());
         assert_eq!(payloads["link"]["source"]["name"], "Editor");
         assert!(payloads["link"]["source"]["icon"].is_null());
@@ -3123,17 +3472,31 @@ mod tests {
         assert_eq!(payloads["picture"]["text"], "原图.png");
         b.start_sync_journal().unwrap();
         b.apply_sync_batch(target, &a_id, &batch).unwrap();
-        let cards = b.load_items_in(&b.root);
-        assert!(cards.iter().find(|card| card.uid == "private").unwrap().source.is_none());
+        let cards = b.load_items_in(b.root());
+        assert!(
+            cards
+                .iter()
+                .find(|card| card.uid == "private")
+                .unwrap()
+                .source
+                .is_none()
+        );
         for uid in ["link", "color", "picture"] {
             let card = cards.iter().find(|card| card.uid == uid).unwrap();
             assert_eq!(card.source.as_deref(), Some("Editor"));
             let path = card.source_icon.as_ref().unwrap();
-            assert!(path.starts_with(b.root.join("data/icons")));
+            assert!(path.starts_with(b.root().join("data/icons")));
             assert_eq!(image::open(path).unwrap().to_rgba8(), pixels);
-            if uid == "picture" { assert_eq!(card.text, "原图.png"); }
+            if uid == "picture" {
+                assert_eq!(card.text, "原图.png");
+            }
         }
-        let refs: i64 = b.conn.query_row("SELECT ref_count FROM asset WHERE kind = 0", [], |r| r.get(0)).unwrap();
+        let refs: i64 = b
+            .connection()
+            .query_row("SELECT ref_count FROM asset WHERE kind = 0", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
         assert_eq!(refs, 1);
     }
 
@@ -3141,50 +3504,79 @@ mod tests {
     fn independent_picture_seeds_share_later_card_and_image_changes() {
         use sha2::{Digest, Sha256};
         let dir = tempfile::tempdir().unwrap();
-        let mut a = Db::open_at(&dir.path().join("a.db")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
         let b_path = dir.path().join("b.db");
-        let mut b = Db::open_at(&b_path).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
-        let original = ImageObject::new(&format!("{:x}", Sha256::digest(b"same")), 4, "image/png").unwrap();
-        let replacement = ImageObject::new(&format!("{:x}", Sha256::digest(b"next")), 4, "image/png").unwrap();
+        let original =
+            ImageObject::new(&format!("{:x}", Sha256::digest(b"same")), 4, "image/png").unwrap();
+        let replacement =
+            ImageObject::new(&format!("{:x}", Sha256::digest(b"next")), 4, "image/png").unwrap();
         let add_asset = |db: &Db, uid: &str, object: &ImageObject, refs: i64| {
-            db.conn.execute("INSERT INTO asset(uid, sha256, kind, rel_path, mime, bytes, ref_count, created_at, updated_at)
+            db.connection().execute("INSERT INTO asset(uid, sha256, kind, rel_path, mime, bytes, ref_count, created_at, updated_at)
                 VALUES(?1, ?2, 1, ?3, 'image/png', 4, ?4, 1, 1)",
                 params![uid, object.hex(), object.relative_path(), refs]).unwrap();
         };
         for (db, uid, asset) in [(&mut a, "a-card", "a-pic"), (&mut b, "b-card", "b-pic")] {
             add_asset(db, asset, &original, 1);
-            db.conn.execute("INSERT INTO item(id, uid, kind, ts, updated_at) VALUES(42, ?1, 3, 1, 1)", [uid]).unwrap();
-            db.conn.execute("INSERT INTO item_image(item_uid, image_uid, updated_at) VALUES(?1, ?2, 1)", params![uid, asset]).unwrap();
+            db.connection()
+                .execute(
+                    "INSERT INTO item(id, uid, kind, ts, updated_at) VALUES(42, ?1, 3, 1, 1)",
+                    [uid],
+                )
+                .unwrap();
+            db.connection()
+                .execute(
+                    "INSERT INTO item_image(item_uid, image_uid, updated_at) VALUES(?1, ?2, 1)",
+                    params![uid, asset],
+                )
+                .unwrap();
             db.start_sync_journal().unwrap();
         }
         let from_a = receive(&a, &a_id, 0);
         let from_b = receive(&b, &b_id, 0);
         let objects = BTreeSet::from([original]);
-        a.apply_sync_batch_with_images(in_a, &b_id, &from_b, &objects).unwrap();
+        a.apply_sync_batch_with_images(in_a, &b_id, &from_b, &objects)
+            .unwrap();
         let mut prefix = serde_json::to_value(&from_a).unwrap();
         let changes = prefix["changes"].as_array_mut().unwrap();
         assert_eq!(changes.pop().unwrap()["entity"], "image");
         let prefix: Batch = serde_json::from_value(prefix).unwrap();
         let prefix = authenticate(&a_id, &prefix);
-        b.apply_sync_batch_with_images(in_b, &a_id, &prefix, &objects).unwrap();
+        b.apply_sync_batch_with_images(in_b, &a_id, &prefix, &objects)
+            .unwrap();
         let image_only = receive(&a, &a_id, prefix.cursor());
-        b.apply_sync_batch_with_images(in_b, &a_id, &image_only, &objects).unwrap();
-        b = Db::open_at(&b_path).unwrap();
+        b.apply_sync_batch_with_images(in_b, &a_id, &image_only, &objects)
+            .unwrap();
+        b = crate::storage::open_sync_test_db(&b_path).unwrap();
         for (db, uid, asset) in [(&a, "a-card", "a-pic"), (&b, "b-card", "b-pic")] {
             assert_eq!(db.count_items(), 1);
             let card = &db.load_items()[0];
-            assert_eq!((card.id, card.uid.as_str(), card.image_uid.as_str()), (42, uid, asset));
+            assert_eq!(
+                (card.id, card.uid.as_str(), card.image_uid.as_str()),
+                (42, uid, asset)
+            );
         }
-        a.conn.execute("UPDATE item SET pinned = 1 WHERE uid = 'a-card'", []).unwrap();
+        a.connection()
+            .execute("UPDATE item SET pinned = 1 WHERE uid = 'a-card'", [])
+            .unwrap();
         add_asset(&a, "next-pic", &replacement, 0);
-        a.conn.execute("UPDATE item_image SET image_uid = 'next-pic' WHERE item_uid = 'a-card'", []).unwrap();
+        a.connection()
+            .execute(
+                "UPDATE item_image SET image_uid = 'next-pic' WHERE item_uid = 'a-card'",
+                [],
+            )
+            .unwrap();
         let edited = receive(&a, &a_id, image_only.cursor());
-        b.apply_sync_batch_with_images(in_b, &a_id, &edited, &BTreeSet::from([replacement])).unwrap();
+        b.apply_sync_batch_with_images(in_b, &a_id, &edited, &BTreeSet::from([replacement]))
+            .unwrap();
         let card = &b.load_items()[0];
         assert!(card.pinned);
-        assert_eq!((card.id, card.uid.as_str(), card.image_uid.as_str()), (42, "b-card", "next-pic"));
+        assert_eq!(
+            (card.id, card.uid.as_str(), card.image_uid.as_str()),
+            (42, "b-card", "next-pic")
+        );
         b.delete_ids(&[42]);
         let deleted = receive(&b, &b_id, from_b.cursor());
         a.apply_sync_batch(in_a, &b_id, &deleted).unwrap();
@@ -3198,44 +3590,69 @@ mod tests {
     fn reopening_merges_only_unambiguous_untouched_picture_imports() {
         use sha2::{Digest, Sha256};
         let dir = tempfile::tempdir().unwrap();
-        let mut a = Db::open_at(&dir.path().join("source.db")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&dir.path().join("source.db")).unwrap();
         let a_id = sender(&a);
-        let object = ImageObject::new(&format!("{:x}", Sha256::digest(b"same")), 4, "image/png").unwrap();
+        let object =
+            ImageObject::new(&format!("{:x}", Sha256::digest(b"same")), 4, "image/png").unwrap();
         let insert = |db: &Db, uid: &str, asset: &str| {
-            db.conn.execute("INSERT INTO asset(uid, sha256, kind, rel_path, mime, bytes, ref_count, created_at, updated_at)
+            db.connection().execute("INSERT INTO asset(uid, sha256, kind, rel_path, mime, bytes, ref_count, created_at, updated_at)
                 VALUES(?1, ?2, 1, ?3, 'image/png', 4, 1, 1, 1)",
                 params![asset, object.hex(), object.relative_path()]).unwrap();
-            db.conn.execute("INSERT INTO item(uid, kind, ts, updated_at) VALUES(?1, 3, 1, 1)", [uid]).unwrap();
-            db.conn.execute("INSERT INTO item_image(item_uid, image_uid, updated_at) VALUES(?1, ?2, 1)", params![uid, asset]).unwrap();
+            db.connection()
+                .execute(
+                    "INSERT INTO item(uid, kind, ts, updated_at) VALUES(?1, 3, 1, 1)",
+                    [uid],
+                )
+                .unwrap();
+            db.connection()
+                .execute(
+                    "INSERT INTO item_image(item_uid, image_uid, updated_at) VALUES(?1, ?2, 1)",
+                    params![uid, asset],
+                )
+                .unwrap();
         };
         insert(&a, "remote", "remote-original");
         a.start_sync_journal().unwrap();
         let batch = receive(&a, &a_id, 0);
-        for (case, local_count, edited) in [("plain", 1, false), ("ambiguous", 2, false), ("edited", 1, true)] {
+        for (case, local_count, edited) in [
+            ("plain", 1, false),
+            ("ambiguous", 2, false),
+            ("edited", 1, true),
+        ] {
             let path = dir.path().join(format!("{case}.db"));
-            let mut b = Db::open_at(&path).unwrap();
+            let mut b = crate::storage::open_sync_test_db(&path).unwrap();
             let in_b = add_peer(&b, &a_id);
             b.start_sync_journal().unwrap();
-            b.apply_sync_batch_with_images(in_b, &a_id, &batch, &BTreeSet::from([object.clone()])).unwrap();
+            b.apply_sync_batch_with_images(in_b, &a_id, &batch, &BTreeSet::from([object.clone()]))
+                .unwrap();
             for n in 0..local_count {
                 insert(&b, &format!("local-{n}"), &format!("local-original-{n}"));
             }
             if edited {
-                b.conn.execute("INSERT INTO item_note(item_uid, body, updated_at) VALUES('remote', 'keep my note', 1)", []).unwrap();
+                b.connection().execute("INSERT INTO item_note(item_uid, body, updated_at) VALUES('remote', 'keep my note', 1)", []).unwrap();
             }
             assert_eq!(b.count_items(), local_count + 1);
             drop(b);
-            let b = Db::open_at(&path).unwrap();
+            let b = crate::storage::open_sync_test_db(&path).unwrap();
             let merged = local_count == 1 && !edited;
             assert_eq!(b.count_items(), local_count + usize::from(!merged));
             assert_eq!(b.sync_pull_cursor(in_b, &a_id).unwrap(), batch.cursor());
             if merged {
                 assert_eq!(b.load_items()[0].uid, "local-0");
-                let refs: i64 = b.conn.query_row("SELECT ref_count FROM asset WHERE uid = 'remote-original'", [], |r| r.get(0)).unwrap();
+                let refs: i64 = b
+                    .connection()
+                    .query_row(
+                        "SELECT ref_count FROM asset WHERE uid = 'remote-original'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
                 assert_eq!(refs, 0);
             }
             if edited {
-                assert!(b.load_items().iter().any(|card| card.uid == "remote" && card.note.as_deref() == Some("keep my note")));
+                assert!(b.load_items().iter().any(
+                    |card| card.uid == "remote" && card.note.as_deref() == Some("keep my note")
+                ));
             }
         }
     }
@@ -3243,14 +3660,14 @@ mod tests {
     #[test]
     fn image_snapshot_and_increment_require_verified_bytes_before_committing() {
         use sha2::{Digest, Sha256};
-        let mut a = Db::open_at(std::path::Path::new(":memory:")).unwrap();
-        let mut b = Db::open_at(std::path::Path::new(":memory:")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut b = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let a_id = sender(&a);
         let target = add_peer(&b, &a_id);
         let first =
             ImageObject::new(&format!("{:x}", Sha256::digest(b"first")), 5, "image/png").unwrap();
-        a.conn.execute("INSERT INTO asset(uid, sha256, kind, rel_path, bytes, ref_count, created_at, updated_at) VALUES('original', ?1, 1, 'local-only', 5, 1, 1, 1)", [first.hex()]).unwrap();
-        a.conn.execute_batch("INSERT INTO item(uid, kind, ts, updated_at) VALUES('picture', 3, 1, 1);
+        a.connection().execute("INSERT INTO asset(uid, sha256, kind, rel_path, bytes, ref_count, created_at, updated_at) VALUES('original', ?1, 1, 'local-only', 5, 1, 1, 1)", [first.hex()]).unwrap();
+        a.connection().execute_batch("INSERT INTO item(uid, kind, ts, updated_at) VALUES('picture', 3, 1, 1);
             INSERT INTO item_image(item_uid, image_uid, updated_at) VALUES('picture', 'original', 1);").unwrap();
         a.start_sync_journal().unwrap();
         b.start_sync_journal().unwrap();
@@ -3273,12 +3690,12 @@ mod tests {
         b.apply_sync_batch_with_images(target, &a_id, &batch, &BTreeSet::from([first.clone()]))
             .unwrap();
         let image = |db: &Db| {
-            db.conn.query_row("SELECT a.rel_path, a.ref_count FROM item_image i JOIN asset a ON i.image_uid = a.uid WHERE i.item_uid = 'picture'", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).unwrap()
+            db.connection().query_row("SELECT a.rel_path, a.ref_count FROM item_image i JOIN asset a ON i.image_uid = a.uid WHERE i.item_uid = 'picture'", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).unwrap()
         };
         assert_eq!(image(&b), (first.relative_path(), 1));
         let next =
             ImageObject::new(&format!("{:x}", Sha256::digest(b"second")), 6, "image/png").unwrap();
-        a.conn
+        a.connection()
             .execute(
                 "UPDATE asset SET sha256 = ?1, bytes = 6 WHERE uid = 'original'",
                 [next.hex()],
@@ -3313,8 +3730,8 @@ mod tests {
         use sha2::{Digest, Sha256};
         let a_dir = tempfile::tempdir().unwrap();
         let b_dir = tempfile::tempdir().unwrap();
-        let mut a = Db::open_at(&a_dir.path().join("a.db")).unwrap();
-        let mut b = Db::open_at(&b_dir.path().join("b.db")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&a_dir.path().join("a.db")).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&b_dir.path().join("b.db")).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
         let png = |width| {
@@ -3339,9 +3756,9 @@ mod tests {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, bytes).unwrap();
         };
-        a.conn.execute("INSERT INTO asset(uid, sha256, kind, rel_path, mime, bytes, ref_count, created_at, updated_at)
+        a.connection().execute("INSERT INTO asset(uid, sha256, kind, rel_path, mime, bytes, ref_count, created_at, updated_at)
             VALUES('shared', ?1, 1, ?2, 'image/png', ?3, 2, 1, 1)", params![base.hex(), base.relative_path(), base.bytes as i64]).unwrap();
-        a.conn.execute_batch("INSERT INTO item(uid, kind, ts, updated_at) VALUES('one', 3, 1, 1), ('two', 3, 2, 2);
+        a.connection().execute_batch("INSERT INTO item(uid, kind, ts, updated_at) VALUES('one', 3, 1, 1), ('two', 3, 2, 2);
             INSERT INTO item_image(item_uid, image_uid, updated_at) VALUES('one', 'shared', 1), ('two', 'shared', 2);").unwrap();
         a.start_sync_journal().unwrap();
         b.start_sync_journal().unwrap();
@@ -3355,7 +3772,7 @@ mod tests {
             (&a, &left, local_path, 2),
             (&b, &right, right.relative_path(), 3),
         ] {
-            db.conn.execute("UPDATE asset SET sha256 = ?1, rel_path = ?2, bytes = ?3, width = ?4 WHERE uid = 'shared'",
+            db.connection().execute("UPDATE asset SET sha256 = ?1, rel_path = ?2, bytes = ?3, width = ?4 WHERE uid = 'shared'",
                 params![object.hex(), path, object.bytes as i64, width]).unwrap();
         }
         let divergent = receive(&b, &b_id, 0);
@@ -3412,7 +3829,7 @@ mod tests {
             }
             assert_eq!(db.pending_sync_conflicts().unwrap(), 0);
             assert_eq!(
-                db.conn
+                db.connection()
                     .query_row(
                         "SELECT ref_count FROM asset WHERE uid = 'shared'",
                         [],
@@ -3428,8 +3845,8 @@ mod tests {
     fn image_reference_resolution_rejects_bad_bytes_and_converges() {
         use sha2::{Digest, Sha256};
         let dir = tempfile::tempdir().unwrap();
-        let mut a = Db::open_at(&dir.path().join("a.db")).unwrap();
-        let mut b = Db::open_at(&dir.path().join("b.db")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&dir.path().join("b.db")).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
         let mut objects = BTreeSet::new();
@@ -3444,7 +3861,7 @@ mod tests {
             let path = dir.path().join(object.relative_path());
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, &bytes).unwrap();
-            db.conn.execute(
+            db.connection().execute(
                 "INSERT INTO asset(uid, sha256, kind, rel_path, mime, bytes, ref_count, created_at, updated_at)
                  VALUES(?1, ?2, 1, ?3, 'image/png', ?4, 0, 1, 1)",
                 params![uid, sha, object.relative_path(), bytes.len() as i64],
@@ -3452,7 +3869,7 @@ mod tests {
             object
         };
         objects.insert(insert_image(&a, 0, "base"));
-        a.conn
+        a.connection()
             .execute_batch(
                 "INSERT INTO item(uid, kind, ts, updated_at) VALUES('card', 3, 1, 1);
             INSERT INTO item_image(item_uid, image_uid, updated_at) VALUES('card', 'base', 1);
@@ -3466,13 +3883,13 @@ mod tests {
             .unwrap();
         for (i, db, uid) in [(1, &a, "left"), (2, &b, "right")] {
             objects.insert(insert_image(db, i, uid));
-            db.conn
+            db.connection()
                 .execute(
                     "UPDATE item_image SET image_uid = ?1 WHERE item_uid = 'card'",
                     [uid],
                 )
                 .unwrap();
-            db.conn
+            db.connection()
                 .execute("UPDATE asset SET ref_count = (uid = ?1)", [uid])
                 .unwrap();
         }
@@ -3483,7 +3900,7 @@ mod tests {
         assert!(pick.can_resolve && !pick.can_keep_both);
         let asset_path = |db: &Db, uid: &str| -> std::path::PathBuf {
             let path: String = db
-                .conn
+                .connection()
                 .query_row("SELECT rel_path FROM asset WHERE uid = ?1", [uid], |r| {
                     r.get(0)
                 })
@@ -3517,7 +3934,7 @@ mod tests {
             );
             assert_eq!(db.pending_sync_conflicts().unwrap(), 0);
             let refs = |uid| {
-                db.conn
+                db.connection()
                     .query_row("SELECT ref_count FROM asset WHERE uid = ?1", [uid], |r| {
                         r.get::<_, i64>(0)
                     })
@@ -3535,8 +3952,8 @@ mod tests {
             (ConflictChoice::Local, true),
         ] {
             let dir = tempfile::tempdir().unwrap();
-            let mut a = Db::open_at(&dir.path().join("a.db")).unwrap();
-            let mut b = Db::open_at(&dir.path().join("b.db")).unwrap();
+            let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
+            let mut b = crate::storage::open_sync_test_db(&dir.path().join("b.db")).unwrap();
             let (a_id, b_id) = (sender(&a), sender(&b));
             let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
             let mut objects = BTreeSet::new();
@@ -3552,10 +3969,10 @@ mod tests {
                 let path = dir.path().join(object.relative_path());
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(path, &png).unwrap();
-                a.conn.execute("INSERT INTO asset(uid, sha256, kind, rel_path, mime, bytes, ref_count, created_at, updated_at) VALUES(?1, ?2, ?3, ?4, 'image/png', ?5, 1, 1, 1)", params![uid, sha, kind, object.relative_path(), png.len() as i64]).unwrap();
+                a.connection().execute("INSERT INTO asset(uid, sha256, kind, rel_path, mime, bytes, ref_count, created_at, updated_at) VALUES(?1, ?2, ?3, ?4, 'image/png', ?5, 1, 1, 1)", params![uid, sha, kind, object.relative_path(), png.len() as i64]).unwrap();
                 objects.insert(object);
             }
-            a.conn.execute_batch("INSERT INTO item(uid, kind, ts, updated_at) VALUES('card', 3, 1, 1);
+            a.connection().execute_batch("INSERT INTO item(uid, kind, ts, updated_at) VALUES('card', 3, 1, 1);
                 INSERT INTO item_image(item_uid, image_uid, thumb_uid, updated_at) VALUES('card', 'original', 'thumb', 1);").unwrap();
             a.start_sync_journal().unwrap();
             b.start_sync_journal().unwrap();
@@ -3563,11 +3980,11 @@ mod tests {
             b.apply_sync_batch_with_images(in_b, &a_id, &base, &objects)
                 .unwrap();
             a.delete_ids(&[a.load_items_in(dir.path())[0].id]);
-            b.conn
+            b.connection()
                 .execute("UPDATE item SET pinned = 1 WHERE uid = 'card'", [])
                 .unwrap();
             if replace_thumbnail {
-                b.conn
+                b.connection()
                     .execute_batch(
                         "UPDATE item_image SET thumb_uid = NULL WHERE item_uid = 'card';
                     UPDATE asset SET ref_count = 0 WHERE uid = 'thumb';",
@@ -3629,7 +4046,7 @@ mod tests {
                 }
                 assert_eq!(db.pending_sync_conflicts().unwrap(), 0);
                 assert_eq!(
-                    db.conn
+                    db.connection()
                         .query_row("SELECT sum(ref_count) FROM asset", [], |r| r
                             .get::<_, i64>(0))
                         .unwrap(),
@@ -3645,13 +4062,13 @@ mod tests {
 
     #[test]
     fn legacy_file_changes_are_skipped_without_rewriting_either_cursor() {
-        let mut a = Db::open_at(std::path::Path::new(":memory:")).unwrap();
-        let mut b = Db::open_at(std::path::Path::new(":memory:")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut b = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let a_id = sender(&a);
         let target = add_peer(&b, &a_id);
         a.start_sync_journal().unwrap();
         b.start_sync_journal().unwrap();
-        a.conn.execute_batch("INSERT INTO item(uid, kind, text, ts, updated_at)
+        a.connection().execute_batch("INSERT INTO item(uid, kind, text, ts, updated_at)
               VALUES('files', 4, 'C:/private', 1, 1), ('old-card', 0, 'old', 1, 1);
             UPDATE sync_change SET uid = 'files', payload = json_set(payload, '$.kind', 4, '$.text', '')
               WHERE uid = 'old-card';
@@ -3692,7 +4109,7 @@ mod tests {
         );
         assert_eq!(text(&b), "public");
         let next_seq = legacy.cursor() + 1;
-        a.conn.execute("INSERT INTO sync_change(change_id, origin_device, origin_seq, entity, uid, op, rev, at, payload)
+        a.connection().execute("INSERT INTO sync_change(change_id, origin_device, origin_seq, entity, uid, op, rev, at, payload)
             VALUES(?1, ?2, ?3, 'note', 'files', 'put', 1, 3, json_object('body', 'private'))",
             params![format!("{a_id}:{next_seq}"), a_id, next_seq]).unwrap();
         let later = receive(&a, &a_id, legacy.cursor());
@@ -3710,13 +4127,13 @@ mod tests {
 
     #[test]
     fn failed_batch_rolls_back_writes_and_cursor_and_keeps_journaling() {
-        let mut a = Db::open_at(std::path::Path::new(":memory:")).unwrap();
-        let mut b = Db::open_at(std::path::Path::new(":memory:")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut b = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let a_id = sender(&a);
         let target = add_peer(&b, &a_id);
         a.start_sync_journal().unwrap();
         b.start_sync_journal().unwrap();
-        a.conn.execute_batch("INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'first', 1, 1);
+        a.connection().execute_batch("INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'first', 1, 1);
             INSERT INTO item(uid, kind, ts, updated_at) VALUES('unsupported', 0, 1, 1);
             UPDATE sync_change SET entity = 'unknown' WHERE uid = 'unsupported';").unwrap();
         let batch = receive(&a, &a_id, 0);
@@ -3739,7 +4156,7 @@ mod tests {
             Err(Error::Unsupported)
         ));
         assert!(b.next_sync_change(0, 4096).unwrap().is_none());
-        b.conn.execute("INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'local', 1, 1)", []).unwrap();
+        b.connection().execute("INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'local', 1, 1)", []).unwrap();
         assert!(b.next_sync_change(0, 4096).unwrap().is_some());
     }
 }

@@ -6,7 +6,7 @@
 use super::wind::slot_of;
 use super::scale::{cs, font as card_font};
 use super::*;
-use crate::line::cards::item_invalid;
+use clip_store::item_file_invalid as item_invalid;
 use crate::shell::theme;
 use crate::shell::theme::with_alpha;
 use gpui_kit::component::Sizable;

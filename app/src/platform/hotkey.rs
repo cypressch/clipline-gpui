@@ -47,7 +47,7 @@ fn first_slots(ids: impl Iterator<Item = u64>) -> [Option<u64>; 9] {
 
 pub fn quick_status() -> [bool; 9] { *QUICK_OK.lock().unwrap() }
 
-pub fn configure_quick(settings: &crate::storage::Settings) {
+pub fn configure_quick(settings: &clip_store::settings::Settings) {
     let bindings = settings.quick_paste.then(|| settings.quick_bindings());
     let mut current = QUICK.lock().unwrap();
     if *current == bindings { return; }
@@ -78,7 +78,7 @@ fn parse_quick(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
     (binding.0.0 & !7 == 0 && binding.0.0.count_ones() as usize + 1 == parts && parts >= 2).then_some(binding)
 }
 
-pub fn validate_quick(spec: &str, slot: usize, settings: &crate::storage::Settings) -> bool {
+pub fn validate_quick(spec: &str, slot: usize, settings: &clip_store::settings::Settings) -> bool {
     let Some(binding) = parse_quick(spec) else { return false; };
     parse(&settings.hotkey_clip) != Some(binding) && settings.quick_keys.iter().enumerate().all(|(i, key)| i == slot || parse_quick(key) != Some(binding))
 }
@@ -155,7 +155,7 @@ fn toggle_line() {
         crate::platform::win_frame::hide_rope(hwnd);
     } else {
         // 跟随鼠标模式：每次呼出都挪到鼠标所在显示器的顶部。
-        if crate::storage::load_settings().0.line_display == "cursor" {
+        if clip_store::settings::load_settings().0.line_display == "cursor" {
             if let Err(err) = crate::platform::win_frame::place_on_cursor_monitor(hwnd, clip_core::scale::window_height()) {
                 eprintln!("移动绳子窗口失败：{err}");
             }

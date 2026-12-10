@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use super::{new_uid, now_ms, Db};
+use super::{Db, new_uid, now_ms};
 use clip_core::model::Category;
 
 impl Db {
@@ -193,9 +193,9 @@ impl Db {
         ) else {
             return map;
         };
-        if let Ok(rows) = statement.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-        }) {
+        if let Ok(rows) =
+            statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+        {
             for (id, count) in rows.flatten() {
                 map.insert(id, count);
             }
@@ -269,7 +269,10 @@ mod category_tests {
         let first = list.iter().find(|c| c.id == a.id).unwrap();
         assert_eq!(first.name, "甲改");
         assert_eq!(first.color, 4);
-        assert!(db.update_category(b.id, Some("甲改"), None).is_err(), "撞名要拒");
+        assert!(
+            db.update_category(b.id, Some("甲改"), None).is_err(),
+            "撞名要拒"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

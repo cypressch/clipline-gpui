@@ -377,7 +377,7 @@ impl PreviewCard {
             pan: (0.0, 0.0),
             drag_origin: None,
             scale: window.scale_factor(),
-            images: peekimg::ImageCache::new(peekimg::DEFAULT_BUDGET),
+            images: peekimg::ImageCache::new(clip_store::IMAGE_CACHE_BUDGET),
             opened_at: Instant::now(),
             hint_at: None,
             focus,

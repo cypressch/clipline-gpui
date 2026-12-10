@@ -1145,7 +1145,7 @@ fn preview_grid(
                                 path: cell,
                                 name: String::new(),
                                 source: None,
-                                ts: crate::storage::db::now_ms(),
+                                ts: clip_store::db::now_ms(),
                                 paste_count: 0,
                             },
                         };

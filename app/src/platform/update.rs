@@ -1,6 +1,8 @@
 //! 只访问官方 GitHub 发布；下载校验与安装均由显式操作触发。
 
 use serde::Deserialize;
+#[cfg(test)]
+use clip_store::settings::Frequency;
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
@@ -30,28 +32,6 @@ fn is_exe_name(name: &str) -> bool {
     name.eq_ignore_ascii_case(EXE)
 }
 const MAX_EXE: u64 = 256 * 1024 * 1024;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Frequency {
-    Daily,
-    Three,
-    #[default]
-    Weekly,
-    Never,
-}
-
-impl Frequency {
-    pub fn due(self, last: u64, now: u64) -> bool {
-        let days = match self {
-            Self::Daily => 1,
-            Self::Three => 3,
-            Self::Weekly => 7,
-            Self::Never => return false,
-        };
-        last == 0 || last > now || now - last >= days * 86_400_000
-    }
-}
 
 #[derive(Clone, Debug, Deserialize)]
 struct Asset {
@@ -332,7 +312,7 @@ pub fn download(release: &Available, progress: &AtomicU64) -> Result<Verified, S
                 .ok_or("Invalid SHA-256 checksum")?
         }
     };
-    let dir = crate::storage::data_dir().join("update");
+    let dir = clip_store::paths::data_dir().join("update");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut file = tempfile::Builder::new()
         .prefix("clipline-")
@@ -410,7 +390,7 @@ pub fn restart(staged: &Verified) -> io::Result<()> {
         .env("CLIPLINE_UPDATE_SHA", &staged.digest)
         .env(
             "CLIPLINE_UPDATE_LOG",
-            crate::storage::log_dir().join("update.log"),
+            clip_store::paths::log_dir().join("update.log"),
         )
         .creation_flags(0x08000000)
         .spawn()?;
@@ -485,15 +465,15 @@ mod tests {
             assert!(frequency.due(day, day * (days + 1)));
         }
         assert!(!Frequency::Never.due(0, u64::MAX));
-        let old: crate::storage::Settings = serde_json::from_str("{}").unwrap();
+        let old: clip_store::settings::Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(old.update_check, Frequency::Weekly);
-        let saved = crate::storage::Settings {
+        let saved = clip_store::settings::Settings {
             update_check: Frequency::Never,
             update_last_check: day,
             update_skipped: "2.0.0".into(),
             ..old
         };
-        let restored: crate::storage::Settings =
+        let restored: clip_store::settings::Settings =
             serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
         assert_eq!(
             (

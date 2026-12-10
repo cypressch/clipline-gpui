@@ -10,7 +10,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use super::{now_ms, Db};
+use super::{Db, now_ms};
 
 /// 资源种类，取值与 `asset.kind` 对齐。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     }
     text
 }
-
 
 /// 要登记的一份资源。
 ///
@@ -127,15 +126,17 @@ pub fn make_thumbnail(
     }
     let thumb = if width > THUMB_WIDTH {
         let scaled_height = (height as u64 * THUMB_WIDTH as u64 / width as u64).max(1) as u32;
-        image.resize(THUMB_WIDTH, scaled_height, image::imageops::FilterType::Triangle)
+        image.resize(
+            THUMB_WIDTH,
+            scaled_height,
+            image::imageops::FilterType::Triangle,
+        )
     } else {
         image
     };
     let (thumb_width, thumb_height) = (thumb.width(), thumb.height());
     let mut png = std::io::Cursor::new(Vec::new());
-    thumb
-        .write_to(&mut png, image::ImageFormat::Png)
-        .ok()?;
+    thumb.write_to(&mut png, image::ImageFormat::Png).ok()?;
 
     // 3) 登记成资源（kind = 2），同一张缩略图只落一份
     let asset = db.store_asset(
@@ -184,7 +185,11 @@ impl Db {
         Self::store_asset_at(&self.conn, root, input)
     }
 
-    pub(super) fn store_asset_at(conn: &rusqlite::Connection, root: &Path, input: NewAsset) -> Option<Asset> {
+    pub fn store_asset_at(
+        conn: &rusqlite::Connection,
+        root: &Path,
+        input: NewAsset,
+    ) -> Option<Asset> {
         let NewAsset {
             kind,
             bucket,
@@ -226,26 +231,26 @@ impl Db {
         let now = now_ms();
         let mime = mime_of(ext);
         conn.execute(
-                "INSERT INTO asset(uid, sha256, kind, rel_path, mime, width, height, bytes, ref_count,
+            "INSERT INTO asset(uid, sha256, kind, rel_path, mime, width, height, bytes, ref_count,
                                    codec, orig_bytes, orig_ext, repack_tier, created_at, updated_at)
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10, ?11, ?12, ?13, ?13)",
-                rusqlite::params![
-                    uid,
-                    sha,
-                    code,
-                    rel_path,
-                    mime,
-                    width,
-                    height,
-                    bytes.len() as i64,
-                    codec,
-                    orig_bytes as i64,
-                    orig_ext,
-                    tier,
-                    now
-                ],
-            )
-            .ok()?;
+            rusqlite::params![
+                uid,
+                sha,
+                code,
+                rel_path,
+                mime,
+                width,
+                height,
+                bytes.len() as i64,
+                codec,
+                orig_bytes as i64,
+                orig_ext,
+                tier,
+                now
+            ],
+        )
+        .ok()?;
         Some(Asset {
             uid,
             rel_path,
@@ -421,7 +426,9 @@ impl Db {
 
         let (mut rows, mut files, mut freed) = (0usize, 0usize, 0u64);
         for (uid, rel_path, sha, bytes) in candidates {
-            let _ = self.conn.execute("DELETE FROM asset WHERE uid = ?1", [&uid]);
+            let _ = self
+                .conn
+                .execute("DELETE FROM asset WHERE uid = ?1", [&uid]);
             rows += 1;
             if !self.sha_in_use(&sha, Some(&rel_path)) {
                 self.remove_blob(root, &rel_path);
@@ -456,18 +463,28 @@ impl Db {
     /// 列出数据目录里所有的图片文件（相对路径，`/` 分隔）。
     fn loose_files(&self, root: &Path) -> Vec<String> {
         let mut out = Vec::new();
-        let mut stack = vec![root.join("data").join("images"), root.join("data").join("icons")];
+        let mut stack = vec![
+            root.join("data").join("images"),
+            root.join("data").join("icons"),
+        ];
         while let Some(dir) = stack.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
             };
             for entry in entries.flatten() {
                 let path = entry.path();
-                let Ok(kind) = entry.file_type() else { continue; };
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
                 if kind.is_dir() {
                     stack.push(path);
-                } else if kind.is_file() && let Ok(rel) = path.strip_prefix(root) {
-                    out.push(rel.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"));
+                } else if kind.is_file()
+                    && let Ok(rel) = path.strip_prefix(root)
+                {
+                    out.push(
+                        rel.to_string_lossy()
+                            .replace(std::path::MAIN_SEPARATOR, "/"),
+                    );
                 }
             }
         }
@@ -514,9 +531,9 @@ impl Db {
     /// 全部资源的 uid → 相对路径，装载卡片时用它把 image_uid 还原成路径。
     pub fn asset_paths(&self) -> HashMap<String, String> {
         let mut map = HashMap::new();
-        let Ok(mut statement) =
-            self.conn
-                .prepare("SELECT uid, rel_path FROM asset WHERE deleted_at IS NULL")
+        let Ok(mut statement) = self
+            .conn
+            .prepare("SELECT uid, rel_path FROM asset WHERE deleted_at IS NULL")
         else {
             return map;
         };
@@ -535,11 +552,9 @@ impl Db {
     #[cfg(test)]
     pub fn asset_ref_count(&self, uid: &str) -> i64 {
         self.conn
-            .query_row(
-                "SELECT ref_count FROM asset WHERE uid = ?1",
-                [uid],
-                |row| row.get(0),
-            )
+            .query_row("SELECT ref_count FROM asset WHERE uid = ?1", [uid], |row| {
+                row.get(0)
+            })
             .unwrap_or(0)
     }
 }
@@ -550,7 +565,8 @@ mod asset_tests {
 
     /// 临时目录：每个用例一个，跑完自己删。
     fn temp_root(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("clipline-asset-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("clipline-asset-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -565,37 +581,37 @@ mod asset_tests {
         let bytes = b"\x89PNG\r\n\x1a\nfake-png-payload";
         let first = db
             .store_asset(
-            &root,
-            NewAsset {
-                kind: AssetKind::Image,
-                bucket: "data/images",
-                bytes: bytes,
-                width: 10,
-                height: 20,
-                ext: "png",
-                codec: "kept",
-                orig_bytes: 0,
-                orig_ext: "",
-                tier: "",
-            },
-        )
+                &root,
+                NewAsset {
+                    kind: AssetKind::Image,
+                    bucket: "data/images",
+                    bytes: bytes,
+                    width: 10,
+                    height: 20,
+                    ext: "png",
+                    codec: "kept",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "",
+                },
+            )
             .expect("首次登记");
         let second = db
             .store_asset(
-            &root,
-            NewAsset {
-                kind: AssetKind::Image,
-                bucket: "data/images",
-                bytes: bytes,
-                width: 10,
-                height: 20,
-                ext: "png",
-                codec: "kept",
-                orig_bytes: 0,
-                orig_ext: "",
-                tier: "",
-            },
-        )
+                &root,
+                NewAsset {
+                    kind: AssetKind::Image,
+                    bucket: "data/images",
+                    bytes: bytes,
+                    width: 10,
+                    height: 20,
+                    ext: "png",
+                    codec: "kept",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "",
+                },
+            )
             .expect("再次登记");
         assert_eq!(first.uid, second.uid, "同内容必须复用同一条记录");
         assert_eq!(first.rel_path, second.rel_path);
@@ -604,7 +620,9 @@ mod asset_tests {
         assert!(absolute.exists(), "文件应真的落盘：{}", absolute.display());
         // 桶目录名 = 指纹前两位。
         assert!(
-            first.rel_path.contains(&format!("/{}/", &first.sha256[..2])),
+            first
+                .rel_path
+                .contains(&format!("/{}/", &first.sha256[..2])),
             "应按指纹前两位分桶：{}",
             first.rel_path
         );
@@ -625,23 +643,27 @@ mod asset_tests {
         image.write_to(&mut png, image::ImageFormat::Png).unwrap();
         let original = db
             .store_asset(
-            &root,
-            NewAsset {
-                kind: AssetKind::Image,
-                bucket: "data/images",
-                bytes: &png.into_inner(),
-                width: 800,
-                height: 600,
-                ext: "png",
-                codec: "kept",
-                orig_bytes: 0,
-                orig_ext: "",
-                tier: "",
-            },
-        )
+                &root,
+                NewAsset {
+                    kind: AssetKind::Image,
+                    bucket: "data/images",
+                    bytes: &png.into_inner(),
+                    width: 800,
+                    height: 600,
+                    ext: "png",
+                    codec: "kept",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "",
+                },
+            )
             .unwrap();
-        let (thumb_uid, thumb_rel) = make_thumbnail(&mut db, &root, &original.uid).expect("应能出缩略图");
-        assert!(thumb_rel.contains("data/images/thumb/"), "落点：{thumb_rel}");
+        let (thumb_uid, thumb_rel) =
+            make_thumbnail(&mut db, &root, &original.uid).expect("应能出缩略图");
+        assert!(
+            thumb_rel.contains("data/images/thumb/"),
+            "落点：{thumb_rel}"
+        );
         assert!(thumb_rel.ends_with(".png"), "是 PNG：{thumb_rel}");
         let file = root.join(thumb_rel.replace('/', std::path::MAIN_SEPARATOR_STR));
         let scaled = image::image_dimensions(&file).unwrap();
@@ -658,20 +680,20 @@ mod asset_tests {
         let mut db = Db::open_at(&db_path).unwrap();
         let asset = db
             .store_asset(
-            &root,
-            NewAsset {
-                kind: AssetKind::Icon,
-                bucket: "data/icons",
-                bytes: b"icon-bytes",
-                width: 32,
-                height: 32,
-                ext: "png",
-                codec: "kept",
-                orig_bytes: 0,
-                orig_ext: "",
-                tier: "",
-            },
-        )
+                &root,
+                NewAsset {
+                    kind: AssetKind::Icon,
+                    bucket: "data/icons",
+                    bytes: b"icon-bytes",
+                    width: 32,
+                    height: 32,
+                    ext: "png",
+                    codec: "kept",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "",
+                },
+            )
             .unwrap();
         db.bump_asset(&asset.uid, -1);
         db.bump_asset(&asset.uid, -1);
@@ -687,37 +709,37 @@ mod asset_tests {
         let mut db = Db::open_at(&db_path).unwrap();
         let a = db
             .store_asset(
-            &root,
-            NewAsset {
-                kind: AssetKind::Image,
-                bucket: "data/images",
-                bytes: b"aaaa",
-                width: 1,
-                height: 1,
-                ext: "png",
-                codec: "kept",
-                orig_bytes: 0,
-                orig_ext: "",
-                tier: "",
-            },
-        )
+                &root,
+                NewAsset {
+                    kind: AssetKind::Image,
+                    bucket: "data/images",
+                    bytes: b"aaaa",
+                    width: 1,
+                    height: 1,
+                    ext: "png",
+                    codec: "kept",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "",
+                },
+            )
             .unwrap();
         let b = db
             .store_asset(
-            &root,
-            NewAsset {
-                kind: AssetKind::Image,
-                bucket: "data/images",
-                bytes: b"bbbb",
-                width: 1,
-                height: 1,
-                ext: "png",
-                codec: "kept",
-                orig_bytes: 0,
-                orig_ext: "",
-                tier: "",
-            },
-        )
+                &root,
+                NewAsset {
+                    kind: AssetKind::Image,
+                    bucket: "data/images",
+                    bytes: b"bbbb",
+                    width: 1,
+                    height: 1,
+                    ext: "png",
+                    codec: "kept",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "",
+                },
+            )
             .unwrap();
         assert_ne!(a.uid, b.uid);
         assert_ne!(a.rel_path, b.rel_path);
@@ -732,26 +754,35 @@ mod asset_tests {
         let old = b"old-png-bytes";
         let asset = db
             .store_asset(
-            &root,
-            NewAsset {
-                kind: AssetKind::Image,
-                bucket: "data/images",
-                bytes: old,
-                width: 4,
-                height: 4,
-                ext: "png",
-                codec: "kept",
-                orig_bytes: 0,
-                orig_ext: "",
-                tier: "",
-            },
-        )
+                &root,
+                NewAsset {
+                    kind: AssetKind::Image,
+                    bucket: "data/images",
+                    bytes: old,
+                    width: 4,
+                    height: 4,
+                    ext: "png",
+                    codec: "kept",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "",
+                },
+            )
             .unwrap();
         let old_file = root.join(asset.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
         assert!(old_file.exists());
         let new = b"new-webp-bytes";
         let removed = db
-            .replace_asset_bytes(&root, &asset.uid, new, "webp", "lossless", old.len() as u64, "png", "lossless")
+            .replace_asset_bytes(
+                &root,
+                &asset.uid,
+                new,
+                "webp",
+                "lossless",
+                old.len() as u64,
+                "png",
+                "lossless",
+            )
             .expect("替换应成功");
         assert_eq!(removed, asset.rel_path);
         assert!(!old_file.exists(), "旧文件应被删掉");
@@ -784,28 +815,37 @@ mod asset_tests {
         for width in [4u32, 5] {
             let asset = db
                 .store_asset(
-                &root,
-                NewAsset {
-                    kind: AssetKind::Image,
-                    bucket: "data/images",
-                    bytes,
-                    width,
-                    height: 6,
-                    ext: "png",
-                    codec: "kept",
-                    orig_bytes: 0,
-                    orig_ext: "",
-                    tier: "",
-                },
-            )
+                    &root,
+                    NewAsset {
+                        kind: AssetKind::Image,
+                        bucket: "data/images",
+                        bytes,
+                        width,
+                        height: 6,
+                        ext: "png",
+                        codec: "kept",
+                        orig_bytes: 0,
+                        orig_ext: "",
+                        tier: "",
+                    },
+                )
                 .unwrap();
             uids.push(asset);
         }
         let first = &uids[0];
         let file = root.join(first.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
         assert!(file.exists());
-        db.replace_asset_bytes(&root, &first.uid, b"recompressed", "webp", "lossless", 12, "png", "lossless")
-            .expect("替换应成功");
+        db.replace_asset_bytes(
+            &root,
+            &first.uid,
+            b"recompressed",
+            "webp",
+            "lossless",
+            12,
+            "png",
+            "lossless",
+        )
+        .expect("替换应成功");
         assert!(file.exists(), "另一条记录还在用这份文件，不能删");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -853,20 +893,20 @@ mod asset_tests {
         {
             let mut db = Db::open_at(&db_path).unwrap();
             db.store_asset(
-            &root,
-            NewAsset {
-                kind: AssetKind::Image,
-                bucket: "data/images",
-                bytes: b"old-row",
-                width: 3,
-                height: 3,
-                ext: "png",
-                codec: "lossless",
-                orig_bytes: 8,
-                orig_ext: "png",
-                tier: "lossless",
-            },
-        )
+                &root,
+                NewAsset {
+                    kind: AssetKind::Image,
+                    bucket: "data/images",
+                    bytes: b"old-row",
+                    width: 3,
+                    height: 3,
+                    ext: "png",
+                    codec: "lossless",
+                    orig_bytes: 8,
+                    orig_ext: "png",
+                    tier: "lossless",
+                },
+            )
             .unwrap();
             // 模拟上一版库：关掉应用连接（同步触发器随连接卸载），再用旧库夹具删列。
             drop(db);
@@ -881,9 +921,11 @@ mod asset_tests {
         let db = Db::open_at(&db_path).expect("老库应能打开");
         let (codec, orig, tier): (String, i64, String) = db
             .conn
-            .query_row("SELECT codec, orig_bytes, repack_tier FROM asset", [], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })
+            .query_row(
+                "SELECT codec, orig_bytes, repack_tier FROM asset",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
             .unwrap();
         assert_eq!(codec, "kept", "老行按原字节算");
         assert_eq!(orig, 0);
@@ -900,20 +942,20 @@ mod asset_tests {
         let bytes = b"identical-webp-bytes";
         let asset = db
             .store_asset(
-            &root,
-            NewAsset {
-                kind: AssetKind::Image,
-                bucket: "data/images",
-                bytes,
-                width: 4,
-                height: 4,
-                ext: "webp",
-                codec: "kept",
-                orig_bytes: 0,
-                orig_ext: "",
-                tier: "",
-            },
-        )
+                &root,
+                NewAsset {
+                    kind: AssetKind::Image,
+                    bucket: "data/images",
+                    bytes,
+                    width: 4,
+                    height: 4,
+                    ext: "webp",
+                    codec: "kept",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "",
+                },
+            )
             .unwrap();
         let file = root.join(asset.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
         assert!(file.exists());
@@ -927,11 +969,19 @@ mod asset_tests {
             "webp",
             "high",
         );
-        assert_eq!(replaced.as_deref(), Some(asset.rel_path.as_str()), "同一路径应回旧路径");
+        assert_eq!(
+            replaced.as_deref(),
+            Some(asset.rel_path.as_str()),
+            "同一路径应回旧路径"
+        );
         assert!(file.exists(), "字节没变时不能把文件删掉");
         let rel: String = db
             .conn
-            .query_row("SELECT rel_path FROM asset WHERE uid = ?1", [&asset.uid], |row| row.get(0))
+            .query_row(
+                "SELECT rel_path FROM asset WHERE uid = ?1",
+                [&asset.uid],
+                |row| row.get(0),
+            )
             .unwrap();
         assert_eq!(rel, asset.rel_path);
         let _ = std::fs::remove_dir_all(&root);
@@ -946,40 +996,40 @@ mod asset_tests {
         // 一张没人引用的（ref_count 保持 0）
         let orphan = db
             .store_asset(
-            &root,
-            NewAsset {
-                kind: AssetKind::Image,
-                bucket: "data/images",
-                bytes: b"orphan-image",
-                width: 4,
-                height: 4,
-                ext: "webp",
-                codec: "lossless",
-                orig_bytes: 0,
-                orig_ext: "",
-                tier: "lossless",
-            },
-        )
+                &root,
+                NewAsset {
+                    kind: AssetKind::Image,
+                    bucket: "data/images",
+                    bytes: b"orphan-image",
+                    width: 4,
+                    height: 4,
+                    ext: "webp",
+                    codec: "lossless",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "lossless",
+                },
+            )
             .unwrap();
         let orphan_file = root.join(orphan.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
         assert!(orphan_file.exists());
         // 一张被卡片引用的（ref_count 1）
         let kept = db
             .store_asset(
-            &root,
-            NewAsset {
-                kind: AssetKind::Image,
-                bucket: "data/images",
-                bytes: b"used-image",
-                width: 5,
-                height: 5,
-                ext: "webp",
-                codec: "lossless",
-                orig_bytes: 0,
-                orig_ext: "",
-                tier: "lossless",
-            },
-        )
+                &root,
+                NewAsset {
+                    kind: AssetKind::Image,
+                    bucket: "data/images",
+                    bytes: b"used-image",
+                    width: 5,
+                    height: 5,
+                    ext: "webp",
+                    codec: "lossless",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "lossless",
+                },
+            )
             .unwrap();
         db.bump_asset(&kept.uid, 1);
         let kept_file = root.join(kept.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
@@ -1012,20 +1062,20 @@ mod asset_tests {
         let mut db = Db::open_at(&db_path).unwrap();
         let asset = db
             .store_asset(
-            &root,
-            NewAsset {
-                kind: AssetKind::Image,
-                bucket: "data/images",
-                bytes: b"in-use-bytes",
-                width: 3,
-                height: 3,
-                ext: "webp",
-                codec: "kept",
-                orig_bytes: 0,
-                orig_ext: "",
-                tier: "",
-            },
-        )
+                &root,
+                NewAsset {
+                    kind: AssetKind::Image,
+                    bucket: "data/images",
+                    bytes: b"in-use-bytes",
+                    width: 3,
+                    height: 3,
+                    ext: "webp",
+                    codec: "kept",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "",
+                },
+            )
             .unwrap();
         assert!(db.blob_in_use(&asset.sha256));
         assert!(!db.blob_in_use(&"0".repeat(64)));

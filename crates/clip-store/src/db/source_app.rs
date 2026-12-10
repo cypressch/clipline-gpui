@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use super::{now_ms, new_uid, Db};
+use super::{Db, new_uid, now_ms};
 
 impl Db {
     /// 按名字 upsert 一个来源应用，返回代理键（空名字返回 None）。
@@ -18,9 +18,17 @@ impl Db {
         Self::source_app_upsert_at(&self.conn, name, icon_uid, true)
     }
 
-    pub(super) fn source_app_upsert_at(conn: &rusqlite::Connection, name: &str, icon_uid: &str, local: bool) -> Option<i64> {
+    pub fn source_app_upsert_at(
+        conn: &rusqlite::Connection,
+        name: &str,
+        icon_uid: &str,
+        local: bool,
+    ) -> Option<i64> {
         let bump = |uid: &str, delta: i64| {
-            let _ = conn.execute("UPDATE asset SET ref_count = MAX(0, ref_count + ?2) WHERE uid = ?1", rusqlite::params![uid, delta]);
+            let _ = conn.execute(
+                "UPDATE asset SET ref_count = MAX(0, ref_count + ?2) WHERE uid = ?1",
+                rusqlite::params![uid, delta],
+            );
         };
         let name = name.trim();
         if name.is_empty() {
@@ -35,12 +43,16 @@ impl Db {
             )
             .ok();
         if let Some((id, icon)) = existing {
-            if !icon_uid.is_empty() && (icon.is_none() || (local && icon.as_deref() != Some(icon_uid))) {
+            if !icon_uid.is_empty()
+                && (icon.is_none() || (local && icon.as_deref() != Some(icon_uid)))
+            {
                 conn.execute(
                     "UPDATE source_app SET icon_uid = ?1, rev = rev + 1, updated_at = ?2 WHERE id = ?3",
                     rusqlite::params![icon_uid, now, id],
                 ).ok()?;
-                if let Some(icon) = icon { bump(&icon, -1); }
+                if let Some(icon) = icon {
+                    bump(&icon, -1);
+                }
                 bump(icon_uid, 1);
             } else {
                 let _ = conn.execute(
@@ -56,11 +68,11 @@ impl Db {
             Some(icon_uid)
         };
         conn.execute(
-                "INSERT INTO source_app(uid, name, icon_uid, first_seen, updated_at)
+            "INSERT INTO source_app(uid, name, icon_uid, first_seen, updated_at)
                  VALUES(?1, ?2, ?3, ?4, ?4)",
-                rusqlite::params![new_uid(), name, icon, now],
-            )
-            .ok()?;
+            rusqlite::params![new_uid(), name, icon, now],
+        )
+        .ok()?;
         let id = conn.last_insert_rowid();
         // 图标每个应用引用一次（图标文件的 ref_count 不再随卡片数增长）。
         if let Some(icon) = icon {
@@ -72,10 +84,9 @@ impl Db {
     /// 全部来源应用：id → (名字, 图标 uid)。启动时读一次，渲染查内存。
     pub fn source_apps(&self) -> HashMap<i64, (String, String)> {
         let mut map = HashMap::new();
-        let Ok(mut statement) = self
-            .conn
-            .prepare("SELECT id, name, COALESCE(icon_uid, '') FROM source_app WHERE deleted_at IS NULL")
-        else {
+        let Ok(mut statement) = self.conn.prepare(
+            "SELECT id, name, COALESCE(icon_uid, '') FROM source_app WHERE deleted_at IS NULL",
+        ) else {
             return map;
         };
         let Ok(rows) = statement.query_map([], |row| {
@@ -109,7 +120,7 @@ impl Db {
 #[cfg(test)]
 mod source_app_tests {
     use super::*;
-    use crate::storage::db::asset::NewAsset;
+    use crate::db::asset::NewAsset;
 
     /// 每个用例一个临时目录。
     fn temp_db(name: &str) -> (std::path::PathBuf, Db) {
@@ -126,20 +137,20 @@ mod source_app_tests {
         let (root, mut db) = temp_db("upsert");
         let icon = db
             .store_asset(
-            &root,
-            NewAsset {
-                kind: super::super::asset::AssetKind::Icon,
-                bucket: "data/icons",
-                bytes: b"icon-bytes",
-                width: 0,
-                height: 0,
-                ext: "png",
-                codec: "kept",
-                orig_bytes: 0,
-                orig_ext: "",
-                tier: "",
-            },
-        )
+                &root,
+                NewAsset {
+                    kind: super::super::asset::AssetKind::Icon,
+                    bucket: "data/icons",
+                    bytes: b"icon-bytes",
+                    width: 0,
+                    height: 0,
+                    ext: "png",
+                    codec: "kept",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "",
+                },
+            )
             .unwrap();
         let first = db.source_app_upsert("Code", &icon.uid).expect("第一次");
         let second = db.source_app_upsert("Code", &icon.uid).expect("第二次");
@@ -157,20 +168,20 @@ mod source_app_tests {
         let id = db.source_app_upsert("Pulse", "").unwrap();
         let icon = db
             .store_asset(
-            &root,
-            NewAsset {
-                kind: super::super::asset::AssetKind::Icon,
-                bucket: "data/icons",
-                bytes: b"pulse-icon",
-                width: 0,
-                height: 0,
-                ext: "png",
-                codec: "kept",
-                orig_bytes: 0,
-                orig_ext: "",
-                tier: "",
-            },
-        )
+                &root,
+                NewAsset {
+                    kind: super::super::asset::AssetKind::Icon,
+                    bucket: "data/icons",
+                    bytes: b"pulse-icon",
+                    width: 0,
+                    height: 0,
+                    ext: "png",
+                    codec: "kept",
+                    orig_bytes: 0,
+                    orig_ext: "",
+                    tier: "",
+                },
+            )
             .unwrap();
         assert_eq!(db.source_app_upsert("Pulse", &icon.uid), Some(id));
         let map = db.source_apps();

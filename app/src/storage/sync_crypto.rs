@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 
-use super::SyncChunkSize;
+use clip_store::settings::SyncChunkSize;
 use zeroize::Zeroizing;
 
 pub(super) const OVERHEAD: usize = 24 + 16;

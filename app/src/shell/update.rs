@@ -1,6 +1,7 @@
 //! 检查状态归 UI 线程，网络请求、磁盘复制和校验走后台。
 
-use crate::{platform::update as net, shell::app_state, storage};
+use crate::platform::update as net;
+use crate::shell::app_state;
 use gpui_kit::{App, Global};
 use std::{
     sync::{
@@ -81,10 +82,10 @@ pub fn now() -> u64 {
         .as_millis() as u64
 }
 
-fn save(cx: &mut App, change: impl FnOnce(&mut storage::Settings)) -> bool {
+fn save(cx: &mut App, change: impl FnOnce(&mut clip_store::settings::Settings)) -> bool {
     let mut settings = app_state::read(cx).settings.clone();
     change(&mut settings);
-    match storage::save_settings(&settings) {
+    match clip_store::settings::save_settings(&settings) {
         Ok(()) => {
             app_state::install(cx, settings);
             true
@@ -96,11 +97,11 @@ fn save(cx: &mut App, change: impl FnOnce(&mut storage::Settings)) -> bool {
     }
 }
 
-pub fn frequency(cx: &mut App, frequency: net::Frequency) {
+pub fn frequency(cx: &mut App, frequency: clip_store::settings::Frequency) {
     if !save(cx, |s| s.update_check = frequency) {
         return;
     }
-    if frequency == net::Frequency::Never
+    if frequency == clip_store::settings::Frequency::Never
         && !matches!(
             read(cx).state,
             State::Checking | State::Downloading(..) | State::Ready(..) | State::Restarting
@@ -140,7 +141,7 @@ pub fn check(cx: &mut App, manual: bool) {
             if !save(cx, |s| s.update_last_check = now) {
                 return;
             }
-            if !manual && app_state::read(cx).settings.update_check == net::Frequency::Never {
+            if !manual && app_state::read(cx).settings.update_check == clip_store::settings::Frequency::Never {
                 set(cx, State::Idle);
                 return;
             }
@@ -265,7 +266,7 @@ pub fn restart(cx: &mut App) {
         return;
     };
     let settings = &app_state::read(cx).settings;
-    if let Err(err) = storage::save_settings(settings) {
+    if let Err(err) = clip_store::settings::save_settings(settings) {
         set(cx, State::Error(Some(release), err));
         return;
     }

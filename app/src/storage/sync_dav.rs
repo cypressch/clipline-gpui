@@ -1,13 +1,20 @@
 //! WebDAV 请求边界：仅 HTTPS、固定目录、有界响应和限流冷却。
 #![allow(dead_code)]
 
-use super::{
-    SyncChunkSize, db,
-    db::sync::incoming::image_object,
-    sync_batch::{self, Batch},
-    sync_crypto::{self, KeyFile, Keys, Kind},
-    sync_object::{ImageObject, ObjectStore, object_name},
-};
+use crate::storage::db::sync::incoming::IncomingDbExt as _;
+use crate::storage::db::sync::SyncDbExt as _;
+use clip_store::settings::SyncChunkSize;
+use clip_store::db;
+use crate::storage::db::sync::incoming::image_object;
+use super::sync_batch;
+use super::sync_batch::Batch;
+use super::sync_crypto;
+use super::sync_crypto::KeyFile;
+use super::sync_crypto::Keys;
+use super::sync_crypto::Kind;
+use super::sync_object::ImageObject;
+use super::sync_object::ObjectStore;
+use super::sync_object::object_name;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -200,7 +207,7 @@ impl Endpoint {
     ) -> Result<SyncRound, LogError> {
         use super::{sync_activity::Phase, sync_worker::Transfer};
         let root = self.namespace(keys, credentials.0);
-        db::with(super::prepare_sync_journal)
+        db::with(crate::storage::db::sync::prepare_sync_journal)
             .ok_or(LogError::DbUnavailable)?
             .map_err(|err| LogError::Database(err).at("准备本机日志", "Prepare local journal"))?;
         let pushed = if direction == "pull" || operation == Transfer::Pull {
@@ -310,7 +317,7 @@ impl Endpoint {
         {
             return Err(confirm_stage(LogError::Diverged));
         }
-        crate::clipboard::reload_from_disk();
+        clip_store::hooks::reload_from_disk();
         activity.committed(super::sync_activity::Phase::Push);
         let _ = db::with(|db| db.dav_log("info", "云端进度已回读，本机批次水位已保存"));
         Ok(true)
@@ -330,7 +337,7 @@ impl Endpoint {
         let mut batch = batch
             .supported_prefix()
             .map_err(|err| LogError::Apply(err).at("校验待传变更", "Validate pending changes"))?;
-        let root = super::data_dir();
+        let root = clip_store::paths::data_dir();
         let image_stage = |err: LogError| err.at("准备或上传图片", "Prepare or upload images");
         let mut staged = BTreeSet::new();
         for (index, change) in batch.changes().iter().enumerate() {
@@ -555,7 +562,7 @@ impl Endpoint {
                 self.fetch_log(credentials, keys, device, cursor)
             },
             |batch| {
-                let root = super::data_dir();
+                let root = clip_store::paths::data_dir();
                 let images = batch_images(batch)?;
                 for object in &images {
                     let target = root.join(object.relative_path());
@@ -573,7 +580,7 @@ impl Endpoint {
                     .ok_or(LogError::DbUnavailable)?
                     .map_err(LogError::Apply)?;
                 // 即使 LAN 已带来同一张卡，云端拉取的确认水位也会改变角标。
-                crate::clipboard::reload_from_disk();
+                clip_store::hooks::reload_from_disk();
                 activity.committed(super::sync_activity::Phase::Pull);
                 Ok(())
             },
@@ -929,7 +936,7 @@ impl Endpoint {
         path: &[&str],
         credentials: (&str, &str),
         body: &[u8],
-        limit: super::SyncChunkSize,
+        limit: clip_store::settings::SyncChunkSize,
     ) -> Result<Vec<u8>, Error> {
         self.request_bounded(method, path, credentials, body, limit.wire_bytes())
     }
@@ -1290,7 +1297,7 @@ pub(super) enum LogError {
     Stage(&'static str, &'static str, Box<LogError>),
     DbUnavailable,
     Database(rusqlite::Error),
-    Apply(db::sync::incoming::Error),
+    Apply(crate::storage::db::sync::incoming::Error),
     Diverged,
 }
 
@@ -2047,7 +2054,7 @@ mod tests {
 
     #[test]
     fn pull_stops_at_committed_batch_on_failure_and_resumes_from_it() {
-        let db = super::super::db::Db::open_at(std::path::Path::new(":memory:")).unwrap();
+        let db = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let mut db = db;
         db.start_sync_journal().unwrap();
         use clip_core::model::{ClipItem, Kind};

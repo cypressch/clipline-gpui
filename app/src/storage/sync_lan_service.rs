@@ -1,4 +1,6 @@
 //! LAN 配对与加密收发。发现结果只作为地址提示，不建立信任。
+use crate::storage::db::sync::incoming::IncomingDbExt as _;
+use crate::storage::db::sync::SyncDbExt as _;
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, UdpSocket},
@@ -10,12 +12,12 @@ use std::{
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use super::{
-    db,
-    sync_batch::valid_device,
-    sync_crypto::Keys,
-    sync_lan::{self, FrameCodec, Role},
-};
+use clip_store::db;
+use super::sync_batch::valid_device;
+use super::sync_crypto::Keys;
+use super::sync_lan;
+use super::sync_lan::FrameCodec;
+use super::sync_lan::Role;
 
 const WINDOW: Duration = Duration::from_secs(120);
 const IO_TIMEOUT: Duration = Duration::from_secs(4);
@@ -473,7 +475,7 @@ fn ping_peer(peer: &Peer) -> io::Result<()> {
     let mut wire = TcpStream::connect_timeout(&addr.into(), Duration::from_secs(1))?;
     prepare(&wire)?;
     wire.write_all(PING_TAG)?;
-    ping_connection(&mut wire, Role::Client, Some(&peer.uid), &super::data_dir(), |uid| {
+    ping_connection(&mut wire, Role::Client, Some(&peer.uid), &clip_store::paths::data_dir(), |uid| {
         database(|db| db.lan_ping_key(uid))
     })
 }
@@ -583,7 +585,7 @@ fn listen(port: u16) {
                     let _ = transfer_tx.try_send(wire);
                 }
                 PING_TAG => {
-                    let _ = ping_connection(&mut wire, Role::Server, None, &super::data_dir(), |uid| {
+                    let _ = ping_connection(&mut wire, Role::Server, None, &clip_store::paths::data_dir(), |uid| {
                         database(|db| db.lan_ping_key(uid))
                     });
                 }
@@ -684,7 +686,7 @@ fn run(
     } else {
         None
     };
-    let root = super::data_dir();
+    let root = clip_store::paths::data_dir();
     let save_password =
         match super::sync_secret::load(&root, super::sync_secret::Slot::LanPassphrase) {
             Ok(saved) if saved.as_slice() != password.as_bytes() => return Err(Passphrase),
@@ -889,7 +891,7 @@ fn transfer_connection(
 ) -> io::Result<()> {
     check_paused(is_paused(Transport::Lan))?;
     let activity = Round::begin(Transport::Lan);
-    let root = super::data_dir();
+    let root = clip_store::paths::data_dir();
     let identity = sync_lan::load_identity(&root)?;
     let session = sync_lan::exchange_pairing(wire, role, &identity)?;
     let (uid, key) = session.identity();
@@ -910,7 +912,7 @@ fn transfer_connection(
     )
     .map_err(|_| invalid())?;
     drop(password);
-    database(super::prepare_sync_journal)?;
+    database(crate::storage::db::sync::prepare_sync_journal)?;
     let local = database(|db| db.local_sync_stream())?;
     let mut channel = Channel { wire, out, input };
     let verifier = keys.verifier();
@@ -972,14 +974,20 @@ fn transfer_connection(
     Ok(())
 }
 
-use super::{
-    SyncChunkSize,
-    db::sync::incoming::{CARD_SEND_BYTES, SentCard, file_objects, image_object},
-    sync_activity::{Phase, Round, Transport, is_paused},
-    sync_batch::{Batch, wire_limit},
-    sync_files::FileObject,
-    sync_object::{ImageObject, ObjectStore},
-};
+use clip_store::settings::SyncChunkSize;
+use crate::storage::db::sync::incoming::CARD_SEND_BYTES;
+use crate::storage::db::sync::incoming::SentCard;
+use crate::storage::db::sync::incoming::file_objects;
+use crate::storage::db::sync::incoming::image_object;
+use super::sync_activity::Phase;
+use super::sync_activity::Round;
+use super::sync_activity::Transport;
+use super::sync_activity::is_paused;
+use super::sync_batch::Batch;
+use super::sync_batch::wire_limit;
+use super::sync_files::FileObject;
+use super::sync_object::ImageObject;
+use super::sync_object::ObjectStore;
 use std::{collections::BTreeSet, path::Path};
 
 const SIZE: SyncChunkSize = SyncChunkSize::Mb8;
@@ -1117,7 +1125,7 @@ impl Lane<'_> {
         if let Some(activity) = self.activity {
             activity.committed(Phase::Pull);
             if inserted > 0 {
-                crate::clipboard::reload_from_disk();
+                clip_store::hooks::reload_from_disk();
             }
         }
         channel.send(&[1])
@@ -1230,7 +1238,7 @@ impl Lane<'_> {
             #[cfg(not(test))]
             let isolated = false;
             if !isolated && (applied.changed > 0 || applied.conflicts > 0) {
-                crate::clipboard::reload_from_disk();
+                clip_store::hooks::reload_from_disk();
             }
             channel.send(&batch.cursor().to_be_bytes())?;
         }
@@ -1340,7 +1348,7 @@ mod tests {
     #[test]
     fn disconnected_peer_stays_listed_but_is_not_a_sync_target() {
         let root = tempfile::tempdir().unwrap();
-        let mut db = db::Db::open_at(&root.path().join("test.db")).unwrap();
+        let mut db = crate::storage::open_sync_test_db(&root.path().join("test.db")).unwrap();
         db.register_lan_peer("B", "Laptop", "127.0.0.1:1", "b-key", "stream-b").unwrap();
         assert!(db.set_lan_peer_enabled("B", false).unwrap());
         let peers = db.lan_peers().unwrap();
@@ -1356,7 +1364,7 @@ mod tests {
     #[test]
     fn removing_peer_only_removes_its_record_and_cursor() {
         let root = tempfile::tempdir().unwrap();
-        let mut db = db::Db::open_at(&root.path().join("test.db")).unwrap();
+        let mut db = crate::storage::open_sync_test_db(&root.path().join("test.db")).unwrap();
         for peer in ["B", "C"] {
             db.register_lan_peer(peer, peer, "127.0.0.1:1", "key", peer).unwrap();
         }
@@ -1386,8 +1394,8 @@ mod tests {
         };
         let (a_uid, a_key) = identity(a_root.path());
         let (b_uid, b_key) = identity(b_root.path());
-        let mut a = db::Db::open_at(&a_root.path().join("a.db")).unwrap();
-        let mut b = db::Db::open_at(&b_root.path().join("b.db")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&a_root.path().join("a.db")).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&b_root.path().join("b.db")).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         a.register_lan_peer(&b_uid, "B", &addr.to_string(), &b_key, "stream-b").unwrap();
@@ -1586,8 +1594,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let a_root = temp.path().join("a");
         let b_root = temp.path().join("b");
-        let mut a = db::Db::open_at(&a_root.join("data.db")).unwrap();
-        let mut b = db::Db::open_at(&b_root.join("data.db")).unwrap();
+        let mut a = crate::storage::open_sync_test_db(&a_root.join("data.db")).unwrap();
+        let mut b = crate::storage::open_sync_test_db(&b_root.join("data.db")).unwrap();
         let a_stream = a.local_sync_stream().unwrap();
         let b_stream = b.local_sync_stream().unwrap();
         a.register_lan_peer("B", "B", "127.0.0.1:1", "b-key", &b_stream)
@@ -1695,7 +1703,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let a_root = temp.path().join("a");
         let b_root = temp.path().join("b");
-        let open = |root: &Path| db::Db::open_at(&root.join("data.db")).unwrap();
+        let open = |root: &Path| crate::storage::open_sync_test_db(&root.join("data.db")).unwrap();
         let mut a = open(&a_root);
         let mut b = open(&b_root);
         let a_stream = a.local_sync_stream().unwrap();

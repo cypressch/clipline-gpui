@@ -2,10 +2,9 @@
 pub mod sound;
 mod ticket;
 
-use crate::{
-    shell::{app_state, i18n},
-    storage::Settings,
-};
+use crate::shell::app_state;
+use crate::shell::i18n;
+use clip_store::settings::Settings;
 use clip_core::model::{ClipItem, Kind};
 use gpui_kit::*;
 use std::{

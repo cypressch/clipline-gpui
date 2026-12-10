@@ -6,8 +6,7 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use crate::storage;
-use crate::storage::db;
+use clip_store::db;
 
 /// 全文缓存：最近用过的 N 条正文。命中就不查库，1w 条列表也不用把全文留在内存。
 static TEXT_CACHE: OnceLock<Mutex<TextCache>> = OnceLock::new();
@@ -79,7 +78,7 @@ pub fn search_ids(query: &str) -> Vec<u64> {
         return Vec::new();
     }
     // 上限不限制时用 `usize::MAX`：搜索不该因为「不限制」而返回空。
-    let limit = storage::load_settings().0.max_items().unwrap_or(usize::MAX);
+    let limit = clip_store::settings::load_settings().0.max_items().unwrap_or(usize::MAX);
     db::with(|db| db.search_ids(query, limit)).unwrap_or_default()
 }
 
@@ -87,10 +86,10 @@ pub fn search_ids(query: &str) -> Vec<u64> {
 pub fn backfill_thumbs(limit: usize) -> usize {
     let missing = db::with(|db| db.items_missing_thumb(limit)).unwrap_or_default();
     let mut done = 0;
-    let root = storage::data_dir();
+    let root = clip_store::paths::data_dir();
     for (id, image_uid) in missing {
         let made = db::with(|db| {
-            let thumb = crate::storage::db::asset::make_thumbnail(db, &root, &image_uid)?;
+            let thumb = clip_store::db::asset::make_thumbnail(db, &root, &image_uid)?;
             db.attach_thumb(id, &thumb.0);
             Some(())
         })

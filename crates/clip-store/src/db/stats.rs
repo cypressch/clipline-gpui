@@ -165,7 +165,12 @@ impl Db {
         if let Ok(entries) = images.read_dir() {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_dir() && path.read_dir().map(|mut dir| dir.next().is_none()).unwrap_or(false) {
+                if path.is_dir()
+                    && path
+                        .read_dir()
+                        .map(|mut dir| dir.next().is_none())
+                        .unwrap_or(false)
+                {
                     let _ = std::fs::remove_dir(&path);
                 }
             }
@@ -174,7 +179,9 @@ impl Db {
 
     /// 清掉全部分类（重置用）。
     pub fn clear_categories(&mut self) {
-        let _ = self.conn.execute_batch("DELETE FROM category; UPDATE item SET category_id = NULL;");
+        let _ = self
+            .conn
+            .execute_batch("DELETE FROM category; UPDATE item SET category_id = NULL;");
     }
 
     /// 清掉全部来源应用（重置用）。
@@ -187,16 +194,17 @@ impl Db {
     /// 单测用：把所有存活行标成软删（同步没落地，生产路径不写 `deleted_at`）。
     #[cfg(test)]
     pub fn mark_deleted_for_test(&mut self) {
-        let _ = self
-            .conn
-            .execute("UPDATE item SET deleted_at = 1 WHERE deleted_at IS NULL", []);
+        let _ = self.conn.execute(
+            "UPDATE item SET deleted_at = 1 WHERE deleted_at IS NULL",
+            [],
+        );
     }
 }
 
 #[cfg(test)]
 mod stats_tests {
     use super::*;
-    use crate::storage::db::asset::{AssetKind, NewAsset};
+    use crate::db::asset::{AssetKind, NewAsset};
     use clip_core::model::{ClipItem, Kind};
 
     /// 临时库根目录。
@@ -213,8 +221,17 @@ mod stats_tests {
 
     /// 插一条卡片（id 用毫秒级唯一值；插 0 会两张卡撞同一个主键）。
     fn put(db: &mut Db, kind: Kind, text: &str) -> u64 {
-        let id = crate::storage::db::now_ms() as u64 + rand_tail();
-        let mut item = ClipItem::fresh(id, kind, text.to_string(), None, vec![], now_stamp(), None, None);
+        let id = crate::db::now_ms() as u64 + rand_tail();
+        let mut item = ClipItem::fresh(
+            id,
+            kind,
+            text.to_string(),
+            None,
+            vec![],
+            now_stamp(),
+            None,
+            None,
+        );
         let _ = db.insert_item(&mut item, text);
         item.id
     }
@@ -228,7 +245,7 @@ mod stats_tests {
 
     /// 当前毫秒时间戳。
     fn now_stamp() -> i64 {
-        crate::storage::db::now_ms()
+        crate::db::now_ms()
     }
 
     /// 构成与类型分布只数存活行；等待回收（软删行）由同步落地后才会出现，现在恒为 0。

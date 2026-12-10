@@ -6,10 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{
-    SyncChunkSize,
-    sync_crypto::{self, Error, Keys},
-};
+use clip_store::settings::SyncChunkSize;
+use super::sync_crypto;
+use super::sync_crypto::Error;
+use super::sync_crypto::Keys;
 
 /// 日志只携带内容地址；接收端不接受远端指定的本机文件路径。
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

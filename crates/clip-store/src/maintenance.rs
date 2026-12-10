@@ -10,8 +10,11 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::{
+    db, hooks, item_file_invalid, paths,
+    settings::{self, Settings},
+};
 use clip_core::model::Kind;
-use crate::storage::{self, Settings, db};
 
 /// 内存硬指标上限（字节）：主人拍板 50MB，看板与文档同步口径。
 pub const MEMORY_BUDGET: u64 = 50 * 1024 * 1024;
@@ -99,7 +102,7 @@ pub struct Cleaned {
 
 /// 统计一次概览。扫目录 + 读进程内存，几十毫秒级，放在后台线程里跑。
 pub fn collect() -> Stats {
-    let root = storage::data_dir();
+    let root = paths::data_dir();
     let mut stats = Stats::default();
 
     if let Some(counts) = db::with(|db| db.overview_counts()) {
@@ -141,11 +144,11 @@ pub fn collect() -> Stats {
     stats.thumb_bytes = sizes.3;
     stats.other_bytes = sizes.4;
 
-    let (working_set, private) = process_memory();
+    let (working_set, private) = hooks::get().process_memory.map_or((0, 0), |read| read());
     stats.mem_working_set = working_set;
     stats.mem_private = private;
-    stats.cache_bytes = crate::line::peekimg::cached_bytes();
-    stats.cache_budget = crate::line::peekimg::DEFAULT_BUDGET;
+    stats.cache_bytes = hooks::get().cache_bytes.map_or(0, |read| read());
+    stats.cache_budget = crate::IMAGE_CACHE_BUDGET;
     stats
 }
 
@@ -214,31 +217,11 @@ fn tree_bytes(path: &Path) -> u64 {
         .sum()
 }
 
-/// 进程内存：`(工作集, 私用)` 字节；读不到返回 `(0, 0)`。
-fn process_memory() -> (u64, u64) {
-    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-    use windows::Win32::System::Threading::GetCurrentProcess;
-    let mut counters = PROCESS_MEMORY_COUNTERS::default();
-    let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-    // SAFETY: 计数器结构由本函数持有，句柄是当前进程的伪句柄，不涉及所有权转移。
-    let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) }.is_ok();
-    if !ok {
-        return (0, 0);
-    }
-    (
-        counters.WorkingSetSize as u64,
-        counters.PagefileUsage as u64,
-    )
-}
-
 /// 只读扫描：失效卡、孤儿资源、盘上没人认领的文件。
 pub fn scan() -> Scan {
-    let root = storage::data_dir();
+    let root = paths::data_dir();
     let items = db::with(|db| db.load_items()).unwrap_or_default();
-    let cards = items
-        .iter()
-        .filter(|item| crate::line::cards::item_invalid(item))
-        .count();
+    let cards = items.iter().filter(|item| item_file_invalid(item)).count();
     let (orphans, orphan_bytes) = db::with(|db| db.orphan_tally()).unwrap_or((0, 0));
     Scan {
         cards,
@@ -269,7 +252,7 @@ fn collect_stray(dir: &Path, visit: &mut impl FnMut(String)) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let root = storage::data_dir();
+    let root = paths::data_dir();
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
@@ -286,101 +269,22 @@ fn collect_stray(dir: &Path, visit: &mut impl FnMut(String)) {
     }
 }
 
-/// 执行清理：删失效卡 + 孤儿资源 + 盘上残留文件，返回真实删掉的量。
-///
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct FileCleanup {
-    cards: Vec<(u64, String)>,
-    cache: super::sync_cache::FileCache,
-}
-
-impl FileCleanup {
-    pub(crate) fn counts(&self) -> (usize, usize, usize, u64) {
-        let (snapshots, objects, bytes) = self.cache.counts();
-        (self.cards.len(), snapshots, objects, bytes)
-    }
-}
-
-#[derive(Debug)]
-pub(crate) enum FileCleanupError {
-    Busy,
-    Changed,
-    Database,
-}
-
-fn scan_file_cleanup_at(root: &Path) -> Result<FileCleanup, FileCleanupError> {
-    let cards = db::with(|db| db.file_cards())
-        .and_then(Result::ok)
-        .ok_or(FileCleanupError::Database)?;
-    let mut failed = false;
-    let cache = super::sync_cache::FileCache::scan(root, |size, id| {
-        match db::with(|db| db.dav_cache_sources(size.wire_bytes(), id)) {
-            Some(Ok(rows)) => rows,
-            _ => {
-                failed = true;
-                Vec::new()
-            }
-        }
-    });
-    if failed {
-        return Err(FileCleanupError::Database);
-    }
-    Ok(FileCleanup { cards, cache })
-}
-
-fn with_sync_paused<T>(
-    work: impl FnOnce() -> Result<T, FileCleanupError>,
-) -> Result<T, FileCleanupError> {
-    let _dav = super::sync_dav::RUN
-        .try_lock()
-        .map_err(|_| FileCleanupError::Busy)?;
-    let _lan = super::sync_lan_service::TRANSFER
-        .try_lock()
-        .map_err(|_| FileCleanupError::Busy)?;
-    work()
-}
-
-pub(crate) fn scan_file_cleanup() -> Result<FileCleanup, FileCleanupError> {
-    with_sync_paused(|| scan_file_cleanup_at(&storage::data_dir()))
-}
-
-pub(crate) fn clean_file_cards(
-    expected: FileCleanup,
-) -> Result<(usize, u64, bool), FileCleanupError> {
-    let result = with_sync_paused(|| {
-        let root = storage::data_dir();
-        let current = scan_file_cleanup_at(&root)?;
-        if current != expected {
-            return Err(FileCleanupError::Changed);
-        }
-        // 先提交卡片事务；磁盘删除失败不回滚卡片，而是报告未清完。
-        let deleted = db::with(|db| db.delete_file_cards(&current.cards))
-            .and_then(Result::ok)
-            .ok_or(FileCleanupError::Database)?;
-        if !deleted {
-            return Err(FileCleanupError::Changed);
-        }
-        let (bytes, incomplete) = current.cache.remove();
-        Ok((current.cards.len(), bytes, incomplete))
-    });
-    if result.is_ok() {
-        crate::clipboard::reload_from_disk();
-    }
-    result
-}
-
 /// 清完让绳子重读列表（`clipboard::reload_from_disk`），不然界面还挂着已经删掉的卡。
 pub fn clean() -> Cleaned {
-    let root = storage::data_dir();
+    let root = paths::data_dir();
     let mut cleaned = Cleaned::default();
     let items = db::with(|db| db.load_items()).unwrap_or_default();
     let invalid: Vec<u64> = items
         .iter()
-        .filter(|item| crate::line::cards::item_invalid(item))
+        .filter(|item| item_file_invalid(item))
         .map(|item| item.id)
         .collect();
     if !invalid.is_empty() {
-        crate::clipboard::remove_items(&invalid);
+        if let Some(remove) = hooks::get().remove_items {
+            remove(&invalid);
+        } else {
+            db::with(|db| db.delete_ids(&invalid));
+        }
         cleaned.cards = invalid.len();
     }
     if let Some((rows, files, freed)) = db::with(|db| db.sweep_orphans(&root)) {
@@ -392,17 +296,13 @@ pub fn clean() -> Cleaned {
 }
 
 /// 清空全部剪贴板历史（设置、分类、来源图标留着）。返回 `(卡片数, 释放字节)`。
-pub fn wipe_history() -> Result<(usize, u64), String> {
-    let _sync = super::sync_dav::RUN
-        .try_lock()
-        .map_err(|_| "同步正在进行，请稍后清空历史")?;
-    let root = storage::data_dir();
+pub fn wipe_history(refresh_sync_status: impl FnOnce(&Path)) -> Result<(usize, u64), String> {
+    let root = paths::data_dir();
     let result = db::with(|db| db.wipe_all_items(&root)).ok_or("数据库不可用")?;
     // 清空先提交数据库，再清文件，文件错误也不能让旧目录标识留下。
-    super::sync_worker::refresh_dav_badge(&root);
-    let result = result
-        .map_err(|err| format!("清空历史失败：{err}"))?;
-    crate::clipboard::reload_from_disk();
+    refresh_sync_status(&root);
+    let result = result.map_err(|err| format!("清空历史失败：{err}"))?;
+    hooks::reload_from_disk();
     Ok(result)
 }
 
@@ -410,18 +310,16 @@ pub fn wipe_history() -> Result<(usize, u64), String> {
 ///
 /// 做四件事：清历史与资源 → 清分类与来源 → 设置回落默认并落盘 → 内存列表重读。
 /// 库文件本身不删（连接还开着），只把行清干净；`data/` 下的图片目录留骨架。
-pub fn reset() -> Result<(), String> {
-    let _sync = super::sync_dav::RUN
-        .try_lock()
-        .map_err(|_| "同步正在进行，请稍后重置")?;
-    let root = storage::data_dir();
+pub fn reset(refresh_sync_status: impl FnOnce(&Path)) -> Result<(), String> {
+    let root = paths::data_dir();
     let result = db::with(|db| -> rusqlite::Result<()> {
         db.wipe_all_items(&root)?;
         db.clear_categories();
         db.clear_source_apps();
         Ok(())
-    }).ok_or("数据库不可用")?;
-    super::sync_worker::refresh_dav_badge(&root);
+    })
+    .ok_or("数据库不可用")?;
+    refresh_sync_status(&root);
     result.map_err(|err| format!("清空历史失败：{err}"))?;
     // 备份文件也一起删：重置就是不可回退，留一份 bak 反而误导。
     if let Ok(entries) = root.read_dir() {
@@ -433,9 +331,9 @@ pub fn reset() -> Result<(), String> {
         }
     }
     let defaults = Settings::default();
-    storage::save_settings(&defaults)?;
-    storage::prepare_dirs()?;
-    crate::clipboard::reload_from_disk();
+    settings::save_settings(&defaults)?;
+    paths::prepare_dirs()?;
+    hooks::reload_from_disk();
     Ok(())
 }
 
@@ -444,7 +342,7 @@ pub fn reset() -> Result<(), String> {
 /// 只复制不移动：源目录原样留着，用户随时能自己删，也随时能改回来。
 /// 复制完写指针文件，下次启动按新目录找数据（当前进程的连接仍指着旧目录）。
 pub fn migrate_dir(target: &Path) -> Result<u64, String> {
-    let source = storage::data_dir();
+    let source = paths::data_dir();
     let source = source.canonicalize().unwrap_or(source);
     let target = target.to_path_buf();
     if target.starts_with(&source) || source.starts_with(&target) {
@@ -461,7 +359,7 @@ pub fn migrate_dir(target: &Path) -> Result<u64, String> {
     std::fs::create_dir_all(&target).map_err(|err| format!("建目标目录失败：{err}"))?;
     // 库文件与 WAL 一起拷：只拷主文件会丢 WAL 里的数据。
     let copied = copy_tree(&source, &target, 0)?;
-    storage::write_data_dir_pointer(&target)?;
+    paths::write_data_dir_pointer(&target)?;
     Ok(copied)
 }
 
@@ -494,23 +392,6 @@ fn copy_tree(source: &Path, target: &Path, depth: usize) -> Result<u64, String> 
         copied += meta.len();
     }
     Ok(copied)
-}
-
-/// 重启到新数据目录：拉起新进程后退出本进程。
-///
-/// 数据目录是进程启动时定死的（`OnceLock`），换目录只能重启。
-pub fn restart_app() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|err| format!("找不到自己的路径：{err}"))?;
-    let child = std::process::Command::new(exe)
-        .args(std::env::args().skip(1))
-        .spawn()
-        .map_err(|err| format!("重启失败：{err}"))?;
-    // 新进程起来就退出本进程；退出前把子进程句柄放掉，不当它的父进程看守。
-    std::mem::drop(child);
-    std::process::exit(0);
-    // `exit` 不返回，下面这行只为满足返回类型。
-    #[allow(unreachable_code)]
-    Ok(())
 }
 
 /// 类型键对应的界面文案 key（概览的类型分布用同一套 i18n）。

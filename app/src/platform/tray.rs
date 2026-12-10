@@ -68,7 +68,7 @@ fn toggle_rope() {
 
 /// 打开数据目录。
 fn open_data_dir() {
-    let dir = crate::storage::data_dir();
+    let dir = clip_store::paths::data_dir();
     let operation = wide("open");
     let path = wide(&dir.display().to_string());
     unsafe {

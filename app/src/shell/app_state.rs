@@ -4,7 +4,7 @@
 
 use gpui_kit::{App, Global};
 
-use crate::storage::Settings;
+use clip_store::settings::Settings;
 use crate::shell::theme::ThemeId;
 
 /// 全局状态：设置窗口写，绳子窗口读。

@@ -18,7 +18,6 @@ use gpui_kit::*;
 use crate::shell::app_state;
 use crate::shell::autostart;
 use crate::shell::i18n::{self, Lang};
-use crate::storage;
 
 pub(crate) use pages::sync::{SyncTab, device_glyph, device_icon};
 
@@ -84,7 +83,7 @@ pub struct SettingsView {
     key_motion: Option<std::time::Instant>,
     /// 是否已经启动过打开动效。
     /// 打开时的设置快照，「取消」时回滚。
-    snapshot: storage::Settings,
+    snapshot: clip_store::settings::Settings,
     autostart_at_open: bool,
     footer_error: Option<String>,
     /// 字体下拉是否展开。
@@ -255,10 +254,10 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn change_quick(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut storage::Settings)) {
+    fn change_quick(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut clip_store::settings::Settings)) {
         let mut settings = app_state::read(cx).settings.clone();
         change(&mut settings);
-        match storage::save_settings(&settings) {
+        match clip_store::settings::save_settings(&settings) {
             Ok(()) => {
                 crate::platform::hotkey::configure_quick(&settings);
                 app_state::install(cx, settings);
@@ -295,7 +294,7 @@ impl SettingsView {
         if live_hotkey != snapshot.hotkey_clip {
             crate::platform::hotkey::rebind(&snapshot.hotkey_clip)?;
         }
-        if let Err(err) = storage::save_settings(&snapshot) {
+        if let Err(err) = clip_store::settings::save_settings(&snapshot) {
             if live_hotkey != snapshot.hotkey_clip {
                 crate::platform::hotkey::rebind(&live_hotkey)
                     .map_err(|restore_err| format!("{err}; {restore_err}"))?;
@@ -321,7 +320,7 @@ impl SettingsView {
                     settings.hotkey_clip = spec.to_string();
                 });
                 let lang = i18n::resolve(&updated.lang);
-                match storage::save_settings(&updated) {
+                match clip_store::settings::save_settings(&updated) {
                     Ok(()) => {
                         self.status = Some(format!("{} {}", i18n::t(lang, "rebound"), spec));
                         self.status_ok = true;

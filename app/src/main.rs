@@ -95,10 +95,11 @@ fn main() {
 
 /// 真正的主逻辑：DPI、单实例、创建窗口与全局钩子。
 fn run_app() {
+    storage::register_hooks();
     // 先把日志接到文件：GUI 子系统没有控制台，越早接管越不会丢开头的日志。
     platform::log_file::install();
     // 数据目录骨架（便携版 exe 同级 ClipLineData）：data/images、data/icons、log。
-    if let Err(err) = storage::prepare_dirs() {
+    if let Err(err) = clip_store::paths::prepare_dirs() {
         eprintln!("准备数据目录失败：{err}");
     }
     // 上次交给系统看图器的临时 PNG 已经没用了（WebP 解码出的副本）。
@@ -107,8 +108,8 @@ fn run_app() {
     std::thread::Builder::new()
         .name("clipline-sweep".to_string())
         .spawn(|| {
-            let root = storage::data_dir();
-            let swept = storage::db::with(|db| db.sweep_orphans(&root));
+            let root = clip_store::paths::data_dir();
+            let swept = clip_store::db::with(|db| db.sweep_orphans(&root));
             if let Some((rows, files, freed)) = swept {
                 if rows > 0 || files > 0 {
                     println!("清理孤儿资源：删 {rows} 行 / {files} 个文件 / {freed} 字节");
@@ -133,12 +134,12 @@ fn run_app() {
         if let Some(warning) = warning {
             eprintln!("设置读取警告：{warning}");
         }
-        if storage::settings_path().exists() {
+        if clip_store::paths::settings_path().exists() {
             // 已存在就不覆盖，避免把用户改动冲掉。
-        } else if let Err(err) = storage::save_settings(&settings) {
+        } else if let Err(err) = clip_store::settings::save_settings(&settings) {
             eprintln!("写入默认设置失败：{err}");
         } else {
-            eprintln!("已写入默认设置：{}", storage::settings_path().display());
+            eprintln!("已写入默认设置：{}", clip_store::paths::settings_path().display());
         }
         let theme = theme::ThemeId::from_key(&settings.theme);
         // 安装跨窗口全局状态，供设置窗口读写。

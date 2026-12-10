@@ -7,7 +7,6 @@ use gpui_kit::*;
 use super::SettingsView;
 use super::widgets::{ActionTone, paper_action};
 use crate::shell::{app_state, i18n::Lang, theme::{self, Palette, rs}};
-use crate::storage;
 
 impl SettingsView {
     pub(super) fn font_options(&self, lang: Lang, palette: Palette, cx: &mut Context<Self>) -> Div {
@@ -38,7 +37,7 @@ impl SettingsView {
                 .children(selected.then(|| div().flex_shrink_0().child("✓")))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let updated = app_state::update(cx, |s| s.font_family = key.to_owned());
-                    let _ = storage::save_settings(&updated);
+                    let _ = clip_store::settings::save_settings(&updated);
                     this.font_menu_open = false;
                     cx.notify();
                 })));

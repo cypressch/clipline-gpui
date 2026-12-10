@@ -95,7 +95,7 @@ pub fn with_alpha(color: gpui_kit::Rgba, alpha: u8) -> gpui_kit::Rgba {
 /// 设置里的字体族 → 实际要应用到界面的字体名；「跟随系统」返回 None。
 ///
 /// 晾衣绳与设置窗共用这一个口径，免得两处各写一份、改一处忘另一处。
-pub fn ui_font_family(settings: &crate::storage::Settings) -> Option<String> {
+pub fn ui_font_family(settings: &clip_store::settings::Settings) -> Option<String> {
     let family = settings.font_family.trim();
     if family.is_empty() || family.eq_ignore_ascii_case("system") {
         None

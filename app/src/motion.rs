@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::core::PCWSTR;
 
-pub const DEFAULT_FPS: u16 = 60;
+use clip_store::settings::DEFAULT_FPS;
 static LIMIT: AtomicU16 = AtomicU16::new(DEFAULT_FPS);
 
 /// 0 跟随屏幕；无法识别的旧值回落 60。

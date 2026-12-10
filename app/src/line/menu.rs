@@ -226,7 +226,7 @@ impl CardMenu {
 
 /// 按卡片类型拼菜单项：文字/颜色多一项「编辑内容」，链接多一项「编辑备注」。
 pub(super) fn rows_for(item: &clip_core::model::ClipItem, lang: Lang) -> Vec<MenuRow> {
-    let invalid = super::cards::item_invalid(item);
+    let invalid = clip_store::item_file_invalid(item);
     let mut rows = vec![
         MenuRow {
             glyph: "⧉",

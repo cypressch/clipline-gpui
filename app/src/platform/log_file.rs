@@ -22,7 +22,7 @@ const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
 ///
 /// 失败时静默返回（GUI 程序没有终端可报错，也不能因为日志失败就不启动）。
 pub fn install() {
-    let dir = crate::storage::log_dir();
+    let dir = clip_store::paths::log_dir();
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("clipline.log");
     rotate_if_too_big(&path);

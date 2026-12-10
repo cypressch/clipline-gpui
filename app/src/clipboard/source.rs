@@ -24,8 +24,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PWSTR;
 
-use crate::storage;
-use crate::storage::db::{self, asset::{AssetKind, NewAsset}};
+use clip_store::db;
+use clip_store::db::asset::AssetKind;
+use clip_store::db::asset::NewAsset;
 
 pub(super) fn clipboard_source() -> (Option<String>, Option<PathBuf>, String) {
     unsafe {
@@ -101,7 +102,7 @@ fn source_icon_png(exe: &std::path::Path, stem: &str) -> Option<(PathBuf, String
     }
     let bytes = std::fs::read(&temp).ok()?;
     let _ = std::fs::remove_file(&temp);
-    let root = storage::data_dir();
+    let root = clip_store::paths::data_dir();
     let asset = db::with(|db| {
         db.store_asset(
             &root,

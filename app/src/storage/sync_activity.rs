@@ -239,13 +239,13 @@ impl Round {
         ACTIVITY
             .lock()
             .unwrap()
-            .finish(self.0, super::db::now_ms(), Outcome::Complete, None);
+            .finish(self.0, clip_store::db::now_ms(), Outcome::Complete, None);
     }
 
     pub fn fail(&self, failure: Failure) {
         ACTIVITY.lock().unwrap().finish(
             self.0,
-            super::db::now_ms(),
+            clip_store::db::now_ms(),
             Outcome::Incomplete,
             Some(failure),
         );
@@ -262,7 +262,7 @@ impl Drop for Round {
         ACTIVITY
             .lock()
             .unwrap()
-            .finish(self.0, super::db::now_ms(), outcome, None);
+            .finish(self.0, clip_store::db::now_ms(), outcome, None);
     }
 }
 

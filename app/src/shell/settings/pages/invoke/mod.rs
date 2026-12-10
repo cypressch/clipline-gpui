@@ -13,7 +13,7 @@ use gpui_kit::*;
 use crate::shell::i18n::{self, Lang};
 use crate::shell::settings::{SettingsView, widgets};
 use crate::shell::theme::{self, Palette};
-use crate::storage::Settings;
+use clip_store::settings::Settings;
 
 use keycap::caps_row;
 use rope::{breathing, dropping, rope, shaking};

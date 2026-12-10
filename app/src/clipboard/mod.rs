@@ -31,9 +31,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use std::os::windows::ffi::OsStrExt;
 
-use crate::storage;
-use crate::storage::db;
-use crate::storage::db::asset::{AssetKind, NewAsset};
+use clip_store::db;
+use clip_store::db::asset::AssetKind;
+use clip_store::db::asset::NewAsset;
 
 mod organize;
 mod selection;
@@ -93,7 +93,7 @@ pub fn asset_epoch() -> u64 {
 /// 重压在后台改的是 `asset.rel_path`，内存里还挂着旧路径：不重解的话卡片会指向
 /// 刚被删掉的文件（显示失效、预览也打不开），得重启才对得上。
 pub fn refresh_asset_paths() {
-    let root = storage::data_dir();
+    let root = clip_store::paths::data_dir();
     let Some(map) = db::with(|db| db.asset_paths()) else {
         return;
     };
@@ -269,7 +269,7 @@ impl Watcher {
                 if let Some((thumb_uid, thumb_rel)) = thumb {
                     item.thumb_uid = thumb_uid;
                     item.thumb_path = Some(
-                        storage::data_dir()
+                        clip_store::paths::data_dir()
                             .join(thumb_rel.replace('/', std::path::MAIN_SEPARATOR_STR)),
                     );
                 }
@@ -444,7 +444,7 @@ fn push_item(mut item: ClipItem, from_copy: bool, image_size: Option<(u32, u32)>
     let at = list.partition_point(|other| item_order(other) <= item_order(&item));
     list.insert(at, item);
     // 保留期清理 + 上限淘汰：库与内存同步减（0 = 不限制，两种情况都不删）。
-    let settings = storage::load_settings().0;
+    let settings = clip_store::settings::load_settings().0;
     let mut removed = db::with(|db| db.prune(settings.retention_days)).unwrap_or_default();
     if let Some(limit) = settings.max_items() {
         removed.extend(db::with(|db| db.trim(limit)).unwrap_or_default());
@@ -560,7 +560,7 @@ fn read_files() -> Option<Vec<PathBuf>> {
 /// - 剪贴板里只有位图（CF_DIB / CF_BITMAP，截图、复制像素）→ **没有原格式可留**，
 ///   编码成 PNG，名字叫「剪贴板图片.png」。
 ///
-/// 落盘前会按设置里的档位重编码（见 `storage::compress`）：能压小的换 WebP，
+/// 落盘前会按设置里的档位重编码（见 `clip_store::compress`）：能压小的换 WebP，
 /// 压不动的保留原字节。`name` 始终是用户看到的名字，跟实际落盘格式无关。
 #[derive(Clone)]
 pub struct RawImage {
@@ -603,7 +603,7 @@ impl RawImage {
             bytes,
             ext,
             name,
-            codec: storage::compress::Codec::Kept.key().to_string(),
+            codec: clip_store::compress::Codec::Kept.key().to_string(),
             orig_bytes: 0,
             orig_ext: String::new(),
         }
@@ -616,7 +616,7 @@ impl RawImage {
             bytes,
             ext: "png".to_string(),
             name: "剪贴板图片.png".to_string(),
-            codec: storage::compress::Codec::Kept.key().to_string(),
+            codec: clip_store::compress::Codec::Kept.key().to_string(),
             orig_bytes: 0,
             orig_ext: String::new(),
         })
@@ -631,8 +631,8 @@ impl RawImage {
         let Some(ext) = KNOWN.iter().copied().find(|known| *known == self.ext) else {
             return;
         };
-        let tier = storage::image_compress();
-        let Some(out) = storage::compress::compress(
+        let tier = clip_store::settings::image_compress();
+        let Some(out) = clip_store::compress::compress(
             rgba,
             width,
             height,
@@ -642,7 +642,7 @@ impl RawImage {
             sixteen_bit,
             animated,
         ) else {
-            self.codec = storage::compress::Codec::Kept.key().to_string();
+            self.codec = clip_store::compress::Codec::Kept.key().to_string();
             self.orig_bytes = 0;
             self.orig_ext.clear();
             return;
@@ -676,7 +676,7 @@ fn read_image_file(files: &[PathBuf]) -> Option<(RawImage, u32, u32, u64)> {
     let signature = hash_image(&rgba);
     // 去重照旧按像素哈希；落盘字节按档位压过（JPEG 在无损档仍然原样存）。
     let mut payload = RawImage::from_file(&files[0], bytes);
-    let animated = payload.ext == "gif" && storage::compress::gif_is_animated(&payload.bytes);
+    let animated = payload.ext == "gif" && clip_store::compress::gif_is_animated(&payload.bytes);
     payload.compress(&rgba, width, height, sixteen_bit, animated);
     Some((payload, width, height, signature))
 }
@@ -875,9 +875,9 @@ fn decode_dib(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
 
 /// 把 RGBA 编码成 PNG 字节（按内容指纹落盘前先拿到字节）。
 ///
-/// 实际实现在 `storage::compress`：压缩器与摄取两处共用一份编码参数。
+/// 实际实现在 `clip_store::compress`：压缩器与摄取两处共用一份编码参数。
 fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
-    storage::compress::encode_png(rgba, width, height)
+    clip_store::compress::encode_png(rgba, width, height)
 }
 
 /// 把一张图片存成内容寻址文件，返回 (绝对路径, asset.uid, 缩略图)。
@@ -889,8 +889,8 @@ fn save_image(
     height: u32,
 ) -> Result<(PathBuf, String, Option<(String, String)>), String> {
     let bytes = &payload.bytes;
-    let root = storage::data_dir();
-    let tier = storage::image_compress().key();
+    let root = clip_store::paths::data_dir();
+    let tier = clip_store::settings::image_compress().key();
     // 原图与缩略图在同一次拿锁里落盘：卡片只读缩略图，4K 截图的纹理内存
     // 从几十 MB 降到几百 KB。
     let registered = db::with(|db| {
@@ -909,7 +909,7 @@ fn save_image(
                 tier,
             },
         )?;
-        let thumb = crate::storage::db::asset::make_thumbnail(db, &root, &asset.uid);
+        let thumb = clip_store::db::asset::make_thumbnail(db, &root, &asset.uid);
         Some((asset, thumb))
     })
     .flatten()
@@ -1066,7 +1066,7 @@ fn attach_source(item: &mut ClipItem, source: Option<String>, source_icon: Optio
 
 /// 取剪贴板来源；开关关着时返回空，省掉 Win32 取进程与抽图标。
 fn source_for_item() -> (Option<String>, Option<PathBuf>, String) {
-    if !storage::show_source() {
+    if !clip_store::settings::show_source() {
         return (None, None, String::new());
     }
     clipboard_source()
@@ -1173,7 +1173,6 @@ mod tests {
     /// 落盘字节是**原文件**（不再统一转 PNG），名字带扩展名给搜索用。
     #[test]
     fn reads_single_image_file() {
-        storage::set_image_compress_for_test(storage::compress::Tier::Lossless);
         let rgba = vec![10u8, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255];
         let png = encode_png(&rgba, 2, 2).unwrap();
         let path = temp_file("shot.png", &png);
@@ -1193,7 +1192,6 @@ mod tests {
     /// jpg 文件落盘还是 jpg：扩展名/名字/字节都跟原文件走（这是「保留原格式」的关键一条）。
     #[test]
     fn keeps_jpeg_bytes_and_extension() {
-        storage::set_image_compress_for_test(storage::compress::Tier::Lossless);
         // 一张 1×1 的 jpeg（手写最小字节，避开编码器差异）。
         let jpeg: Vec<u8> = vec![
             0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01, 0x00,
@@ -1250,7 +1248,6 @@ mod tests {
     /// 壁纸级大图（2000×1300，报告里那张就是这尺寸）也要能一次解出来。
     #[test]
     fn reads_wallpaper_sized_png() {
-        storage::set_image_compress_for_test(storage::compress::Tier::Lossless);
         let (width, height) = (2000u32, 1300u32);
         let rgba = vec![200u8; (width * height * 4) as usize];
         let png = encode_png(&rgba, width, height).unwrap();

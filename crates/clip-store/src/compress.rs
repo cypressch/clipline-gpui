@@ -224,9 +224,7 @@ pub fn compress(
         Codec::Lossless
     };
     // 无损档是硬承诺：回读比对，编坏了当失败处理。
-    if codec == Codec::Lossless
-        && facts.pixels <= VERIFY_MAX_PIXELS
-        && !pixels_equal(&bytes, rgba)
+    if codec == Codec::Lossless && facts.pixels <= VERIFY_MAX_PIXELS && !pixels_equal(&bytes, rgba)
     {
         return None;
     }
@@ -308,7 +306,10 @@ pub fn decode(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32, bool)> {
     let image = image::load_from_memory(bytes).ok()?;
     let sixteen_bit = matches!(
         image.color(),
-        image::ColorType::L16 | image::ColorType::La16 | image::ColorType::Rgb16 | image::ColorType::Rgba16
+        image::ColorType::L16
+            | image::ColorType::La16
+            | image::ColorType::Rgb16
+            | image::ColorType::Rgba16
     );
     let (width, height) = (image.width(), image.height());
     let rgba = image.to_rgba8().into_raw();
@@ -354,8 +355,17 @@ mod tests {
             }
         }
         let png = encode_png(&rgba, width, height).unwrap();
-        let out = compress(&rgba, width, height, "png", &png, Tier::Lossless, false, false)
-            .expect("纯色渐变 PNG 应该能压小");
+        let out = compress(
+            &rgba,
+            width,
+            height,
+            "png",
+            &png,
+            Tier::Lossless,
+            false,
+            false,
+        )
+        .expect("纯色渐变 PNG 应该能压小");
         assert_eq!(out.ext, "webp");
         assert_eq!(out.codec, Codec::Lossless);
         assert!(out.bytes.len() < png.len());
@@ -389,7 +399,10 @@ mod tests {
         animated.animated = true;
         assert_eq!(plan(Tier::Small, &animated), Plan::Keep);
         assert_eq!(plan(Tier::Small, &facts("png", MAX_PIXELS + 1)), Plan::Keep);
-        assert_eq!(plan(Tier::Small, &facts("png", MAX_PIXELS)), Plan::Webp(Some(80.0)));
+        assert_eq!(
+            plan(Tier::Small, &facts("png", MAX_PIXELS)),
+            Plan::Webp(Some(80.0))
+        );
         let mut wide = facts("png", 1_000);
         wide.sixteen_bit = true;
         assert_eq!(plan(Tier::Lossless, &wide), Plan::Keep);
@@ -409,7 +422,19 @@ mod tests {
     /// 像素长度对不上直接弃用，不喂给编码器。
     #[test]
     fn rejects_wrong_buffer_length() {
-        assert!(compress(&[1u8, 2, 3], 10, 10, "png", &[0u8; 99], Tier::Lossless, false, false).is_none());
+        assert!(
+            compress(
+                &[1u8, 2, 3],
+                10,
+                10,
+                "png",
+                &[0u8; 99],
+                Tier::Lossless,
+                false,
+                false
+            )
+            .is_none()
+        );
     }
 
     /// 单帧 GIF 不算动图；两帧才算。
@@ -423,7 +448,11 @@ mod tests {
 
     /// 一帧的 GIF 字节。
     fn single_frame_gif() -> Vec<u8> {
-        let frame = image::Frame::new(image::RgbaImage::from_pixel(4, 4, image::Rgba([9, 9, 9, 255])));
+        let frame = image::Frame::new(image::RgbaImage::from_pixel(
+            4,
+            4,
+            image::Rgba([9, 9, 9, 255]),
+        ));
         let mut bytes = Cursor::new(Vec::new());
         {
             let mut encoder = image::codecs::gif::GifEncoder::new(&mut bytes);

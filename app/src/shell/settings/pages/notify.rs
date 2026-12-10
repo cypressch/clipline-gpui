@@ -1,18 +1,16 @@
 //! 通知偏好与音效设置；目录扫描不在界面线程执行。
 use crate::shell::theme::rs;
-use crate::{
-    notify::{
-        self,
-        sound::{self, Cue},
-    },
-    shell::{
-        app_state,
-        i18n::{self, Lang},
-        settings::{SettingsView, widgets::*},
-        theme::{self, Palette},
-    },
-    storage::{self, Settings},
-};
+use crate::notify;
+use crate::notify::sound;
+use crate::notify::sound::Cue;
+use crate::shell::app_state;
+use crate::shell::i18n;
+use crate::shell::i18n::Lang;
+use crate::shell::settings::SettingsView;
+use crate::shell::settings::widgets::*;
+use crate::shell::theme;
+use crate::shell::theme::Palette;
+use clip_store::settings::Settings;
 use component::{
     button::{Button, ButtonCustomVariant, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
@@ -35,7 +33,7 @@ fn save(cx: &mut App, change: impl FnOnce(&mut Settings)) {
     let mut next = app_state::read(cx).settings.clone();
     let enabled = next.notify_enabled;
     change(&mut next);
-    match storage::save_settings(&next) {
+    match clip_store::settings::save_settings(&next) {
         Ok(()) => {
             if enabled != next.notify_enabled {
                 notify::set_enabled(next.notify_enabled, cx);
@@ -305,7 +303,7 @@ impl SettingsView {
                 cx.listener(|view, _, _, cx| view.scan_sounds(cx)),
             ));
         }
-        let dir = storage::data_dir().join("sound");
+        let dir = clip_store::paths::data_dir().join("sound");
         files = files.child(header).child(row_desc(
             t("nt_folder"),
             dir.display().to_string(),

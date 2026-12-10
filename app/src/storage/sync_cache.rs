@@ -1,5 +1,6 @@
 //! 本地密文回收。文件快照和同步图片可能是唯一副本，不按年龄删除。
 
+use crate::storage::db::sync::SyncDbExt as _;
 use std::{
     collections::BTreeMap,
     fs::{self, File, Metadata},
@@ -13,7 +14,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use super::SyncChunkSize;
+use clip_store::settings::SyncChunkSize;
 
 const INTERVAL: Duration = Duration::from_secs(24 * 3600);
 const RETENTION: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -41,7 +42,7 @@ pub(super) fn wake(size: SyncChunkSize) {
 }
 
 fn run() {
-    let root = super::data_dir();
+    let root = clip_store::paths::data_dir();
     let mut applied = None;
     let mut next_periodic = Instant::now();
     loop {
@@ -80,7 +81,7 @@ fn sweep(root: &Path, keep: SyncChunkSize, switched: bool) -> bool {
         return false;
     };
     sweep_at(root, keep, switched, SystemTime::now(), |size, id| {
-        super::db::with(|db| db.dav_cache_sources(size.wire_bytes(), id))
+        clip_store::db::with(|db| db.dav_cache_sources(size.wire_bytes(), id))
             .and_then(Result::ok)
             .unwrap_or_default()
     });

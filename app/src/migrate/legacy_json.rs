@@ -23,7 +23,7 @@ pub struct Preview {
 
 /// 找出待导入的 `data.json`：便携目录优先，其次 %APPDATA% 的旧目录。
 pub fn pending() -> Option<PathBuf> {
-    let mut candidates = vec![crate::storage::data_dir().join("data.json")];
+    let mut candidates = vec![clip_store::paths::data_dir().join("data.json")];
     if let Some(appdata) = std::env::var_os("APPDATA") {
         candidates.push(
             PathBuf::from(appdata)

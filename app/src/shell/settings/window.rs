@@ -8,7 +8,6 @@ use gpui_kit::{prelude::FluentBuilder, *};
 use crate::shell::app_state;
 use crate::shell::i18n::{self, Lang};
 use crate::shell::theme;
-use crate::storage;
 
 use super::widgets::{ActionTone, paper_action, set_current_palette};
 use super::{Page, SettingsView, TrafficDot};
@@ -136,14 +135,14 @@ impl Render for SettingsView {
         };
 
         // 重压进度：跑着的时候每 250ms 刷一帧，跑完自己退。
-        if !self.repack_watching && crate::storage::repack::progress().running {
+        if !self.repack_watching && clip_store::repack::progress().running {
             self.repack_watching = true;
             cx.spawn(async move |this, cx| loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(250))
                     .await;
                 let keep = this.update(cx, |view, cx| {
-                    let running = crate::storage::repack::progress().running;
+                    let running = clip_store::repack::progress().running;
                     if !running {
                         view.repack_watching = false;
                     }
@@ -344,7 +343,7 @@ impl Render for SettingsView {
             .child(save_label)
             .on_click(cx.listener(|this, _, window, cx| {
                 let settings = &app_state::read(cx).settings;
-                if let Err(err) = storage::save_settings(settings) {
+                if let Err(err) = clip_store::settings::save_settings(settings) {
                     this.footer_error = Some(format!("{}：{err}", i18n::t(i18n::resolve(&settings.lang), "save_failed")));
                     cx.notify();
                     return;

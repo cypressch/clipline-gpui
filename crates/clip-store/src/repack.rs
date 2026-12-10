@@ -13,7 +13,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::storage::compress::{self, Tier};
+use crate::compress::{self, Tier};
 
 /// 任务进度快照（设置页每帧读一次）。
 #[derive(Clone, Debug, Default)]
@@ -51,7 +51,10 @@ fn job() -> &'static Mutex<Job> {
 
 /// 读一次进度快照。
 pub fn progress() -> Progress {
-    job().lock().map(|job| job.progress.clone()).unwrap_or_default()
+    job()
+        .lock()
+        .map(|job| job.progress.clone())
+        .unwrap_or_default()
 }
 
 /// 请求取消（正在编的那张会跑完，之后收手）。
@@ -63,7 +66,7 @@ pub fn cancel() {
 
 /// 起一轮重压；已经在跑就返回 `false`（不排队、不叠加）。
 pub fn start() -> bool {
-    let tier = crate::storage::image_compress();
+    let tier = crate::settings::image_compress();
     let Ok(mut guard) = job().lock() else {
         return false;
     };
@@ -90,8 +93,8 @@ pub fn start() -> bool {
 
 /// 主体：逐张读盘 → 解码 → 编码 → 写新文件 → 改行 → 删旧文件。
 fn run(tier: Tier) {
-    let root = crate::storage::data_dir();
-    let rows = crate::storage::db::with(|db| db.assets_to_repack(tier.key())).unwrap_or_default();
+    let root = crate::paths::data_dir();
+    let rows = crate::db::with(|db| db.assets_to_repack(tier.key())).unwrap_or_default();
     if let Ok(mut guard) = job().lock() {
         guard.progress.total = rows.len();
     }
@@ -114,7 +117,7 @@ fn run(tier: Tier) {
         }
     }
     // 文件被换过路径了：把界面内存里的路径重解一遍，否则卡片会指向旧文件。
-    crate::clipboard::refresh_asset_paths();
+    crate::hooks::refresh_asset_paths();
     if let Ok(mut guard) = job().lock() {
         guard.progress.running = false;
         guard.progress.cancelled = guard.cancel.load(Ordering::Relaxed);
@@ -124,14 +127,14 @@ fn run(tier: Tier) {
 /// 处理一张；返回省下的字节数。
 fn repack_one(
     root: &std::path::Path,
-    row: &crate::storage::db::asset::RepackRow,
+    row: &crate::db::asset::RepackRow,
     tier: Tier,
 ) -> Result<u64, ()> {
     let absolute = root.join(row.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
     let Ok(bytes) = std::fs::read(&absolute) else {
         eprintln!("重压跳过：读文件失败 {}", row.rel_path);
         // 文件没了：标记过，别再每轮重扫。
-        crate::storage::db::with(|db| {
+        crate::db::with(|db| {
             db.mark_repack_skipped(&row.uid, tier.key());
             Some(())
         });
@@ -139,7 +142,7 @@ fn repack_one(
     };
     // 表里的尺寸已能判定超限：先筛一道，不为 40MP 大图白解码一次。
     if row.width as u64 * row.height as u64 > compress::MAX_PIXELS {
-        crate::storage::db::with(|db| {
+        crate::db::with(|db| {
             db.mark_repack_skipped(&row.uid, tier.key());
             Some(())
         });
@@ -148,7 +151,7 @@ fn repack_one(
     // 解码一次拿像素；尺寸以文件为准，表里的尺寸只作参考。
     let Some((rgba, width, height, sixteen_bit)) = compress::decode(&bytes) else {
         eprintln!("重压跳过：解码失败 {}", row.rel_path);
-        crate::storage::db::with(|db| {
+        crate::db::with(|db| {
             db.mark_repack_skipped(&row.uid, tier.key());
             Some(())
         });
@@ -165,24 +168,32 @@ fn repack_one(
         "webp" => "webp",
         _ => {
             eprintln!("重压跳过：不认的扩展名 {}", row.rel_path);
-            crate::storage::db::with(|db| {
+            crate::db::with(|db| {
                 db.mark_repack_skipped(&row.uid, tier.key());
                 Some(())
             });
             return Err(());
         }
     };
-    let Some(out) = compress::compress(&rgba, width, height, ext, &bytes, tier, sixteen_bit, animated)
-    else {
+    let Some(out) = compress::compress(
+        &rgba,
+        width,
+        height,
+        ext,
+        &bytes,
+        tier,
+        sixteen_bit,
+        animated,
+    ) else {
         // 不用压（或压不小）：记一笔，换档位前不再来。
-        crate::storage::db::with(|db| {
+        crate::db::with(|db| {
             db.mark_repack_skipped(&row.uid, tier.key());
             Some(())
         });
         return Ok(0);
     };
     let saved = bytes.len().saturating_sub(out.bytes.len()) as u64;
-    let replaced = crate::storage::db::with(|db| {
+    let replaced = crate::db::with(|db| {
         db.replace_asset_bytes(
             root,
             &row.uid,
@@ -201,8 +212,8 @@ fn repack_one(
             // 改库失败：新文件没人用才清掉。重编码结果与原件一模一样时（同一份 sha）
             // 新文件就是旧文件本身，删了会让卡片指空。
             eprintln!("重压后改库失败：{}（原指纹 {}）", row.uid, &row.sha256);
-            let sha = crate::storage::db::asset::sha256_hex(&out.bytes);
-            let in_use = crate::storage::db::with(|db| db.blob_in_use(&sha)).unwrap_or(true);
+            let sha = crate::db::asset::sha256_hex(&out.bytes);
+            let in_use = crate::db::with(|db| db.blob_in_use(&sha)).unwrap_or(true);
             if !in_use {
                 let orphan = root.join(format!("data/images/{}/{}.{}", &sha[..2], sha, out.ext));
                 let _ = std::fs::remove_file(orphan);
@@ -242,8 +253,7 @@ mod tests {
             assert!(std::fs::create_dir_all(&dir).is_ok());
             unsafe { std::env::set_var("CLIPLINE_DATA_DIR", &dir) };
         }
-        crate::storage::set_image_compress_for_test(Tier::Lossless);
-        let root = crate::storage::data_dir();
+        let root = crate::paths::data_dir();
         // 有噪点的图才压得动（纯色会被压成几十字节，看不出链路）。
         let (width, height) = (120u32, 90u32);
         let mut rgba = Vec::with_capacity((width * height * 4) as usize);
@@ -252,11 +262,11 @@ mod tests {
             rgba.extend_from_slice(&[value, value.wrapping_mul(3), value.wrapping_add(11), 255]);
         }
         let png = compress::encode_png(&rgba, width, height).unwrap();
-        let asset = crate::storage::db::with(|db| {
+        let asset = crate::db::with(|db| {
             db.store_asset(
                 &root,
-                crate::storage::db::asset::NewAsset {
-                    kind: crate::storage::db::asset::AssetKind::Image,
+                crate::db::asset::NewAsset {
+                    kind: crate::db::asset::AssetKind::Image,
                     bucket: "data/images",
                     bytes: &png,
                     width,
@@ -285,7 +295,7 @@ mod tests {
         assert!(!progress().running, "任务应已结束");
         assert_eq!(progress().failed, 0, "不该有失败");
         assert!(progress().saved > 0, "应该省下字节");
-        let rel = crate::storage::db::with(|db| db.asset_paths().get(&asset.uid).cloned())
+        let rel = crate::db::with(|db| db.asset_paths().get(&asset.uid).cloned())
             .flatten()
             .expect("改完仍在表里");
         assert!(rel.ends_with(".webp"), "落点应是 WebP：{rel}");

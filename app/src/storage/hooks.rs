@@ -1,0 +1,35 @@
+//! 应用启动时注册平台与同步回调。
+
+use clip_store::hooks::Hooks;
+
+/// 在首次打开数据库前接入平台、同步和剪贴板。
+pub(super) fn register() {
+    clip_store::hooks::register(Hooks {
+        reload_from_disk: Some(crate::clipboard::reload_from_disk),
+        remove_items: Some(crate::clipboard::remove_items),
+        refresh_asset_paths: Some(crate::clipboard::refresh_asset_paths),
+        cache_bytes: Some(crate::line::peekimg::cached_bytes),
+        process_memory: Some(process_memory),
+        backup_stamp: Some(super::timefmt::day_and_time),
+        save_settings: Some(super::save_sync_settings),
+        settings_saved: Some(super::start_sync_workers),
+        recover: Some(super::db::sync::recover),
+    });
+}
+
+/// 进程内存：`(工作集, 私用)` 字节；读不到返回 `(0, 0)`。
+fn process_memory() -> (u64, u64) {
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    let mut counters = PROCESS_MEMORY_COUNTERS::default();
+    let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    // SAFETY: 计数器结构由本函数持有，句柄是当前进程的伪句柄，不涉及所有权转移。
+    let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) }.is_ok();
+    if !ok {
+        return (0, 0);
+    }
+    (
+        counters.WorkingSetSize as u64,
+        counters.PagefileUsage as u64,
+    )
+}
