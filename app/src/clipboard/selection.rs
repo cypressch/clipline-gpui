@@ -188,6 +188,7 @@ impl Payload {
         for item in items {
             let mut used = false;
             match item.kind {
+                Kind::File if item.pending_files > 0 => continue,
                 Kind::File | Kind::Image => {
                     let paths = if item.kind == Kind::Image {
                         item.image_path.iter().collect::<Vec<_>>()

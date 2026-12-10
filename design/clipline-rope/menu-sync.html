@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="desktop windows">
+<title>数据同步二级菜单 · 改版稿 · ClipLine</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  /* 卡片右键 → 数据同步 二级菜单。1:1 交付稿，只用于评审与交接。 */
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 26px 32px 60px;
+    background: var(--bg); color: var(--ink);
+    font-family: var(--font); font-size: var(--fs-13);
+    -webkit-font-smoothing: antialiased;
+  }
+  h1 { font-size: var(--fs-18); margin: 0 0 6px; font-weight: 650; }
+  h2 { font-size: var(--fs-15); margin: 34px 0 6px; font-weight: 640; }
+  h3 { font-size: var(--fs-13); margin: 18px 0 6px; font-weight: 620; color: var(--ink-2); }
+  .lede { color: var(--ink-2); margin: 0 0 4px; max-width: 78ch; }
+  .note { color: var(--muted); font-size: var(--fs-12); margin: 0 0 16px; max-width: 84ch; }
+  code { font-family: var(--mono); font-size: 11.5px; background: var(--surface-2); padding: 1px 5px; border-radius: var(--r-xs); }
+  b { font-weight: 620; }
+
+  /* 舞台 */
+  .stage {
+    position: relative; width: 660px; height: 540px; overflow: hidden;
+    border: 1px solid var(--line); border-radius: var(--r-md);
+    background: linear-gradient(180deg, #FCFAF8, #F2EEEA);
+  }
+  .stage.tall { height: 396px; }
+  .stage.sm { height: 352px; }
+  .stage-cap { position: absolute; left: 12px; top: 10px; font-size: 10.5px; letter-spacing: .04em; color: #A79E99; }
+  .row2 { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; }
+  .card {
+    position: absolute; width: 180px; height: 204px; padding: 14px 12px;
+    background: #FFFFFF; border-radius: var(--r-sm); box-shadow: var(--shadow-card);
+  }
+  .card i { display: block; height: 6px; border-radius: 3px; background: #F1ECE7; margin: 0 0 7px; }
+  .card .cap { position: absolute; left: 12px; bottom: 10px; font-size: 9.5px; color: #A79E99; }
+  .card.target { box-shadow: 0 0 0 2px var(--acc), var(--shadow-card); }
+  .peg {
+    position: absolute; left: 81.5px; top: -15px; width: 17px; height: 34px;
+    border-radius: 8px 8px 5px 5px;
+    background: linear-gradient(180deg, var(--peg-top) 0 41%, var(--peg-bottom) 41% 100%);
+    box-shadow: 0 1px 2px rgba(62,52,46,.2);
+  }
+  .cursor { position: absolute; font-size: 15px; color: #2A2826; }
+
+  /* 主菜单（沿用 menu.html 现行造型，只用来放语境） */
+  .menu-wrap { position: absolute; width: 196px; }
+  .sheet-3, .sheet-2 { position: absolute; border-radius: var(--r-sm); }
+  .sheet-3 { left: 6px; right: 6px; top: 8px; bottom: -10px; background: rgba(255,255,255,.82); box-shadow: 0 2px 8px rgba(62,52,46,.10); }
+  .sheet-2 { left: 3px; right: 3px; top: 4px; bottom: -5px; background: rgba(255,255,255,.92); box-shadow: 0 3px 10px rgba(62,52,46,.12); }
+  .menu { position: relative; background: #FFFFFF; border-radius: var(--r-sm); box-shadow: var(--shadow-float); padding: 5px 0; }
+  .it { position: relative; height: 32px; display: flex; align-items: center; gap: 9px; padding: 0 12px; font-size: var(--fs-13); color: var(--ink); }
+  .it .gl { width: 14px; text-align: center; font-size: 12px; color: #9A918C; }
+  .it .kb { margin-left: auto; font-size: 10.5px; color: #A79E99; font-variant-numeric: tabular-nums; }
+  .it .arw { margin-left: auto; font-size: 11px; color: #A79E99; }
+  .it.hov { background: color-mix(in srgb, var(--acc) 8%, #FFFFFF); }
+  .it.hov .gl, .it.hov .arw { color: var(--acc); }
+  .it.dan { color: #C0352B; }
+  .it.dan .gl { color: #D5857F; }
+  .sep { height: 1px; margin: 5px 12px; background-image: repeating-linear-gradient(90deg, #E3DDD8 0 4px, transparent 4px 8px); }
+
+  /* 二级菜单：现状（纯文字一列） */
+  .sub-old { position: absolute; width: 196px; background: #FFFFFF; border-radius: var(--r-sm); box-shadow: var(--shadow-float); padding: 5px 0; }
+  .sub-old .h { height: 32px; display: flex; align-items: center; padding: 0 12px; color: var(--muted); font-size: var(--fs-13); }
+  .sub-old .r { height: 32px; display: flex; align-items: center; padding: 0 12px; font-size: var(--fs-13); }
+  .sub-old .r.hov { background: color-mix(in srgb, var(--acc) 8%, #FFFFFF); }
+  .sub-old .r.dis { color: #6F666B; }
+
+  /* 二级菜单：新版 228 宽 */
+  .sub {
+    position: absolute; width: 228px; padding: 6px 0 5px;
+    background: #FFFFFF; border-radius: var(--r-sm);
+    box-shadow: var(--shadow-float);
+  }
+  .sub-head {
+    margin: 0 8px 6px; padding: 6px 8px 7px; border-radius: var(--r-xs);
+    background: var(--surface-2); display: flex; align-items: center; gap: 7px;
+  }
+  .sub-head .kind {
+    flex: none; height: 17px; padding: 0 6px; border-radius: 5px;
+    display: inline-flex; align-items: center; font-size: 10px; letter-spacing: .02em;
+    background: #E9E3DE; color: #5C5651;
+  }
+  .sub-head .t { flex: 1; min-width: 0; font-size: 11.5px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub-head .n { flex: none; font-size: 10.5px; color: var(--primary); font-variant-numeric: tabular-nums; }
+
+  .grp {
+    height: 22px; display: flex; align-items: center; gap: 6px;
+    padding: 0 12px; font-size: 10.5px; letter-spacing: .03em; color: #A79E99;
+  }
+  .grp .c { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+  .srow {
+    position: relative; height: 34px; display: flex; align-items: center; gap: 8px;
+    padding: 0 10px 0 12px; font-size: var(--fs-13); color: var(--ink);
+  }
+  .srow .dev { flex: none; width: 20px; height: 20px; border-radius: 5px; background: var(--surface-2); display: grid; place-items: center; }
+  .srow .dev svg { width: 14px; height: 14px; stroke: #7A716B; fill: none; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+  .srow .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .srow .meta { flex: none; font-size: 10.5px; color: #A79E99; font-variant-numeric: tabular-nums; }
+  .srow .dot { flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--green); }
+  .srow.off .dot { background: #C9C3BE; }
+  .srow.rec .dot { background: var(--amber); }
+  .srow.off { color: #7C736E; }
+  .srow.dis { color: #A79E99; }
+  .srow.dis .dev svg { stroke: #B6ADA7; }
+  .srow.hov { background: color-mix(in srgb, var(--acc) 8%, #FFFFFF); }
+  .srow.hov::before { content:""; position:absolute; left:0; top:7px; bottom:7px; width:2px; border-radius:2px; background: var(--acc); }
+  .srow.focus { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--acc) 55%, #FFFFFF); border-radius: 6px; }
+  .srow .kb { flex: none; font-size: 10.5px; color: #A79E99; }
+
+  .pill {
+    flex: none; height: 18px; padding: 0 7px; border-radius: 9px;
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 10px; letter-spacing: .02em;
+  }
+  .pill.g { background: #EAF2EC; color: #3C6B4B; }
+  .pill.a { background: #F6EEDC; color: #8A6318; }
+  .pill.n { background: #EFEBE8; color: #6B6763; }
+
+  .bar { height: 3px; border-radius: 2px; background: #EFE9E4; overflow: hidden; }
+  .bar span { display: block; height: 100%; background: var(--amber); }
+
+  /* 空态 / 底部动作 */
+  .empty { padding: 10px 12px 8px; font-size: 11.5px; color: var(--muted); }
+  .empty .cta {
+    margin-top: 8px; height: 26px; border-radius: 7px; display: inline-flex; align-items: center; gap: 6px;
+    padding: 0 10px; background: var(--primary-soft); color: var(--primary); font-size: 11.5px;
+  }
+  .foot { border-top: 1px dashed #E3DDD8; margin: 5px 0 0; }
+
+  /* 数值表 */
+  table { border-collapse: collapse; width: 100%; max-width: 980px; font-size: var(--fs-12); margin: 6px 0 4px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 11.5px; background: var(--surface-2); }
+  td code { white-space: nowrap; }
+  .tag { display: inline-block; font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--surface-2); color: var(--muted); }
+</style>
+</head>
+<body>
+
+<h1>卡片右键 → <span style="font-weight:650">数据同步</span> 二级菜单 · 改版稿</h1>
+<p class="lede">这一栏现在是一列纯文字，四种信息全挤在同一层：一串设备名、一句灰字、一个死掉的 WebDAV 行。改版把它们分成 <b>卡片是什么 / 发给谁 / 云端 / 管理</b> 四块，每台设备带上图标、在线点和一行副信息，能不能发、发去哪、要不要排队一眼可见。</p>
+<p class="note">舞台 1:1。左：现行（<code>app/src/line/menu.rs</code> 里的 <code>send-card-panel</code>，宽 196、行 32、纯文字）。右：改版（宽 228、行 34、分组 + 图标 + 胶囊）。主菜单造型不动，仍是 196 rs10 行 32。</p>
+
+<h2>一、现行 vs 改版</h2>
+<div class="row2">
+
+  <!-- 现行 -->
+  <div class="stage">
+    <span class="stage-cap">现行 · 副菜单 196 宽，四行纯文字</span>
+    <div class="card" style="left:24px;top:52px"><div class="peg"></div><i style="width:92%"></i><i style="width:74%"></i><i style="width:52%"></i><span class="cap">文本 · Chrome 14:20</span></div>
+    <div class="cursor" style="left:146px;top:262px">➤</div>
+
+    <div class="menu-wrap" style="left:158px;top:40px">
+      <div class="sheet-3"></div><div class="sheet-2"></div>
+      <div class="menu">
+        <div class="it"><span class="gl">⧉</span>复制<span class="kb">↵</span></div>
+        <div class="it"><span class="gl">⌕</span>预览</div>
+        <div class="it"><span class="gl">☆</span>收藏</div>
+        <div class="it"><span class="gl">✎</span>编辑内容</div>
+        <div class="sep"></div>
+        <div class="it"><span class="gl">⊕</span>添加到分类</div>
+        <div class="it hov"><span class="gl">⇄</span>数据同步<span class="arw">›</span></div>
+        <div class="it dan"><span class="gl">✕</span>删除<span class="kb">Del</span></div>
+      </div>
+    </div>
+
+    <div class="sub-old" style="left:370px;top:248px">
+      <div class="h">发送正文副本到设备</div>
+      <div class="r">书房的台式机</div>
+      <div class="r hov">客厅的笔记本</div>
+      <div class="r">备用小机器</div>
+      <div class="r dis">发送到 WebDAV · 未接通</div>
+    </div>
+  </div>
+
+  <!-- 改版 -->
+  <div class="stage">
+    <span class="stage-cap">改版 · 副菜单 228 宽，分四块</span>
+    <div class="card" style="left:24px;top:52px"><div class="peg"></div><i style="width:92%"></i><i style="width:74%"></i><i style="width:52%"></i><span class="cap">文本 · Chrome 14:20</span></div>
+    <div class="cursor" style="left:146px;top:262px">➤</div>
+
+    <div class="menu-wrap" style="left:158px;top:40px">
+      <div class="sheet-3"></div><div class="sheet-2"></div>
+      <div class="menu">
+        <div class="it"><span class="gl">⧉</span>复制<span class="kb">↵</span></div>
+        <div class="it"><span class="gl">⌕</span>预览</div>
+        <div class="it"><span class="gl">☆</span>收藏</div>
+        <div class="it"><span class="gl">✎</span>编辑内容</div>
+        <div class="sep"></div>
+        <div class="it"><span class="gl">⊕</span>添加到分类</div>
+        <div class="it hov"><span class="gl">⇄</span>数据同步<span class="arw">›</span></div>
+        <div class="it dan"><span class="gl">✕</span>删除<span class="kb">Del</span></div>
+      </div>
+    </div>
+
+    <div class="sub" style="left:370px;top:248px">
+      <div class="sub-head">
+        <span class="kind">文本</span>
+        <span class="t">今天下午的会议纪要和三件待办…</span>
+        <span class="n">3 行</span>
+      </div>
+
+      <div class="grp">本机设备<span class="c">3 台</span></div>
+      <div class="srow"><span class="dev"><svg viewBox="0 0 16 16"><rect x="2.5" y="3.5" width="11" height="8" rx="1.2"/><path d="M1.5 13h13"/></svg></span><span class="nm">书房的台式机</span><span class="dot"></span><span class="meta">4 分钟前</span></div>
+      <div class="srow hov"><span class="dev"><svg viewBox="0 0 16 16"><rect x="4" y="2.5" width="8" height="11" rx="1.2"/><path d="M7 11.6h2"/></svg></span><span class="nm">客厅的笔记本</span><span class="dot"></span><span class="meta">刚刚</span></div>
+      <div class="srow off"><span class="dev"><svg viewBox="0 0 16 16"><rect x="2.5" y="4.5" width="9" height="7" rx="1.2"/><path d="M11.5 7.2h2v4h-2"/></svg></span><span class="nm">备用小机器</span><span class="dot"></span><span class="meta">昨天</span></div>
+
+      <div class="grp" style="margin-top:4px">云端</div>
+      <div class="srow dis"><span class="dev"><svg viewBox="0 0 16 16"><path d="M4.4 11.5h7a2.6 2.6 0 0 0 .3-5.2A3.4 3.4 0 0 0 5.2 6.6a2.5 2.5 0 0 0-.8 4.9Z"/></svg></span><span class="nm">坚果云 · 只读调试</span><span class="pill n">未登记</span></div>
+
+      <div class="foot"></div>
+      <div class="srow"><span class="nm" style="color:var(--ink-2)">管理同步设备…</span><span class="kb">›</span></div>
+    </div>
+  </div>
+
+</div>
+
+<h2>二、六种状态怎么画</h2>
+<p class="note">同一块副菜单，只换行内容。设备行永远占满 34 高，状态靠 <b>右侧圆点 + 副信息</b> 表达，不靠整行变色；整行变灰只用于「根本发不了」（未登记 / 非文本卡）。</p>
+
+<div class="row2">
+  <!-- 状态组 -->
+  <div class="stage tall" style="width:300px">
+    <span class="stage-cap">设备行的三种在线态</span>
+    <div class="sub" style="left:32px;top:44px;width:236px">
+      <div class="grp">本机设备<span class="c">3 台</span></div>
+      <div class="srow"><span class="dev"><svg viewBox="0 0 16 16"><rect x="2.5" y="3.5" width="11" height="8" rx="1.2"/><path d="M1.5 13h13"/></svg></span><span class="nm">书房的台式机</span><span class="dot"></span><span class="meta">4 分钟前</span></div>
+      <div class="srow rec"><span class="dev"><svg viewBox="0 0 16 16"><rect x="4" y="2.5" width="8" height="11" rx="1.2"/><path d="M7 11.6h2"/></svg></span><span class="nm">客厅的笔记本</span><span class="pill a">重连中</span></div>
+      <div class="srow off"><span class="dev"><svg viewBox="0 0 16 16"><rect x="2.5" y="4.5" width="9" height="7" rx="1.2"/><path d="M11.5 7.2h2v4h-2"/></svg></span><span class="nm">备用小机器</span><span class="dot"></span><span class="meta">昨天</span></div>
+    </div>
+    <p class="note" style="position:absolute;left:32px;bottom:16px;width:240px;margin:0">绿点在线可直接发；琥珀「重连中」点了排队，面板不关；灰点离线也排队，副信息写「昨天」提醒可能很慢。</p>
+  </div>
+
+  <!-- 正在传 / 禁用 -->
+  <div class="stage tall" style="width:320px">
+    <span class="stage-cap">正在传与发不了</span>
+    <div class="sub" style="left:32px;top:44px;width:252px">
+      <div class="grp">本机设备<span class="c">2 台</span></div>
+      <div class="srow" style="height:44px;align-items:flex-start;padding-top:7px">
+        <span class="dev" style="margin-top:1px"><svg viewBox="0 0 16 16"><rect x="2.5" y="3.5" width="11" height="8" rx="1.2"/><path d="M1.5 13h13"/></svg></span>
+        <span style="display:block;flex:1;min-width:0">
+          <span style="display:flex;align-items:center;gap:6px"><span class="nm">书房的台式机</span><span class="pill a">同步中</span></span>
+          <span class="bar" style="display:block;margin-top:6px"><span style="width:62%"></span></span>
+        </span>
+      </div>
+      <div class="srow dis" style="height:44px;align-items:flex-start;padding-top:7px">
+        <span class="dev" style="margin-top:1px"><svg viewBox="0 0 16 16"><rect x="2.5" y="3.5" width="9" height="11" rx="1.2"/><path d="M5.5 12.6h3"/></svg></span>
+        <span style="display:block;flex:1;min-width:0">
+          <span class="nm">手机（不支持正文副本）</span>
+          <span style="display:block;font-size:10.5px;color:#A79E99;margin-top:2px">0.1.2 之前的版本没有这个能力</span>
+        </span>
+      </div>
+      <div class="grp" style="margin-top:4px">云端</div>
+      <div class="srow dis"><span class="dev"><svg viewBox="0 0 16 16"><path d="M4.4 11.5h7a2.6 2.6 0 0 0 .3-5.2A3.4 3.4 0 0 0 5.2 6.6a2.5 2.5 0 0 0-.8 4.9Z"/></svg></span><span class="nm">WebDAV 云端</span><span class="pill n">未登记</span></div>
+    </div>
+    <p class="note" style="position:absolute;left:32px;bottom:16px;width:256px;margin:0">同一台正在传时这一行长高到 44（多一条 3px 进度条），其余行不动；发不了的行降级成灰 + 一句原因，不点不亮。</p>
+  </div>
+</div>
+
+<h2>三、空态、多选与键盘</h2>
+<div class="row2">
+  <div class="stage" style="width:300px;height:302px">
+    <span class="stage-cap">空态 · 一台都没配对</span>
+    <div class="sub" style="left:32px;top:44px;width:236px">
+      <div class="grp">本机设备<span class="c">0 台</span></div>
+      <div class="empty">
+        这个设备还没配对过。<br>配对后两台机器的卡片会互相推。
+        <div class="cta">⊕ 打开配对窗口</div>
+      </div>
+      <div class="foot"></div>
+      <div class="srow"><span class="nm" style="color:var(--ink-2)">管理同步设备…</span><span class="kb">›</span></div>
+    </div>
+  </div>
+
+  <div class="stage" style="width:300px;height:302px">
+    <span class="stage-cap">多选 · 一次发 3 张</span>
+    <div class="sub" style="left:32px;top:44px;width:236px">
+      <div class="sub-head">
+        <span class="kind">3 张</span>
+        <span class="t">文本 · 图片 · 链接</span>
+      </div>
+      <div class="grp">本机设备<span class="c">2 台</span></div>
+      <div class="srow focus"><span class="dev"><svg viewBox="0 0 16 16"><rect x="2.5" y="3.5" width="11" height="8" rx="1.2"/><path d="M1.5 13h13"/></svg></span><span class="nm">书房的台式机</span><span class="dot"></span><span class="kb">↵</span></div>
+      <div class="srow"><span class="dev"><svg viewBox="0 0 16 16"><rect x="4" y="2.5" width="8" height="11" rx="1.2"/><path d="M7 11.6h2"/></svg></span><span class="nm">客厅的笔记本</span><span class="dot"></span><span class="meta">刚刚</span></div>
+      <div class="foot"></div>
+      <div class="srow"><span class="nm" style="color:var(--ink-2)">管理同步设备…</span><span class="kb">›</span></div>
+    </div>
+    <p class="note" style="position:absolute;left:32px;bottom:12px;width:236px;margin:0">键盘聚焦的那行左侧不出竖条，改 2px 内描边；<code>↵</code> 只在聚焦行显示。</p>
+  </div>
+</div>
+
+<h2>四、数值与交互</h2>
+<table>
+  <tr><th style="width:150px">项</th><th style="width:130px">现行</th><th style="width:150px">改版</th><th>说明</th></tr>
+  <tr><td>副菜单宽度</td><td>196</td><td><b>228</b></td><td>要放下 20px 图标 + 名字 + 状态；宽度固定，不随名字长短变</td></tr>
+  <tr><td>行高</td><td>32</td><td><b>34</b>（带进度 44）</td><td>图标 20 居中，上下各留 7</td></tr>
+  <tr><td>内边距</td><td>左右 12</td><td>左 12 / 右 10</td><td>右侧留胶囊与 <code>›</code> 的位置</td></tr>
+  <tr><td>与主菜单间距</td><td>+4（现行 <code>sync_position</code>）</td><td>+4</td><td>放不下时翻到左侧，翻不进去就钳到窗口内 8</td></tr>
+  <tr><td>分组标题</td><td>无</td><td>高 22、字 10.5、色 <code>#A79E99</code></td><td>右侧带台数 <code>3 台</code>；组间不画线，靠标题分隔</td></tr>
+  <tr><td>分隔线</td><td>无（只有一行灰字）</td><td>1px 虚线，上下各留 5 / 0</td><td>只用在「管理」之前，其余靠分组标题</td></tr>
+  <tr><td>设备图标</td><td>无</td><td>20×20 圆角 5 底、14px 线性图标</td><td>按设备名关键词判 台式/笔记本/平板/手机，判不出用通用</td></tr>
+  <tr><td>在线点</td><td>无</td><td>6×6 圆点，右缘对准名字后 6px</td><td>绿 <code>#4A7C59</code> / 琥珀 <code>#C08A2E</code> / 灰 <code>#C9C3BE</code></td></tr>
+  <tr><td>状态胶囊</td><td>无</td><td>高 18、左右内缩 7、字 10</td><td>只在「重连中 / 同步中 / 未登记 / 版本不支持」出现，正常在线不挂胶囊</td></tr>
+  <tr><td>副信息</td><td>无</td><td>字 10.5 灰，右对齐</td><td>写「刚刚 / 4 分钟前 / 昨天」，超过 7 天写日期</td></tr>
+  <tr><td>头部摘要</td><td>一行标题「发送正文副本到设备」</td><td>高 31 的浅底块</td><td>左类型胶囊（文本 / 图片 / 链接 / 文件）、中间首行截断、右行数或张数</td></tr>
+  <tr><td>悬停</td><td>底色调强调 8%</td><td>同左 + 左侧 2×20 强调竖条</td><td>竖条 <code>left 0 / top 7 / bottom 7</code>，圆角 2</td></tr>
+  <tr><td>键盘</td><td>无</td><td><code>↑↓</code> 逐行、<code>↵</code> 发送、<code>→</code> 进、<code>←</code> 回主菜单、<code>Esc</code> 先收副菜单再收主菜单</td><td>聚焦行用 2px 内描边（强调 55% 混白），不画竖条</td></tr>
+  <tr><td>入场</td><td>无动效</td><td>60ms 淡入 + <code>x −4 → 0</code></td><td>与主菜单 120ms 开后错开，不回弹；减少动效档直接到位</td></tr>
+  <tr><td>发送后</td><td>面板立即消失</td><td>该行变「已发送 ✓」1.2 秒再关</td><td>失败则整行转红一句「未确认送达 · 重试」，面板留着</td></tr>
+  <tr><td>滚动</td><td>超过 3 台就截断</td><td>最多 8 行可见，超出滚动</td><td>高度上限 <code>min(行数, 8) × 34 + 头部 + 分组 + 底部</code></td></tr>
+</table>
+
+<h2>五、点击后发生什么</h2>
+<table>
+  <tr><th style="width:210px">点的地方</th><th style="width:230px">条件</th><th>结果</th></tr>
+  <tr><td>在线设备行</td><td>对端在线、版本支持</td><td>直接推这一张的正文副本；行内「已发送 ✓」1.2 秒，菜单整体收起；对端收到后弹它的复制票</td></tr>
+  <tr><td>离线 / 重连中的设备行</td><td>配对记录在、当前连不上</td><td>不拦，排队；行内「已排队 · 连上就发」，副信息换成「等待连接」；面板 1.2 秒后收起，设置页那张卡上出现待发角标</td></tr>
+  <tr><td>正在传的设备行</td><td>这台已在传别的东西</td><td>可点，排队到当前批之后；提示文字同上，不打断当前批次</td></tr>
+  <tr><td>WebDAV 行</td><td>已登记且口令校验过</td><td>把正文副本推到云端指定目录，行内「已上传 ✓」，其余设备下轮拉到</td></tr>
+  <tr><td>WebDAV 行（未登记）</td><td>没登记或口令没过</td><td>整行置灰但可点：点开设置 → 数据同步 → WebDAV 标签，不留死行</td></tr>
+  <tr><td>版本不支持的行</td><td>对端 &lt; 0.1.2 或非文本卡</td><td>不响应，副信息说明原因；不弹提示</td></tr>
+  <tr><td>「打开配对窗口」</td><td>0 台设备</td><td>直接开设置窗的局域网标签并自动发现，等同设置页那颗按钮</td></tr>
+  <tr><td>「管理同步设备…」</td><td>任何状态</td><td>开设置窗的数据同步页，停在局域网标签</td></tr>
+  <tr><td><code>Esc</code> / 点外面</td><td>—</td><td>先收副菜单（主菜单留在原地并保持「数据同步」高亮），再按一次才收主菜单</td></tr>
+</table>
+
+<h2>六、取舍与未定</h2>
+<table>
+  <tr><th style="width:230px">取舍</th><th>为什么</th></tr>
+  <tr><td>副菜单比主菜单宽 32</td><td>主菜单 196 放不下图标 + 名字 + 状态，硬挤会让名字只剩下 6 个字；宽出来的一块靠 <code>shadow-float</code> 与主菜单区分层级</td></tr>
+  <tr><td>正常在线不挂胶囊</td><td>三台都挂「在线」等于没说；只用绿点表达，把胶囊留给异常态，异常才跳出来</td></tr>
+  <tr><td>离线仍可点</td><td>剪贴板同步的常见场景就是另一台关着；禁用会把「等它开机再发」这条最常用的路堵死</td></tr>
+  <tr><td>WebDAV 未登记改成可点跳设置</td><td>现行是一句永远点不动的灰字，等于直说「这里坏了」</td></tr>
+  <tr><td>头部摘要只写类型与首行</td><td>副菜单是「发给谁」，不是「发什么」；摘要只用来防止点错卡，不占两行</td></tr>
+</table>
+<p class="note">未定：① 超过 8 台时是滚动还是分页（倾向滚动）；② 是否需要「只发正文、不带备注」这类子选项（会多一层，暂不做）；③ 设备名过长时是否显示第二行别名（倾向只截断 + 悬停出全名）。</p>
+
+</body>
+</html>

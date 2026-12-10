@@ -1,6 +1,8 @@
 # 关于页 + 版本号单一真源 + 检查更新（方案）
 
-> 本期只出方案与设计稿：**不动产品代码、不提交**。1:1 造型落在 `design/clipline-rope/settings.html` 的「关于」页；标了行号的地方都是我从 `39d07c0` 上量的，没读到、没跑过的标「未验证」。
+> 本期只出方案与设计稿：**不动产品代码、不提交**。1:1 造型落在 `design/clipline-rope/settings.html` 的「关于」页；标了行号的地方均按 `39d07c0` 实测，没读到、没跑过的标「未验证」。
+
+> 当前实现已迁移到 `ureq`，不再启用 `Win32_Networking_WinHttp`。更新器逐跳校验官方 HTTPS 地址；代理从环境变量读取，不再使用 WinHTTP 的系统自动代理。下文的 WinHTTP 描述是原方案。
 
 ## 0. 目标一句话
 
@@ -76,7 +78,7 @@ pub fn is_newer(remote: &str, local: &str) -> bool;            // 去 `v`、大�
 | --- | --- | --- | --- |
 | `update_check` | `daily` / `three` / `weekly` / `never` | `weekly` | 四档检查频率；`never` 完全不联网 |
 | `update_last_check` | Unix 毫秒 | `0` | 上次真正发请求的时间，用来算间隔与「上次检查：3 天前」 |
-| `update_skipped` | 版本串，空 = 没跳过 | `""` | 用户点「跳过此版本」记这里；出现更高版本仍提示 |
+| `update_skipped` | 版本串，空 = 没跳过 | `""` | 点「跳过此版本」记这里；出现更高版本仍提示 |
 
 ### 3.2 时机与节流
 
@@ -106,7 +108,7 @@ User-Agent: ClipLine/0.1.0 (+https://github.com/cypressch/clipline-gpui)
 
 - **不弹通知纸票**、不抢焦点。只在两处出「有新版本」：关于页标题旁一枚 6×6 琥珀点 + 标题文案，以及底栏设置齿轮右上 6×6 琥珀点。
 - 打开关于页即视为「已看到」，红点消失；状态仍保留在页内，直到下载、稍后或跳过。
-- 用户若想被纸票提醒，后续在「通知与音效」加一个「软件更新」类别再走纸票通道（本期不做，见 §9）。
+- 若需要在纸票里提醒，后续在「通知与音效」加一个「软件更新」类别再走纸票通道（本期不做，见 §9）。
 
 ## 4. 下载与替换
 
@@ -126,10 +128,10 @@ User-Agent: ClipLine/0.1.0 (+https://github.com/cypressch/clipline-gpui)
    del "%~f0"
    ```
 
-4. 用户点「重启并更新」：先 `hide_rope`、停监听线程、保存设置，再交给系统 PowerShell 等旧进程退出后 `[IO.File]::Replace`（实装口径，见 16.59；不落 `update.bat`，上面的批处理只是等价流程示意）并退出；下次启动就是新版。
+4. 点「重启并更新」：先 `hide_rope`、停监听线程、保存设置，再交给系统 PowerShell 等旧进程退出后 `[IO.File]::Replace`（实装口径，见 16.59；不落 `update.bat`，上面的批处理只是等价流程示意）并退出；下次启动就是新版。
 5. 只读目录（U 盘写保护、装在 `Program Files`）：启动时预检 `exe_dir` 可写；不可写就把按钮换成「打开下载页」，不下载、不替换。
 6. 回滚：旧 exe 留 `ClipLine-GPUI.exe.bak`；关于页「上次更新」行写清 `.bak` 位置。**不做自动回滚**（要 watchdog，超出本期）。
-7. 安全边界：只连 `api.github.com`、`github.com`、`objects.githubusercontent.com` 三个域；拒绝 302 到别的域；只接受 HTTPS；不执行下载内容里的任何脚本（`update.bat` 由我们自己生成）。
+7. 安全边界：只连 `api.github.com`、`github.com`、`objects.githubusercontent.com` 三个域；拒绝 302 到别的域；只接受 HTTPS；不执行下载内容里的任何脚本（`update.bat` 由本项目生成）。
 8. 隐私：请求只带 UA，不带机器码、使用统计、剪贴板内容；`never` 时零请求。
 
 ## 5. 关于页 UI（1:1 在 `settings.html`）
@@ -187,7 +189,7 @@ User-Agent: ClipLine/0.1.0 (+https://github.com/cypressch/clipline-gpui)
 ## 8. 禁止项（没批就不做）
 
 - 禁止在 UI、脚本、README 里写死版本号；只能读 `version::VERSION` 或 Cargo 版本。
-- 禁止自动下载、自动安装、静默替换（本期一律用户点）。
+- 不自动下载、不自动安装、不静默替换（本期一律由点击触发）。
 - 禁止把更新包放到非官方仓库域；禁止接受非 HTTPS 或跨域 302。
 - 禁止跳过 SHA-256 校验（没有哈希的版本只能引导手动下载）。
 - 禁止用通知纸票做更新提示（本期口径见 §3.4）。
@@ -196,6 +198,6 @@ User-Agent: ClipLine/0.1.0 (+https://github.com/cypressch/clipline-gpui)
 
 ## 9. 待确认（3 条）
 
-1. 默认检查频率我定 **每周**（最省请求）；要更积极就改默认 `daily`，字段与 UI 不变。
-2. 发现新版**不弹纸票**，只两处红点；如果你想要「右下角弹一张更新票」，我在通知页加一个「软件更新」类别再接纸票。
+1. 默认检查频率定为 **每周**（最省请求）；需要更勤时改默认 `daily`，字段与 UI 不变。
+2. 发现新版**不弹纸票**，只两处红点；若需要「右下角弹一张更新票」，在通知页加一个「软件更新」类别再接纸票。
 3. 更新包只接受单文件便携 `ClipLine-GPUI.exe`；以后要是出安装包（MSI/NSIS），再扩资产选择与静默升级。

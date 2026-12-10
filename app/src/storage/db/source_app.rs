@@ -13,15 +13,21 @@ use super::{now_ms, new_uid, Db};
 impl Db {
     /// 按名字 upsert 一个来源应用，返回代理键（空名字返回 None）。
     ///
-    /// 第一次见到的应用才建行、才登记图标；同一应用后续复制只更新 `updated_at`。
+    /// 本机重新抽取的图标可以替换旧图；远端图标只补空缺。
     pub fn source_app_upsert(&mut self, name: &str, icon_uid: &str) -> Option<i64> {
+        Self::source_app_upsert_at(&self.conn, name, icon_uid, true)
+    }
+
+    pub(super) fn source_app_upsert_at(conn: &rusqlite::Connection, name: &str, icon_uid: &str, local: bool) -> Option<i64> {
+        let bump = |uid: &str, delta: i64| {
+            let _ = conn.execute("UPDATE asset SET ref_count = MAX(0, ref_count + ?2) WHERE uid = ?1", rusqlite::params![uid, delta]);
+        };
         let name = name.trim();
         if name.is_empty() {
             return None;
         }
         let now = now_ms();
-        let existing: Option<(i64, Option<String>)> = self
-            .conn
+        let existing: Option<(i64, Option<String>)> = conn
             .query_row(
                 "SELECT id, icon_uid FROM source_app WHERE name = ?1 AND deleted_at IS NULL",
                 [name],
@@ -29,15 +35,15 @@ impl Db {
             )
             .ok();
         if let Some((id, icon)) = existing {
-            // 之前没记住图标、这次拿到了：补一行，不覆盖已有的。
-            if icon.is_none() && !icon_uid.is_empty() {
-                let _ = self.conn.execute(
+            if !icon_uid.is_empty() && (icon.is_none() || (local && icon.as_deref() != Some(icon_uid))) {
+                conn.execute(
                     "UPDATE source_app SET icon_uid = ?1, rev = rev + 1, updated_at = ?2 WHERE id = ?3",
                     rusqlite::params![icon_uid, now, id],
-                );
-                self.bump_asset(icon_uid, 1);
+                ).ok()?;
+                if let Some(icon) = icon { bump(&icon, -1); }
+                bump(icon_uid, 1);
             } else {
-                let _ = self.conn.execute(
+                let _ = conn.execute(
                     "UPDATE source_app SET updated_at = ?1 WHERE id = ?2",
                     rusqlite::params![now, id],
                 );
@@ -49,17 +55,16 @@ impl Db {
         } else {
             Some(icon_uid)
         };
-        self.conn
-            .execute(
+        conn.execute(
                 "INSERT INTO source_app(uid, name, icon_uid, first_seen, updated_at)
                  VALUES(?1, ?2, ?3, ?4, ?4)",
                 rusqlite::params![new_uid(), name, icon, now],
             )
             .ok()?;
-        let id = self.conn.last_insert_rowid();
+        let id = conn.last_insert_rowid();
         // 图标每个应用引用一次（图标文件的 ref_count 不再随卡片数增长）。
         if let Some(icon) = icon {
-            self.bump_asset(icon, 1);
+            bump(icon, 1);
         }
         Some(id)
     }

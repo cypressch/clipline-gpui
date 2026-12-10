@@ -202,6 +202,8 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         if vk == VK_UP.0 as u32
             || vk == VK_DOWN.0 as u32
             || vk == VK_RETURN.0 as u32
+            || vk == VK_LEFT.0 as u32
+            || vk == VK_RIGHT.0 as u32
             || vk == VK_DELETE.0 as u32
         {
             MENU_KEY.store(vk as i32, Ordering::Relaxed);

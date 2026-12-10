@@ -38,18 +38,33 @@ fn system_is_chinese() -> bool {
 pub fn t(lang: Lang, key: &'static str) -> &'static str {
     let (zh, en) = match key {
         "quick_paste" => ("快捷粘贴", "Quick paste"),
-        "quick_desc" => ("按热键复制并粘贴绳上对应的前九张卡片", "Copy and paste one of the first nine cards with its hotkey"),
+        "quick_desc" => (
+            "按热键复制并粘贴绳上对应的前九张卡片",
+            "Copy and paste one of the first nine cards with its hotkey",
+        ),
         "quick_uniform" => ("统一修饰键", "Same modifiers"),
         "quick_custom" => ("逐卡自定义", "Per card"),
         "quick_slot" => ("第 {n} 张", "Card {n}"),
         "quick_failed" => ("注册失败（可能被占用）", "Could not register (in use?)"),
-        "quick_invalid" => ("组合键重复或无效，请使用 Ctrl、Alt、Shift 加一个键", "Use Ctrl, Alt or Shift with one key; duplicate bindings are not allowed"),
+        "quick_invalid" => (
+            "组合键重复或无效，请使用 Ctrl、Alt、Shift 加一个键",
+            "Use Ctrl, Alt or Shift with one key; duplicate bindings are not allowed",
+        ),
         "quick_mode" => ("配置方式", "Binding mode"),
-        "quick_mode_hint" => ("统一模式数字 1–9 固定；逐卡模式每张单独改键。", "Shared modifiers keep digits 1–9 fixed. Per-card mode sets each shortcut separately."),
+        "quick_mode_hint" => (
+            "统一模式数字 1–9 固定；逐卡模式每张单独改键。",
+            "Shared modifiers keep digits 1–9 fixed. Per-card mode sets each shortcut separately.",
+        ),
         "quick_modifiers" => ("修饰键", "Modifiers"),
-        "quick_modifiers_hint" => ("至少留一个修饰键；默认 Ctrl+Alt，避开浏览器占用的 Ctrl+1–9。", "Keep at least one modifier. Ctrl+Alt avoids the browser’s Ctrl+1–9 shortcuts."),
+        "quick_modifiers_hint" => (
+            "至少留一个修饰键；默认 Ctrl+Alt，避开浏览器占用的 Ctrl+1–9。",
+            "Keep at least one modifier. Ctrl+Alt avoids the browser’s Ctrl+1–9 shortcuts.",
+        ),
         "quick_pick" => ("改", "Edit"),
-        "quick_hint" => ("点一格改键，按 Esc 取消；至少用一个 Ctrl / Alt / Shift。重复组合不会保存，小键盘数字单独计算。", "Click a slot to edit and press Esc to cancel. Use Ctrl, Alt or Shift. Duplicate shortcuts are rejected. Numpad digits are separate."),
+        "quick_hint" => (
+            "点一格改键，按 Esc 取消；至少用一个 Ctrl / Alt / Shift。重复组合不会保存，小键盘数字单独计算。",
+            "Click a slot to edit and press Esc to cancel. Use Ctrl, Alt or Shift. Duplicate shortcuts are rejected. Numpad digits are separate.",
+        ),
         "multi" => ("多选", "Select"),
         "multi_expand" => ("展开 ▾", "Expand ▾"),
         "multi_collapse" => ("收起 ▴", "Fold ▴"),
@@ -77,9 +92,15 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         "top_clear_all" => ("取消全部置顶", "Remove all"),
         "top_stack_more" => ("还有 {n} 张", "{n} more"),
         "copy_to_front" => ("复制后放到前排", "Move to front after copy"),
-        "copy_to_front_desc" => ("再次复制历史卡片时，把它挪到置顶区之后。", "Move copied history cards just after the top group."),
+        "copy_to_front_desc" => (
+            "再次复制历史卡片时，把它挪到置顶区之后。",
+            "Move copied history cards just after the top group.",
+        ),
         "copy_jump" => ("复制后跳到卡片", "Jump to the card after copy"),
-        "copy_jump_desc" => ("复制后自动翻到卡片位置并高亮。", "Go to the card and highlight it after copying."),
+        "copy_jump_desc" => (
+            "复制后自动翻到卡片位置并高亮。",
+            "Go to the card and highlight it after copying.",
+        ),
         "copy_jump_need_prev" => ("需先开启上一项", "Turn on the row above first"),
         "nt_topped" => ("已置顶 {n} 张", "Pinned {n} to top"),
         "nt_untopped" => ("已取消置顶", "Removed from top"),
@@ -108,7 +129,10 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         "nt_open_folder" => ("打开文件夹", "Open folder"),
         "nt_rescan" => ("重扫", "Rescan"),
         "nt_scanning" => ("正在扫描…", "Scanning…"),
-        "nt_sound_count" => ("已找到 {n} 个音效文件，可在上方下拉选择", "Found {n} sounds; choose them above"),
+        "nt_sound_count" => (
+            "已找到 {n} 个音效文件，可在上方下拉选择",
+            "Found {n} sounds; choose them above",
+        ),
         "nt_peg" => ("木夹轻响", "Wooden clip"),
         "nt_paper" => ("纸页", "Paper"),
         "nt_none" => ("无", "None"),
@@ -139,11 +163,20 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         "nt_invalid" => ("发现 {n} 张失效卡片", "Found {n} unavailable clips"),
         "nt_organized" => ("整理完成 · 移除 {n} 张", "Organized · removed {n} clips"),
         "nt_undo" => ("已撤销整理", "Organization undone"),
-        "nt_cleaned" => ("清理完成 · 移除 {n} 张", "Cleanup complete · removed {n} clips"),
+        "nt_cleaned" => (
+            "清理完成 · 移除 {n} 张",
+            "Cleanup complete · removed {n} clips",
+        ),
         "nt_imported" => ("旧数据导入完成", "Legacy import complete"),
         "nt_import_error" => ("旧数据导入失败", "Legacy import failed"),
-        "nt_hotkey_error" => ("快捷键未生效，请在设置里重新绑定", "Hotkey unavailable; rebind it in Settings"),
-        "nt_write_error" => ("卡片入库失败，仅保留在内存", "Clip could not be saved to disk"),
+        "nt_hotkey_error" => (
+            "快捷键未生效，请在设置里重新绑定",
+            "Hotkey unavailable; rebind it in Settings",
+        ),
+        "nt_write_error" => (
+            "卡片入库失败，仅保留在内存",
+            "Clip could not be saved to disk",
+        ),
         "nt_settings_error" => ("设置未保存", "Settings not saved"),
         "nt_image_error" => ("无法保存剪贴板图片", "Could not save clipboard image"),
         "all" => ("全部", "All"),
@@ -199,7 +232,7 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
             "Copy text, links or colors to hang them here",
         ),
         "selected" => ("已选", "Picked"),
-        
+
         "missing" => ("源文件已失效", "Source file missing"),
         "image_missing" => ("图片已失效", "Image file missing"),
         "fold" => ("点击折叠", "click to fold"),
@@ -215,7 +248,7 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         "empty_today_title" => ("今天还没有复制过东西", "Nothing copied today yet"),
         "empty_today_hint" => (
             "这条绳上只挂今天的卡片，往前翻还可以看：",
-            "This line shows today only. You can look further back:"
+            "This line shows today only. You can look further back:",
         ),
         "look_recent" => ("看三天内", "See last 3 days"),
         "within3" => ("三天内", "Last 3 days"),
@@ -260,7 +293,10 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         "note_style_strip" => ("纸底便签", "Bottom strip"),
         "note_style_stub" => ("卡下票根", "Hanging stub"),
         "category_color_picker" => ("染色样卡", "Dye swatch"),
-        "category_color_invalid" => ("请输入有效的 HEX、RGB 或 HSL 色值", "Enter a valid HEX, RGB or HSL color"),
+        "category_color_invalid" => (
+            "请输入有效的 HEX、RGB 或 HSL 色值",
+            "Enter a valid HEX, RGB or HSL color",
+        ),
         "category_color_apply" => ("用此颜色", "Use color"),
         "retention" => ("卡片保留", "Keep cards"),
         "show_source" => ("显示来源信息", "Show source app"),
@@ -325,6 +361,18 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
             "Adds an occasional stronger sway while scrolling. Off by default.",
         ),
         "autostart_failed" => ("设置自启动失败", "Failed to change autostart"),
+        "sync_files_pending" => ("本机缺少文件", "Files missing locally"),
+        "sync_card_menu" => ("数据同步", "Data sync"),
+        "sync_send_selected" => ("发送选中的 {n} 条…", "Send {n} selected…"),
+        "sync_row_offline" => ("离线", "Offline"),
+        "sync_row_reconnecting" => ("重连中", "Reconnecting"),
+        "sync_row_disconnected" => ("已断开", "Disconnected"),
+        "sync_dav_unregistered" => ("未登记", "Not registered"),
+        "sync_manage_devices" => ("管理同步设备…", "Manage sync devices…"),
+        "sync_no_send_targets" => ("无可用设备 · 去设置", "No targets · See settings"),
+        "sync_send_dav_unavailable" => ("发送到 WebDAV · 未接通", "Send to WebDAV · Unavailable"),
+        "sync_card_sent" => ("对端已收到正文副本", "Card copies received"),
+        "sync_card_send_failed" => ("未确认送达，可重试", "Delivery unconfirmed; retry"),
         "save_failed" => ("保存设置失败", "Failed to save settings"),
 
         // 数据管理页：概览、保留规则、旧版数据、数据操作、数据位置。
@@ -393,7 +441,10 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
             "在 {path} 找到 {items} 条卡片、{images} 张图片",
             "Found {items} cards and {images} images in {path}",
         ),
-        "legacy_none" => ("没找到旧版 ClipLine 的数据目录", "No old ClipLine data found"),
+        "legacy_none" => (
+            "没找到旧版 ClipLine 的数据目录",
+            "No old ClipLine data found",
+        ),
         "legacy_picked" => (
             "已选 {path}（{items} 条卡片、{images} 张图片）；导入后原文件改名为 .bak",
             "Picked {path} ({items} cards, {images} images); it is renamed to .bak after import",
@@ -422,6 +473,38 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
             "File cards whose files are gone, image cards whose image is broken, plus unreferenced images and leftovers.",
         ),
         "sweep_scan" => ("扫描", "Scan"),
+        "file_cleanup" => ("清理文件卡", "Remove file cards"),
+        "file_cleanup_desc" => (
+            "删除本机的文件和目录卡，以及可确认的旧文件同步缓存。不删除原文件、图片卡或云端数据。",
+            "Remove local file and folder cards and identified legacy file caches. Keeps original files, image cards, and cloud data.",
+        ),
+        "file_cleanup_found" => (
+            "{cards} 张文件卡 · {snapshots} 份快照 · {objects} 个分块目录 · 约 {bytes}",
+            "{cards} file cards · {snapshots} snapshots · {objects} block folders · approx. {bytes}",
+        ),
+        "file_cleanup_confirm" => ("确认清理范围", "Confirm scope"),
+        "file_cleanup_final" => ("永久清理", "Remove permanently"),
+        "file_cleanup_working" => ("正在核对或清理…", "Checking or removing…"),
+        "file_cleanup_done" => (
+            "已删除 {cards} 张文件卡，释放 {bytes} 缓存",
+            "Removed {cards} file cards and freed {bytes} of cache",
+        ),
+        "file_cleanup_partial" => (
+            "部分缓存未能清理，请重新扫描",
+            "Some cache could not be removed; scan again",
+        ),
+        "file_cleanup_busy_sync" => (
+            "同步或维护正在运行，请稍后重试",
+            "Sync or maintenance is running; try again later",
+        ),
+        "file_cleanup_changed" => (
+            "清理范围已变化，未删除。请重新扫描",
+            "Scope changed; nothing was removed. Scan again",
+        ),
+        "file_cleanup_db_error" => (
+            "无法读取或更新数据库，未清理缓存",
+            "Could not read or update the database; cache was not removed",
+        ),
         "sweep_clean" => ("清理", "Clean"),
         "sweep_scanning" => ("统计中…", "Scanning…"),
         "sweep_found" => (
@@ -440,7 +523,10 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         ),
         "wipe_confirm" => ("确定清空?", "Confirm"),
         "wipe_never" => ("留着", "Keep"),
-        "wipe_done" => ("已清空 {n} 条，释放 {bytes}", "Cleared {n} cards, {bytes} freed"),
+        "wipe_done" => (
+            "已清空 {n} 条，释放 {bytes}",
+            "Cleared {n} cards, {bytes} freed",
+        ),
         "reset" => ("重置应用程序", "Reset the app"),
         "reset_desc" => (
             "设置、分类、历史全部回到初始状态；不留备份，不可回退。",
@@ -463,7 +549,10 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
         "move_confirm" => ("确定搬到这里?", "Move here?"),
         "move_never" => ("算了", "Cancel"),
         "move_running" => ("正在复制…", "Copying…"),
-        "move_done" => ("已复制到 {path}（{bytes}），重启后生效", "Copied to {path} ({bytes}); applies after a restart"),
+        "move_done" => (
+            "已复制到 {path}（{bytes}），重启后生效",
+            "Copied to {path} ({bytes}); applies after a restart",
+        ),
         "restart_now" => ("现在重启", "Restart now"),
         "action_failed" => ("失败", "Failed"),
         _ => (key, key),

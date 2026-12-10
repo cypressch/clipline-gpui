@@ -67,6 +67,7 @@
     font-size: 13px; color: var(--muted);
     border-bottom: 1px solid rgba(221, 218, 214, .8);
     background: linear-gradient(180deg, #FFFFFF, #FBFAF8);
+    z-index: 20;
   }
   .lights { position: absolute; left: 16px; top: 17px; display: flex; gap: 8px; }
   .title-wrap { display: inline-flex; align-items: center; gap: 8px; }
@@ -874,6 +875,286 @@
   .qp-cell .bad { font-size: 10px; color: var(--primary); }
   .qp-cell.bad { border-color: rgba(192,53,43,.45); background: #FFF7F5; }
   .qp-hint { margin-top: 10px; font-size: var(--fs-11); color: var(--muted); }
+
+  /* ===== 数据同步页 ===== */
+  .sync-page { margin-top: 12px; }
+  .sync-sec { padding: 13px 0; border-bottom: 1px solid rgba(232,229,225,.9); }
+  .sync-sec:last-child { border-bottom: 0; }
+  .sync-title { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 550; }
+  .sync-title .knot {
+    width: 9px; height: 9px; border-radius: 3px; background: var(--rope);
+    box-shadow: inset 0 0 0 1px rgba(62,52,46,.16); flex: 0 0 auto;
+  }
+  .sync-title .cnt {
+    font-family: var(--mono); font-size: 10.5px; color: var(--ink-2);
+    padding: 1px 6px; border-radius: var(--r-xs); background: var(--surface-2);
+  }
+  .sync-note { margin-top: 4px; font-size: 12px; line-height: 1.62; color: var(--muted); }
+  .sync-note.warn { color: #8A6118; }
+  .sync-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
+  .sync-row .lab { font-size: 12px; color: var(--ink-2); }
+
+  /* 输入纸片 */
+  .field {
+    height: 30px; padding: 0 10px; display: flex; align-items: center;
+    background: #FFFDFB; border: 1px solid var(--line); border-radius: var(--r-xs);
+    font-size: 12px; color: var(--ink); min-width: 210px;
+  }
+  .field.mono { font-family: var(--mono); font-size: 11.5px; }
+  .field.ghost { color: var(--muted); }
+  .field.sm { min-width: 96px; }
+  .field:focus-visible { outline: none; border-color: var(--primary); }
+  .dav-field .field-cap { text-align: left; }
+  .dav-field .field { flex: 1; min-width: 0; }
+  .sync-title .toggle { margin-left: auto; }
+  .field-eye { display: flex; align-items: center; gap: 6px; }
+  .field-eye button { border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+  .field-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .field-cap { width: 72px; flex: 0 0 auto; font-size: 12px; color: var(--muted); }
+
+  /* 设备卡：绳上挂的纸牌 */
+  .dev-list { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .dev-card {
+    position: relative; display: flex; align-items: center; gap: 10px;
+    padding: 11px 12px 11px 14px;
+    background: #FFFDFB; border: 1px solid var(--line); border-radius: var(--r-sm);
+    box-shadow: 0 1px 2px rgba(62,52,46,.05);
+  }
+  .dev-card::before {
+    content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px;
+    border-radius: 2px; background: var(--line-strong);
+  }
+  .dev-card.online::before { background: var(--green); }
+  .dev-card.offline::before { background: var(--rope); }
+  .dev-peg {
+    width: 8px; height: 14px; border-radius: 2px; flex: 0 0 auto;
+    background: linear-gradient(180deg, var(--primary) 0 55%, #B85A3E 55%);
+    box-shadow: 0 1px 1px rgba(62,52,46,.18);
+  }
+  .dev-card.offline .dev-peg { background: var(--rope); }
+  .dev-main { flex: 1 1 auto; min-width: 0; }
+  .dev-name { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 550; }
+  .dev-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--rope); }
+  .dev-dot.on { background: var(--green); box-shadow: 0 0 0 3px rgba(74,124,89,.14); }
+  .dev-meta { margin-top: 4px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dev-acts { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+  .dev-acts .btn { height: 26px; padding: 0 9px; font-size: 11.5px; white-space: nowrap; }
+  .dev-empty {
+    margin-top: 10px; padding: 16px; text-align: center;
+    border: 1px dashed var(--line-strong); border-radius: var(--r-sm);
+    background: #FCFAF8; font-size: 12px; color: var(--muted);
+  }
+
+  /* 配对码：六张等宽小纸 */
+  .pair-box {
+    margin-top: 10px; display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap;
+    padding: 12px; background: #FCFAF8; border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+  }
+  .pair-box .btn { white-space: nowrap; flex: 0 0 auto; }
+  .pair-code { display: flex; gap: 5px; }
+  .pair-code span {
+    width: 24px; height: 30px; display: grid; place-items: center;
+    background: #FFFDFB; border: 1px solid var(--line-strong); border-radius: 4px;
+    font-family: var(--mono); font-size: 16px; font-weight: 600; color: var(--ink);
+    box-shadow: 0 1px 2px rgba(62,52,46,.07);
+  }
+  .pair-hint { flex: 1 1 220px; min-width: 190px; font-size: 11.5px; line-height: 1.6; color: var(--muted); }
+  .pair-hint b { color: var(--ink-2); font-weight: 550; }
+
+  /* 同步页：共用头 / 标签页 / 弹窗 / 候选设备 */
+  .sync-page { position: relative; }
+  .sync-head { padding-top: 12px; }
+  .field-hint { margin-left: 6px; font-size: 11px; color: var(--muted); }
+  .sync-banner {
+    display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 12px;
+    background: var(--amber-soft, #FDF3E3); border: 1px solid rgba(192,138,46,.42);
+    border-radius: var(--r-sm); font-size: 12px; color: #6B5327;
+  }
+  .sync-banner .n {
+    min-width: 18px; height: 18px; padding: 0 5px; display: grid; place-items: center;
+    border-radius: var(--r-xs); background: var(--amber); color: #fff;
+    font-family: var(--mono); font-size: 10.5px; font-weight: 600;
+  }
+  .sync-banner .sub { font-size: 11px; opacity: .82; }
+  .sync-banner .btn { margin-left: auto; height: 26px; padding: 0 10px; font-size: 11.5px; flex: 0 0 auto; }
+
+  /* 标签页：两张纸签夹在同一根绳上，选中的那张夹子染红、连到纸面 */
+  .sync-tabs {
+    position: relative; display: flex; gap: 4px; margin-top: 6px;
+    border-bottom: 1px solid rgba(221,218,214,.95);
+  }
+  .sync-tab {
+    position: relative; display: flex; align-items: center; gap: 7px;
+    height: 34px; padding: 0 14px; margin-bottom: -1px;
+    border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0;
+    font-size: 12.5px; color: var(--muted);
+  }
+  .sync-tab:hover { color: var(--ink); background: rgba(255,253,251,.75); }
+  .sync-tab[aria-selected="true"] {
+    background: #FBFAF8; border-color: rgba(221,218,214,.95); color: var(--ink); font-weight: 600;
+  }
+  .sync-tab[aria-selected="true"]::after {
+    content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: #FBFAF8;
+  }
+  .sync-tab .tick {
+    width: 7px; height: 13px; border-radius: 2px; flex: 0 0 auto;
+    background: var(--rope); box-shadow: inset 0 -2px 0 rgba(62,52,46,.12);
+  }
+  .sync-tab[aria-selected="true"] .tick {
+    background: linear-gradient(180deg, var(--primary) 0 55%, #B85A3E 55%);
+  }
+  .sync-tab .tag {
+    display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px;
+    border-radius: var(--r-xs); background: var(--surface-2);
+    font-family: var(--mono); font-size: 10.5px; font-weight: 400; color: var(--ink-2);
+  }
+  .sync-tab .tag .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--rope); }
+  .sync-tab .tag .dot.on { background: var(--green); }
+  .sync-tab .tag .dot.wait { background: var(--amber); }
+  .sync-panel { padding-top: 2px; }
+  .sync-panel[hidden] { display: none; }
+
+  /* 按钮下面的一句人话 */
+  .btn-cap { margin-top: 9px; font-size: 11px; line-height: 1.65; color: var(--muted); }
+  .btn-cap b { color: var(--ink-2); font-weight: 550; }
+
+  /* 设备卡：图标 + 名字 + 一行元信息 */
+  .dev-icon {
+    width: 34px; height: 34px; border-radius: 9px; flex: 0 0 auto;
+    display: grid; place-items: center; background: var(--surface-2); color: var(--muted);
+  }
+  .dev-card.online .dev-icon { background: #FBF1EE; color: var(--primary); }
+  .dev-state { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .dev-meta .sep { margin: 0 4px; color: var(--rope); }
+  .btn.armed { border-color: rgba(192,138,46,.55); background: #FDF3E3; color: #8A6118; }
+  .btn.armed::before { background-color: var(--amber); border-color: var(--amber); }
+
+  /* 发现的设备：一行一张小纸牌 */
+  .cand-list { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .cand {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+    border: 1px solid var(--line); border-radius: var(--r-xs); background: #FFFDFB;
+  }
+  .cand:hover { border-color: var(--rope); background: #fff; }
+  .cand.paired { opacity: .62; }
+  .cand-icon {
+    width: 28px; height: 28px; border-radius: 8px; flex: 0 0 auto;
+    display: grid; place-items: center; background: var(--surface-2); color: var(--ink-2);
+  }
+  .cand-main { flex: 1 1 auto; min-width: 0; }
+  .cand-name { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 550; }
+  .cand-meta { margin-top: 2px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .cand-tag {
+    padding: 0 7px; border: 1px solid rgba(74,124,89,.4); border-radius: var(--r-pill);
+    font-size: 10px; font-weight: 400; color: var(--green);
+  }
+  .cand-tag.mute { border-color: var(--line-strong); color: var(--muted); }
+  .cand .btn { height: 26px; padding: 0 10px; font-size: 11.5px; flex: 0 0 auto; }
+  .cand.scan { border-style: dashed; }
+  .cand.scan .bar { height: 8px; border-radius: 4px; background: var(--surface-2); }
+
+  /* 云端操作：三张操作札，说明写在下面 */
+  .ops { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+  .op { flex: 1 1 190px; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+  .op .btn { height: 30px; padding: 0 12px; justify-content: center; }
+  .op span { font-size: 10.5px; line-height: 1.55; color: var(--muted); }
+
+  /* 同步范围弹窗 */
+  .dlg-scrim {
+    position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
+    background: rgba(40,34,30,.30);
+  }
+  .dlg-scrim[hidden] { display: none; }
+  .dlg {
+    width: 440px; background: #FBFAF8; border-radius: 12px; overflow: hidden;
+    box-shadow: 0 6px 14px rgba(62,52,46,.10), 0 18px 40px rgba(62,52,46,.14), 0 0 0 1px rgba(60,50,44,.08);
+  }
+  .dlg-head { padding: 16px 18px 10px; }
+  .dlg-title { font-size: 14px; font-weight: 620; }
+  .dlg-sub { margin-top: 4px; font-size: 11.5px; line-height: 1.6; color: var(--muted); }
+  .dlg-body { padding: 0 18px 4px; }
+  .scope-row {
+    display: flex; align-items: center; gap: 12px; padding: 8px 0;
+    border-top: 1px dashed rgba(221,218,214,.95);
+  }
+  .scope-row .r-main { flex: 1 1 auto; min-width: 0; }
+  .scope-row .r-t { font-size: 12px; }
+  .scope-row .r-d { margin-top: 2px; font-size: 10.5px; line-height: 1.5; color: var(--muted); }
+  .scope-row.locked .r-t { color: var(--ink-2); }
+  .dlg-foot {
+    display: flex; align-items: center; gap: 12px; padding: 12px 18px;
+    border-top: 1px solid var(--line); background: #FCFAF8;
+  }
+  .dlg-foot .note { flex: 1 1 auto; font-size: 10.5px; line-height: 1.55; color: var(--muted); }
+  .dlg-foot .btn { height: 30px; padding: 0 14px; flex: 0 0 auto; }
+
+  /* 内容范围：绳扣勾选 */
+  .scope-list { margin-top: 10px; display: flex; flex-direction: column; gap: 7px; }
+  .scope-item {
+    display: flex; align-items: center; gap: 9px; padding: 7px 10px;
+    border: 1px solid var(--line); border-radius: var(--r-xs); background: #FFFDFB;
+    font-size: 12px; color: var(--ink); cursor: pointer;
+  }
+  .scope-item.locked { background: #F7F4F1; color: var(--ink-2); cursor: default; }
+  .scope-tick {
+    width: 16px; height: 16px; border-radius: 50%; flex: 0 0 auto;
+    border: 1px solid var(--line-strong); background: #fff;
+    display: grid; place-items: center; font-size: 10px; color: #fff;
+  }
+  .scope-item.on .scope-tick { background: var(--primary); border-color: var(--primary); }
+  .scope-item.on .scope-tick::after { content: '✓'; }
+  .scope-sub { margin-left: auto; font-size: 11px; color: var(--muted); }
+
+  /* 进度与记录 */
+  .prog {
+    margin-top: 9px; height: 6px; border-radius: 3px; overflow: hidden;
+    background: repeating-linear-gradient(90deg, #E7DFD8 0 8px, transparent 8px 12px);
+  }
+  .prog span { display: block; height: 100%; border-radius: 3px; background: var(--primary); }
+  .prog-meta { margin-top: 6px; display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .log-list { margin-top: 8px; display: flex; flex-direction: column; gap: 5px; }
+  .log-row { display: flex; gap: 8px; align-items: baseline; font-size: 11.5px; color: var(--ink-2); }
+  .log-row .t { font-family: var(--mono); font-size: 11px; color: var(--muted); flex: 0 0 auto; }
+  .log-row .ok { color: var(--green); }
+  .log-row .bad { color: var(--primary-deep); }
+  .conflict-flag {
+    margin-top: 9px; display: flex; align-items: center; gap: 8px;
+    padding: 8px 10px; border-radius: var(--r-xs);
+    border: 1px solid rgba(192,53,43,.35); background: var(--primary-soft);
+    font-size: 12px; color: var(--primary-deep);
+  }
+  .conflict-flag .n { font-family: var(--mono); font-weight: 600; }
+  .conflict-flag .btn { height: 24px; margin-left: auto; padding: 0 9px; font-size: 11.5px; }
+
+  /* 右键菜单二级 1:1 示意 */
+  .ctx-demo { margin-top: 10px; display: flex; gap: 0; align-items: flex-start; }
+  .ctx-card {
+    width: 196px; padding: 6px; background: #FFFDFB;
+    border: 1px solid var(--line); border-radius: var(--r-sm);
+    box-shadow: 0 10px 26px rgba(62,52,46,.14);
+  }
+  .ctx-row {
+    height: 32px; padding: 0 9px; display: flex; align-items: center; gap: 8px;
+    border-radius: var(--r-xs); font-size: 12px; color: var(--ink);
+  }
+  .ctx-row .k { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .ctx-row .arrow { margin-left: auto; color: var(--muted); font-size: 11px; }
+  .ctx-row.hot { background: var(--primary-soft); color: var(--primary-deep); }
+  .ctx-row .ico { width: 14px; height: 14px; display: grid; place-items: center; color: var(--muted); font-size: 11px; }
+  .ctx-row.hot .ico { color: var(--primary); }
+  .ctx-row.dim { color: var(--muted); }
+  .ctx-sep { height: 1px; margin: 5px 7px; background: var(--line); }
+  .ctx-sub {
+    width: 216px; margin-left: 6px; padding: 6px;
+    background: #FFFDFB; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+    box-shadow: 0 12px 30px rgba(62,52,46,.16);
+  }
+  .ctx-sub .head {
+    padding: 4px 9px 6px; font-size: 10.5px; color: var(--muted);
+    border-bottom: 1px dashed var(--line);
+  }
+  .ctx-cap { margin-top: 8px; font-size: 11px; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -919,6 +1200,10 @@
         <div class="nav-item" data-page="data">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>
           数据管理
+        </div>
+        <div class="nav-item" data-page="sync">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="6" cy="8" r="2.4"/><circle cx="18" cy="16" r="2.4"/><path d="M8.2 9.4c3 1.6 5.2 3.4 7.6 5.2M18 13.6V9.5M18 9.5l-2.4 1.2M18 9.5l2.2 1.3M6 10.4V15M6 15l-2.2-1.3M6 15l2.4-1.1" stroke-linecap="round"/></svg>
+          数据同步
         </div>
         <div class="nav-item" data-page="about">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
@@ -1434,6 +1719,14 @@
             </div>
             <div class="row">
               <div class="row-main">
+                <div class="row-title">清理文件卡</div>
+                <div class="row-desc">删除本机的文件和目录卡，以及可确认的旧文件同步缓存。不删除原文件、图片卡或云端数据。</div>
+                <div class="data-act-note">先扫描卡片、快照和分块目录，再确认范围与永久清理。</div>
+              </div>
+              <div class="row-control"><button class="path-open">扫描</button></div>
+            </div>
+            <div class="row">
+              <div class="row-main">
                 <div class="row-title">清空所有剪切板历史数据</div>
                 <div class="row-desc">删光所有卡片与图片文件；设置、分类、来源图标留着。</div>
               </div>
@@ -1741,6 +2034,316 @@
         <div class="about-sec-note" style="margin-top:6px">稿里的版本号、构建号与日期只是占位；实装全部读 <span class="mono">version::VERSION</span>（根 <span class="mono">Cargo.toml</span> 的 <span class="mono">workspace.package.version</span>）。</div>
       </div>
 
+      <div class="sync-page" id="pageSync" hidden>
+        <!-- A｜两栏共用：口令 + 范围入口 -->
+        <div class="sync-sec sync-head">
+          <div class="sync-title"><span class="knot"></span>同步口令 <span class="cnt mono">Argon2id</span></div>
+          <div class="sync-row">
+            <div class="lab">已设置 · 两栏共用<span class="field-hint">云端只看到密文，口令不出这台机器</span></div>
+            <div style="display:flex;gap:6px">
+              <button class="btn" type="button">改口令…</button>
+              <button class="btn ghost" type="button" data-open-scope>同步范围…</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 冲突横幅：只在有待裁决时出现 -->
+        <div class="sync-banner">
+          <span class="n">2</span>
+          <span>条冲突待裁决</span>
+          <span class="sub">两台设备改过同一张卡，两个版本都留着</span>
+          <button class="btn" type="button">去裁决</button>
+        </div>
+
+        <!-- B｜标签页 -->
+        <div class="sync-tabs" role="tablist" aria-label="数据同步">
+          <button class="sync-tab" type="button" role="tab" id="tabLan" aria-selected="true" aria-controls="panelLan" data-tab="lan">
+            <span class="tick"></span>局域网同步<span class="tag"><i class="dot on"></i>2 台</span>
+          </button>
+          <button class="sync-tab" type="button" role="tab" id="tabDav" aria-selected="false" aria-controls="panelDav" data-tab="dav">
+            <span class="tick"></span>WebDAV 云端<span class="tag"><i class="dot on"></i>已连接</span>
+          </button>
+        </div>
+
+        <!-- C｜局域网面板 -->
+        <div class="sync-panel" id="panelLan" role="tabpanel" aria-labelledby="tabLan">
+          <div class="sync-sec">
+            <div class="sync-title"><span class="knot"></span>局域网同步<button class="toggle" type="button" role="switch" aria-label="局域网同步" aria-checked="true"></button></div>
+            <div class="status ok" style="margin-top:8px"><span class="status-dot"></span>已开启 · 监听 47821 · 2 台已配对<span class="spec">UDP 47822 找设备</span></div>
+            <div class="field-row">
+              <label class="field-cap" for="lanPortMock">端口</label>
+              <input class="field mono sm" id="lanPortMock" inputmode="numeric" value="47821" style="width:96px">
+              <button class="btn" type="button">保存端口</button>
+              <span class="field-cap" style="width:auto">自动发现</span>
+              <button class="toggle" type="button" role="switch" aria-label="自动发现" aria-checked="true"></button>
+            </div>
+            <div class="sync-row">
+              <div class="lab">自动同步 <span class="sync-note">约每分钟与已配对设备收发一轮</span></div>
+              <button class="toggle" type="button" role="switch" aria-label="局域网自动同步" aria-checked="true"></button>
+            </div>
+            <div class="btn-cap"><b>保存端口</b>：只在开关开着、又没在传的时候能点；端口被占用时原地提示换一个，已配对设备要重新配对。<b>关掉总开关</b>会立刻停止监听与收发，配对关系保留。</div>
+          </div>
+
+          <div class="sync-sec">
+            <div class="sync-title"><span class="knot"></span>本机设备名</div>
+            <div class="sync-note">配对确认后把这个名字交给对端，用来在设备列表和晾衣绳上区分是谁；云端只用设备 ID。</div>
+            <div class="sync-row">
+              <div class="field" style="min-width:240px">书房台式机</div>
+              <button class="btn" type="button">保存名字</button>
+            </div>
+          </div>
+
+          <div class="sync-sec">
+            <div class="sync-title"><span class="knot"></span>我的设备 <span class="cnt mono">2</span></div>
+            <div class="dev-list">
+              <div class="dev-card online">
+                <span class="dev-peg"></span>
+                <span class="dev-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 19h20"/></svg></span>
+                <div class="dev-main">
+                  <div class="dev-name">备用笔记本<span class="dev-dot on"></span><span class="dev-state">在线</span></div>
+                  <div class="dev-meta"><span class="mono">192.168.1.32:47821</span><span class="sep">·</span>4 分钟前同步</div>
+                </div>
+                <div class="dev-acts">
+                  <button class="btn primary" type="button">立即同步</button>
+                  <button class="btn" type="button">只拉取</button>
+                  <button class="btn ghost" type="button" data-open-scope title="打开同步范围弹窗">范围</button>
+                  <button class="btn ghost" type="button">断开</button>
+                </div>
+              </div>
+              <div class="dev-card offline">
+                <span class="dev-peg"></span>
+                <span class="dev-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg></span>
+                <div class="dev-main">
+                  <div class="dev-name">平板备用机<span class="dev-dot"></span><span class="dev-state">已断开 · 配对还在</span></div>
+                  <div class="dev-meta"><span class="mono">192.168.1.57:47821</span><span class="sep">·</span>2 天前同步<span class="sep">·</span>2 天前在线</div>
+                </div>
+                <div class="dev-acts">
+                  <button class="btn primary" type="button">连接</button>
+                  <button class="btn ghost" type="button" data-open-scope title="打开同步范围弹窗">范围</button>
+                  <button class="btn ghost" type="button" title="删掉配对记录，下次要重新输码">移除设备</button>
+                </div>
+              </div>
+            </div>
+            <div class="btn-cap"><b>立即同步</b>：马上推本机改动并拉对端改动，按钮变「同步中…」，同行出进度条；没改动就提示「已是最新」。<b>只拉取</b>：只取对端，不推本机。<b>范围</b>：打开同步范围弹窗。<b>断开</b>：第一下变「确认断开」（6 秒回落），断开只停这台、配对记录留着，卡片留灰、按钮换成「连接」，点它就直连回来，不用再输六位码。<b>移除设备</b>：两级确认，记录删掉，下次要重新配对输码。<b>在线点</b>：来自心跳，30 秒没回标「重连中」，60 秒没回断开加灰。</div>
+          </div>
+
+          <div class="sync-sec">
+            <div class="sync-title"><span class="knot"></span>添加设备</div>
+            <div class="sync-note">两台都打开配对窗口；开窗就自动搜索。点一台候选，对方屏幕出六位码，在这边填进去就配对完成。</div>
+            <div class="pair-box">
+              <div class="pair-hint"><b>配对 · 118s</b><br>已发现 1 台，正在等对端响应；倒计时结束会停</div>
+              <button class="btn primary" type="button" style="margin-left:auto">重新搜索</button>
+              <button class="btn ghost" type="button">取消</button>
+            </div>
+            <div class="cand-list">
+              <div class="cand">
+                <span class="cand-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M9 21h6M12 17v4"/></svg></span>
+                <div class="cand-main">
+                  <div class="cand-name">局域网设备<span class="cand-tag">可配对</span></div>
+                  <div class="cand-meta">192.168.1.20 · 端口 47821</div>
+                </div>
+                <button class="btn primary" type="button">配对</button>
+              </div>
+              <div class="cand paired">
+                <span class="cand-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 19h20"/></svg></span>
+                <div class="cand-main">
+                  <div class="cand-name">备用笔记本<span class="cand-tag mute">已配对</span></div>
+                  <div class="cand-meta">192.168.1.32 · 端口 47821</div>
+                </div>
+                <button class="btn" type="button" disabled>已在列表</button>
+              </div>
+              <div class="cand scan" aria-hidden="true">
+                <span class="cand-icon"></span>
+                <div class="cand-main"><div class="bar" style="width:96px"></div><div class="bar" style="width:150px;margin-top:5px"></div></div>
+              </div>
+            </div>
+            <div class="btn-cap">发现包里只有 IP 和端口，名字要配对成功才交换，所以候选卡统一写「局域网设备」；已经配过的会标「已配对」。搜索时下面挂一条虚线骨架，表示还在等回包。</div>
+
+            <div class="pair-box">
+              <div class="pair-code"><span>4</span><span>7</span><span>1</span><span>9</span><span>0</span><span>2</span></div>
+              <div class="pair-hint"><b>对方屏幕上的六位码</b><br>只在发起连接的一边输入；输错不登记，重试会换一个新码</div>
+            </div>
+            <div class="field-row">
+              <label class="field-cap" for="lanCodeMock">六位码</label>
+              <input class="field mono" id="lanCodeMock" inputmode="numeric" maxlength="6" placeholder="000000" style="max-width:128px">
+              <button class="btn primary" type="button">验证并配对</button>
+              <span class="sync-note" style="margin:0">凑满六位才亮，回车等于点它</span>
+            </div>
+            <div class="field-row">
+              <span class="field-cap">手填地址</span>
+              <input class="field mono" value="192.168.1.20:47821" style="flex:1;min-width:180px">
+              <button class="btn ghost" type="button">连接 IP</button>
+              <span class="sync-note" style="margin:0">虚拟网卡（如 FlClash TUN）抢路由、搜不到时才用</span>
+            </div>
+          </div>
+
+          <div class="sync-sec">
+            <div class="sync-title"><span class="knot"></span>局域网状态</div>
+            <div class="sync-row" style="margin-top:6px">
+              <div class="lab">正在推给备用笔记本 · 对象 42/137</div>
+              <button class="btn ghost" type="button" style="height:26px;font-size:11.5px">暂停</button>
+            </div>
+            <div class="prog"><span style="width:31%"></span></div>
+            <div class="prog-meta"><span>31% · 已传 9.8 / 32.1 MB</span><span>预计 2 分 10 秒</span></div>
+            <div class="status ok" style="margin-top:8px"><span class="status-dot"></span>上一轮 14:02 已确认<span class="spec">推 18 条 · 拉 7 条</span></div>
+            <div class="btn-cap"><b>暂停</b>：当前这块传完就停，已确认的进度保留；再点变「恢复」接着来。</div>
+          </div>
+        </div>
+
+        <!-- D｜WebDAV 面板 -->
+        <div class="sync-panel" id="panelDav" role="tabpanel" aria-labelledby="tabDav" hidden>
+          <div class="sync-sec">
+            <div class="sync-title"><span class="knot"></span>WebDAV 云端 <span class="cnt mono">坚果云等</span><button class="toggle" type="button" role="switch" aria-label="WebDAV 云端" aria-checked="true"></button></div>
+            <div class="status ok" style="margin-top:8px"><span class="status-dot"></span>已登记 · 上次成功 14:02<span class="spec">1 MiB 块</span></div>
+            <div class="sync-note">只传密文块；先同步存量，之后按变更追加，断网能续传。</div>
+            <div class="field-row dav-field">
+              <label class="field-cap" for="davUrlMock">文件夹地址</label>
+              <input class="field mono" id="davUrlMock" type="url" value="https://dav.jianguoyun.com/dav/ClipLine/">
+            </div>
+            <div class="field-row dav-field">
+              <label class="field-cap" for="davAccountMock">账号</label>
+              <input class="field" id="davAccountMock" value="me@example.com">
+            </div>
+            <div class="field-row dav-field">
+              <label class="field-cap" for="davPasswordMock">应用密码</label>
+              <input class="field" id="davPasswordMock" type="password" placeholder="存进 DPAPI，不写进 settings.json">
+            </div>
+            <div class="sync-note">凭据由 Windows DPAPI 保护；输入自动存成本机草稿，不会改已登记的配置。</div>
+          </div>
+
+          <div class="sync-sec">
+            <div class="sync-title"><span class="knot"></span>云端操作</div>
+            <div class="sync-note" style="margin-top:0">风险确认已同意（口令丢失无法解密）；换目录或换口令要重新登记。</div>
+            <div class="ops">
+              <div class="op">
+                <button class="btn ghost" type="button">重新登记</button>
+                <span>换目录或换口令后才需要；先暂停自动同步，登记会把密钥文件对一遍。</span>
+              </div>
+              <div class="op">
+                <button class="btn" type="button">立即上传一批</button>
+                <span>本批最多 256 条，传完就停；还有变更会在下一轮自动继续。</span>
+              </div>
+              <div class="op">
+                <button class="btn" type="button">拉取云端</button>
+                <span>只取对端变更、不推本机；云端缺对象时在状态里列出缺哪几个。</span>
+              </div>
+            </div>
+            <div class="field-row" style="margin-top:12px">
+              <button class="btn" type="button">测试连接</button>
+              <span class="sync-note" style="margin:0">只读探测：目录能否访问、密钥文件在不在；不动云端内容</span>
+            </div>
+          </div>
+
+          <div class="sync-sec">
+            <div class="sync-row" style="margin-top:0">
+              <div class="lab">分块大小</div>
+              <div style="display:flex;align-items:center;gap:10px">
+                <div class="rope-slider" style="margin:0">
+                  <input type="range" min="1" max="32" step="1" value="1" aria-label="分块大小" oninput="this.nextElementSibling.textContent = this.value + ' MiB'">
+                  <span class="slider-val">1 MiB</span>
+                </div>
+              </div>
+            </div>
+            <div class="sync-note">1–32 MiB，步长 1 MiB，默认 1 MiB。块小重传字节少但请求多；换档后旧的可重建缓存会被清掉重传。</div>
+          </div>
+
+          <div class="sync-sec">
+            <div class="sync-row" style="margin-top:0">
+              <div class="lab">自动同步 <span class="sync-note">约每分钟一轮，上次正常结束才开始下一轮</span></div>
+              <button class="toggle" type="button" role="switch" aria-label="WebDAV 自动同步" aria-checked="true"></button>
+            </div>
+            <div class="sync-note">关闭后只在你点「立即上传一批 / 拉取云端」时动云端。</div>
+          </div>
+
+          <div class="sync-sec">
+            <div class="sync-title"><span class="knot"></span>云端状态</div>
+            <div class="sync-row" style="margin-top:6px">
+              <div class="lab">正在上传 · 第 3/9 块 · 42/137</div>
+              <button class="btn ghost" type="button" style="height:26px;font-size:11.5px">暂停</button>
+            </div>
+            <div class="prog"><span style="width:24%"></span></div>
+            <div class="prog-meta"><span>24% · 已传 3.1 / 12.8 MB</span><span>预计 1 分 05 秒</span></div>
+            <div class="log-list">
+              <div class="log-row"><span class="t">14:02</span><span class="ok">✓</span><span>推送 18 条变更 · 2 个新对象</span></div>
+              <div class="log-row"><span class="t">13:58</span><span class="ok">✓</span><span>拉取 7 条变更 · 首同步快照命中</span></div>
+              <div class="log-row"><span class="t">13:41</span><span class="bad">!</span><span>1 MiB 块超时，退避 5 秒后重试成功</span></div>
+            </div>
+            <div class="btn-cap">失败会在这块纸面里写一句人话原因（如「目录不可写」「429 限流，60 秒后重试」），完整请求地址只进 <span class="mono">clipline.log</span>。</div>
+          </div>
+        </div>
+
+        <!-- E｜同步范围弹窗（点「同步范围…」或设备卡「范围」） -->
+        <div class="dlg-scrim" id="scopeDlg" hidden>
+          <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="scopeDlgTitle">
+            <div class="dlg-head">
+              <div class="dlg-title" id="scopeDlgTitle">同步范围</div>
+              <div class="dlg-sub">对所有已配对设备和 WebDAV 一起生效。开关只影响之后的新改动，已记录的版本不撤回。</div>
+            </div>
+            <div class="dlg-body">
+              <div class="scope-row locked">
+                <div class="r-main"><div class="r-t">正文（文字 / 链接 / 颜色）</div><div class="r-d">始终同步，不可关闭</div></div>
+                <button class="toggle" type="button" role="switch" aria-label="正文" aria-checked="true" aria-disabled="true"></button>
+              </div>
+              <div class="scope-row">
+                <div class="r-main"><div class="r-t">图片卡</div><div class="r-d">默认开；关掉后新图留本机，重开不补发，仍可收对端的图</div></div>
+                <button class="toggle" type="button" role="switch" aria-label="图片卡" aria-checked="true"></button>
+              </div>
+              <div class="scope-row">
+                <div class="r-main"><div class="r-t">来源应用名称</div><div class="r-d">默认关；只影响新记录的版本</div></div>
+                <button class="toggle off" type="button" role="switch" aria-label="来源应用名称" aria-checked="false"></button>
+              </div>
+              <div class="scope-row">
+                <div class="r-main"><div class="r-t">来源应用图标</div><div class="r-d">要先打开名称</div></div>
+                <button class="toggle off" type="button" role="switch" aria-label="来源应用图标" aria-checked="false" disabled></button>
+              </div>
+              <div class="scope-row">
+                <div class="r-main"><div class="r-t">备注与分类</div><div class="r-d">关掉后本机的备注、分类改动不发送</div></div>
+                <button class="toggle" type="button" role="switch" aria-label="备注与分类" aria-checked="true"></button>
+              </div>
+              <div class="scope-row">
+                <div class="r-main"><div class="r-t">置顶与收藏</div><div class="r-d">关掉后本机的置顶、收藏不发送，冲突照旧裁决</div></div>
+                <button class="toggle" type="button" role="switch" aria-label="置顶与收藏" aria-checked="true"></button>
+              </div>
+              <div class="scope-row">
+                <div class="r-main"><div class="r-t">白名单设置</div><div class="r-d">关掉后本机设置不外发，收到的设置也不生效</div></div>
+                <button class="toggle" type="button" role="switch" aria-label="白名单设置" aria-checked="true"></button>
+              </div>
+            </div>
+            <div class="dlg-foot">
+              <span class="note">开关点了立刻写进设置，没有「保存」；热键、账号、数据目录永不同步。</span>
+              <button class="btn primary" type="button" data-close-scope>完成</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- F｜右键菜单二级 1:1 -->
+        <div class="sync-sec">
+          <div class="sync-title"><span class="knot"></span>右键菜单里的入口（1:1）</div>
+          <div class="sync-note">一级「数据同步」悬停 120ms 展开二级；未配置 WebDAV 时那一项置灰并在尾巴提示。</div>
+          <div class="ctx-demo">
+            <div class="ctx-card">
+              <div class="ctx-row"><span class="ico">⧉</span>复制<span class="k">Ctrl+C</span></div>
+              <div class="ctx-row"><span class="ico">☆</span>收藏</div>
+              <div class="ctx-row"><span class="ico">✎</span>编辑内容</div>
+              <div class="ctx-row"><span class="ico">▤</span>归类到分类</div>
+              <div class="ctx-sep"></div>
+              <div class="ctx-row hot"><span class="ico">⇄</span>数据同步<span class="arrow">›</span></div>
+              <div class="ctx-sep"></div>
+              <div class="ctx-row" style="color:var(--primary-deep)"><span class="ico">✕</span>删除</div>
+            </div>
+            <div class="ctx-sub">
+              <div class="head">发送到设备</div>
+              <div class="ctx-row hot"><span class="dev-dot on"></span>备用笔记本<span class="k">在线</span></div>
+              <div class="ctx-row"><span class="dev-dot"></span>平板备用机<span class="k">排队</span></div>
+              <div class="ctx-row"><span class="ico">＋</span>手填 IP…</div>
+              <div class="ctx-sep"></div>
+              <div class="ctx-row dim"><span class="ico">☁</span>发送到 WebDAV<span class="k">未配置</span></div>
+            </div>
+          </div>
+          <div class="ctx-cap">多选时文案变「把选中的 N 条发送到…」，二级列同一批设备；离线设备可排队。</div>
+        </div>
+      </div>
+
       <div class="page-placeholder" id="pagePlaceholder" hidden>
         <div class="placeholder-title">该页内容待设计</div>
         <div class="placeholder-note">先定下设置面板的整体框架，其余分页会按同一套「标题 + 说明 + 控件」规范补齐。</div>
@@ -1787,6 +2390,7 @@
       invoke: '呼出快捷键改完立即生效；其余偏好点右下角保存。',
       clipboard: '剪贴板保留与滚动方式，改完点保存生效。',
       data: '看一眼数据长什么样，定保留规则，删掉不再需要的东西。',
+      sync: '配设备、配云端、定同步范围；口令丢了云端数据就解不开。',
       notify: '通知在哪弹、弹多久、要不要出声，都在这页。',
       about: '版本、更新与帮助 —— 版本号只在一处维护，这里只是显示。',
     };
@@ -1795,9 +2399,10 @@
     const lookEl = document.getElementById('pageLook');
     const invokeEl = document.getElementById('pageInvoke');
     const dataEl = document.getElementById('pageData');
+    const syncEl = document.getElementById('pageSync');
     const notifyEl = document.getElementById('pageNotify');
     const aboutEl = document.getElementById('pageAbout');
-    const names = { general: '常规', invoke: '呼出与快捷键', clipboard: '剪贴板', look: '外观', data: '数据管理', notify: '通知与音效', about: '关于' };
+    const names = { general: '常规', invoke: '呼出与快捷键', clipboard: '剪贴板', look: '外观', data: '数据管理', sync: '数据同步', notify: '通知与音效', about: '关于' };
     navItems.forEach((item) => {
       item.addEventListener('click', () => {
         const page = item.dataset.page;
@@ -1809,16 +2414,18 @@
         const isLook = page === 'look';
         const isInvoke = page === 'invoke';
         const isData = page === 'data';
+        const isSync = page === 'sync';
         const isNotify = page === 'notify';
         const isAbout = page === 'about';
         rowsEl.hidden = !isGeneral;
         lookEl.hidden = !isLook;
         invokeEl.hidden = !isInvoke;
         dataEl.hidden = !isData;
+        syncEl.hidden = !isSync;
         notifyEl.hidden = !isNotify;
         aboutEl.hidden = !isAbout;
-        placeholder.hidden = isGeneral || isLook || isInvoke || isData || isNotify || isAbout;
-        if (!isGeneral && !isLook && !isInvoke && !isData && !isNotify && !isAbout) {
+        placeholder.hidden = isGeneral || isLook || isInvoke || isData || isSync || isNotify || isAbout;
+        if (!isGeneral && !isLook && !isInvoke && !isData && !isSync && !isNotify && !isAbout) {
           placeholder.querySelector('.placeholder-title').textContent = names[page] + ' · 内容待设计';
         }
       });
@@ -2488,6 +3095,27 @@
       checkTimer = setTimeout(() => setUpdateState("latest"), 900);
     });
     setUpdateState("available");
+
+    // 数据同步：两栏标签页 + 同步范围弹窗（仅演示）
+    const syncTabs = Array.from(document.querySelectorAll('.sync-tab'));
+    const syncPanels = { lan: document.getElementById('panelLan'), dav: document.getElementById('panelDav') };
+    syncTabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        syncTabs.forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+        Object.entries(syncPanels).forEach(([key, el]) => { el.hidden = key !== tab.dataset.tab; });
+      });
+    });
+    const scopeDlg = document.getElementById('scopeDlg');
+    document.querySelectorAll('[data-open-scope]').forEach((btn) => {
+      btn.addEventListener('click', () => { scopeDlg.hidden = false; });
+    });
+    document.querySelectorAll('[data-close-scope]').forEach((btn) => {
+      btn.addEventListener('click', () => { scopeDlg.hidden = true; });
+    });
+    scopeDlg.addEventListener('click', (e) => { if (e.target === scopeDlg) scopeDlg.hidden = true; });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !scopeDlg.hidden) scopeDlg.hidden = true;
+    });
   </script>
 </body>
 </html>

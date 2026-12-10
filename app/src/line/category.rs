@@ -250,33 +250,18 @@ fn luminance(color: Rgba) -> f32 {
     color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722
 }
 
-/// 卡片上的分类标记（三套里选一，设置在「外观 → 分类与备注」切）。
-/// 左上书签的占位（left 34 是为了避开悬停时左上角 (4,4) 的 ⌕ 预览钮）：
-/// 书签 x 34–60 · y −6–16，牛皮标签必须从它右边开始，否则两者叠字。
-pub(crate) const BOOKMARK_LEFT: f32 = 34.;
-/// 书签宽（26×22）。
-pub(crate) const BOOKMARK_W: f32 = 26.;
-/// 有书签时牛皮标签的左边 = 书签右缘 + 4px 缝。
-pub(crate) const LABEL_LEFT_WITH_BOOKMARK: f32 = BOOKMARK_LEFT + BOOKMARK_W + 4.;
+const LABEL_H: f32 = 18.;
 
-/// 卡片上的分类标记。
-///
-/// **两张标记图不能叠在一起**（用户 2026-11-26：顶部色带与顶高高亮撞位）：
-/// | 分类标记 | 占位 | 备注展示 | 占位 | 会不会撞 |
-/// |---|---|---|---|---|
-/// | 顶部色带 | y 0–3 通栏 | 纸底便签 | 底部 30–52 | 不会 |
-/// | 顶部色带 | y 0–3 | 左上书签 | x 34–60 · y −6–16 | 书签盖住 26px 色带（可接受）|
-/// | 顶部色带 | y 0–3 | 右缘页签 | x 右缘 · 中间段 | 不会 |
-/// | 牛皮标签 | x 8–~77 · y 8–26 | 左上书签 | x 34–60 · y −6–16 | **会！**有书签时标签右移 |
-/// | 牛皮标签 | 同上 | 右缘页签 | 右边 | 不会 |
-/// | 整纸淡染 | 全纸 | 任意备注标记 | —— | 不会（标记浮在淡染上）|
-///
-/// `has_bookmark` 就是为此传进来的：书签占住左上角时，标签从 x 34 之后再开始。
+fn label_top(webdav_available: bool) -> f32 {
+    if webdav_available { -LABEL_H - 4. } else { 7. }
+}
+
+/// 分类标记。WebDAV 开启时，牛皮标签移到纸外，纸内左上角留给同步状态。
 pub(crate) fn card_mark(
     style: CardStyle,
     category: &Category,
     palette: Palette,
-    has_bookmark: bool,
+    webdav_available: bool,
 ) -> AnyElement {
     let color = rgb(color_of(category.color));
     match style {
@@ -291,17 +276,16 @@ pub(crate) fn card_mark(
             .rounded_tl(rs(10.))
             .rounded_tr(rs(10.))
             .into_any_element(),
-        // 左上角 18 高牛皮标签：色点 + 分类名（名字截 6 字，不压正文）。
-        // 有左上书签时整个标签右移（书签占 x 34–60），否则两者会叠在一起。
-        // 底色是**不透明**的：以前用「色 + 18% 纸色」把颜色 wash 淡，白字压上去又浅又糊，
-        // 现在改成「纸色 + 16% 分类色」实心底 + 分类色自己压深后的字，白底上也读得清。
         CardStyle::Label => {
+            use super::scale::cs;
             let name: String = category.name.chars().take(6).collect();
+            // 夹子居中且不随卡片缩放，标签右边始终留在夹子左侧。
             div()
                 .absolute()
-                .left(px(if has_bookmark { LABEL_LEFT_WITH_BOOKMARK } else { 8. }))
-                .top(px(8.))
-                .h(px(18.))
+                .left(cs(8.))
+                .top(px(label_top(webdav_available)))
+                .max_w(cs(82.) - px(12.))
+                .h(px(LABEL_H))
                 .px(px(6.))
                 .flex()
                 .items_center()
@@ -317,6 +301,7 @@ pub(crate) fn card_mark(
                     div()
                         .w(px(5.))
                         .h(px(5.))
+                        .flex_shrink_0()
                         // 色点反色：实底上用另一头的色，才看得出是个点。
                         .bg(if luminance(color) >= 0.55 {
                             label_ink(color)
@@ -325,7 +310,7 @@ pub(crate) fn card_mark(
                         })
                         .rounded(rs(2.5)),
                 )
-                .child(name)
+                .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(name))
                 .into_any_element()
         }
         // 整纸淡染 7% + 同色描边：最深的一套。
@@ -488,9 +473,8 @@ pub(crate) fn manager_buttons(
 mod tests {
     // 注意：这里不能 use super::*（会把 gpui_kit 的 test 宏带进来，顶掉内建 #[test]）。
     use super::{
-        color_of, edge_velocity, hsv_rgb, right_press_is_drag, right_up_action, row_destination,
-        CardStyle, NoteStyle, RightUp, BOOKMARK_LEFT, BOOKMARK_W, CATEGORY_COLORS,
-        LABEL_LEFT_WITH_BOOKMARK,
+        color_of, edge_velocity, hsv_rgb, label_top, right_press_is_drag, right_up_action,
+        row_destination, CardStyle, NoteStyle, RightUp, CATEGORY_COLORS, LABEL_H,
     };
 
     /// 自定义取色：HSV 换算给确定值，网格不靠眼睛验；自定义色不能被 `color_of` 折回默认色。
@@ -616,12 +600,10 @@ mod tests {
         assert!(matches!(NoteStyle::from_key("乱写"), NoteStyle::Strip));
     }
 
-    /// 备注展示与分类标记不能抢同一块地：只有「牛皮标签 + 左上书签」会撞，
-    /// 所以卡上带书签时标签必须从书签右缘之后开始。
     #[test]
-    fn note_marks_never_cover_category_marks() {
-        assert!(LABEL_LEFT_WITH_BOOKMARK >= BOOKMARK_LEFT + BOOKMARK_W);
-        assert!(LABEL_LEFT_WITH_BOOKMARK > 8., "没书签时标签回到左边 8");
+    fn kraft_label_clears_paper_when_webdav_is_on() {
+        assert!(label_top(true) + LABEL_H < 0.);
+        assert_eq!(label_top(false), 7.);
     }
 }
 

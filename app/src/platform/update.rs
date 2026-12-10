@@ -5,22 +5,30 @@ use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     fs,
-    io::{self, Write},
-    ptr,
+    io::{self, Read, Write},
+    sync::LazyLock,
     time::{Duration, Instant},
 };
 use url::Url;
-use windows::{
-    Win32::Networking::WinHttp::*,
-    core::{PCWSTR, w},
-};
+
+static UPDATE_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout_connect(Duration::from_secs(4))
+        .timeout_read(Duration::from_secs(4))
+        .timeout_write(Duration::from_secs(4))
+        .user_agent(&format!("ClipLine/{} (+{HOME})", crate::version::VERSION))
+        .build()
+});
 
 pub const HOME: &str = "https://github.com/cypressch/clipline-gpui";
 pub const RELEASES: &str = "https://github.com/cypressch/clipline-gpui/releases";
 const API: &str = "https://api.github.com/repos/cypressch/clipline-gpui/releases/latest";
 const EXE: &str = "ClipLine-GPUI.exe";
 /// 资产名大小写不敏感：早期发布用过小写名，仍能识别。
-fn is_exe_name(name: &str) -> bool { name.eq_ignore_ascii_case(EXE) }
+fn is_exe_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case(EXE)
+}
 const MAX_EXE: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
@@ -181,135 +189,69 @@ fn valid_asset_url(raw: &str) -> bool {
     })
 }
 
-struct Handle(*mut core::ffi::c_void);
-impl Handle {
-    fn new(raw: *mut core::ffi::c_void) -> Result<Self, String> {
-        if raw.is_null() {
-            Err(windows::core::Error::from_thread().to_string())
-        } else {
-            Ok(Self(raw))
-        }
-    }
-}
-impl Drop for Handle {
-    fn drop(&mut self) {
-        let _ = unsafe { WinHttpCloseHandle(self.0) };
-    }
-}
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
-}
-
-fn header(request: &Handle, name: u32) -> Result<String, String> {
-    let mut text = [0u16; 4096];
-    let mut size = (text.len() * 2) as u32;
-    unsafe {
-        WinHttpQueryHeaders(
-            request.0,
-            name,
-            PCWSTR::null(),
-            Some(text.as_mut_ptr().cast()),
-            &mut size,
-            ptr::null_mut(),
-        )
-    }
-    .map_err(|e| e.to_string())?;
-    String::from_utf16(&text[..size as usize / 2]).map_err(|e| e.to_string())
-}
-
 fn get(
     raw: &str,
     limit: u64,
     timeout: Duration,
-    mut on_chunk: impl FnMut(&[u8], u64) -> Result<(), String>,
+    on_chunk: impl FnMut(&[u8], u64) -> Result<(), String>,
 ) -> Result<u64, String> {
     let mut url = Url::parse(raw).map_err(|e| e.to_string())?;
-    let ua = wide(&format!("ClipLine/{} (+{HOME})", crate::version::VERSION));
     let started = Instant::now();
-    let headers: Vec<_> = "Accept: application/vnd.github+json\r\n"
-        .encode_utf16()
-        .collect();
-    unsafe {
-        let session = Handle::new(WinHttpOpen(
-            PCWSTR(ua.as_ptr()),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        ))?;
-        for _ in 0..=4 {
-            if !allowed(&url) {
-                return Err("Unsupported update URL".into());
+    for _ in 0..=4 {
+        // GitHub 下载会跳 CDN；每一跳都先核对 HTTPS 和主机白名单。
+        if !allowed(&url) {
+            return Err("Unsupported update URL".into());
+        }
+        let remaining = timeout
+            .checked_sub(started.elapsed())
+            .filter(|remaining| !remaining.is_zero())
+            .ok_or("Update request timed out")?;
+        let mut request = UPDATE_AGENT.get(url.as_str()).timeout(remaining);
+        if url.as_str() == API {
+            request = request.set("Accept", "application/vnd.github+json");
+        }
+        let response = match request.call() {
+            Ok(response) | Err(ureq::Error::Status(_, response)) => response,
+            Err(ureq::Error::Transport(err)) => {
+                return Err(format!("Update request failed: {:?}", err.kind()));
             }
-            let remaining = timeout
-                .checked_sub(started.elapsed())
-                .ok_or("Update request timed out")?;
-            let ms = remaining.as_millis().clamp(1, 4000) as i32;
-            WinHttpSetTimeouts(session.0, ms, ms, ms, ms).map_err(|e| e.to_string())?;
-            let host = wide(url.host_str().ok_or("Missing update host")?);
-            let connect = Handle::new(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), 443, 0))?;
-            let target = wide(&url[url::Position::BeforePath..url::Position::AfterQuery]);
-            let request = Handle::new(WinHttpOpenRequest(
-                connect.0,
-                w!("GET"),
-                PCWSTR(target.as_ptr()),
-                PCWSTR::null(),
-                PCWSTR::null(),
-                ptr::null(),
-                WINHTTP_FLAG_SECURE,
-            ))?;
-            WinHttpSetOption(
-                Some(request.0),
-                WINHTTP_OPTION_DISABLE_FEATURE,
-                Some(&WINHTTP_DISABLE_REDIRECTS.to_ne_bytes()),
-            )
-            .map_err(|e| e.to_string())?;
-            WinHttpSendRequest(
-                request.0,
-                (url.as_str() == API).then_some(headers.as_slice()),
-                None,
-                0,
-                0,
-                0,
-            )
-            .map_err(|e| e.to_string())?;
-            WinHttpReceiveResponse(request.0, ptr::null_mut()).map_err(|e| e.to_string())?;
-            match header(&request, WINHTTP_QUERY_STATUS_CODE)?.as_str() {
-                "200" => {}
-                "301" | "302" | "303" | "307" | "308" => {
-                    url = url
-                        .join(&header(&request, WINHTTP_QUERY_LOCATION)?)
-                        .map_err(|e| e.to_string())?;
-                    continue;
-                }
-                code => return Err(format!("HTTP {code}")),
+        };
+        match response.status() {
+            200 => return read_body(response.into_reader(), limit, on_chunk),
+            301 | 302 | 303 | 307 | 308 => {
+                let location = response
+                    .header("Location")
+                    .ok_or("Missing update redirect URL")?;
+                url = url
+                    .join(location)
+                    .map_err(|_| "Invalid update redirect URL")?;
             }
-            let mut buf = [0u8; 64 * 1024];
-            let mut total = 0;
-            loop {
-                if started.elapsed() >= timeout {
-                    return Err("Update request timed out".into());
-                }
-                let mut read = 0;
-                WinHttpReadData(
-                    request.0,
-                    buf.as_mut_ptr().cast(),
-                    buf.len() as u32,
-                    &mut read,
-                )
-                .map_err(|e| e.to_string())?;
-                if read == 0 {
-                    return Ok(total);
-                }
-                total += u64::from(read);
-                if total > limit {
-                    return Err("Update response exceeds its size limit".into());
-                }
-                on_chunk(&buf[..read as usize], total)?;
-            }
+            code => return Err(format!("HTTP {code}")),
         }
     }
     Err("Too many update redirects".into())
+}
+
+fn read_body(
+    mut body: impl Read,
+    limit: u64,
+    mut on_chunk: impl FnMut(&[u8], u64) -> Result<(), String>,
+) -> Result<u64, String> {
+    let mut buf = [0u8; 64 * 1024];
+    let mut total = 0;
+    loop {
+        let n = body
+            .read(&mut buf)
+            .map_err(|err| format!("Update response read failed: {:?}", err.kind()))?;
+        if n == 0 {
+            return Ok(total);
+        }
+        total += n as u64;
+        if total > limit {
+            return Err("Update response exceeds its size limit".into());
+        }
+        on_chunk(&buf[..n], total)?;
+    }
 }
 
 fn bytes(url: &str, limit: u64) -> Result<Vec<u8>, String> {
@@ -324,7 +266,10 @@ fn bytes(url: &str, limit: u64) -> Result<Vec<u8>, String> {
 const CHECK_RETRIES: usize = 3;
 
 /// 只重试版本元数据请求，不重试解析、下载或安装；留出短暂恢复时间。
-fn retry_check<T>(mut fetch: impl FnMut() -> Result<T, String>, mut wait: impl FnMut(Duration)) -> Result<T, String> {
+fn retry_check<T>(
+    mut fetch: impl FnMut() -> Result<T, String>,
+    mut wait: impl FnMut(Duration),
+) -> Result<T, String> {
     for attempt in 0..CHECK_RETRIES {
         match fetch() {
             // 4xx 通常需要处理权限、限流或 URL，不在这里重复请求。
@@ -482,18 +427,29 @@ mod tests {
     fn check_recovers_from_first_request_failure() {
         let mut results = [Err("HTTP 503".into()), Ok(42)].into_iter();
         let mut delays = Vec::new();
-        assert_eq!(retry_check(|| results.next().unwrap(), |d| delays.push(d)), Ok(42));
+        assert_eq!(
+            retry_check(|| results.next().unwrap(), |d| delays.push(d)),
+            Ok(42)
+        );
         assert_eq!(delays, [Duration::from_millis(250)]);
     }
 
     #[test]
     fn check_stops_after_three_retries_or_on_client_error() {
-        for (error, expected_calls) in [("timeout", 4), ("HTTP 408", 4), ("HTTP 403", 1), ("HTTP 429", 1)] {
+        for (error, expected_calls) in [
+            ("timeout", 4),
+            ("HTTP 408", 4),
+            ("HTTP 403", 1),
+            ("HTTP 429", 1),
+        ] {
             let mut calls = 0;
-            let result = retry_check::<()>(|| {
-                calls += 1;
-                Err(error.into())
-            }, |_| {});
+            let result = retry_check::<()>(
+                || {
+                    calls += 1;
+                    Err(error.into())
+                },
+                |_| {},
+            );
             assert_eq!(result, Err(error.into()));
             assert_eq!(calls, expected_calls);
         }
@@ -562,6 +518,30 @@ mod tests {
             available(fixture(Some(hash)), "2.0.0", "V2.0.1+tag", true)
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn streams_update_bytes_and_stops_at_limit_or_cancellation() {
+        let body = [42; 70_000];
+        let mut counts = Vec::new();
+        assert_eq!(
+            read_body(&body[..], body.len() as u64, |_, total| {
+                counts.push(total);
+                Ok(())
+            }),
+            Ok(70_000)
+        );
+        assert_eq!(counts, [65_536, 70_000]);
+        assert_eq!(
+            read_body(&body[..], 5, |_, _| panic!(
+                "must not forward oversized data"
+            )),
+            Err("Update response exceeds its size limit".into())
+        );
+        assert_eq!(
+            read_body(&body[..], 70_000, |_, _| Err("Download cancelled".into())),
+            Err("Download cancelled".into())
         );
     }
 

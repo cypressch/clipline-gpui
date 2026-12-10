@@ -63,7 +63,7 @@
 
 - **落点**：`std::env::current_exe()` 的父目录 + `ClipLineData`。已实测：中文 + 空格路径正常，`cwd` 在别处（如 `%TEMP%`）时仍精确落到 exe 目录——快捷方式、开机自启、拖到别的盘都不会跑偏。
 - **回落**：便携盘可能是只读（exe 放在 `Program Files`、只读 U 盘、光盘镜像）。建目录或写文件失败时回落 `%LOCALAPPDATA%\ClipLineData`，启动日志与托盘提示各一次；**不允许因为写不了数据目录就打不开程序**。优先级：`CLIPLINE_DATA_DIR` 环境变量 → 指针文件 → exe 同级 → `%LOCALAPPDATA%`。
-- **指针文件（数据目录迁移）**：我在「数据管理 → 数据位置」点「迁移…」后，整目录复制到新位置，并写 `%LOCALAPPDATA%\ClipLine\data-dir.txt`（一行绝对路径）。启动时按它找数据，指针指向的盘不在了就继续往下回落。只复制不移动，旧目录原样留着；要改回去就删掉指针文件。数据目录是进程启动时定死的（`OnceLock`），所以迁移后必须重启才生效。
+- **指针文件（数据目录迁移）**：在「数据管理 → 数据位置」点「迁移…」后，整目录复制到新位置，并写 `%LOCALAPPDATA%\ClipLine\data-dir.txt`（一行绝对路径）。启动时按它找数据，指针指向的盘不在了就继续往下回落。只复制不移动，旧目录原样留着；要改回去就删掉指针文件。数据目录是进程启动时定死的（`OnceLock`），所以迁移后必须重启才生效。
 - **沙箱**：现在测试靠改 `APPDATA`，改便携后那招就失效了（数据不再跟 APPDATA 走）。新的沙箱开关是 `CLIPLINE_DATA_DIR=<临时目录>`，验收脚本与单测统一用它，禁止对真实 exe 目录跑测试。
 - **日志**：沿用现有 `platform/log_file.rs`（`SetStdHandle` 接管 stdout/stderr，`println!` 不用改），只把路径换成 `ClipLineData\log\clipline.log`，2MB 滚成 `.1`。日志沿用现有约定：只记类型与规模，不落剪贴板原文。
 - **WAL 与可移动介质**：WAL 依赖共享内存，网络盘/部分 FAT32 U 盘上 `journal_mode=WAL` 会设置失败。**失败不算错**：读回实际 journal_mode，若降级为 `delete`，把 `synchronous` 提到 `FULL`（少几次写的性能，换掉电安全），日志记一行。

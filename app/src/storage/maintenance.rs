@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::clipboard::Kind;
-use crate::storage::{self, db, Settings};
+use crate::storage::{self, Settings, db};
 
 /// 内存硬指标上限（字节）：主人拍板 50MB，看板与文档同步口径。
 pub const MEMORY_BUDGET: u64 = 50 * 1024 * 1024;
@@ -129,7 +129,9 @@ pub fn collect() -> Stats {
     }
     stats.sources_rest = rest;
     let categories = db::with(|db| db.category_tally()).unwrap_or_default();
-    stats.uncategorized = stats.live.saturating_sub(categories.iter().map(|(_, n)| *n).sum::<usize>());
+    stats.uncategorized = stats
+        .live
+        .saturating_sub(categories.iter().map(|(_, n)| *n).sum::<usize>());
     stats.categories = categories;
 
     let sizes = dir_sizes(&root);
@@ -163,7 +165,9 @@ fn dir_sizes(root: &Path) -> (u64, u64, u64, u64, u64) {
 /// 真正的目录测量（万级文件也只是几十毫秒，但单独起线程免得雨天卡首帧）。
 fn measure_dir(root: &Path) -> (u64, u64, u64, u64, u64) {
     let db_path = root.join("clipline.sqlite3");
-    let db_bytes = std::fs::metadata(&db_path).map(|meta| meta.len()).unwrap_or(0);
+    let db_bytes = std::fs::metadata(&db_path)
+        .map(|meta| meta.len())
+        .unwrap_or(0);
     let wal_bytes = ["-wal", "-shm"]
         .iter()
         .map(|suffix| {
@@ -189,8 +193,7 @@ fn measure_dir(root: &Path) -> (u64, u64, u64, u64, u64) {
         }
     }
     let total = tree_bytes(root);
-    let other_bytes = total
-        .saturating_sub(db_bytes + wal_bytes + image_bytes + thumb_bytes);
+    let other_bytes = total.saturating_sub(db_bytes + wal_bytes + image_bytes + thumb_bytes);
     (db_bytes, wal_bytes, image_bytes, thumb_bytes, other_bytes)
 }
 
@@ -213,9 +216,7 @@ fn tree_bytes(path: &Path) -> u64 {
 
 /// 进程内存：`(工作集, 私用)` 字节；读不到返回 `(0, 0)`。
 fn process_memory() -> (u64, u64) {
-    use windows::Win32::System::ProcessStatus::{
-        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
-    };
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows::Win32::System::Threading::GetCurrentProcess;
     let mut counters = PROCESS_MEMORY_COUNTERS::default();
     let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
@@ -249,8 +250,10 @@ pub fn scan() -> Scan {
 
 /// 盘上没有被 asset 表认领的图片文件数（`.tmp` 也算）。
 fn stray_file_count(root: &Path) -> usize {
-    let known: std::collections::HashSet<String> =
-        db::with(|db| db.asset_paths()).unwrap_or_default().into_values().collect();
+    let known: std::collections::HashSet<String> = db::with(|db| db.asset_paths())
+        .unwrap_or_default()
+        .into_values()
+        .collect();
     let images = root.join("data").join("images");
     let mut stray = 0usize;
     collect_stray(&images, &mut |rel: String| {
@@ -285,6 +288,87 @@ fn collect_stray(dir: &Path, visit: &mut impl FnMut(String)) {
 
 /// 执行清理：删失效卡 + 孤儿资源 + 盘上残留文件，返回真实删掉的量。
 ///
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct FileCleanup {
+    cards: Vec<(u64, String)>,
+    cache: super::sync_cache::FileCache,
+}
+
+impl FileCleanup {
+    pub(crate) fn counts(&self) -> (usize, usize, usize, u64) {
+        let (snapshots, objects, bytes) = self.cache.counts();
+        (self.cards.len(), snapshots, objects, bytes)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum FileCleanupError {
+    Busy,
+    Changed,
+    Database,
+}
+
+fn scan_file_cleanup_at(root: &Path) -> Result<FileCleanup, FileCleanupError> {
+    let cards = db::with(|db| db.file_cards())
+        .and_then(Result::ok)
+        .ok_or(FileCleanupError::Database)?;
+    let mut failed = false;
+    let cache = super::sync_cache::FileCache::scan(root, |size, id| {
+        match db::with(|db| db.dav_cache_sources(size.wire_bytes(), id)) {
+            Some(Ok(rows)) => rows,
+            _ => {
+                failed = true;
+                Vec::new()
+            }
+        }
+    });
+    if failed {
+        return Err(FileCleanupError::Database);
+    }
+    Ok(FileCleanup { cards, cache })
+}
+
+fn with_sync_paused<T>(
+    work: impl FnOnce() -> Result<T, FileCleanupError>,
+) -> Result<T, FileCleanupError> {
+    let _dav = super::sync_dav::RUN
+        .try_lock()
+        .map_err(|_| FileCleanupError::Busy)?;
+    let _lan = super::sync_lan_service::TRANSFER
+        .try_lock()
+        .map_err(|_| FileCleanupError::Busy)?;
+    work()
+}
+
+pub(crate) fn scan_file_cleanup() -> Result<FileCleanup, FileCleanupError> {
+    with_sync_paused(|| scan_file_cleanup_at(&storage::data_dir()))
+}
+
+pub(crate) fn clean_file_cards(
+    expected: FileCleanup,
+) -> Result<(usize, u64, bool), FileCleanupError> {
+    let result = with_sync_paused(|| {
+        let root = storage::data_dir();
+        let current = scan_file_cleanup_at(&root)?;
+        if current != expected {
+            return Err(FileCleanupError::Changed);
+        }
+        // 先提交卡片事务；磁盘删除失败不回滚卡片，而是报告未清完。
+        let deleted = db::with(|db| db.delete_file_cards(&current.cards))
+            .and_then(Result::ok)
+            .ok_or(FileCleanupError::Database)?;
+        if !deleted {
+            return Err(FileCleanupError::Changed);
+        }
+        let (bytes, incomplete) = current.cache.remove();
+        Ok((current.cards.len(), bytes, incomplete))
+    });
+    if result.is_ok() {
+        crate::clipboard::reload_from_disk();
+    }
+    result
+}
+
 /// 清完让绳子重读列表（`clipboard::reload_from_disk`），不然界面还挂着已经删掉的卡。
 pub fn clean() -> Cleaned {
     let root = storage::data_dir();
@@ -309,8 +393,15 @@ pub fn clean() -> Cleaned {
 
 /// 清空全部剪贴板历史（设置、分类、来源图标留着）。返回 `(卡片数, 释放字节)`。
 pub fn wipe_history() -> Result<(usize, u64), String> {
+    let _sync = super::sync_dav::RUN
+        .try_lock()
+        .map_err(|_| "同步正在进行，请稍后清空历史")?;
     let root = storage::data_dir();
     let result = db::with(|db| db.wipe_all_items(&root)).ok_or("数据库不可用")?;
+    // 清空先提交数据库，再清文件，文件错误也不能让旧目录标识留下。
+    super::sync_worker::refresh_dav_badge(&root);
+    let result = result
+        .map_err(|err| format!("清空历史失败：{err}"))?;
     crate::clipboard::reload_from_disk();
     Ok(result)
 }
@@ -320,13 +411,18 @@ pub fn wipe_history() -> Result<(usize, u64), String> {
 /// 做四件事：清历史与资源 → 清分类与来源 → 设置回落默认并落盘 → 内存列表重读。
 /// 库文件本身不删（连接还开着），只把行清干净；`data/` 下的图片目录留骨架。
 pub fn reset() -> Result<(), String> {
+    let _sync = super::sync_dav::RUN
+        .try_lock()
+        .map_err(|_| "同步正在进行，请稍后重置")?;
     let root = storage::data_dir();
-    db::with(|db| {
-        db.wipe_all_items(&root);
+    let result = db::with(|db| -> rusqlite::Result<()> {
+        db.wipe_all_items(&root)?;
         db.clear_categories();
         db.clear_source_apps();
-    })
-    .ok_or("数据库不可用")?;
+        Ok(())
+    }).ok_or("数据库不可用")?;
+    super::sync_worker::refresh_dav_badge(&root);
+    result.map_err(|err| format!("清空历史失败：{err}"))?;
     // 备份文件也一起删：重置就是不可回退，留一份 bak 反而误导。
     if let Ok(entries) = root.read_dir() {
         for entry in entries.flatten() {
@@ -354,7 +450,12 @@ pub fn migrate_dir(target: &Path) -> Result<u64, String> {
     if target.starts_with(&source) || source.starts_with(&target) {
         return Err("不能把数据目录搬到它自己的里面".to_string());
     }
-    if target.exists() && target.read_dir().map(|mut dir| dir.next().is_some()).unwrap_or(false) {
+    if target.exists()
+        && target
+            .read_dir()
+            .map(|mut dir| dir.next().is_some())
+            .unwrap_or(false)
+    {
         return Err(format!("目标目录不是空的：{}", target.display()));
     }
     std::fs::create_dir_all(&target).map_err(|err| format!("建目标目录失败：{err}"))?;
@@ -388,9 +489,8 @@ fn copy_tree(source: &Path, target: &Path, depth: usize) -> Result<u64, String> 
         if name.to_string_lossy().ends_with(".tmp") {
             continue;
         }
-        std::fs::copy(&path, &destination).map_err(|err| {
-            format!("复制 {} 失败：{err}", path.display())
-        })?;
+        std::fs::copy(&path, &destination)
+            .map_err(|err| format!("复制 {} 失败：{err}", path.display()))?;
         copied += meta.len();
     }
     Ok(copied)

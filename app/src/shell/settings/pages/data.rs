@@ -22,7 +22,7 @@ use crate::shell::settings::widgets::{
 };
 use crate::shell::theme::{self, Palette};
 use crate::storage::maintenance::{self, Scan, Stats};
-use crate::storage::{self, db, Settings};
+use crate::storage::{self, Settings, db};
 
 /// 危险动作的上膛状态：同一次点击只对同一种动作有效。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -35,13 +35,15 @@ pub(crate) enum Armed {
     ResetFirst,
     /// 重置第二级确认（点了就真重置）。
     ResetSecond,
+    FileCleanupFirst,
+    FileCleanupSecond,
 }
 
 impl Armed {
     /// 上膛后多久自动回落（秒）。
     fn hold_secs(self) -> u64 {
         match self {
-            Armed::ResetSecond => 10,
+            Armed::ResetSecond | Armed::FileCleanupSecond => 10,
             _ => 6,
         }
     }
@@ -72,6 +74,9 @@ pub(crate) struct DataPage {
     scanning: bool,
     /// 清理失效文件的回话。
     sweep_note: Option<String>,
+    file_cleanup: Option<maintenance::FileCleanup>,
+    file_cleanup_busy: bool,
+    file_cleanup_note: Option<String>,
     /// 保留规则的回话。
     prune_note: Option<String>,
     /// 清空 / 重置 / 迁移的回话。
@@ -182,7 +187,12 @@ impl SettingsView {
     }
 
     /// 概览段：六块卡片，两块一行。
-    fn overview_section(&self, lang: Lang, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn overview_section(
+        &self,
+        lang: Lang,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let mut section = section_head(
             i18n::t(lang, "data_overview"),
             i18n::t(lang, "data_overview_desc"),
@@ -192,11 +202,19 @@ impl SettingsView {
             section = section.child(note_line(i18n::t(lang, "data_just_now"), palette, true));
         }
         let refresh = if self.data.counting {
-            button_ghost("stats-refresh", i18n::t(lang, "data_counting"), palette, |_, _, _| {})
+            button_ghost(
+                "stats-refresh",
+                i18n::t(lang, "data_counting"),
+                palette,
+                |_, _, _| {},
+            )
         } else {
-            button_ghost("stats-refresh", i18n::t(lang, "data_refresh"), palette, cx.listener(
-                |this, _, _, cx| this.start_stats(cx),
-            ))
+            button_ghost(
+                "stats-refresh",
+                i18n::t(lang, "data_refresh"),
+                palette,
+                cx.listener(|this, _, _, cx| this.start_stats(cx)),
+            )
         };
         section = section.child(
             div()
@@ -261,13 +279,16 @@ impl SettingsView {
         ];
         let time_select = segmented(
             "retention-time",
-            time_options, settings.retention_days.to_string(), |value, _window, cx| {
-            let days = value.parse::<u32>().unwrap_or(30);
-            let updated = app_state::set_clip_prefs(cx, Some(days), None);
-            if let Err(err) = storage::save_settings(&updated) {
-                eprintln!("保存保留天数失败：{err}");
-            }
-        });
+            time_options,
+            settings.retention_days.to_string(),
+            |value, _window, cx| {
+                let days = value.parse::<u32>().unwrap_or(30);
+                let updated = app_state::set_clip_prefs(cx, Some(days), None);
+                if let Err(err) = storage::save_settings(&updated) {
+                    eprintln!("保存保留天数失败：{err}");
+                }
+            },
+        );
         let limit_options = vec![
             ("100".to_string(), "100".to_string()),
             ("500".to_string(), "500".to_string()),
@@ -278,50 +299,68 @@ impl SettingsView {
         let limit_current = settings.max_items.to_string();
         let limit_select = segmented(
             "retention-limit",
-            limit_options, limit_current.clone(), |value, _window, cx| {
-            let limit = value.parse::<u32>().unwrap_or(0);
-            let updated = app_state::update(cx, move |list| list.max_items = limit);
-            if let Err(err) = storage::save_settings(&updated) {
-                eprintln!("保存保留上限失败：{err}");
-            }
-        });
+            limit_options,
+            limit_current.clone(),
+            |value, _window, cx| {
+                let limit = value.parse::<u32>().unwrap_or(0);
+                let updated = app_state::update(cx, move |list| list.max_items = limit);
+                if let Err(err) = storage::save_settings(&updated) {
+                    eprintln!("保存保留上限失败：{err}");
+                }
+            },
+        );
         // 不在预设里的旧值（比如以前手存的 2 万条）就明说，不让用户以为没选中是坏了。
         let preset = ["100", "500", "1000", "5000", "0"];
         let mut limit_desc = i18n::t(lang, "retention_limit_desc").to_string();
         if !preset.contains(&limit_current.as_str()) {
             limit_desc.push(' ');
-            limit_desc.push_str(
-                &i18n::t(lang, "retention_custom").replace("{n}", &limit_current),
-            );
+            limit_desc.push_str(&i18n::t(lang, "retention_custom").replace("{n}", &limit_current));
         }
         let armed = self.is_armed(Armed::Prune);
         let mut control = div().flex().flex_wrap().items_center().gap_1();
         if armed {
             control = control
-                .child(button_danger_armed("prune-go", i18n::t(lang, "prune_confirm"), palette, cx.listener(
-                    |this, _, _window, cx| {
+                .child(button_danger_armed(
+                    "prune-go",
+                    i18n::t(lang, "prune_confirm"),
+                    palette,
+                    cx.listener(|this, _, _window, cx| {
                         this.data.armed = None;
                         this.data.prune_note = Some(this.run_prune(cx));
-                    },
-                )))
-                .child(button_ghost("prune-cancel", i18n::t(lang, "prune_never"), palette, cx.listener(
-                    |this, _, _, cx| {
+                    }),
+                ))
+                .child(button_ghost(
+                    "prune-cancel",
+                    i18n::t(lang, "prune_never"),
+                    palette,
+                    cx.listener(|this, _, _, cx| {
                         this.data.armed = None;
                         cx.notify();
-                    },
-                )));
+                    }),
+                ));
         } else {
-            control = control.child(button_danger("prune-arm", i18n::t(lang, "prune_now"), palette, cx.listener(
-                |this, _, _, cx| this.arm(Armed::Prune, cx),
-            )));
+            control = control.child(button_danger(
+                "prune-arm",
+                i18n::t(lang, "prune_now"),
+                palette,
+                cx.listener(|this, _, _, cx| this.arm(Armed::Prune, cx)),
+            ));
         }
         let mut section = section_head(
             i18n::t(lang, "retention_sec"),
             i18n::t(lang, "retention_note"),
             palette,
         )
-        .child(row_desc(i18n::t(lang, "retention_time"), i18n::t(lang, "retention_time_desc"), time_select))
-        .child(row_desc(i18n::t(lang, "retention_limit"), limit_desc, limit_select))
+        .child(row_desc(
+            i18n::t(lang, "retention_time"),
+            i18n::t(lang, "retention_time_desc"),
+            time_select,
+        ))
+        .child(row_desc(
+            i18n::t(lang, "retention_limit"),
+            limit_desc,
+            limit_select,
+        ))
         .child(
             div()
                 .flex()
@@ -385,19 +424,31 @@ impl SettingsView {
             desc.push(' ');
             desc.push_str(i18n::t(lang, "legacy_pick_hint"));
         }
-        let rescan = button_ghost("legacy-rescan", i18n::t(lang, "legacy_rescan"), palette, cx.listener(
-            |this, _, _, cx| {
+        let rescan = button_ghost(
+            "legacy-rescan",
+            i18n::t(lang, "legacy_rescan"),
+            palette,
+            cx.listener(|this, _, _, cx| {
                 this.data.legacy = None;
                 this.data.legacy_json = None;
                 this.refresh_legacy(cx);
-            },
-        ));
-        let import = button("legacy-import", i18n::t(lang, "legacy_import"), palette, cx.listener(
-            |_this, _, _, cx| {
+            }),
+        );
+        let import = button(
+            "legacy-import",
+            i18n::t(lang, "legacy_import"),
+            palette,
+            cx.listener(|_this, _, _, cx| {
                 migrate::view::open(cx);
-            },
-        ));
-        let controls = div().flex().flex_wrap().items_center().gap_2().child(rescan).child(import);
+            }),
+        );
+        let controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(rescan)
+            .child(import);
         let auto = settings.detect_legacy;
         let auto_switch = switch("detect-legacy", auto, palette, move |_, _window, cx| {
             let updated = app_state::update(cx, move |list| list.detect_legacy = !auto);
@@ -422,14 +473,156 @@ impl SettingsView {
         section
     }
 
-    /// 数据操作段：清理失效文件、清空历史、重置应用。
-    fn actions_section(&self, lang: Lang, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn run_file_cleanup(&mut self, execute: bool, lang: Lang, cx: &mut Context<Self>) {
+        if self.data.file_cleanup_busy || (execute && !self.is_armed(Armed::FileCleanupSecond)) {
+            return;
+        }
+        let expected = self.data.file_cleanup.take();
+        self.data.armed = None;
+        self.data.file_cleanup_busy = true;
+        self.data.file_cleanup_note = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    if execute {
+                        let plan = expected.ok_or(maintenance::FileCleanupError::Changed)?;
+                        maintenance::clean_file_cards(plan).map(Err)
+                    } else {
+                        maintenance::scan_file_cleanup().map(Ok)
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.data.file_cleanup_busy = false;
+                view.data.file_cleanup_note = match outcome {
+                    Ok(Ok(plan)) => {
+                        view.data.file_cleanup = Some(plan);
+                        None
+                    }
+                    Ok(Err((cards, bytes, incomplete))) => {
+                        view.data.scan = None;
+                        view.data.stats = None;
+                        view.start_stats(cx);
+                        let result = i18n::t(lang, "file_cleanup_done")
+                            .replace("{cards}", &cards.to_string())
+                            .replace("{bytes}", &maintenance::human_bytes(bytes));
+                        Some(if incomplete {
+                            format!("{result} · {}", i18n::t(lang, "file_cleanup_partial"))
+                        } else {
+                            result
+                        })
+                    }
+                    Err(err) => Some(
+                        i18n::t(
+                            lang,
+                            match err {
+                                maintenance::FileCleanupError::Busy => "file_cleanup_busy_sync",
+                                maintenance::FileCleanupError::Changed => "file_cleanup_changed",
+                                maintenance::FileCleanupError::Database => "file_cleanup_db_error",
+                            },
+                        )
+                        .to_string(),
+                    ),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn file_cleanup_row(&self, lang: Lang, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let tr = |key| i18n::t(lang, key);
+        let mut detail = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(desc_line(tr("file_cleanup_desc"), palette));
+        let mut control = div().flex().items_center().gap_1();
+        if self.data.file_cleanup_busy {
+            detail = detail.child(note_line(tr("file_cleanup_working"), palette, true));
+        } else if let Some(plan) = &self.data.file_cleanup {
+            let (cards, snapshots, objects, bytes) = plan.counts();
+            let found = tr("file_cleanup_found")
+                .replace("{cards}", &cards.to_string())
+                .replace("{snapshots}", &snapshots.to_string())
+                .replace("{objects}", &objects.to_string())
+                .replace("{bytes}", &maintenance::human_bytes(bytes));
+            detail = detail.child(note_line(&found, palette, true));
+            if cards != 0 || snapshots != 0 || objects != 0 {
+                if self.is_armed(Armed::FileCleanupSecond) {
+                    control = control.child(button_danger_armed(
+                        "file-cleanup-go",
+                        tr("file_cleanup_final"),
+                        palette,
+                        cx.listener(move |this, _, _, cx| this.run_file_cleanup(true, lang, cx)),
+                    ));
+                } else if self.is_armed(Armed::FileCleanupFirst) {
+                    control = control.child(button_danger_armed(
+                        "file-cleanup-next",
+                        tr("file_cleanup_confirm"),
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            if this.is_armed(Armed::FileCleanupFirst) {
+                                this.arm(Armed::FileCleanupSecond, cx);
+                            }
+                        }),
+                    ));
+                } else {
+                    control = control.child(button_danger(
+                        "file-cleanup-arm",
+                        tr("file_cleanup"),
+                        palette,
+                        cx.listener(|this, _, _, cx| this.arm(Armed::FileCleanupFirst, cx)),
+                    ));
+                }
+            }
+            control = control.child(button_ghost(
+                "file-cleanup-cancel",
+                tr("prune_never"),
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.data.armed = None;
+                    this.data.file_cleanup = None;
+                    cx.notify();
+                }),
+            ));
+        } else {
+            control = control.child(button_ghost(
+                "file-cleanup-scan",
+                tr("sweep_scan"),
+                palette,
+                cx.listener(move |this, _, _, cx| this.run_file_cleanup(false, lang, cx)),
+            ));
+        }
+        if let Some(note) = &self.data.file_cleanup_note {
+            detail = detail.child(note_line(note, palette, true));
+        }
+        action_row(tr("file_cleanup"), detail, control, palette)
+    }
+
+    /// 数据操作段：清理失效文件、文件卡、清空历史、重置应用。
+    fn actions_section(
+        &self,
+        lang: Lang,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         // 5.1 清理失效文件：扫描 → 清理两步。
         let scan_control = if self.data.scanning {
-            button_ghost("sweep-scan", i18n::t(lang, "sweep_scanning"), palette, |_, _, _| {})
+            button_ghost(
+                "sweep-scan",
+                i18n::t(lang, "sweep_scanning"),
+                palette,
+                |_, _, _| {},
+            )
         } else if self.data.scan.is_some() {
-            button_danger_armed("sweep-clean", i18n::t(lang, "sweep_clean"), palette, cx.listener(
-                move |this, _, _, cx| {
+            button_danger_armed(
+                "sweep-clean",
+                i18n::t(lang, "sweep_clean"),
+                palette,
+                cx.listener(move |this, _, _, cx| {
                     let lang = i18n::resolve(&app_state::read(cx).settings.lang);
                     let cleaned = maintenance::clean();
                     crate::notify::count(crate::notify::Class::Status, "nt_cleaned", cleaned.cards);
@@ -444,12 +637,15 @@ impl SettingsView {
                     );
                     this.data.stats = None;
                     this.start_stats(cx);
-                },
-            ))
+                }),
+            )
         } else {
-            button_ghost("sweep-scan", i18n::t(lang, "sweep_scan"), palette, cx.listener(
-                |this, _, _, cx| this.start_scan(cx),
-            ))
+            button_ghost(
+                "sweep-scan",
+                i18n::t(lang, "sweep_scan"),
+                palette,
+                cx.listener(|this, _, _, cx| this.start_scan(cx)),
+            )
         };
         let mut sweep_block = div()
             .flex()
@@ -478,8 +674,11 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(button_danger_armed("wipe-go", i18n::t(lang, "wipe_confirm"), palette, cx.listener(
-                    |this, _, _, cx| {
+                .child(button_danger_armed(
+                    "wipe-go",
+                    i18n::t(lang, "wipe_confirm"),
+                    palette,
+                    cx.listener(|this, _, _, cx| {
                         this.data.armed = None;
                         let lang = i18n::resolve(&app_state::read(cx).settings.lang);
                         match maintenance::wipe_history() {
@@ -498,18 +697,24 @@ impl SettingsView {
                         this.data.scan = None;
                         this.data.stats = None;
                         this.start_stats(cx);
-                    },
-                )))
-                .child(button_ghost("wipe-cancel", i18n::t(lang, "wipe_never"), palette_keep, cx.listener(
-                    |this, _, _, cx| {
+                    }),
+                ))
+                .child(button_ghost(
+                    "wipe-cancel",
+                    i18n::t(lang, "wipe_never"),
+                    palette_keep,
+                    cx.listener(|this, _, _, cx| {
                         this.data.armed = None;
                         cx.notify();
-                    },
-                )))
+                    }),
+                ))
         } else {
-            div().child(button_danger("wipe-arm", i18n::t(lang, "wipe"), palette, cx.listener(
-                |this, _, _, cx| this.arm(Armed::Wipe, cx),
-            )))
+            div().child(button_danger(
+                "wipe-arm",
+                i18n::t(lang, "wipe"),
+                palette,
+                cx.listener(|this, _, _, cx| this.arm(Armed::Wipe, cx)),
+            ))
         };
 
         // 5.3 重置：两级确认，不留备份。
@@ -529,7 +734,8 @@ impl SettingsView {
                             Ok(()) => {
                                 let defaults = storage::Settings::default();
                                 app_state::install(cx, defaults);
-                                this.data.action_note = Some(i18n::t(lang, "reset_done").to_string());
+                                this.data.action_note =
+                                    Some(i18n::t(lang, "reset_done").to_string());
                                 this.data.scan = None;
                                 this.data.stats = None;
                                 this.start_stats(cx);
@@ -542,50 +748,64 @@ impl SettingsView {
                         cx.notify();
                     }),
                 ))
-                .child(button_ghost("reset-cancel", i18n::t(lang, "prune_never"), palette, cx.listener(
-                    |this, _, _, cx| {
+                .child(button_ghost(
+                    "reset-cancel",
+                    i18n::t(lang, "prune_never"),
+                    palette,
+                    cx.listener(|this, _, _, cx| {
                         this.data.armed = None;
                         cx.notify();
-                    },
-                )))
+                    }),
+                ))
         } else if self.is_armed(Armed::ResetFirst) {
             div()
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(button_danger_armed("reset-step2", i18n::t(lang, "reset_confirm"), palette, cx.listener(
-                    |this, _, _, cx| this.arm(Armed::ResetSecond, cx),
-                )))
-                .child(button_ghost("reset-cancel", i18n::t(lang, "prune_never"), palette, cx.listener(
-                    |this, _, _, cx| {
+                .child(button_danger_armed(
+                    "reset-step2",
+                    i18n::t(lang, "reset_confirm"),
+                    palette,
+                    cx.listener(|this, _, _, cx| this.arm(Armed::ResetSecond, cx)),
+                ))
+                .child(button_ghost(
+                    "reset-cancel",
+                    i18n::t(lang, "prune_never"),
+                    palette,
+                    cx.listener(|this, _, _, cx| {
                         this.data.armed = None;
                         cx.notify();
-                    },
-                )))
+                    }),
+                ))
         } else {
-            div().child(button_danger("reset-arm", i18n::t(lang, "reset"), palette, cx.listener(
-                |this, _, _, cx| this.arm(Armed::ResetFirst, cx),
-            )))
-        };
-        let mut section = section_head(i18n::t(lang, "ops_sec"), i18n::t(lang, "ops_note"), palette)
-            .child(action_row(
-                i18n::t(lang, "sweep"),
-                sweep_block,
-                scan_control,
-                palette,
-            ))
-            .child(action_row(
-                i18n::t(lang, "wipe"),
-                desc_line(i18n::t(lang, "wipe_desc"), palette),
-                wipe_control,
-                palette,
-            ))
-            .child(action_row(
+            div().child(button_danger(
+                "reset-arm",
                 i18n::t(lang, "reset"),
-                desc_line(i18n::t(lang, "reset_desc"), palette),
-                reset_control,
                 palette,
-            ));
+                cx.listener(|this, _, _, cx| this.arm(Armed::ResetFirst, cx)),
+            ))
+        };
+        let mut section =
+            section_head(i18n::t(lang, "ops_sec"), i18n::t(lang, "ops_note"), palette)
+                .child(action_row(
+                    i18n::t(lang, "sweep"),
+                    sweep_block,
+                    scan_control,
+                    palette,
+                ))
+                .child(self.file_cleanup_row(lang, palette, cx))
+                .child(action_row(
+                    i18n::t(lang, "wipe"),
+                    desc_line(i18n::t(lang, "wipe_desc"), palette),
+                    wipe_control,
+                    palette,
+                ))
+                .child(action_row(
+                    i18n::t(lang, "reset"),
+                    desc_line(i18n::t(lang, "reset_desc"), palette),
+                    reset_control,
+                    palette,
+                ));
         if self.is_armed(Armed::ResetSecond) {
             section = section.child(note_line(i18n::t(lang, "reset_hint"), palette, false));
         }
@@ -601,7 +821,10 @@ impl SettingsView {
         self.data.sweep_note = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let scan = cx.background_executor().spawn(async { maintenance::scan() }).await;
+            let scan = cx
+                .background_executor()
+                .spawn(async { maintenance::scan() })
+                .await;
             let _ = this.update(cx, |view, cx| {
                 view.data.scanning = false;
                 view.data.scan = Some(scan);
@@ -612,16 +835,24 @@ impl SettingsView {
     }
 
     /// 数据位置段：当前路径、打开文件夹、迁移到别的目录。
-    fn location_section(&self, lang: Lang, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn location_section(
+        &self,
+        lang: Lang,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let path = storage::data_dir();
         let shown = path.display().to_string();
-        let open = button_ghost("open-data-dir", i18n::t(lang, "open_folder"), palette, cx.listener(
-            |_, _, _, _cx| {
+        let open = button_ghost(
+            "open-data-dir",
+            i18n::t(lang, "open_folder"),
+            palette,
+            cx.listener(|_, _, _, _cx| {
                 if let Err(err) = crate::platform::shell_open::open_path(&storage::data_dir()) {
                     eprintln!("打开数据目录失败：{err}");
                 }
-            },
-        ));
+            }),
+        );
         let mut controls = div().flex().flex_wrap().items_center().gap_2().child(open);
         if self.data.moving {
             controls = controls.child(button_ghost(
@@ -633,19 +864,28 @@ impl SettingsView {
         } else if let Some(target) = &self.data.move_target {
             let target = target.clone();
             controls = controls
-                .child(button_danger_armed("move-go", i18n::t(lang, "move_confirm"), palette, cx.listener(
-                    move |this, _, _window, cx| this.run_move(target.clone(), cx),
-                )))
-                .child(button_ghost("move-cancel", i18n::t(lang, "move_never"), palette, cx.listener(
-                    |this, _, _, cx| {
+                .child(button_danger_armed(
+                    "move-go",
+                    i18n::t(lang, "move_confirm"),
+                    palette,
+                    cx.listener(move |this, _, _window, cx| this.run_move(target.clone(), cx)),
+                ))
+                .child(button_ghost(
+                    "move-cancel",
+                    i18n::t(lang, "move_never"),
+                    palette,
+                    cx.listener(|this, _, _, cx| {
                         this.data.move_target = None;
                         cx.notify();
-                    },
-                )));
+                    }),
+                ));
         } else {
-            controls = controls.child(button("move-pick", i18n::t(lang, "move_dir"), palette, cx.listener(
-                |this, _, _, cx| this.pick_move_target(cx),
-            )));
+            controls = controls.child(button(
+                "move-pick",
+                i18n::t(lang, "move_dir"),
+                palette,
+                cx.listener(|this, _, _, cx| this.pick_move_target(cx)),
+            ));
         }
         let mut section = section_head(
             i18n::t(lang, "location_sec"),
@@ -660,7 +900,8 @@ impl SettingsView {
                     .text_color(palette.ink_soft)
                     .child(shown),
                 controls,
-            ).py_2(),
+            )
+            .py_2(),
         );
         if let Some(target) = &self.data.move_target {
             section = section.child(note_line(
@@ -672,16 +913,16 @@ impl SettingsView {
         if let Some(note) = &self.data.move_note {
             section = section.child(note_line(note, palette, true));
             if self.data.move_target.is_none() {
-                section = section.child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .child(button("restart-app", i18n::t(lang, "restart_now"), palette, |_, _, _| {
-                            if let Err(err) = maintenance::restart_app() {
-                                eprintln!("重启失败：{err}");
-                            }
-                        })),
-                );
+                section = section.child(div().flex().justify_end().child(button(
+                    "restart-app",
+                    i18n::t(lang, "restart_now"),
+                    palette,
+                    |_, _, _| {
+                        if let Err(err) = maintenance::restart_app() {
+                            eprintln!("重启失败：{err}");
+                        }
+                    },
+                )));
             }
         }
         section
@@ -795,7 +1036,11 @@ fn tally_row(item: Tally, total: usize, palette: Palette) -> Div {
         (item.count as f32 / total as f32).clamp(0.0, 1.0)
     };
     let fill = (BAR * frac).max(if item.count == 0 { 0.0 } else { 3.0 });
-    let color = if item.muted { palette.ink_soft } else { palette.accent };
+    let color = if item.muted {
+        palette.ink_soft
+    } else {
+        palette.accent
+    };
     div()
         .flex()
         .items_center()
@@ -805,20 +1050,30 @@ fn tally_row(item: Tally, total: usize, palette: Palette) -> Div {
                 .flex_1()
                 .min_w(px(0.))
                 .text_size(px(11.5))
-                .text_color(if item.muted { palette.ink_soft } else { palette.ink })
+                .text_color(if item.muted {
+                    palette.ink_soft
+                } else {
+                    palette.ink
+                })
                 .child(item.label),
         )
         .child(
             div()
                 .w(px(40.))
                 .text_size(px(11.5))
-                .text_color(if item.muted { palette.ink_soft } else { palette.ink })
+                .text_color(if item.muted {
+                    palette.ink_soft
+                } else {
+                    palette.ink
+                })
                 .child(item.count.to_string()),
         )
         .child(
-            div().w(px(BAR)).h(px(4.)).bg(theme::with_alpha(palette.ink_soft, 40)).child(
-                div().w(px(fill)).h(px(4.)).bg(color).rounded(rs(2.)),
-            ),
+            div()
+                .w(px(BAR))
+                .h(px(4.))
+                .bg(theme::with_alpha(palette.ink_soft, 40))
+                .child(div().w(px(fill)).h(px(4.)).bg(color).rounded(rs(2.))),
         )
 }
 
@@ -878,15 +1133,11 @@ fn breakdown_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
 /// 类型分布块。
 fn kind_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
     let total = stats.live;
-    let mut block = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(card_title(
-            i18n::t(lang, "dist_kind"),
-            total.to_string(),
-            palette,
-        ));
+    let mut block = div().flex().flex_col().gap_1().child(card_title(
+        i18n::t(lang, "dist_kind"),
+        total.to_string(),
+        palette,
+    ));
     for (slot, kind) in Kind::all().iter().enumerate() {
         block = block.child(tally_row(
             Tally {
@@ -919,7 +1170,10 @@ fn storage_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
                 .child(stat_cell(
                     i18n::t(lang, "storage_db"),
                     maintenance::human_bytes(stats.db_bytes),
-                    Some(format!("+ {} WAL", maintenance::human_bytes(stats.wal_bytes))),
+                    Some(format!(
+                        "+ {} WAL",
+                        maintenance::human_bytes(stats.wal_bytes)
+                    )),
                     palette,
                 ))
                 .child(stat_cell(
@@ -974,15 +1228,11 @@ fn stat_cell(label: &str, value: String, sub: Option<String>, palette: Palette) 
 
 /// 应用来源分布块：前 8 + 「其它」；关掉来源采集时整块换一句话。
 fn source_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
-    let mut block = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(card_title(
-            i18n::t(lang, "dist_source"),
-            i18n::t(lang, "dist_source_top").to_string(),
-            palette,
-        ));
+    let mut block = div().flex().flex_col().gap_1().child(card_title(
+        i18n::t(lang, "dist_source"),
+        i18n::t(lang, "dist_source_top").to_string(),
+        palette,
+    ));
     if stats.sources.is_empty() && stats.sources_rest == 0 {
         return block.child(
             div()
@@ -1024,15 +1274,11 @@ fn source_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
 /// 分类分布块：各分类 + 「未分类」。
 fn category_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
     let total = stats.live;
-    let mut block = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(card_title(
-            i18n::t(lang, "dist_category"),
-            stats.categorized.to_string(),
-            palette,
-        ));
+    let mut block = div().flex().flex_col().gap_1().child(card_title(
+        i18n::t(lang, "dist_category"),
+        stats.categorized.to_string(),
+        palette,
+    ));
     for (name, count) in &stats.categories {
         block = block.child(tally_row(
             Tally {
@@ -1089,7 +1335,10 @@ fn memory_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
                 .child(stat_cell(
                     i18n::t(lang, "mem_cache"),
                     maintenance::human_bytes(stats.cache_bytes as u64),
-                    Some(format!("/ {}", maintenance::human_bytes(stats.cache_budget as u64))),
+                    Some(format!(
+                        "/ {}",
+                        maintenance::human_bytes(stats.cache_budget as u64)
+                    )),
                     palette,
                 ))
                 .child(stat_cell(
@@ -1101,29 +1350,34 @@ fn memory_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
         );
     if over {
         let over_by = stats.mem_working_set - maintenance::MEMORY_BUDGET;
-        block = block.child(
-            div()
-                .text_size(px(11.))
-                .text_color(palette.accent)
-                .child(match lang {
-                    Lang::Zh => format!(
-                        "工作集超出硬指标 {}（50 MB 是目标值，实际地板比它高）",
-                        maintenance::human_bytes(over_by)
-                    ),
-                    Lang::En => format!(
-                        "Working set is {} over the 50 MB target",
-                        maintenance::human_bytes(over_by)
-                    ),
-                }),
-        );
+        block = block.child(div().text_size(px(11.)).text_color(palette.accent).child(
+            match lang {
+                Lang::Zh => format!(
+                    "工作集超出硬指标 {}（50 MB 是目标值，实际地板比它高）",
+                    maintenance::human_bytes(over_by)
+                ),
+                Lang::En => format!(
+                    "Working set is {} over the 50 MB target",
+                    maintenance::human_bytes(over_by)
+                ),
+            },
+        ));
     }
     block
 }
 
 /// 操作行：左标题 + 说明（可多行），右控件。
-fn action_row(label: &str, body: impl IntoElement, control: impl IntoElement, palette: Palette) -> Div {
+fn action_row(
+    label: &str,
+    body: impl IntoElement,
+    control: impl IntoElement,
+    palette: Palette,
+) -> Div {
     settings_row(
-        div().flex().flex_col().gap_1()
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
             .child(div().text_sm().child(label.to_string()))
             .child(body),
         control,

@@ -11,6 +11,8 @@ pub mod category;
 pub mod item;
 pub mod source_app;
 pub mod stats;
+pub(super) mod sync;
+pub(crate) use sync::{ConflictPreview, incoming::ConflictChoice};
 
 #[cfg(test)]
 mod upgrade_tests;
@@ -27,7 +29,7 @@ const SCHEMA: &str = include_str!("schema.sql");
 const INDEX_MARKER: &str = "\n-- @indexes\n";
 
 /// 当前 schema 版本；升级脚本按这个值做分支。
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// 页缓存 16MB，计入 250MB 内存预算。
 const CACHE_KB: i64 = -16384;
@@ -36,6 +38,7 @@ const CACHE_KB: i64 = -16384;
 pub struct Db {
     /// 唯一连接；单写者模型，靠它顺序化所有写入。
     conn: Connection,
+    root: std::path::PathBuf,
 }
 
 impl Db {
@@ -67,10 +70,13 @@ impl Db {
 
         let (tables, indexes) = split_schema();
         conn.execute_batch(tables)?;
-        let mut db = Self { conn };
+        let mut db = Self { conn, root: path.parent().unwrap_or(Path::new("")).to_path_buf() };
         db.upgrade(path)?;
         // 索引放在补列之后建：老库的 idx_item_category 引用的是已被替换掉的列。
         let _ = db.conn.execute_batch(indexes);
+        db.conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_asset_content ON asset(sha256, kind, width);
+                               DROP INDEX IF EXISTS idx_asset_sha;")?;
+        sync::install(&db.conn, &db.root)?;
         db.init_meta()?;
         Ok(db)
     }

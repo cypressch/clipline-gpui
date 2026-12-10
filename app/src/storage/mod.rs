@@ -10,14 +10,115 @@ pub mod db;
 pub mod maintenance;
 pub mod model;
 pub mod repack;
+pub(crate) mod sync_activity;
+mod sync_batch;
+mod sync_cache;
+mod sync_crypto;
+mod sync_dav;
+mod sync_files;
+mod sync_lan;
+pub(crate) mod sync_lan_service;
+mod sync_object;
+mod sync_secret;
+mod sync_settings;
+pub(crate) mod sync_worker;
 pub mod timefmt;
 
 use std::path::{Path, PathBuf};
-use std::sync::{atomic, OnceLock};
+use std::sync::{OnceLock, atomic};
 
 use serde::{Deserialize, Serialize};
 
-/// 应用设置（当前只含 M1 需要的字段，后续按需扩展）。
+/// 本机同步偏好；账号、口令与密钥不放在 `settings.json`。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncSettings {
+    pub device_name: String,
+    pub lan_enabled: bool,
+    pub lan_auto_sync: bool,
+    pub lan_port: u16,
+    pub lan_discovery: bool,
+    pub webdav_available: bool,
+    /// 已开启 WebDAV 时，是否自动轮询。
+    pub webdav_enabled: bool,
+    pub chunk_kib: u16,
+    pub sync_allowed_settings: bool,
+    pub publish_attachments: bool,
+    pub publish_notes_categories: bool,
+    pub publish_pins_favorites: bool,
+    pub publish_source: bool,
+    pub publish_source_icons: bool,
+}
+
+/// 旧档位用于读取已有云端对象，以及保持 LAN 和日志协议不变。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncChunkSize {
+    Mb8,
+    Mb20,
+    Mb50,
+    Kib(u16),
+}
+
+impl SyncChunkSize {
+    pub const KIB_PER_MIB: u16 = 1024;
+    pub const DAV_MIB: std::ops::RangeInclusive<u16> = 1..=32;
+
+    pub fn dav_mib(kib: u16) -> u16 {
+        kib.div_ceil(Self::KIB_PER_MIB)
+            .clamp(*Self::DAV_MIB.start(), *Self::DAV_MIB.end())
+    }
+
+    pub(super) fn from_layout_kib(kib: u16) -> Option<Self> {
+        let mib = kib / Self::KIB_PER_MIB;
+        ((8..=Self::KIB_PER_MIB).contains(&kib)
+            || (Self::DAV_MIB.contains(&mib) && kib.is_multiple_of(Self::KIB_PER_MIB)))
+        .then_some(Self::Kib(kib))
+    }
+
+    pub fn custom(kib: u16) -> Self {
+        Self::Kib(Self::dav_mib(kib) * Self::KIB_PER_MIB)
+    }
+
+    pub fn wire_bytes(self) -> usize {
+        match self {
+            Self::Mb8 => 8_000_000,
+            Self::Mb20 => 20_000_000,
+            Self::Mb50 => 50_000_000,
+            Self::Kib(kib) => usize::from(kib) * 1024,
+        }
+    }
+
+    pub fn layout(self) -> String {
+        match self {
+            Self::Kib(kib) => format!("k{kib}"),
+            _ => (self.wire_bytes() / 1_000_000).to_string(),
+        }
+    }
+}
+
+impl Default for SyncSettings {
+    fn default() -> Self {
+        Self {
+            device_name: String::new(),
+            lan_enabled: false,
+            lan_auto_sync: false,
+            lan_port: 47821,
+            lan_discovery: true,
+            // 保留旧版手动收发和登记入口；自动轮询仍默认关闭。
+            webdav_available: true,
+            webdav_enabled: false,
+            chunk_kib: SyncChunkSize::KIB_PER_MIB,
+            sync_allowed_settings: true,
+            publish_attachments: true,
+            publish_notes_categories: true,
+            publish_pins_favorites: true,
+            publish_source: false,
+            publish_source_icons: false,
+        }
+    }
+}
+
+/// 应用设置。
 /// 新字段必须带默认值，保证旧文件能读。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -114,6 +215,7 @@ pub struct Settings {
     pub sound_startup_file: String,
     pub sound_copy_file: String,
     pub sound_paste_file: String,
+    pub sync: SyncSettings,
 }
 
 /// `clip_style` 的默认值：木夹（与设计稿定稿一致）。
@@ -169,17 +271,29 @@ impl Settings {
     }
 }
 
-fn quick_enabled() -> bool { true }
-fn quick_mode() -> String { "uniform".into() }
-fn quick_mods() -> u8 { 3 }
-fn quick_keys() -> [String; 9] { std::array::from_fn(|i| format!("Ctrl+Alt+{}", i + 1)) }
+fn quick_enabled() -> bool {
+    true
+}
+fn quick_mode() -> String {
+    "uniform".into()
+}
+fn quick_mods() -> u8 {
+    3
+}
+fn quick_keys() -> [String; 9] {
+    std::array::from_fn(|i| format!("Ctrl+Alt+{}", i + 1))
+}
 
 impl Settings {
     pub fn quick_bindings(&self) -> [String; 9] {
-        if self.quick_paste_mode == "custom" { return self.quick_keys.clone(); }
+        if self.quick_paste_mode == "custom" {
+            return self.quick_keys.clone();
+        }
         let mods = (self.quick_mods & 7).max(1);
         let prefix: String = [(1, "Ctrl+"), (2, "Alt+"), (4, "Shift+")]
-            .into_iter().filter_map(|(bit, name)| (mods & bit != 0).then_some(name)).collect();
+            .into_iter()
+            .filter_map(|(bit, name)| (mods & bit != 0).then_some(name))
+            .collect();
         std::array::from_fn(|i| format!("{prefix}{}", i + 1))
     }
 }
@@ -188,6 +302,7 @@ impl Default for Settings {
     /// 默认值：粉色主题、平滑滚动、保留 30 天、条数不限制、Ctrl+Alt+F9 呼出。
     fn default() -> Self {
         Self {
+            sync: SyncSettings::default(),
             theme: "pink".to_string(),
             accent: "theme".to_string(),
             scroll_mode: "smooth".to_string(),
@@ -326,7 +441,11 @@ pub fn data_dir_pointer_path() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
-        .or_else(|| std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)))
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(PathBuf::from))
+        })
         .unwrap_or_else(std::env::temp_dir);
     base.join("ClipLine").join("data-dir.txt")
 }
@@ -401,38 +520,134 @@ pub fn log_dir() -> PathBuf {
 /// 把数据目录骨架建出来（幂等，启动时调一次）。
 pub fn prepare_dirs() -> Result<(), String> {
     for dir in [data_dir(), images_dir(), icons_dir(), log_dir()] {
-        std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败（{}）：{e}", dir.display()))?;
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("创建目录失败（{}）：{e}", dir.display()))?;
     }
     Ok(())
 }
 
 /// 读取设置；文件不存在、内容损坏或字段缺失时回落到默认值并返回提示。
 pub fn load_settings() -> (Settings, Option<String>) {
-    let path = settings_path();
-    match std::fs::read_to_string(&path) {
+    read_settings_file()
+}
+
+fn read_settings_file() -> (Settings, Option<String>) {
+    match std::fs::read_to_string(settings_path()) {
         Ok(text) => match serde_json::from_str::<Settings>(&text) {
             Ok(settings) => {
                 cache_show_source(&settings);
                 cache_image_compress(&settings);
                 (settings, None)
             }
-            Err(err) => (Settings::default(), Some(format!("settings.json 解析失败：{err}"))),
+            Err(err) => (
+                Settings::default(),
+                Some(format!("settings.json 解析失败：{err}")),
+            ),
         },
         Err(_) => (Settings::default(), None),
     }
 }
 
-/// 保存设置；目录不存在时先创建，写入失败返回错误文本。
-pub fn save_settings(settings: &Settings) -> Result<(), String> {
+/// 启动时才应用对端设置，避免在编辑设置或注册热键中途换值。
+pub fn load_startup_settings() -> (Settings, Option<String>) {
+    db::with(|db| {
+        let (mut settings, warning) = read_settings_file();
+        if warning.is_some() {
+            return (settings, warning);
+        }
+        if let Err(err) = db
+            .set_attachment_scope(settings.sync.publish_attachments)
+            .and_then(|()| db.set_notes_scope(settings.sync.publish_notes_categories))
+            .and_then(|()| db.set_pins_scope(settings.sync.publish_pins_favorites))
+            .and_then(|()| db.set_source_scope(&settings.sync))
+        {
+            return (settings, Some(format!("读取同步范围失败：{err}")));
+        }
+        let before = settings.clone();
+        if !settings.sync.sync_allowed_settings {
+            return (settings, None);
+        }
+        if let Err(err) = db.overlay_sync_settings(&mut settings) {
+            return (before, Some(format!("读取同步设置失败：{err}")));
+        }
+        if sync_settings::Setting::snapshot(&before) != sync_settings::Setting::snapshot(&settings)
+            && let Err(err) = write_settings_file(&settings)
+        {
+            return (before, Some(err));
+        }
+        (settings, None)
+    })
+    .unwrap_or_else(read_settings_file)
+}
+
+fn write_settings_file(settings: &Settings) -> Result<(), String> {
+    use std::io::Write;
     let dir = data_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
-    let text = serde_json::to_string_pretty(settings).map_err(|e| format!("序列化设置失败：{e}"))?;
-    let result = std::fs::write(settings_path(), text).map_err(|e| format!("写入 settings.json 失败：{e}"));
+    let text = serde_json::to_vec_pretty(settings).map_err(|e| format!("序列化设置失败：{e}"))?;
+    let mut temp =
+        tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("创建设置临时文件失败：{e}"))?;
+    temp.write_all(&text)
+        .map_err(|e| format!("写入设置临时文件失败：{e}"))?;
+    temp.persist(settings_path())
+        .map_err(|e| format!("替换 settings.json 失败：{e}"))?;
+    Ok(())
+}
+
+/// 只记录相对本机已生效设置改动的字段，不把尚待重启的对端值回写成新版本。
+pub fn save_settings(settings: &Settings) -> Result<(), String> {
+    let result = db::with(|db| {
+        let (before, _) = read_settings_file();
+        if before.sync.sync_allowed_settings != settings.sync.sync_allowed_settings {
+            db.mark_settings_scope_boundary()
+                .map_err(|e| format!("保存同步范围失败：{e}"))?;
+        }
+        db.journal_settings(&before, settings, false)
+            .map_err(|e| format!("记录同步设置失败：{e}"))?;
+        if before.sync.publish_attachments != settings.sync.publish_attachments
+            || before.sync.publish_notes_categories != settings.sync.publish_notes_categories
+            || before.sync.publish_pins_favorites != settings.sync.publish_pins_favorites
+            || before.sync.publish_source != settings.sync.publish_source
+            || before.sync.publish_source_icons != settings.sync.publish_source_icons
+        {
+            db.save_publish_scope(&settings.sync, || write_settings_file(settings))
+        } else {
+            write_settings_file(settings)
+        }
+    })
+    .unwrap_or_else(|| write_settings_file(settings));
     if result.is_ok() {
         cache_show_source(settings);
         cache_image_compress(settings);
+        start_sync_workers(settings);
     }
     result
+}
+
+fn prepare_sync_journal(db: &mut db::Db) -> rusqlite::Result<()> {
+    let (settings, warning) = read_settings_file();
+    if warning.is_some() {
+        // 无法确认范围时不启用或重建同步日志。
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    db.set_source_scope(&settings.sync)?;
+    db.start_sync_journal()?;
+    db.journal_settings(&Settings::default(), &settings, true)
+}
+
+pub fn start_sync_workers(settings: &Settings) {
+    sync_lan_service::wake(
+        settings.sync.lan_enabled,
+        settings.sync.lan_port,
+        settings.sync.lan_auto_sync,
+    );
+    let size = SyncChunkSize::custom(settings.sync.chunk_kib);
+    sync_worker::wake(
+        settings.sync.webdav_available,
+        settings.sync.webdav_enabled,
+        size,
+    );
+    sync_cache::wake(size);
 }
 
 #[cfg(test)]
@@ -459,10 +674,17 @@ mod storage_tests {
     fn top_collapse_survives_settings_roundtrip() {
         let old: Settings = serde_json::from_str(r#"{"note_editor":"receipt"}"#).unwrap();
         assert!(!old.top_collapsed);
-        let saved = Settings { top_collapsed: true, ..old };
+        let saved = Settings {
+            top_collapsed: true,
+            ..old
+        };
         let json = serde_json::to_string(&saved).unwrap();
         assert!(!json.contains("note_editor"));
-        assert!(serde_json::from_str::<Settings>(&json).unwrap().top_collapsed);
+        assert!(
+            serde_json::from_str::<Settings>(&json)
+                .unwrap()
+                .top_collapsed
+        );
     }
 
     /// 上限钳制：0 是不限制（也是默认值）、太小抬到下限、太大压到上限、正常值原样。

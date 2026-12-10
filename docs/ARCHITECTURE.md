@@ -57,7 +57,7 @@ app/src/
 │   └── menu.rs          卡片右键菜单（方案 C：一叠便签 + 卡通回形针）、菜单几何与键盘
 ├── clipboard/           剪贴板域
 │   ├── mod.rs           监听、解析、去重/上限/保留期、落库、复制写回
-│   ├── source.rs        来源应用进程名 + 图标导出（内容寻址落盘）
+│   ├── source.rs        来源应用进程名 + 保留透明度的 PNG 图标（内容寻址落盘）
 │   ├── text.rs          全文缓存与按需读取、库内搜索、缩略图回填
 │   └── organize.rs      分类与备注的对外接口（P3）
 ├── storage/             数据与时间
@@ -70,10 +70,24 @@ app/src/
 │   │   ├── category.rs   分类增删改/排序/颜色 + 备注读写（P3）
 │   │   ├── asset.rs     图片/图标内容寻址落盘 + asset 元数据 + 换字节（重压）
 │   │   ├── stats.rs     数据概览统计、孤儿盘点、清空历史与重置清理
-│   │   └── schema.sql   建表脚本（6 张表 9 个索引，无外键）
+│   │   ├── sync.rs      同步数据层：设备、变更日志、游标、对象与分块、冲突、别名
+│   │   ├── sync/        同步入库与裁决（`incoming.rs`：写入事务、等价首版认领、冲突表）
+│   │   └── schema.sql   建表脚本（6 张表 9 个索引，无外键）+ sync.sql（10 张同步表）
 │   ├── compress.rs      入库重编码：档位判定 + WebP 编码 + 16bit/动图识别
 │   ├── repack.rs        存量重压后台任务（进度、取消、失败跳过）
 │   ├── maintenance.rs   数据管理：概览统计、失效扫描/清理、清空、重置、数据目录迁移
+│   ├── sync_crypto.rs   口令派生（Argon2id）→ 主密钥 → HKDF 三把钥匙、分块加解密
+│   ├── sync_secret.rs   同步口令与凭据（DPAPI 槽、`keyfile.json` 读写）
+│   ├── sync_object.rs   密文对象库与分块缓存（`sync/objects-v1`、`sync/files-v1`）
+│   ├── sync_cache.rs    可重建缓存的周期回收与换档回收
+│   ├── sync_batch.rs    变更批次组装：从日志按批取载荷、大小上限与顺序
+│   ├── sync_dav.rs      WebDAV：目录枚举、对象传输、条件创建、限流冷却、单通道锁 `RUN`
+│   ├── sync_worker.rs   WebDAV 后台轮询、手动推送单槽队列、退避与已确认进度
+│   ├── sync_lan.rs      LAN 协议：发现包、六位码握手、身份证明与信封格式
+│   ├── sync_lan_service.rs LAN 服务：监听、心跳 Ping、配对登记、整轮收发、正文副本队列
+│   ├── sync_files.rs    附件与图片对象的收发（先对象后引用）
+│   ├── sync_settings.rs 同步范围的逐字段白名单与裁决
+│   ├── sync_activity.rs 同步状态快照（阶段、进度、纸签到状态位，供 UI 只读取用）
 │   └── timefmt.rs       本地日期分组与时间文案
 ├── migrate/             旧数据迁移
 │   ├── mod.rs           Tauri 旧 schema 映射、三策略、来源汇总
@@ -94,6 +108,17 @@ app/src/
     ├── clock.rs         本地时钟：今天本地 00:00 的时间戳（按日期分段用）
     └── tray.rs          托盘图标与菜单
 ~~~
+
+### 数据同步的四层（2026-12-10）
+
+| 层 | 文件 | 职责 |
+|---|---|---|
+| 数据 | `storage/db/sync.rs`、`storage/db/sync/incoming.rs`、`storage/db/sync.sql` | 10 张 `sync_*` 表；入站事务、冲突表与等价首版认领 |
+| 密码与对象 | `sync_crypto.rs`、`sync_secret.rs`、`sync_object.rs`、`sync_cache.rs`、`sync_batch.rs` | 口令派生主密钥、HKDF 三把钥匙、分块加解密、密文对象库与缓存回收 |
+| 传输 | `sync_dav.rs`、`sync_worker.rs`、`sync_lan.rs`、`sync_lan_service.rs`、`sync_files.rs` | WebDAV 单通道轮次（`RUN`）与手动队列；LAN 发现、握手、心跳、整轮收发与正文副本 |
+| 状态与界面 | `sync_activity.rs`、`shell/settings/pages/sync.rs`、`line/menu.rs`、`line/multi.rs` | 只读状态快照（阶段、进度、纸签、队列位）；设置页两栏、右键二级菜单、晾衣绳两颗纸签 |
+
+同步全程只读 UI 侧快照，不在渲染里查库；协议与裁决口径见 [`docs/design/sync.md`](design/sync.md)。
 
 ## 2. 分层与依赖方向
 

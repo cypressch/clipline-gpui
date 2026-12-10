@@ -1,0 +1,317 @@
+//! 本次运行的同步快照；不收集同步载荷。LAN 设备列表来自本机配对记录。
+
+use std::{
+    collections::VecDeque,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+};
+
+const HISTORY: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Transport {
+    Lan,
+    Dav,
+}
+
+impl Transport {
+    fn slot(self) -> usize {
+        match self {
+            Self::Lan => 0,
+            Self::Dav => 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Phase {
+    Connect,
+    Push,
+    Pull,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Progress {
+    pub transport: Transport,
+    pub phase: Phase,
+    pub sent: usize,
+    pub received: usize,
+    // 当前对象已校验块数，不等于已确认批次。
+    pub chunks: Option<(u64, u64)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub progress: Progress,
+    pub finished_at: i64,
+    pub outcome: Outcome,
+    pub failure: Option<Failure>,
+}
+
+/// 只保留静态说明和 HTTP 数字，不携带服务器响应或本机数据。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Failure {
+    pub stage: (&'static str, &'static str),
+    pub reason: (&'static str, &'static str),
+    pub http: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Complete,
+    Incomplete,
+    Paused,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DavBadge {
+    pub last_sync: i64,
+    pub retry: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ManualDav {
+    Queued,
+    Sending,
+    Uploaded,
+    Failed,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Snapshot {
+    pub active: [Option<Progress>; 2],
+    pub paused: [bool; 2],
+    pub recent: VecDeque<Entry>,
+    pub received_revision: u64,
+    pub dav_badge: Option<DavBadge>,
+    pub manual_dav: Option<(u64, ManualDav)>,
+    pub lan_peers: Option<std::sync::Arc<[super::sync_lan_service::Peer]>>,
+}
+
+static ACTIVITY: Mutex<Snapshot> = Mutex::new(Snapshot {
+    active: [None; 2],
+    paused: [false; 2],
+    recent: VecDeque::new(),
+    received_revision: 0,
+    dav_badge: None,
+    manual_dav: None,
+    lan_peers: None,
+});
+
+pub(super) fn set_lan_peers(peers: Vec<super::sync_lan_service::Peer>) {
+    let mut activity = ACTIVITY.lock().unwrap();
+    if activity.lan_peers.as_deref() != Some(peers.as_slice()) {
+        activity.lan_peers = Some(peers.into());
+    }
+}
+
+pub(super) fn set_dav_badge(state: Option<DavBadge>) {
+    ACTIVITY.lock().unwrap().dav_badge = state;
+}
+
+pub(super) fn set_manual_dav(id: u64, state: ManualDav) {
+    ACTIVITY.lock().unwrap().manual_dav = Some((id, state));
+}
+
+pub(crate) fn snapshot() -> Snapshot {
+    ACTIVITY.lock().unwrap().clone()
+}
+
+pub(crate) fn set_paused(transport: Transport, paused: bool) {
+    ACTIVITY.lock().unwrap().paused[transport.slot()] = paused;
+    if !paused {
+        match transport {
+            Transport::Dav => super::sync_worker::nudge(),
+            Transport::Lan => super::sync_lan_service::nudge(),
+        }
+    }
+}
+
+pub(super) fn is_paused(transport: Transport) -> bool {
+    ACTIVITY.lock().unwrap().is_paused(transport)
+}
+
+impl Snapshot {
+    pub fn active_for(&self, transport: Transport) -> Option<Progress> {
+        self.active[transport.slot()]
+    }
+
+    pub fn is_paused(&self, transport: Transport) -> bool {
+        self.paused[transport.slot()]
+    }
+
+    pub fn has_activity(&self, transport: Transport) -> bool {
+        self.active[transport.slot()].is_some()
+            || self
+                .recent
+                .iter()
+                .any(|entry| entry.progress.transport == transport)
+    }
+
+    fn finish(
+        &mut self,
+        transport: Transport,
+        finished_at: i64,
+        outcome: Outcome,
+        failure: Option<Failure>,
+    ) {
+        let Some(progress) = self.active[transport.slot()].take() else {
+            return;
+        };
+        // 空轮次只记录首次成功或失败后的恢复，避免例行轮询挤掉历史。
+        if outcome == Outcome::Complete
+            && progress.sent == 0
+            && progress.received == 0
+            && self
+                .recent
+                .iter()
+                .find(|entry| entry.progress.transport == transport)
+                .is_some_and(|entry| entry.outcome == Outcome::Complete)
+        {
+            return;
+        }
+        self.recent.truncate(HISTORY - 1);
+        self.recent.push_front(Entry {
+            progress,
+            finished_at,
+            outcome,
+            failure,
+        });
+    }
+}
+
+/// 生命周期由传输方的串行锁约束；错误提前返回也会清除忙碌状态。
+pub(super) struct Round(Transport, AtomicBool);
+
+impl Round {
+    pub fn begin(transport: Transport) -> Self {
+        ACTIVITY.lock().unwrap().active[transport.slot()] = Some(Progress {
+            transport,
+            phase: Phase::Connect,
+            sent: 0,
+            received: 0,
+            chunks: None,
+        });
+        Self(transport, AtomicBool::new(false))
+    }
+
+    // 只在开始新一批前检查，不打断已开始的提交和确认。
+    pub fn stop_requested(&self) -> bool {
+        if is_paused(self.0) {
+            self.1.store(true, Relaxed);
+        }
+        self.stopped()
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.1.load(Relaxed)
+    }
+
+    pub fn phase(&self, phase: Phase) {
+        if let Some(progress) = &mut ACTIVITY.lock().unwrap().active[self.0.slot()] {
+            progress.phase = phase;
+        }
+    }
+
+    pub fn chunks(&self, chunks: Option<(u64, u64)>) {
+        if let Some(progress) = &mut ACTIVITY.lock().unwrap().active[self.0.slot()] {
+            progress.chunks = chunks;
+        }
+    }
+
+    pub fn committed(&self, phase: Phase) {
+        let mut state = ACTIVITY.lock().unwrap();
+        if let Some(progress) = &mut state.active[self.0.slot()] {
+            match phase {
+                Phase::Push => progress.sent += 1,
+                Phase::Pull => {
+                    progress.received += 1;
+                    state.received_revision = state.received_revision.wrapping_add(1);
+                }
+                Phase::Connect => {}
+            }
+        }
+    }
+
+    pub fn complete(self) {
+        ACTIVITY
+            .lock()
+            .unwrap()
+            .finish(self.0, super::db::now_ms(), Outcome::Complete, None);
+    }
+
+    pub fn fail(&self, failure: Failure) {
+        ACTIVITY.lock().unwrap().finish(
+            self.0,
+            super::db::now_ms(),
+            Outcome::Incomplete,
+            Some(failure),
+        );
+    }
+}
+
+impl Drop for Round {
+    fn drop(&mut self) {
+        let outcome = if self.stopped() {
+            Outcome::Paused
+        } else {
+            Outcome::Incomplete
+        };
+        ACTIVITY
+            .lock()
+            .unwrap()
+            .finish(self.0, super::db::now_ms(), outcome, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounds_are_independent_and_history_keeps_only_newest_entries() {
+        let lan = Round::begin(Transport::Lan);
+        lan.phase(Phase::Pull);
+        lan.committed(Phase::Pull);
+        for _ in 0..=HISTORY {
+            let dav = Round::begin(Transport::Dav);
+            dav.committed(Phase::Push);
+            dav.complete();
+        }
+        let recent = snapshot().recent;
+        Round::begin(Transport::Dav).complete();
+        assert_eq!(snapshot().recent, recent);
+        assert_eq!(snapshot().recent.len(), HISTORY);
+        assert_eq!(
+            snapshot().active[Transport::Lan.slot()].unwrap().received,
+            1
+        );
+        drop(lan);
+        let state = snapshot();
+        assert_eq!(state.active, [None; 2]);
+        assert_eq!(state.received_revision, 1);
+        assert_eq!(state.recent[0].progress.transport, Transport::Lan);
+        assert_eq!(state.recent[0].outcome, Outcome::Incomplete);
+        assert!(
+            state
+                .recent
+                .iter()
+                .skip(1)
+                .all(|entry| entry.outcome == Outcome::Complete)
+        );
+
+        let lan = Round::begin(Transport::Lan);
+        lan.committed(Phase::Push);
+        set_paused(Transport::Lan, true);
+        assert!(!is_paused(Transport::Dav));
+        assert!(lan.stop_requested());
+        set_paused(Transport::Lan, false);
+        assert!(lan.stop_requested()); // 恢复后新开一轮，不复用正在退出的连接。
+        drop(lan);
+        assert_eq!(snapshot().recent[0].outcome, Outcome::Paused);
+        assert_eq!(snapshot().recent[0].progress.sent, 1);
+        assert!(!Round::begin(Transport::Lan).stop_requested());
+    }
+}

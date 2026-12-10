@@ -11,9 +11,17 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 svgtypes = "0.16"
 # 数据层：SQLite 自带源码编译，不受系统 sqlite 影响
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled", "functions"] }
 # 图片/图标按内容寻址落盘，需要内容指纹
 sha2 = "0.10"
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+spake2 = "0.4"
+getrandom = "0.4"
+zeroize = "1"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
 semver = "1"
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
@@ -24,6 +32,10 @@ raw-window-handle = "0.6"
 async-channel = "2"
 rodio = { version = "0.21", default-features = false, features = ["playback", "wav", "vorbis", "flac"] }
 url = "2"
+roxmltree = "0.21"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"] }
 # 与 windows 0.62 配套；#[implement] 宏生成代码会直接引用 ::windows_core
 windows-core = "0.62"
 windows = { version = "0.62", features = [
@@ -37,7 +49,7 @@ windows = { version = "0.62", features = [
   "Win32_System_SystemServices",
   "Win32_System_SystemInformation",
   "Win32_UI_Shell",
-  "Win32_Networking_WinHttp",
+  "Win32_Security_Cryptography",
   "Win32_System_Threading",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_System_DataExchange",

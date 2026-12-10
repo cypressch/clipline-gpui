@@ -48,6 +48,7 @@ use crate::storage::timefmt;
 /// 绳子与卡片的主视图。
 pub struct LineView {
     frames: crate::motion::FrameClock,
+    sync_badges: multi::SyncBadges,
     /// 当前主题调色板。
     palette: Palette,
     /// 本次按下是否落在卡片/按钮上；是的话不触发「点空白关闭」。
@@ -128,6 +129,10 @@ pub struct LineView {
     menu: Option<CardMenu>,
     /// 右键菜单的命中范围，用来判断这次点击是不是点在菜单里。
     menu_bounds: Option<Bounds<Pixels>>,
+    sync_targets: Vec<crate::storage::sync_lan_service::Peer>,
+    sync_scroll: ScrollHandle,
+    sync_menu_activity: Option<menu::SyncMenuActivity>,
+    sync_menu_dav_registered: bool,
     /// 正在编辑的卡片 id（双击文字卡进入）。
     editing: Option<u64>,
     /// 编辑浮层的多行输入状态。
@@ -294,6 +299,7 @@ impl LineView {
         let sub = cx.observe_global::<app_state::AppState>(|this, cx| {
             let state = app_state::read(cx);
             this.palette = crate::shell::theme::palette_with_accent(state.theme, &state.settings.accent);
+            this.refresh_sync_badges(cx);
             cx.notify();
         });
         let items = clipboard::store().lock().unwrap().clone();
@@ -416,7 +422,9 @@ impl LineView {
                             // 无边框预览卡是独立窗口，比菜单/纸卡都上：先关它。
                             crate::preview::close();
                         } else if view.menu.is_some() {
-                            view.close_menu(cx);
+                            if !view.close_sync_menu(cx) {
+                                view.close_menu(cx);
+                            }
                         } else if view.note_target.is_some() {
                             // 备注输入条开着：Esc 只收输入条，不能把整根绳子收起来
                             // （用户 2026-11-26：按 Esc 把晾衣绳关了）。
@@ -498,13 +506,18 @@ impl LineView {
                     continue;
                 }
                 let updated = this.update(cx, |view, cx| {
+                    view.refresh_sync_badges(cx);
+                    view.refresh_sync_menu(cx);
                     let snapshot = clipboard::store().lock().unwrap().clone();
                     // 图片卡正文恒空、指纹恒同，换过落盘文件只能靠代数发现。
                     let epoch = clipboard::asset_epoch();
                     let changed = snapshot.len() != view.items.len()
                         || epoch != view.asset_epoch
                         || snapshot.iter().zip(&view.items).any(|(a, b)|
-                            (a.id, a.content_hash, a.topped_at, a.ts) != (b.id, b.content_hash, b.topped_at, b.ts));
+                            (a.id, a.content_hash, a.topped_at, a.ts, a.sync_conflict, a.dav_synced)
+                                != (b.id, b.content_hash, b.topped_at, b.ts, b.sync_conflict, b.dav_synced)
+                                || a.image_path != b.image_path || a.thumb_path != b.thumb_path
+                                || a.files != b.files || a.pending_files != b.pending_files);
                     view.asset_epoch = epoch;
                     if changed {
                         // 最前面换了 id 说明来了新卡片，触发落绳动画。
@@ -536,6 +549,7 @@ impl LineView {
         .detach();
         Self {
             frames: Default::default(),
+            sync_badges: multi::SyncBadges::current(cx),
             palette: crate::shell::theme::palette_with_accent(
                 theme,
                 &app_state::read(cx).settings.accent,
@@ -585,6 +599,10 @@ impl LineView {
             preview_closing: None,
             menu: None,
             menu_bounds: None,
+            sync_targets: Vec::new(),
+            sync_scroll: ScrollHandle::new(),
+            sync_menu_activity: None,
+            sync_menu_dav_registered: false,
             editing: None,
             editor,
             editor_at: None,
@@ -965,6 +983,7 @@ impl LineView {
             }
             MenuAction::Top => self.change_top(&[id], item.topped_at.is_none(), false, cx),
             MenuAction::TopExpand | MenuAction::TopClear | MenuAction::Multi(_) => {},
+            MenuAction::Sync => { self.open_sync_menu(cx); return; }
             MenuAction::Edit => self.begin_edit_full(id, window, cx),
             MenuAction::Note => self.open_note(id, window, cx),
             // 删备注：清空正文（clear_note），内存里同步成 None，弹一条 1.2s 提示。
@@ -1043,6 +1062,7 @@ impl LineView {
                 let full = clipboard::full_text(item.id).unwrap_or_else(|| item.text.clone());
                 clipboard::copy_text(&full)
             }
+            clipboard::Kind::File if item.pending_files > 0 => Err("本机缺少文件，无法复制整张卡片".into()),
             clipboard::Kind::File if item.files.is_empty() => Err("文件列表为空".into()),
             clipboard::Kind::File => clipboard::copy_files(&item.files),
             clipboard::Kind::Image => item

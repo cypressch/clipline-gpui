@@ -20,6 +20,8 @@ use crate::shell::autostart;
 use crate::shell::i18n::{self, Lang};
 use crate::storage;
 
+pub(crate) use pages::sync::{SyncTab, device_glyph, device_icon};
+
 /// 设置页标识。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -34,13 +36,14 @@ enum Page {
     Look,
     /// 数据管理。
     Data,
+    Sync,
     About,
 }
 
 impl Page {
     /// 左侧栏展示的全部页面。
-    fn all() -> [Page; 7] {
-        [Page::General, Page::Look, Page::Invoke, Page::Clipboard, Page::Notify, Page::Data, Page::About]
+    fn all() -> [Page; 8] {
+        [Page::General, Page::Look, Page::Invoke, Page::Clipboard, Page::Notify, Page::Data, Page::Sync, Page::About]
     }
 
     /// 页面的本地化名称。
@@ -52,6 +55,7 @@ impl Page {
             Page::Notify => i18n::t(lang, "nt_page"),
             Page::Look => i18n::t(lang, "look"),
             Page::Data => i18n::t(lang, "data"),
+            Page::Sync => match lang { Lang::Zh => "数据同步", Lang::En => "Data sync" },
             Page::About => i18n::t(lang, "about"),
         }
     }
@@ -98,6 +102,7 @@ pub struct SettingsView {
     repack_watching: bool,
     /// 数据管理页的状态（概览、保留规则、旧版数据、危险动作）。
     data: pages::data::DataPage,
+    sync: pages::sync::SyncPage,
     sound_files: pages::notify::SoundFiles,
     /// 鼠标正悬在哪颗交通点上（决定画不画 ✕ / − / +）。
     hovered_dot: Option<TrafficDot>,
@@ -154,6 +159,7 @@ impl SettingsView {
             restore_frame: None,
             repack_watching: false,
             data: pages::data::DataPage::default(),
+            sync: pages::sync::SyncPage::default(),
             sound_files: pages::notify::SoundFiles::default(),
             hovered_dot: None,
         }
@@ -277,6 +283,7 @@ impl SettingsView {
         let live = &app_state::read(cx).settings;
         // 设置窗口的取消只撤销该窗口能改动的项目。
         snapshot.top_collapsed = live.top_collapsed;
+        snapshot.sync = live.sync.clone();
         snapshot.update_check = live.update_check;
         snapshot.update_last_check = live.update_last_check;
         snapshot.update_skipped = live.update_skipped.clone();
@@ -359,12 +366,47 @@ impl SettingsView {
 /// 还原出来，而不是再开一个新的；否则每点一次就多一个设置窗，各自持一份没保存的修改。
 static SETTINGS_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
-/// 打开设置窗口：独立面板，居中、置顶、无系统标题栏（自绘 Mac 交通灯）。
+// 弱引用不延长设置窗寿命，也能更新已打开或最小化的那一扇。
+struct SettingsInstance(WeakEntity<SettingsView>);
+impl Global for SettingsInstance {}
+
 pub fn open(cx: &mut App) {
+    open_at(cx, None, false);
+}
+
+pub(crate) fn open_sync(cx: &mut App, tab: SyncTab) {
+    open_at(cx, Some(tab), false);
+}
+
+pub(crate) fn open_sync_pairing(cx: &mut App) {
+    open_at(cx, Some(SyncTab::Lan), true);
+}
+
+fn select_sync(view: &mut SettingsView, tab: SyncTab, pairing: bool, cx: &mut Context<SettingsView>) {
+    view.page = Page::Sync;
+    view.font_menu_open = false;
+    view.capturing = false;
+    view.quick_capture = None;
+    view.sync.show_tab(tab);
+    if pairing {
+        view.start_lan_pairing(i18n::resolve(&app_state::read(cx).settings.lang), cx);
+    }
+}
+
+/// 打开设置窗口：独立面板，居中、置顶、无系统标题栏（自绘 Mac 交通灯）。
+fn open_at(cx: &mut App, tab: Option<SyncTab>, pairing: bool) {
     // 已经有一扇活着（可能被最小化了）：还原置前，不再开第二个。
     let existing = SETTINGS_HWND.load(std::sync::atomic::Ordering::Relaxed);
     if existing != 0 {
         if crate::platform::win_frame::restore_window(existing).is_ok() {
+            if let Some(tab) = tab
+                && let Some(view) = cx.try_global::<SettingsInstance>().and_then(|entry| entry.0.upgrade())
+            {
+                view.update(cx, |view, cx| {
+                    select_sync(view, tab, pairing, cx);
+                    cx.notify();
+                });
+            }
             return;
         }
         // 窗口已经被红点关掉了，句柄作废，按新开处理。
@@ -393,7 +435,13 @@ pub fn open(cx: &mut App) {
     let result = cx.open_window(options, |window, cx| {
         let view = cx.new(|cx| SettingsView::new(window, cx));
         // 订阅全局设置，改语言/主题后立刻重绘。
-        view.update(cx, |this, cx| this.watch(cx));
+        cx.set_global(SettingsInstance(view.downgrade()));
+        view.update(cx, |this, cx| {
+            if let Some(tab) = tab {
+                select_sync(this, tab, pairing, cx);
+            }
+            this.watch(cx);
+        });
         // 默认主题底色会填满透明窗的四角，面板自己负责背景。
         cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
     });

@@ -127,12 +127,13 @@
     border-radius: 10px 10px 0 0;
   }
   /* B：左上角牛皮标签（占一行） */
-  .card.style-b { padding-top: 36px; }
+  .card.style-b { padding-top: 30px; overflow: visible; }
   .card.style-b .text { -webkit-line-clamp: 3; }
+  .card.style-b.webdav .tag { top: -22px; }
   .card.style-b .tag {
-    position: absolute; left: 10px; top: 10px; height: 18px; padding: 0 7px 0 6px;
+    position: absolute; left: 8px; top: 7px; height: 18px; padding: 0 6px;
     display: inline-flex; align-items: center; gap: 4px; border-radius: 4px;
-    font-size: 10px; font-weight: 600; letter-spacing: .2px; max-width: 130px;
+    font-size: 9px; font-weight: 600; letter-spacing: .2px; max-width: 70px;
     white-space: nowrap; overflow: hidden;
   }
   .card.style-b .tag .dot { width: 5px; height: 5px; border-radius: 50%; }
@@ -438,7 +439,7 @@
         <p class="text">下周迭代计划：先修导入、再补分类管理，最后统一空状态文案</p>
         <span class="src">记事本</span>
       </div>
-      <div class="card style-b">
+      <div class="card style-b webdav">
         <span class="peg-slot"><span class="clip clip--wood"><span class="seam"></span><span class="spring"></span><span class="groove"></span><span class="hl"></span><span class="split"></span></span></span>
         <span class="no">2</span>
         <span class="tag" style="background:rgba(192,138,46,.14);color:#8A5F16"><span class="dot" style="background:#C08A2E"></span>宝藏链接</span>
@@ -488,8 +489,8 @@
         </tr>
         <tr>
           <td><b>B 左上角牛皮标签</b><br><span class="badge-alt">备选</span></td>
-          <td class="n">18 高圆角小标签：5px 色点 + 10px 分类名，底色 = 分类色 14%</td>
-          <td>正文从 4 行降到 3 行（内容区下移 22）；长分类名要截断（max 130）</td>
+          <td class="n">18 高；WebDAV 开启时在纸外（top −22），关闭时在纸内（top 7）</td>
+          <td>纸外标签避开中央夹子，纸内左上角留给同步图标；长分类名截断</td>
           <td>唯一能直接读到分类名的方案；适合分类不多的用户</td>
         </tr>
         <tr>
@@ -502,7 +503,7 @@
     </table>
 
     <div class="rules">
-      <div class="rule"><i></i><span><b>三套只动「卡片画什么」，不动布局</b>：A 是 3px 覆盖层、B 是内容区 padding 14→36、C 是背景与描边；同一个 <code>peg_element</code>、同一套 hover/拖拽逻辑。</span></div>
+      <div class="rule"><i></i><span><b>三套只动「卡片画什么」，不动布局</b>：A 是 3px 覆盖层、B 按 WebDAV 开关切换纸内、纸外位置、C 是背景与描边；同一个 <code>peg_element</code>、同一套 hover/拖拽逻辑。</span></div>
       <div class="rule"><i></i><span><b>A 的色带要跟夹子同层序</b>：色带画在纸面之上、夹子之下（夹子仍压在纸顶），否则夹子会被色带切一半。</span></div>
       <div class="rule"><i></i><span><b>分类色在 150% DPI 下 3px = 4.5 物理 px</b>，够粗；<b>不要</b>为了醒目加到 4px 以上，会抢夹子的位置。</span></div>
       <div class="rule"><i></i><span><b>「未分类」不画任何标记</b>：不设灰色带、不设灰标签，避免满屏灰条。</span></div>

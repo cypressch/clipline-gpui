@@ -512,10 +512,11 @@ fn items_footprint(items: &[ClipItem]) -> usize {
 }
 
 
-/// 迁移导入 / 外部改动后重新从库装载内存列表；界面线程调用即可。
+/// 迁移导入 / 外部改动后重新从库装载内存列表。
 pub fn reload_from_disk() {
-    let loaded = load_items();
-    *store().lock().unwrap() = loaded;
+    // 与剪贴板写入同为列表锁 → 数据库锁，防止旧快照盖掉刚入库的卡片。
+    let mut list = store().lock().unwrap();
+    *list = load_items();
 }
 
 /// 读取文件列表（CF_HDROP）；没有文件时返回 None。
@@ -1142,6 +1143,7 @@ pub fn toggle_pin(id: u64) -> bool {
         }
     }
     db::with(|db| db.set_pinned(&[id], pinned));
+    reload_from_disk();
     if pinned { crate::notify::count(crate::notify::Class::Result, "nt_pinned", 1); }
     else { crate::notify::notice(crate::notify::Class::Result, "nt_unpinned", ""); }
     pinned
@@ -1153,7 +1155,10 @@ pub fn toggle_pin(id: u64) -> bool {
 pub fn update_text(id: u64, text: &str) -> Option<ClipItem> {
     let mut list = store().lock().unwrap();
     let item = list.iter_mut().find(|item| item.id == id)?;
-    db::with(|db| db.update_text(id, text))?.map_err(|err| eprintln!("保存正文失败：{err}")).ok()?;
+    let changed = db::with(|db| db.update_text(id, text))?.map_err(|err| eprintln!("保存正文失败：{err}")).ok()?;
+    if changed != 0 {
+        item.dav_synced = false;
+    }
     cache_text(id, text);
     item.text = preview_text(text);
     item.content_hash = crate::storage::model::content_hash(item.kind, text);

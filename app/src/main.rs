@@ -130,7 +130,7 @@ fn run_app() {
         // 初始化 Kit 各层（主题、组件、资源）。
         init(cx);
         // 读取设置（首次运行会写入默认 settings.json）。
-        let (settings, warning) = storage::load_settings();
+        let (settings, warning) = storage::load_startup_settings();
         if let Some(warning) = warning {
             eprintln!("设置读取警告：{warning}");
         }
@@ -186,6 +186,7 @@ fn run_app() {
         // 托盘图标：左键显示/隐藏绳子，右键菜单可开设置或退出。
         tray::install("ClipLine");
         notify::startup();
+        storage::start_sync_workers(&settings);
         // P-05：首次发现旧版数据时弹迁移提示；关掉启动检测或选过「不再提示」就不弹。
         // 放在窗口对齐之后：对齐会把绳子窗口重新提到 topmost，提示窗必须最后打开才能在上面。
         if settings.detect_legacy && migrate::has_pending() && !migrate::prompt_skipped() {

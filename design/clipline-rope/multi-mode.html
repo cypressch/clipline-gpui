@@ -79,6 +79,9 @@
   .card .selbar { position: absolute; left: 8px; right: 8px; top: 3px; height: 4px; background: var(--primary); border-radius: 999px; display: none; }
   .stage.multi .card:hover .hole { opacity: 1; }
   .stage.multi .card.on .selcheck { display: flex; }
+  .dav-status { display: none; }
+  .stage.multi .dav-status { position: absolute; left: 8px; top: 7px; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px; background: #fff; color: var(--primary); pointer-events: none; }
+  .stage.multi .card:has(.dav-status) .body { padding-top: 30px; }
   .stage.multi .card.on .selbar { display: block; }
   .stage.multi .card.on .num { display: none; }
   /* 1–9：右上角序号升格成键帽（白面 + 下沿 2px 键程 + 等宽数字），10+ 仍是上面的 .num */
@@ -149,6 +152,35 @@
   .demo-bar { display: flex; gap: 8px; align-items: center; margin: 10px 0 0; font-size: 11px; color: var(--muted); }
   .demo-bar button { height: 24px; padding: 0 10px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font-size: 11px; cursor: pointer; }
   .demo-bar button.on { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+
+  /* ── 左上同步标识 ───────────────────── */
+  .badge-strip { position: relative; width: 1200px; height: 92px; margin: 0 auto; background: var(--bg-warm); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-soft); }
+  .badge-strip .rope-lite { position: absolute; left: 0; top: 56px; width: 100%; height: 1px; background: linear-gradient(90deg, transparent, rgba(172,158,157,.6) 10%, rgba(172,158,157,.6) 90%, transparent); }
+  .bootbar { position: absolute; left: 12px; top: 14px; display: flex; align-items: center; gap: 4px; z-index: 9; }
+  .sync-badge { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; background: rgba(255,255,255,.94); border: 1px solid var(--line); border-radius: var(--r-pill); box-shadow: var(--shadow-soft); font-size: 11px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+  .sync-badge:hover, .sync-badge:focus-visible { border-color: var(--rope); background: #fff; outline: none; }
+  .sync-badge .ic { width: 12px; display: grid; place-items: center; color: var(--rope); font-size: 11px; }
+  .sync-badge.online .ic { color: var(--primary); }
+  .sync-badge .cnt { font-family: var(--mono); font-size: 10.5px; }
+  .sync-badge .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--rope); }
+  .sync-badge.online .dot { background: var(--green); box-shadow: 0 0 0 2px rgba(74,124,89,.16); }
+  .sync-badge.busy .dot { background: var(--amber); box-shadow: 0 0 0 2px rgba(192,138,46,.18); animation: badgePulse 1.6s ease-in-out infinite; }
+  .sync-badge.idle { color: var(--muted); background: rgba(255,255,255,.82); }
+  @keyframes badgePulse { 0%, 100% { opacity: 1; } 50% { opacity: .42; } }
+  .avatars { display: flex; align-items: center; }
+  .avatars i { width: 16px; height: 16px; margin-left: -5px; border-radius: 5px; display: grid; place-items: center; background: #F3F0EE; border: 1px solid #fff; color: var(--ink-2); }
+  .avatars i:first-child { margin-left: 0; }
+  .avatars i.off { color: var(--muted); opacity: .55; }
+  .avatars .more { margin-left: 2px; font-family: var(--mono); font-size: 9px; color: var(--muted); }
+  .badge-pop { position: absolute; left: -4px; top: 30px; width: 224px; padding: 6px 0; background: #FFFDF8; border: 1px solid var(--line); border-radius: var(--r-sm); box-shadow: var(--shadow-float); z-index: 12; }
+  .badge-pop .h { padding: 2px 10px 6px; font-size: 10px; letter-spacing: .04em; color: var(--muted); }
+  .badge-pop .r { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px; font-size: 11.5px; color: var(--ink-2); }
+  .badge-pop .r .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--rope); flex: 0 0 auto; }
+  .badge-pop .r .dot.on { background: var(--green); }
+  .badge-pop .r .st { margin-left: auto; font-size: 10px; color: var(--muted); white-space: nowrap; }
+  .badge-pop .f { margin-top: 4px; padding: 6px 10px 2px; border-top: 1px dashed rgba(206,194,192,.9); font-size: 10.5px; color: var(--muted); }
+  .cap-note { font-size: 11px; color: var(--muted); }
 
   /* ── 菜单 ───────────────────────────── */
   .menus { display: flex; gap: 40px; align-items: flex-start; margin-top: 12px; }
@@ -277,6 +309,7 @@
       <span class="ambers"></span>
       <div class="clip"></div>
       <span class="selbar"></span><span class="selcheck">✓</span>
+      <span class="dav-status" role="img" aria-label="WebDAV 已同步"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12H4C0 12 0 6 4 6C5 1 10 1 11 5C16 5 16 12 12 12M5.5 9.5l2 2L11 8"/></svg></span>
       <div class="body">钉住的构建命令<br>和端口说明，别被新<br>复制的内容挤走。</div>
       <div class="capnum">1</div>
       <div class="src"><i></i>Code</div>
@@ -549,7 +582,115 @@
 </section>
 
 <section>
-  <h2 class="sec">5 · 数值与交接</h2>
+  <h2 class="sec" id="sync-badges">5 · 左上角同步标识 <em>多选旁边</em></h2>
+  <p class="sub">
+    两种传输各一颗纸签：多选时接在「展开／收起」后，平时紧跟「多选」。关掉通道或不满足下表条件时，纸签消失且不占位。
+    和左上三件套一样按窗宽换形态：<b>窗宽 &lt; 1460 走图标态</b>（字形 + 数量），宽窗才展开成文字 + 头像。
+    悬停 150ms 出对方设备清单，点一下跳到「设置 → 数据同步」的对应标签页。
+  </p>
+
+  <div class="badge-strip" style="height:236px">
+    <span class="rope-lite"></span>
+    <div class="bootbar">
+      <div class="top-capsule">
+        <svg class="pinicon" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.6h5.6L8 4.6l1.9 1.9H2.1L4 4.6z" fill="#C08A2E"/><rect x="5.4" y="6.6" width="1.2" height="4.2" rx=".6" fill="#C08A2E"/></svg>
+        已置顶 2 <span class="dotline"></span> 收起 ▴
+      </div>
+      <div class="btn-multi on"><span class="box"></span><span>多选</span></div>
+      <div class="btn-fold2"><span>展开</span><span class="chev">▾</span></div>
+
+      <div class="sync-badge online" id="lanBadge" tabindex="0">
+        <span class="ic">⇄</span><span class="cnt">2</span><span class="dot"></span>
+        <div class="badge-pop">
+          <div class="h">局域网 · 2 台已配对</div>
+          <div class="r">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 19h20"/></svg>
+            备用笔记本<span class="dot on"></span><span class="st">在线 · 4 分钟前</span>
+          </div>
+          <div class="r">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg>
+            平板备用机<span class="dot"></span><span class="st">离线 2 天</span>
+          </div>
+          <div class="f">点一下打开「局域网同步」标签页</div>
+        </div>
+      </div>
+
+      <div class="sync-badge online">
+        <span class="ic">☁</span><span class="dot"></span>
+      </div>
+    </div>
+  </div>
+  <div class="stage-cap"><span>窄窗图标态：<code>⇄ 2</code> + <code>☁</code> 两颗合计 ≈ 96px，加上三件套仍不撞中间的日期胶囊（胶囊左缘 420）</span><span>点开的是悬停清单，不是菜单：只读 + 一个跳转</span></div>
+
+  <h3 class="sub2">宽窗（≥ 1460）展开文字态 + 头像</h3>
+  <div class="badge-strip" style="width:1480px;height:72px">
+    <span class="rope-lite" style="top:44px"></span>
+    <div class="bootbar">
+      <div class="top-capsule">
+        <svg class="pinicon" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.2 1.6h5.6L8 4.6l1.9 1.9H2.1L4 4.6z" fill="#C08A2E"/><rect x="5.4" y="6.6" width="1.2" height="4.2" rx=".6" fill="#C08A2E"/></svg>
+        已置顶 2 <span class="dotline"></span> 收起 ▴
+      </div>
+      <div class="btn-multi on"><span class="box"></span><span>多选</span></div>
+      <div class="btn-fold2"><span>展开</span><span class="chev">▾</span></div>
+      <div class="sync-badge online">
+        <span class="ic">⇄</span><span>局域网</span>
+        <span class="avatars">
+          <i><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 19h20"/></svg></i>
+          <i><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg></i>
+          <i class="off"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M9 21h6M12 17v4"/></svg></i>
+          <span class="more">+1</span>
+        </span>
+        <span class="dot"></span>
+      </div>
+      <div class="sync-badge online">
+        <span class="ic">☁</span><span>云端</span><span class="dot"></span>
+      </div>
+    </div>
+  </div>
+  <div class="stage-cap"><span>4 台已配对：3 个头像 + <code>+1</code>，再多也不会把按钮挤走；名单全在悬停清单里</span><span>头像只表示「有这台设备」，在线与否看右侧圆点</span></div>
+
+  <h3 class="sub2">三种状态与长什么样</h3>
+  <div class="badge-strip" style="height:120px">
+    <div class="bootbar" style="left:12px;flex-direction:column;align-items:flex-start;gap:10px">
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="sync-badge online"><span class="ic">⇄</span><span>局域网</span><span class="dot"></span></div>
+        <span class="cap-note">至少一台在线：绿点；悬停看名单</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="sync-badge idle"><span class="ic">⇄</span><span class="cnt">2</span><span class="dot"></span></div>
+        <span class="cap-note">都离线：整颗灰、数字留灰；不闪不动</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="sync-badge busy"><span class="ic">☁</span><span class="dot"></span></div>
+        <span class="cap-note">正在传 / 待重试：琥珀点呼吸，悬停显示「第 3/9 块」或失败原因</span>
+      </div>
+    </div>
+  </div>
+
+  <table class="grid">
+    <tr><th>标识</th><th>出现</th><th>消失</th><th>点击</th></tr>
+    <tr>
+      <td><code>⇄ 局域网</code></td>
+      <td>局域网开关开着 <b>且</b> 至少 1 台已配对</td>
+      <td>关开关或一台都没配对；软断开不移除配对记录，全离线时保留灰签</td>
+      <td>设置 → 数据同步 → 局域网同步</td>
+    </tr>
+    <tr>
+      <td><code>☁ 云端</code></td>
+      <td>WebDAV 总开关开着 <b>且</b> 当前已登记目录至少成功过一轮；不要求开启自动同步</td>
+      <td>关开关、换目录后重新登记前、从未登记</td>
+      <td>设置 → 数据同步 → WebDAV 云端</td>
+    </tr>
+  </table>
+  <div class="note" style="margin-top:12px">
+    <b>两处取舍，先记在这：</b>
+    ① 云端失败时不藏起来，转琥珀「待重试」——藏了就等于同步挂了没人知道；想严格按「只显示成功」也能改，一行判断的事。
+    ② 标识只报「通道状态」，卡片左上角那颗云朵仍报「这张卡同步了没有」，两者不复用同一颗字形，避免看成一件事。
+  </div>
+</section>
+
+<section>
+  <h2 class="sec">6 · 数值与交接</h2>
   <table class="grid">
     <tr><th>项</th><th>值</th><th>文件</th></tr>
     <tr><td>多选按钮</td><td><code>left 132 / top 14 / h 24 / px 8</code>，图标 12 + 6 + 11px 文字 ≈ 56 宽；激活强调色实底</td><td><code>line/render.rs</code>（左上角）</td></tr>

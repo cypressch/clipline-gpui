@@ -145,9 +145,36 @@ pub(super) fn file_color(ext: &str) -> Rgba {
 }
 
 
+fn dav_status(palette: Palette, synced: bool) -> Div {
+    let size = cs(16.);
+    let color = if synced { palette.accent } else { palette.ink_soft };
+    div()
+        .absolute().left(cs(8.)).top(cs(7.)).size(cs(20.))
+        .rounded(rs(5.)).bg(palette.card)
+        .flex().items_center().justify_center()
+        .child(canvas(|_, _, _| (), move |bounds, (), window, _| {
+            let p = |x: f32, y: f32| bounds.origin + point(size * (x / 16.), size * (y / 16.));
+            let mut path = PathBuilder::stroke(cs(1.25));
+            path.move_to(p(5., 12.));
+            path.line_to(p(4., 12.));
+            path.cubic_bezier_to(p(4., 6.), p(0., 12.), p(0., 6.));
+            path.cubic_bezier_to(p(11., 5.), p(5., 1.), p(10., 1.));
+            path.cubic_bezier_to(p(12., 12.), p(16., 5.), p(16., 12.));
+            if synced {
+                path.move_to(p(5.5, 9.5));
+                path.line_to(p(7.5, 11.5));
+                path.line_to(p(11., 8.));
+            } else {
+                path.move_to(p(6., 10.));
+                path.line_to(p(10., 10.));
+            }
+            if let Ok(path) = path.build() { window.paint_path(path, color); }
+        }).size(size))
+}
+
 /// 渲染一张卡片：白色纸卡 + 顶部夹子 + 正文。
 ///
-/// selected：多选选中（左上角打勾 + 顶部强调条）；missing：文件已失效（整卡置灰）。
+/// selected：多选选中（右上角打勾 + 顶部强调条）；missing：文件已失效（整卡置灰）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn card(
     palette: Palette,
@@ -184,10 +211,12 @@ pub(super) fn card(
     // 是否是右键菜单目标或正在拖拽的卡片：加 2px 强调色阴影环（不用 border，不占 1px 布局）。
     menu_target: bool,
     // 分类标记（色带 / 牛皮标签 / 整纸淡染）；None = 未分类。
-    category_mark: Option<AnyElement>,
+    category_mark: Option<(super::category::CardStyle, AnyElement)>,
     // 备注「贴在纸面上」的那一款（便签条）：必须画在卡片自己的子层里，才盖得住正文。
     // 卡下票根先于卡片绘制（见 render.rs），不从这里进来。
     note_mark: Option<AnyElement>,
+    dav_badge: Option<bool>,
+    conflict_label: Option<&'static str>,
 ) -> AnyElement {
     let mut element = div()
         .absolute()
@@ -246,11 +275,16 @@ pub(super) fn card(
         }
         element = element.shadow(shadows);
     }
-    // 分类标记先放（tint 是整卡蒙层，必须压在正文下面）。
-    if let Some(mark) = category_mark {
-        element = element.child(mark);
+    // 牛皮标签要盖在图片和颜色块上，色带与淡染保留原来的底层顺序。
+    match category_mark {
+        Some((super::category::CardStyle::Label, mark)) => element = element.child(body).child(mark),
+        Some((_, mark)) => element = element.child(mark).child(body),
+        None => element = element.child(body),
     }
-    element = element.child(body).child(actions);
+    if let Some(synced) = dav_badge {
+        element = element.child(dav_status(palette, synced));
+    }
+    element = element.child(actions);
     // 便签条贴在纸面上，要盖在正文之上，所以留在卡片子层里。
     if let Some(mark) = note_mark {
         element = element.child(mark);
@@ -330,7 +364,7 @@ pub(super) fn card(
     }
     // 来源徽标：卡片左下角，标出这条内容是从哪个应用复制来的。
     // 悬停时让位给左下角的 ✎ 编辑图标（跟编号徽标、收藏星一样，悬停就让路）。
-    if let Some(name) = source.filter(|_| !hovered) {
+    if let Some(name) = source.filter(|_| !hovered && conflict_label.is_none()) {
         // 来源：浮起来的“布标胶囊”，图标用来源应用的真实图标，取不到时退回小点。
         let icon: AnyElement = match source_icon {
             Some(path) => div()
@@ -402,6 +436,35 @@ pub(super) fn card(
                 ),
         );
     }
+    // 冲突纸签只是状态提示，裁决仍从设置进入；不占四角按钮的位置。
+    if let Some(label) = conflict_label {
+        element = element.child(
+            div()
+                .absolute()
+                .left(px(30.))
+                .right(px(58.))
+                .bottom(px(6.))
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .h(px(18.))
+                        .px(px(4.))
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .whitespace_nowrap()
+                        .bg(palette.panel)
+                        .border_1()
+                        .border_color(rgb(super::top::AMBER))
+                        .rounded(rs(4.))
+                        .text_color(palette.ink)
+                        .text_size(px(10.))
+                        .child(div().size(px(4.)).rounded(rs(2.)).bg(rgb(super::top::AMBER)))
+                        .child(label),
+                ),
+        );
+    }
     // 外圈单独描边；内侧强调线留出纸色间隔，避免视觉上与外圈叠厚。
     if selected {
         element = element
@@ -410,8 +473,8 @@ pub(super) fn card(
             .child(
                 div()
                     .absolute()
-                    .left(px(8.))
-                    .top(px(10.))
+                    .right(px(8.))
+                    .top(px(8.))
                     .w(px(18.))
                     .h(px(18.))
                     .flex()

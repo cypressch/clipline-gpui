@@ -266,8 +266,9 @@ impl Render for LineView {
                     if this.menu.is_some() {
                         let inside = this
                             .menu_bounds
-                            .map(|bounds| bounds.contains(&event.position))
-                            .unwrap_or(false);
+                            .is_some_and(|bounds| bounds.contains(&event.position))
+                            || this.menu.and_then(|menu| menu.sync_bounds)
+                                .is_some_and(|bounds| bounds.contains(&event.position));
                         this.swallow_blank = false;
                         if !inside {
                             this.close_menu(cx);
@@ -423,7 +424,8 @@ impl Render for LineView {
                     .iter()
                     .find(|item| item.id == id)
                     .map(|item| match item.kind {
-                        clipboard::Kind::File => item.files.clone(),
+                        clipboard::Kind::File if item.pending_files == 0 => item.files.clone(),
+                        clipboard::Kind::File => Vec::new(),
                         clipboard::Kind::Image => item.image_path.iter().cloned().collect(),
                         // 文字 / 链接 / 颜色卡拖出时先写一个临时文件，再走系统拖拽。
                         _ => temp_text_file(item).into_iter().collect(),
@@ -912,13 +914,15 @@ impl Render for LineView {
             } else {
                 div().into_any_element()
             };
-            // 牛皮标签占 y 8–26：正文原来从 14 起，第一行直接压在标签上（字叠字）。
-            // 标签款把正文下移到 30（标签底 26 + 4 缝）；色带/淡染不占行，保持 14。
-            let body_top = if app_state::read(cx).settings.category_card_style == "label" {
-                30.
-            } else {
-                14.
-            };
+            let webdav_available = prefs.sync.webdav_available;
+            let dav_badge_slot = webdav_available && item.kind != clipboard::Kind::File;
+            // 多选没有四角操作按钮，左上角的云朵不需要为悬停让位。
+            let dav_badge = (dav_badge_slot && !show_actions && !menu_target && !drag_target)
+                .then_some(item.dav_synced);
+            // 悬停只换角标，不让正文跟着跳动；纸内标签不随卡片缩放。
+            let label_in_card = !webdav_available && prefs.category_card_style == "label";
+            let body_top = if label_in_card { cs(30.).max(px(30.)) }
+                else if dav_badge_slot { cs(30.) } else { cs(14.) };
             let active_hit = self.hit_focus.filter(|(id, _)| *id == item.id).map(|(_, hit)| hit);
             let body_text = self.search_deep.get(&item.id).and_then(Option::as_deref).unwrap_or(&item.text);
             let spans = search::ranges(body_text, &needle);
@@ -935,13 +939,13 @@ impl Render for LineView {
                 // 文字卡：按设计稿留 14/12 的内边距，超出卡片直接裁掉。
                 clipboard::Kind::Text => {
                     let text_body = div()
-                        .pt(cs(body_top))
+                        .pt(body_top)
                         .px(cs(12.))
                         .size_full()
                         .overflow_hidden()
                         .child(
                             div()
-                                .max_h(if snippet.is_some() { card_font(13.) * 4.35 } else { cs(204. - body_top) })
+                                .max_h(if snippet.is_some() { card_font(13.) * 4.35 } else { cs(204.) - body_top })
                                 .text_size(card_font(13.))
                                 .line_height(card_font(13.) * 1.45)
                                 .text_color(palette.ink)
@@ -954,7 +958,7 @@ impl Render for LineView {
                 clipboard::Kind::Link => {
                     let host = truncate_chars(&link_host(&item.text), 24);
                     div()
-                        .pt(px(body_top))
+                        .pt(body_top)
                         .px(px(12.))
                         .size_full()
                         .flex()
@@ -1112,7 +1116,9 @@ impl Render for LineView {
                             // 元信息：替代原来那个「+N 个文件」，不再与吊牌重复报数。
                             let total = item.files.len();
                             let dirs = item.dir_count();
-                            let meta = if total == 0 {
+                            let meta = if item.pending_files > 0 {
+                                format!("{} · {}", crate::shell::i18n::t(lang, "sync_files_pending"), item.pending_files)
+                            } else if total == 0 {
                                 String::new()
                             } else if dirs == total {
                                 crate::shell::i18n::count_label(lang, total, "folder")
@@ -1207,7 +1213,9 @@ impl Render for LineView {
             let category_mark = item
                 .category_id
                 .and_then(|cid| self.categories.iter().find(|cat| cat.id == cid))
-                .map(|cat| crate::line::category::card_mark(card_style, cat, palette, false));
+                // 只有纸内的牛皮标签与左上预览按钮共用一处。
+                .filter(|_| !label_in_card || !show_actions)
+                .map(|cat| (card_style, crate::line::category::card_mark(card_style, cat, palette, webdav_available)));
             let note_id = item.id;
             let note_hovered = self.note_hovered == Some(note_id) && window.is_window_hovered();
             let note_count = item.note.as_deref().map_or(0, |note| search::ranges(note, &needle).len());
@@ -1383,6 +1391,11 @@ impl Render for LineView {
                 menu_target || drag_target,
                 category_mark,
                 note_mark_for_card,
+                dav_badge,
+                item.sync_conflict.then_some(match lang {
+                    crate::shell::i18n::Lang::Zh => "同步冲突",
+                    crate::shell::i18n::Lang::En => "Conflict",
+                }),
             );
             // 让悬停监听与纸卡点击分属两个元素，按四角按钮时不会丢掉悬停。
             cards_surface = cards_surface.child(
@@ -1478,7 +1491,7 @@ impl Render for LineView {
                 lang, palette, cx,
             ));
         }
-        layer = layer.child(self.multi_toolbar(width, px(push), lang, palette, cx));
+        layer = layer.child(self.multi_toolbar(window, width, px(push), lang, palette, cx));
         if moving || sliding_controls {
             self.frames.request(window, cx);
         }
@@ -2589,7 +2602,7 @@ impl Render for LineView {
             layer = layer.child(overlay);
         }
         // 右键菜单最后画：压在卡片与底栏之上（预览开着时不会出现，不会互相遮挡）。
-        for element in self.render_menu(lang, palette, width, window.viewport_size().height, cx) {
+        for element in self.render_menu(lang, palette, width, window.viewport_size().height, window, cx) {
             layer = layer.child(element);
         }
         // 「添加到分类」弹窗：压在右键菜单之上（菜单那一下会先收起来，只剩这一层）。

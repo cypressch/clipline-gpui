@@ -47,7 +47,11 @@ pub(crate) fn row_desc_with_hint(
     dimmed: bool,
 ) -> Div {
     let palette = current_palette();
-    let mut title = div().flex().flex_wrap().items_center().child(div().min_w(px(0.)).text_sm().child(label.to_string()));
+    let mut title = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .child(div().min_w(px(0.)).text_sm().child(label.to_string()));
     if let Some(hint) = hint {
         title = title.child(
             div()
@@ -59,13 +63,21 @@ pub(crate) fn row_desc_with_hint(
     }
     settings_row(
         div().flex().flex_col().gap_1().child(title).child(
-            div().text_size(px(11.5)).text_color(palette.ink_soft).child(desc.into()),
+            div()
+                .text_size(px(11.5))
+                .text_color(palette.ink_soft)
+                .child(desc.into()),
         ),
         control,
-    ).opacity(if dimmed { 0.5 } else { 1.0 })
+    )
+    .opacity(if dimmed { 0.5 } else { 1.0 })
 }
 
-pub(crate) fn row_desc(label: &str, desc: impl Into<String>, control: impl IntoElement) -> impl IntoElement {
+pub(crate) fn row_desc(
+    label: &str,
+    desc: impl Into<String>,
+    control: impl IntoElement,
+) -> impl IntoElement {
     row_desc_with_hint(label, None, desc, control, false)
 }
 
@@ -79,8 +91,20 @@ pub(super) fn settings_row(text: Div, control: impl IntoElement) -> Div {
         .gap_x_4()
         .gap_y_2()
         .py_3()
-        .child(text.flex_basis(px(180.)).flex_grow(1.).min_w(px(0.)).whitespace_normal())
-        .child(div().flex().justify_end().min_w(px(0.)).max_w_full().child(control))
+        .child(
+            text.flex_basis(px(180.))
+                .flex_grow(1.)
+                .min_w(px(0.))
+                .whitespace_normal(),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .min_w(px(0.))
+                .max_w_full()
+                .child(control),
+        )
 }
 
 #[derive(Clone, Copy)]
@@ -93,10 +117,27 @@ pub(crate) enum ActionTone {
 }
 
 pub(crate) fn action_peg(palette: Palette, dyed: bool) -> Div {
-    let color = if dyed { palette.accent } else { palette.peg_top };
-    div().flex_shrink_0().w(px(7.)).h(px(12.)).rounded(rs(2.))
-        .bg(color).border_1().border_color(if dyed { color } else { palette.rope })
-        .flex().items_center().child(div().w_full().h(px(1.)).bg(theme::with_alpha(palette.ink, 105)))
+    let color = if dyed {
+        palette.accent
+    } else {
+        palette.peg_top
+    };
+    div()
+        .flex_shrink_0()
+        .w(px(7.))
+        .h(px(12.))
+        .rounded(rs(2.))
+        .bg(color)
+        .border_1()
+        .border_color(if dyed { color } else { palette.rope })
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .w_full()
+                .h(px(1.))
+                .bg(theme::with_alpha(palette.ink, 105)),
+        )
 }
 
 /// 操作札的木夹在纸面左侧，和顶部带绳的单选纸签区分开。
@@ -118,16 +159,35 @@ pub(crate) fn paper_action(
         ActionTone::Armed => 122,
         _ => 46,
     };
-    div().id(id).h(px(28.)).px(px(9.)).flex().items_center().gap(px(6.))
-        .rounded(rs(4.)).border_1().border_color(edge).bg(face)
-        .text_color(palette.ink).text_size(px(12.))
-        .when(matches!(tone, ActionTone::Primary | ActionTone::Selected | ActionTone::Armed), |d| {
-            d.font_weight(FontWeight::SEMIBOLD)
-        })
+    div()
+        .id(id)
+        .h(px(28.))
+        .px(px(9.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .rounded(rs(4.))
+        .border_1()
+        .border_color(edge)
+        .bg(face)
+        .text_color(palette.ink)
+        .text_size(px(12.))
+        .when(
+            matches!(
+                tone,
+                ActionTone::Primary | ActionTone::Selected | ActionTone::Armed
+            ),
+            |d| d.font_weight(FontWeight::SEMIBOLD),
+        )
         .child(action_peg(palette, !matches!(tone, ActionTone::Paper)))
-        .when(enabled, |d| d.cursor_pointer().hover(move |s| {
-            s.border_color(palette.accent).bg(theme::with_alpha(palette.accent, hover_alpha))
-        }).active(|s| s.opacity(0.75)))
+        .when(enabled, |d| {
+            d.cursor_pointer()
+                .hover(move |s| {
+                    s.border_color(palette.accent)
+                        .bg(theme::with_alpha(palette.accent, hover_alpha))
+                })
+                .active(|s| s.opacity(0.75))
+        })
 }
 
 /// 强调动作使用染色操作札。
@@ -137,8 +197,14 @@ pub(crate) fn button(
     palette: Palette,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> Stateful<Div> {
-    paper_action(ElementId::Name(id.into()), palette, ActionTone::Primary, true)
-        .on_click(on_click).child(label.to_string())
+    paper_action(
+        ElementId::Name(id.into()),
+        palette,
+        ActionTone::Primary,
+        true,
+    )
+    .on_click(on_click)
+    .child(label.to_string())
 }
 
 /// 次要动作使用中性纸面。
@@ -149,7 +215,8 @@ pub(crate) fn button_ghost(
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> Stateful<Div> {
     paper_action(ElementId::Name(id.into()), palette, ActionTone::Paper, true)
-        .on_click(on_click).child(label.to_string())
+        .on_click(on_click)
+        .child(label.to_string())
 }
 
 /// 危险动作初次点击：强调边，不填色。
@@ -159,8 +226,14 @@ pub(crate) fn button_danger(
     palette: Palette,
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> Stateful<Div> {
-    paper_action(ElementId::Name(id.into()), palette, ActionTone::Warning, true)
-        .on_click(on_click).child(label.to_string())
+    paper_action(
+        ElementId::Name(id.into()),
+        palette,
+        ActionTone::Warning,
+        true,
+    )
+    .on_click(on_click)
+    .child(label.to_string())
 }
 
 /// 危险动作已确认到最后一级，再点击才执行。
@@ -171,7 +244,8 @@ pub(crate) fn button_danger_armed(
     on_click: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
 ) -> Stateful<Div> {
     paper_action(ElementId::Name(id.into()), palette, ActionTone::Armed, true)
-        .on_click(on_click).child(label.to_string())
+        .on_click(on_click)
+        .child(label.to_string())
 }
 
 /// 木夹纸签单选组。`key` 区分页面内不同组；绳线跟着纸签换行。
@@ -189,39 +263,76 @@ pub(crate) fn segmented<T: Clone + PartialEq + 'static>(
         .min_w(px(0.))
         .max_w_full()
         .gap_y(px(4.))
-        .children(options.into_iter().enumerate().map(|(index, (value, label))| {
-            let selected = value == current;
-            let pick = on_pick.clone();
-            // 每张纸签带一小段绳；相邻绳段无间隔，折行后也不会悬空。
-            div()
-                .relative()
-                .pt(px(7.))
-                .px(px(2.))
-                .child(div().absolute().left_0().right_0().top(px(4.)).h(px(2.)).bg(palette.rope))
-                .child(
+        .children(
+            options
+                .into_iter()
+                .enumerate()
+                .map(|(index, (value, label))| {
+                    let selected = value == current;
+                    let pick = on_pick.clone();
+                    // 每张纸签带一小段绳；相邻绳段无间隔，折行后也不会悬空。
                     div()
-                        .id(ElementId::Name(format!("seg-{key}-{index}").into()))
                         .relative()
-                        .h(px(25.))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .rounded(rs(4.))
-                        .border_1()
-                        .border_color(if selected { palette.accent } else { palette.rope })
-                        .bg(if selected { theme::with_alpha(palette.accent, 32) } else { palette.card })
-                        .text_color(palette.ink)
-                        .text_size(px(12.))
-                        .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                        .cursor_pointer()
-                        .hover(move |tag| tag.border_color(palette.accent))
-                        .active(|tag| tag.opacity(0.8))
-                        .child(div().absolute().top(px(-6.)).left(px(9.)).w(px(9.)).h(px(7.))
-                            .rounded(rs(2.)).bg(if selected { palette.accent } else { palette.peg_top }))
-                        .child(label)
-                        .on_click(move |_, window, cx| pick(value.clone(), window, cx)),
-                )
-        }))
+                        .pt(px(7.))
+                        .px(px(2.))
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .top(px(4.))
+                                .h(px(2.))
+                                .bg(palette.rope),
+                        )
+                        .child(
+                            div()
+                                .id(ElementId::Name(format!("seg-{key}-{index}").into()))
+                                .relative()
+                                .h(px(25.))
+                                .px(px(8.))
+                                .flex()
+                                .items_center()
+                                .rounded(rs(4.))
+                                .border_1()
+                                .border_color(if selected {
+                                    palette.accent
+                                } else {
+                                    palette.rope
+                                })
+                                .bg(if selected {
+                                    theme::with_alpha(palette.accent, 32)
+                                } else {
+                                    palette.card
+                                })
+                                .text_color(palette.ink)
+                                .text_size(px(12.))
+                                .font_weight(if selected {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .cursor_pointer()
+                                .hover(move |tag| tag.border_color(palette.accent))
+                                .active(|tag| tag.opacity(0.8))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(px(-6.))
+                                        .left(px(9.))
+                                        .w(px(9.))
+                                        .h(px(7.))
+                                        .rounded(rs(2.))
+                                        .bg(if selected {
+                                            palette.accent
+                                        } else {
+                                            palette.peg_top
+                                        }),
+                                )
+                                .child(label)
+                                .on_click(move |_, window, cx| pick(value.clone(), window, cx)),
+                        )
+                }),
+        )
 }
 
 thread_local! {
@@ -230,9 +341,9 @@ thread_local! {
 
 const SLIDER_INSET: f32 = 6.;
 
-fn slider_value(x: f32, width: f32, min: u8, max: u8) -> u8 {
+fn slider_value(x: f32, width: f32, min: u16, max: u16) -> u16 {
     let fraction = ((x - SLIDER_INSET) / (width - 2. * SLIDER_INSET).max(1.)).clamp(0., 1.);
-    min + (fraction * f32::from(max - min)).round() as u8
+    min + (fraction * f32::from(max - min)).round() as u16
 }
 
 #[cfg(test)]
@@ -256,6 +367,25 @@ pub(crate) fn rope_slider(
     palette: crate::shell::theme::Palette,
     on_change: std::rc::Rc<dyn Fn(u8, &mut Window, &mut App)>,
 ) -> impl IntoElement {
+    rope_slider_labeled(
+        id,
+        value.into(),
+        u16::from(min)..=u16::from(max),
+        format!("{value}%"),
+        palette,
+        std::rc::Rc::new(move |next, window, cx| on_change(next as u8, window, cx)),
+    )
+}
+
+pub(super) fn rope_slider_labeled(
+    id: &'static str,
+    value: u16,
+    range: std::ops::RangeInclusive<u16>,
+    label: String,
+    palette: Palette,
+    on_change: std::rc::Rc<dyn Fn(u16, &mut Window, &mut App)>,
+) -> impl IntoElement {
+    let (min, max) = (*range.start(), *range.end());
     let width = 200.0f32;
     let frac = (value.saturating_sub(min) as f32) / ((max - min).max(1) as f32);
     let peg_left = frac * (width - 2. * SLIDER_INSET);
@@ -316,7 +446,12 @@ pub(crate) fn rope_slider(
                 )
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     ACTIVE_SLIDER.set(Some(id));
-                    let next = slider_value(event.position.x.as_f32() - down_origin.get(), width, min, max);
+                    let next = slider_value(
+                        event.position.x.as_f32() - down_origin.get(),
+                        width,
+                        min,
+                        max,
+                    );
                     if next != value {
                         down(next, window, cx);
                     }
@@ -325,7 +460,8 @@ pub(crate) fn rope_slider(
                     if event.pressed_button != Some(MouseButton::Left) {
                         stop();
                     } else if ACTIVE_SLIDER.get() == Some(id) {
-                        let next = slider_value(event.position.x.as_f32() - origin.get(), width, min, max);
+                        let next =
+                            slider_value(event.position.x.as_f32() - origin.get(), width, min, max);
                         if next != value {
                             moved(next, window, cx);
                         }
@@ -334,7 +470,9 @@ pub(crate) fn rope_slider(
                 .on_mouse_up(MouseButton::Left, move |_, _, _| stop())
                 .on_mouse_up_out(MouseButton::Left, move |_, _, _| stop())
                 .on_hover(move |hovered, _, _| {
-                    if !hovered { stop(); }
+                    if !hovered {
+                        stop();
+                    }
                 }),
         )
         .child(
@@ -346,7 +484,7 @@ pub(crate) fn rope_slider(
                 .rounded(rs(9.))
                 .text_size(px(11.))
                 .text_color(palette.ink_soft)
-                .child(format!("{value}%")),
+                .child(label),
         )
 }
 
@@ -355,7 +493,11 @@ pub(super) fn switch_track(id: &str, on: bool, p: Palette, enabled: bool) -> Sta
     let mark = if on {
         div().w(px(2.)).h(px(7.)).rounded(rs(1.)).bg(p.ink)
     } else {
-        div().size(px(7.)).rounded(rs(3.5)).border_1().border_color(p.ink)
+        div()
+            .size(px(7.))
+            .rounded(rs(3.5))
+            .border_1()
+            .border_color(p.ink)
     };
     div()
         .id(ElementId::Name(id.into()))
@@ -369,9 +511,23 @@ pub(super) fn switch_track(id: &str, on: bool, p: Palette, enabled: bool) -> Sta
                 .active(|s| s.opacity(0.75))
         })
         .rounded(rs(4.))
-        .child(div().absolute().left(px(2.)).right(px(2.)).top(px(12.)).h(px(2.)).bg(p.rope))
+        .child(
+            div()
+                .absolute()
+                .left(px(2.))
+                .right(px(2.))
+                .top(px(12.))
+                .h(px(2.))
+                .bg(p.rope),
+        )
         .children([1., 43.].map(|left| {
-            div().absolute().left(px(left)).top(px(11.)).size(px(4.)).rounded(rs(2.)).bg(p.rope)
+            div()
+                .absolute()
+                .left(px(left))
+                .top(px(11.))
+                .size(px(4.))
+                .rounded(rs(2.))
+                .bg(p.rope)
         }))
         .child(
             div()
@@ -390,6 +546,10 @@ pub(super) fn switch_track(id: &str, on: bool, p: Palette, enabled: bool) -> Sta
                 .border_color(if on { p.accent } else { p.rope })
                 .bg(p.card)
                 .child(mark)
-                .child(div().w(px(10.)).h(px(3.)).rounded(rs(1.)).bg(if on { p.accent } else { p.peg_top })),
+                .child(div().w(px(10.)).h(px(3.)).rounded(rs(1.)).bg(if on {
+                    p.accent
+                } else {
+                    p.peg_top
+                })),
         )
 }

@@ -140,5 +140,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_source_app_name ON source_app(name);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_source_app_uid  ON source_app(uid);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_category_uid ON category(uid);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_category_name ON category(name) WHERE deleted_at IS NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_sha ON asset(sha256, kind, width);
+-- 不同设备可能给同一份图片分配不同 UID；复用字节但保留各自的版本链。
+CREATE INDEX IF NOT EXISTS idx_asset_content ON asset(sha256, kind, width);
 CREATE INDEX IF NOT EXISTS idx_asset_gc ON asset(ref_count) WHERE deleted_at IS NULL;

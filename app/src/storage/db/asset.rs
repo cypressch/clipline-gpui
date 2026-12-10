@@ -181,6 +181,10 @@ impl Db {
     /// - `ref_count` 的语义是「有多少张卡片在引用它」，所以登记本身**不计**引用，
     ///   由 `insert_item` 加一、删卡减一——这样 GC 的判据（== 0）才准。
     pub fn store_asset(&mut self, root: &Path, input: NewAsset) -> Option<Asset> {
+        Self::store_asset_at(&self.conn, root, input)
+    }
+
+    pub(super) fn store_asset_at(conn: &rusqlite::Connection, root: &Path, input: NewAsset) -> Option<Asset> {
         let NewAsset {
             kind,
             bucket,
@@ -193,13 +197,12 @@ impl Db {
             orig_ext,
             tier,
         } = input;
-        let (rel_path, sha) = self.write_blob(root, kind, bucket, bytes, ext)?;
+        let (rel_path, sha) = Self::write_blob(root, kind, bucket, bytes, ext)?;
         let code = kind.code();
         let width = width as i64;
         let height = height as i64;
         // 同内容同尺寸同种类 → 复用旧记录（压缩态与档位跟着最新一次走）。
-        let existing: Option<String> = self
-            .conn
+        let existing: Option<String> = conn
             .query_row(
                 "SELECT uid FROM asset WHERE sha256 = ?1 AND kind = ?2 AND width = ?3 AND deleted_at IS NULL",
                 rusqlite::params![sha, code, width],
@@ -207,7 +210,7 @@ impl Db {
             )
             .ok();
         if let Some(uid) = existing {
-            let _ = self.conn.execute(
+            let _ = conn.execute(
                 "UPDATE asset SET updated_at = ?1, codec = ?2, orig_bytes = ?3, orig_ext = ?4, repack_tier = ?5
                  WHERE uid = ?6 AND deleted_at IS NULL",
                 rusqlite::params![now_ms(), codec, orig_bytes as i64, orig_ext, tier, uid],
@@ -222,8 +225,7 @@ impl Db {
         let uid = super::new_uid();
         let now = now_ms();
         let mime = mime_of(ext);
-        self.conn
-            .execute(
+        conn.execute(
                 "INSERT INTO asset(uid, sha256, kind, rel_path, mime, width, height, bytes, ref_count,
                                    codec, orig_bytes, orig_ext, repack_tier, created_at, updated_at)
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10, ?11, ?12, ?13, ?13)",
@@ -253,7 +255,6 @@ impl Db {
 
     /// 把字节写进内容寻址目录，返回 (相对路径, 指纹)。文件已存在就不重写。
     fn write_blob(
-        &self,
         root: &Path,
         kind: AssetKind,
         bucket: &str,
@@ -354,7 +355,7 @@ impl Db {
             2 => (AssetKind::Thumb, "data/images/thumb"),
             _ => (AssetKind::Image, "data/images"),
         };
-        let (rel_path, sha) = self.write_blob(root, kind, bucket, bytes, ext)?;
+        let (rel_path, sha) = Self::write_blob(root, kind, bucket, bytes, ext)?;
         let changed = match self
             .conn
             .execute(
@@ -385,7 +386,7 @@ impl Db {
             return None;
         }
         // 旧文件：没有别的存活行还在用才删（同内容多行共享一份文件）。
-        if old_rel != rel_path && !self.sha_in_use(&old_sha, &old_rel) {
+        if old_rel != rel_path && !self.sha_in_use(&old_sha, Some(&old_rel)) {
             self.remove_blob(root, &old_rel);
         }
         Some(old_rel)
@@ -403,7 +404,8 @@ impl Db {
              WHERE deleted_at IS NULL AND ref_count <= 0
                AND NOT EXISTS (SELECT 1 FROM item_image i
                                WHERE i.image_uid = a.uid OR i.thumb_uid = a.uid)
-               AND NOT EXISTS (SELECT 1 FROM source_app s WHERE s.icon_uid = a.uid)",
+               AND NOT EXISTS (SELECT 1 FROM source_app s WHERE s.icon_uid = a.uid)
+               AND NOT EXISTS (SELECT 1 FROM sync_change WHERE entity = 'asset' AND uid = a.uid)",
         ) {
             if let Ok(mapped) = statement.query_map([], |row| {
                 Ok((
@@ -421,7 +423,7 @@ impl Db {
         for (uid, rel_path, sha, bytes) in candidates {
             let _ = self.conn.execute("DELETE FROM asset WHERE uid = ?1", [&uid]);
             rows += 1;
-            if !self.sha_in_use(&sha, &rel_path) {
+            if !self.sha_in_use(&sha, Some(&rel_path)) {
                 self.remove_blob(root, &rel_path);
                 files += 1;
                 freed += bytes.max(0) as u64;
@@ -461,9 +463,10 @@ impl Db {
             };
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_dir() {
+                let Ok(kind) = entry.file_type() else { continue; };
+                if kind.is_dir() {
                     stack.push(path);
-                } else if let Ok(rel) = path.strip_prefix(root) {
+                } else if kind.is_file() && let Ok(rel) = path.strip_prefix(root) {
                     out.push(rel.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"));
                 }
             }
@@ -472,27 +475,23 @@ impl Db {
     }
     /// 这个指纹还有没有存活行在用（重压失败后回收新文件前用）。
     pub fn blob_in_use(&self, sha: &str) -> bool {
-        self.conn
-            .query_row(
-                "SELECT COUNT(*) FROM asset WHERE deleted_at IS NULL AND sha256 = ?1",
-                [sha],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap_or(1)
-            > 0
+        self.sha_in_use(sha, None)
     }
 
     /// 这个指纹（或这个路径）还有没有存活行在用。
-    fn sha_in_use(&self, sha: &str, rel_path: &str) -> bool {
+    // 即使已重压或删卡，仍保留日志所引用的原版文件，以便断点重传。
+    fn sha_in_use(&self, sha: &str, rel_path: Option<&str>) -> bool {
         self.conn
             .query_row(
-                "SELECT COUNT(*) FROM asset
-                 WHERE deleted_at IS NULL AND (sha256 = ?1 OR rel_path = ?2)",
+                "SELECT EXISTS(SELECT 1 FROM asset WHERE deleted_at IS NULL AND (sha256 = ?1 OR rel_path = ?2))
+                    OR EXISTS(SELECT 1 FROM sync_change WHERE entity = 'asset' AND op = 'put'
+                        AND (json_extract(payload, '$.sha256') = ?1 OR json_extract(payload ->> '$.value', '$.sha256') = ?1))
+                    OR EXISTS(SELECT 1 FROM sync_conflict WHERE entity = 'asset' AND resolved_at IS NULL
+                        AND json_extract(COALESCE((remote_json ->> '$.payload') ->> '$.value', remote_json ->> '$.payload'), '$.sha256') = ?1)",
                 rusqlite::params![sha, rel_path],
-                |row| row.get::<_, i64>(0),
+                |row| row.get(0),
             )
-            .unwrap_or(0)
-            > 0
+            .unwrap_or(true)
     }
 
     /// 删掉一份没人引用的文件（失败就算了，留个孤儿文件不影响正确性）。
@@ -869,13 +868,13 @@ mod asset_tests {
             },
         )
             .unwrap();
-            // 模拟上一版库：先摘索引，再去掉这四列。
-            db.conn
-                .execute_batch("DROP INDEX IF EXISTS idx_asset_repack;")
+            // 模拟上一版库：关掉应用连接（同步触发器随连接卸载），再用旧库夹具删列。
+            drop(db);
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute_batch("DROP INDEX IF EXISTS idx_asset_repack;")
                 .unwrap();
             for column in ["codec", "orig_bytes", "orig_ext", "repack_tier"] {
-                db.conn
-                    .execute_batch(&format!("ALTER TABLE asset DROP COLUMN {column};"))
+                conn.execute_batch(&format!("ALTER TABLE asset DROP COLUMN {column};"))
                     .unwrap();
             }
         }

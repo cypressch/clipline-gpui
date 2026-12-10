@@ -77,6 +77,10 @@
     font-size: 11px; font-weight: 600; display: grid; place-items: center;
     font-variant-numeric: tabular-nums;
   }
+  .card:has(.dav-status) { padding-top: 30px; }
+  .dav-status { position: absolute; left: 8px; top: 7px; width: 20px; height: 20px; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
+  .dav-status.synced { color: var(--primary-deep); }
+  .card:hover .dav-status { visibility: hidden; }
   .card .card-text {
     font-size: var(--fs-13); line-height: 1.55; color: var(--ink);
     display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
@@ -243,11 +247,13 @@
       <ol class="cards" id="cardLine">
         <li class="card" data-own="wood">
           <span class="peg-slot"></span><span class="no">1</span>
+          <span class="dav-status synced" role="img" aria-label="WebDAV 已同步"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12H4C0 12 0 6 4 6C5 1 10 1 11 5C16 5 16 12 12 12M5.5 9.5l2 2L11 8"/></svg></span>
           <p class="card-text">下周迭代计划：先修导入、再补分类管理，最后统一空状态文案</p>
           <span class="source">记事本</span>
         </li>
         <li class="card" data-own="binder">
           <span class="peg-slot"></span><span class="no">2</span>
+          <span class="dav-status" role="img" aria-label="WebDAV 未同步"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12H4C0 12 0 6 4 6C5 1 10 1 11 5C16 5 16 12 12 12M6 10h4"/></svg></span>
           <p class="card-text">金属长尾夹：两根细钢线架在绳上，一块金属板压住纸边</p>
           <span class="source">浏览器</span>
         </li>

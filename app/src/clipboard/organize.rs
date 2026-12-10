@@ -40,24 +40,14 @@ pub fn reorder_categories(ids: &[i64]) {
 /// 删分类：库里清掉卡片上的引用，内存里同步清空。
 pub fn delete_category(id: i64) {
     db::with(|db| db.delete_category(id));
-    let mut list = store().lock().unwrap();
-    for item in list.iter_mut() {
-        if item.category_id == Some(id) {
-            item.category_id = None;
-        }
-    }
+    super::reload_from_disk();
     eprintln!("CATEGORY- {id}");
 }
 
 /// 给若干卡片挂分类（`None` = 取消）。
 pub fn assign_category(ids: &[u64], category_id: Option<i64>) {
     db::with(|db| db.set_category(ids, category_id));
-    let mut list = store().lock().unwrap();
-    for item in list.iter_mut() {
-        if ids.contains(&item.id) {
-            item.category_id = category_id;
-        }
-    }
+    super::reload_from_disk();
     eprintln!("CATEGORY~ {} 条 → {category_id:?}", ids.len());
 }
 

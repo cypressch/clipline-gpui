@@ -3,7 +3,7 @@
 //! 页面正文在 pages/ 下；这里只负责「窗口」和页面切换。
 
 use crate::shell::theme::rs;
-use gpui_kit::*;
+use gpui_kit::{prelude::FluentBuilder, *};
 
 use crate::shell::app_state;
 use crate::shell::i18n::{self, Lang};
@@ -94,6 +94,7 @@ impl Render for SettingsView {
                                         Page::Notify => "♪",
                                         Page::Look => "◐",
                                         Page::Data => "⛁",
+                                        Page::Sync => "⇄",
                                         Page::About => "ⓘ",
                                     }),
                             ),
@@ -104,6 +105,7 @@ impl Render for SettingsView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.page != page {
                             this.font_menu_open = false;
+                            if this.page == Page::Sync { this.sync.leave(); }
                         }
                         this.page = page;
                         crate::shell::update::viewing(cx, page == Page::About);
@@ -127,6 +129,7 @@ impl Render for SettingsView {
             Page::Clipboard => self.page_clipboard(content, &settings, lang),
             Page::Notify => self.page_notify(content, &settings, lang, palette, cx),
             Page::Data => self.page_data(content, &settings, lang, palette, cx),
+            Page::Sync => self.page_sync(content, &settings.sync, lang, palette, window, cx),
             Page::Invoke => self.page_invoke(content, &settings, lang, palette, window, cx),
             Page::General => self.page_general(content, &settings, lang, palette, cx),
             Page::About => super::pages::about::render(content, &settings, lang, palette, cx),
@@ -155,6 +158,8 @@ impl Render for SettingsView {
         }
         let page_title = current_page.title(lang);
         let subtitle = match (current_page, lang) {
+            (Page::Sync, Lang::Zh) => "同步操作即时生效；底栏取消不会撤销。",
+            (Page::Sync, Lang::En) => "Sync actions apply immediately and are not undone by Cancel.",
             (Page::About, Lang::Zh) => "版本信息与更新设置；此页操作即时生效。",
             (Page::About, Lang::En) => "Version and updates. Actions on this page apply immediately.",
             (_, Lang::Zh) => "修改即时预览；保存保留，取消还原本次修改。",
@@ -379,6 +384,7 @@ impl Render for SettingsView {
                     .flex_1()
                     .px(px(32.))
                     .overflow_y_scroll()
+                    .when(current_page == Page::Sync, |el| el.track_scroll(&self.sync.scroll))
                     .child(content),
             )
             .child(footer);
@@ -412,6 +418,9 @@ impl Render for SettingsView {
             .justify_center()
             .items_center()
             .child(panel);
+        if current_page == Page::Sync {
+            root = root.children(self.scope_overlay(&settings.sync, lang, palette, cx));
+        }
         // 字体跟「外观」里的字体设置保持一致（跟晾衣绳用同一个口径）。
         if let Some(family) = theme::ui_font_family(&settings) {
             root = root.font_family(family);

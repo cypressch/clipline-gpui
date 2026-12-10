@@ -1,4 +1,4 @@
-//! 检查状态归 UI 线程，WinHTTP、磁盘复制和校验走后台。
+//! 检查状态归 UI 线程，网络请求、磁盘复制和校验走后台。
 
 use crate::{platform::update as net, shell::app_state, storage};
 use gpui_kit::{App, Global};

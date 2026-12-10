@@ -104,7 +104,7 @@ impl Db {
     /// 清空全部剪贴板历史：卡片、图片引用、文件路径、备注、资源行与磁盘文件。
     ///
     /// 返回 `(删掉的卡片数, 释放的文件字节)`。设置、分类、来源应用行（含图标）都留着。
-    pub fn wipe_all_items(&mut self, root: &Path) -> (usize, u64) {
+    pub fn wipe_all_items(&mut self, root: &Path) -> rusqlite::Result<(usize, u64)> {
         let items = self.overview_counts().0 + self.overview_counts().3;
         // 先取文件清单再删行：删了行就不知道要删哪些文件了。
         let mut files: Vec<(String, String)> = Vec::new();
@@ -118,11 +118,22 @@ impl Db {
                 files.extend(mapped.flatten());
             }
         }
-        let _ = self.conn.execute_batch(
-            "DELETE FROM item_image; DELETE FROM item_file; DELETE FROM item_note;
-             DELETE FROM item_top; DELETE FROM item; DELETE FROM asset;
-             UPDATE source_app SET icon_uid = NULL;",
-        );
+        let cleared = (|| -> rusqlite::Result<()> {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(
+                "DELETE FROM item_image; DELETE FROM item_file; DELETE FROM item_note;
+                 DELETE FROM item_top; DELETE FROM item; DELETE FROM asset;
+                 UPDATE source_app SET icon_uid = NULL;
+                 DELETE FROM sync_card_equivalent; DELETE FROM sync_card_alias;
+                 DELETE FROM sync_change; DELETE FROM sync_cursor; DELETE FROM sync_task;
+                 DELETE FROM sync_conflict; DELETE FROM sync_object; DELETE FROM sync_chunk;
+                 DELETE FROM sync_log; UPDATE sync_device SET enabled = 0, last_sync = NULL WHERE kind = 'webdav';
+                 UPDATE sync_device SET enabled = 0 WHERE kind <> 'webdav';
+                 DELETE FROM meta WHERE key = 'sync_journal_active';",
+            )?;
+            tx.commit()
+        })();
+        cleared?;
         let mut freed = 0u64;
         for (sha, rel_path) in files {
             // 同 sha 只落一份文件：删过一次就没第二个文件了，再查一次反着更省。
@@ -135,8 +146,17 @@ impl Db {
             }
             let _ = std::fs::remove_file(&path);
         }
+        // 清掉本地同步缓存；普通资源目录仍由原有清理流程处理。
+        for dir in ["images-v1", "objects-v1", "downloads-v1", "files-v1"] {
+            let path = root.join("sync").join(dir);
+            match std::fs::remove_dir_all(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(rusqlite::Error::ToSqlConversionFailure(Box::new(error))),
+            }
+        }
         self.remove_empty_dirs(root);
-        (items, freed)
+        Ok((items, freed))
     }
 
     /// 删掉 `data/images` 下的空目录（清了历史之后只剩一堆空壳）。
@@ -257,7 +277,7 @@ mod stats_tests {
             .unwrap();
         let file = root.join(asset.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
         assert!(file.exists());
-        let (items, freed) = db.wipe_all_items(&root);
+        let (items, freed) = db.wipe_all_items(&root).unwrap();
         assert_eq!(items, 1);
         assert_eq!(freed, 7);
         assert!(!file.exists());

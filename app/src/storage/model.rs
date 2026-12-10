@@ -138,6 +138,14 @@ pub struct ClipItem {
     /// 链接备注（只对链接卡有意义）；没有备注时不写入 JSON。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// 从本机未裁决留档派生，不进入导出或同步载荷。
+    #[serde(skip)]
+    pub sync_conflict: bool,
+    /// 当前卡片正文／图片版本是否有已登记 WebDAV 库的确认记录。
+    pub dav_synced: bool,
+    /// 文件卡中已登记、尚未落盘的附件数。
+    #[serde(skip)]
+    pub pending_files: usize,
 }
 
 impl ClipItem {
@@ -174,6 +182,9 @@ impl ClipItem {
             source_app_id: 0,
             category_id: None,
             note: None,
+            sync_conflict: false,
+            dav_synced: false,
+            pending_files: 0,
         }
     }
 
@@ -249,8 +260,14 @@ mod model_tests {
     /// 哈希：同内容同值、不同类型不同值、空文本也有稳定值。
     #[test]
     fn content_hash_is_stable() {
-        assert_eq!(content_hash(Kind::Text, "abc"), content_hash(Kind::Text, "abc"));
-        assert_ne!(content_hash(Kind::Text, "abc"), content_hash(Kind::Link, "abc"));
+        assert_eq!(
+            content_hash(Kind::Text, "abc"),
+            content_hash(Kind::Text, "abc")
+        );
+        assert_ne!(
+            content_hash(Kind::Text, "abc"),
+            content_hash(Kind::Link, "abc")
+        );
         assert_ne!(content_hash(Kind::Text, ""), content_hash(Kind::File, ""));
     }
 }
