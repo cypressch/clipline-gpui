@@ -81,10 +81,10 @@ fn looks_like_image(head: &[u8]) -> bool {
 
 
 /// 卡片是否失效：文件卡源文件全没了；图片卡文件缺失、为空或不是认得的图片（缩略图缺失也算）。
-pub(crate) fn item_invalid(item: &clipboard::ClipItem) -> bool {
+pub(crate) fn item_invalid(item: &clip_core::model::ClipItem) -> bool {
     match item.kind {
-        clipboard::Kind::File => !item.files.is_empty() && item.files.iter().all(|path| !path.exists()),
-        clipboard::Kind::Image => item
+        clip_core::model::Kind::File => !item.files.is_empty() && item.files.iter().all(|path| !path.exists()),
+        clip_core::model::Kind::Image => item
             .image_path
             .as_ref()
             .map(|path| !image_file_ok(path))
@@ -602,19 +602,19 @@ pub(super) fn card(
 }
 
 /// 文件卡是否全部失效：所有源路径都不存在。
-pub(super) fn item_missing(item: &clipboard::ClipItem) -> bool {
-    item.kind == clipboard::Kind::File
+pub(super) fn item_missing(item: &clip_core::model::ClipItem) -> bool {
+    item.kind == clip_core::model::Kind::File
         && !item.files.is_empty()
         && item.files.iter().all(|path| !path.exists())
 }
 
 /// 文字/链接/颜色卡拖出时生成的临时文件路径；写失败返回 None。
-pub(super) fn temp_text_file(item: &clipboard::ClipItem) -> Option<std::path::PathBuf> {
+pub(super) fn temp_text_file(item: &clip_core::model::ClipItem) -> Option<std::path::PathBuf> {
     let directory = std::env::temp_dir().join("clipline-gpui-drag");
     std::fs::create_dir_all(&directory).ok()?;
     // 链接用 .md、其它用 .txt，跟原版的 text_drag_ext 默认值一致。
     let ext = match item.kind {
-        clipboard::Kind::Link => "md",
+        clip_core::model::Kind::Link => "md",
         _ => "txt",
     };
     let path = directory.join(format!("{}.{ext}", item.id));

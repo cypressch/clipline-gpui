@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::Result;
 
 use super::{Db, now_ms};
-use crate::storage::model::{ClipItem, Kind, content_hash, preview};
+use clip_core::model::{ClipItem, Kind, content_hash, preview};
 
 /// 列表摘要保留的字符数：卡片最多显示 24 字，留 160 足够覆盖预览标题。
 pub(super) const PREVIEW_CHARS: usize = 160;
@@ -563,11 +563,9 @@ impl Db {
     ///
     /// `retention_days = 0` 是「不限制」：一条都不删。
     pub fn prune(&mut self, retention_days: u32) -> Vec<u64> {
-        if retention_days == 0 {
+        let Some(cutoff) = clip_core::keep::retention_cutoff(now_ms(), retention_days) else {
             return Vec::new();
-        }
-        let days = retention_days as i64;
-        let cutoff = now_ms() - days * 86_400_000;
+        };
         let mut ids = Vec::new();
         if let Ok(mut statement) = self.conn.prepare(
             "SELECT id FROM item WHERE deleted_at IS NULL AND pinned = 0 AND ts < ?1

@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::clipboard::{ClipItem, Kind};
-use crate::storage::model::content_hash;
+use clip_core::model::{ClipItem, Kind};
+use clip_core::model::content_hash;
 use crate::storage::db::asset::AssetKind;
 use crate::storage::{self, Settings};
 

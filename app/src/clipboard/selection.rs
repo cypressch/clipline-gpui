@@ -318,7 +318,7 @@ fn apply_selection(ids: &[u64], paste: bool, target: isize) {
 #[cfg(test)]
 mod tests {
     use super::Payload;
-    use crate::clipboard::{ClipItem, Kind};
+    use clip_core::model::{ClipItem, Kind};
     use std::path::PathBuf;
 
     fn item(id: u64, kind: Kind, files: Vec<PathBuf>) -> ClipItem {

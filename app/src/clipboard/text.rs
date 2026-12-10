@@ -68,7 +68,7 @@ pub fn full_text(id: u64) -> Option<String> {
 
 /// 把全文压成列表用的摘要（≤160 字）。
 pub fn preview_text(full: &str) -> String {
-    crate::storage::model::preview(full, 160)
+    clip_core::model::preview(full, 160)
 }
 
 /// 全文搜索：正文或文件路径命中关键字的卡片 id（新的在前）。

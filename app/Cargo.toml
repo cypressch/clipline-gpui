@@ -7,6 +7,7 @@ license.workspace = true
 description = "ClipLine 的 Rust + GPUI 重构实现"
 
 [dependencies]
+clip-core = { path = "../crates/clip-core" }
 serde.workspace = true
 serde_json.workspace = true
 svgtypes.workspace = true

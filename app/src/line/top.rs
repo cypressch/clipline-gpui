@@ -254,7 +254,7 @@ impl Render for TopTip {
 }
 
 pub(super) fn envelope(
-    items: &[&clipboard::ClipItem],
+    items: &[&clip_core::model::ClipItem],
     origin: Point<Pixels>,
     opacity: f32,
     lang: Lang,
@@ -336,7 +336,7 @@ pub(super) fn envelope(
                 .child(n.to_string()),
         );
     for item in items.iter().take(4) {
-        use clipboard::Kind::*;
+        use clip_core::model::Kind::*;
         let (symbol, text) = match item.kind {
             Text => ("≡", item.text.clone()),
             Link => ("↗", super::render::link_host(&item.text)),

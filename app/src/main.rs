@@ -19,7 +19,6 @@ mod preview;
 mod motion;
 mod platform;
 mod storage;
-mod version;
 
 use gpui_kit::*;
 
@@ -40,7 +39,7 @@ fn line_window_options(app: &mut App) -> WindowOptions {
         // 先按整屏宽、427 高给出初值，创建后再用 Win32 做帧边界补偿。
         window_bounds: Some(WindowBounds::Windowed(Bounds {
             origin: screen.origin,
-            size: size(screen.size.width, px(line::scale::window_height())),
+            size: size(screen.size.width, px(clip_core::scale::window_height())),
         })),
         // 不要标题栏与系统装饰，做成覆盖层。
         titlebar: None,
@@ -83,7 +82,7 @@ fn main() {
         // GUI 子系统从终端启动时显式接回父控制台；不初始化应用或数据目录。
         use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
-        println!("ClipLine {}", version::VERSION);
+        println!("ClipLine {}", clip_core::version::VERSION);
         return;
     }
     let handle = std::thread::Builder::new()
@@ -174,7 +173,7 @@ fn run_app() {
         });
         // 覆盖层需要做像素级对齐。
         match handle.update(cx, |_root, window, _cx| {
-            win_frame::fit_client_to_monitor(window, line::scale::window_height())
+            win_frame::fit_client_to_monitor(window, clip_core::scale::window_height())
         }) {
             Ok(Ok(())) => {}
             Ok(Err(err)) => eprintln!("窗口对齐失败：{err}"),

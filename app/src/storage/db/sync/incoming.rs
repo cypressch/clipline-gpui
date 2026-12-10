@@ -6,10 +6,10 @@ use crate::storage::sync_files::FileObject;
 use crate::storage::sync_object::ImageObject;
 use crate::storage::{
     db::{Db, item::PREVIEW_CHARS, new_uid, now_ms},
-    model::{Kind, content_hash, preview},
     sync_batch::{Batch, valid_device},
 };
 use base64::Engine as _;
+use clip_core::model::{Kind, content_hash, preview};
 use image::ImageDecoder as _;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Deserialize;

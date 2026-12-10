@@ -49,7 +49,7 @@ pub fn install() {
             }
             eprintln!(
                 "=== ClipLine {} 启动 · {} ===",
-                crate::version::VERSION,
+                clip_core::version::VERSION,
                 crate::storage::timefmt::day_and_time(now_ms())
             );
         }

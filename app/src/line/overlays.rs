@@ -53,29 +53,29 @@ impl LineView {
                 // 列表里只有 160 字摘要：预览要看全文，按需从库里取一次。
                 let body = clipboard::full_text(item.id).unwrap_or_else(|| item.text.clone());
                 // 多选的两种形态：全是图片（有缩略图）→ 图片网格；否则文件/文件夹列表。
-                let multi = item.kind == clipboard::Kind::File && item.files.len() > 1;
+                let multi = item.kind == clip_core::model::Kind::File && item.files.len() > 1;
                 let multi_images = multi && (item.thumb_path.is_some() || item.image_path.is_some());
-                let all_dirs = item.kind == clipboard::Kind::File
+                let all_dirs = item.kind == clip_core::model::Kind::File
                     && !item.files.is_empty()
                     && item.dir_count() == item.files.len();
                 let type_label = match item.kind {
-                    clipboard::Kind::Text => crate::shell::i18n::t(lang, "text"),
-                    clipboard::Kind::Link => crate::shell::i18n::t(lang, "link"),
-                    clipboard::Kind::Color => crate::shell::i18n::t(lang, "color"),
-                    clipboard::Kind::Image => crate::shell::i18n::t(lang, "image"),
+                    clip_core::model::Kind::Text => crate::shell::i18n::t(lang, "text"),
+                    clip_core::model::Kind::Link => crate::shell::i18n::t(lang, "link"),
+                    clip_core::model::Kind::Color => crate::shell::i18n::t(lang, "color"),
+                    clip_core::model::Kind::Image => crate::shell::i18n::t(lang, "image"),
                     // 多选图片在库里是文件卡（带首张缩略图），标题按用户看到的东西说。
-                    clipboard::Kind::File if multi_images => crate::shell::i18n::t(lang, "image"),
-                    clipboard::Kind::File if all_dirs => crate::shell::i18n::t(lang, "folder"),
-                    clipboard::Kind::File => crate::shell::i18n::t(lang, "file"),
+                    clip_core::model::Kind::File if multi_images => crate::shell::i18n::t(lang, "image"),
+                    clip_core::model::Kind::File if all_dirs => crate::shell::i18n::t(lang, "folder"),
+                    clip_core::model::Kind::File => crate::shell::i18n::t(lang, "file"),
                 };
                 let content: AnyElement = match item.kind {
-                    clipboard::Kind::Text => div()
+                    clip_core::model::Kind::Text => div()
                         .text_sm()
                         .text_color(palette.ink)
                         .overflow_hidden()
                         .child(body.clone())
                         .into_any_element(),
-                    clipboard::Kind::Link => {
+                    clip_core::model::Kind::Link => {
                         let host = link_host(&body);
                         let panel = div()
                             .flex()
@@ -91,7 +91,7 @@ impl LineView {
                             );
                         panel.into_any_element()
                     }
-                    clipboard::Kind::Color => div()
+                    clip_core::model::Kind::Color => div()
                         .flex()
                         .flex_col()
                         .gap_2()
@@ -114,8 +114,8 @@ impl LineView {
                         .into_any_element(),
                     // 图片卡不进纸卡：`open_preview` 直接开无边框预览窗（可缩放）。
                     // 这里留一个占位，防止将来有人又把它接回纸卡。
-                    clipboard::Kind::Image => div().into_any_element(),
-                    clipboard::Kind::File => {
+                    clip_core::model::Kind::Image => div().into_any_element(),
+                    clip_core::model::Kind::File => {
                         if multi_images {
                             // 多选图片：3×2 网格，首屏 6 张，超出的合成「＋N 张」。
                             self.preview_grid(&item, palette, cx)
@@ -746,11 +746,11 @@ impl LineView {
         let step = line_height.as_f32().max(1.0);
 
         let type_label = match item.kind {
-            clipboard::Kind::Text => crate::shell::i18n::t(lang, "text"),
-            clipboard::Kind::Link => crate::shell::i18n::t(lang, "link"),
-            clipboard::Kind::Color => crate::shell::i18n::t(lang, "color"),
-            clipboard::Kind::Image => crate::shell::i18n::t(lang, "image"),
-            clipboard::Kind::File => crate::shell::i18n::t(lang, "file"),
+            clip_core::model::Kind::Text => crate::shell::i18n::t(lang, "text"),
+            clip_core::model::Kind::Link => crate::shell::i18n::t(lang, "link"),
+            clip_core::model::Kind::Color => crate::shell::i18n::t(lang, "color"),
+            clip_core::model::Kind::Image => crate::shell::i18n::t(lang, "image"),
+            clip_core::model::Kind::File => crate::shell::i18n::t(lang, "file"),
         };
         // 字数：超限时变红并带「超出 N」；默认灰。
         let count_text = if over == 0 {
@@ -1099,7 +1099,7 @@ impl LineView {
 /// 图片多选：3 列网格（格 190×118，间隙 8），画到 `MAX_GRID` 为止，其余靠正文滚动。
 fn preview_grid(
     &mut self,
-    item: &clipboard::ClipItem,
+    item: &clip_core::model::ClipItem,
     palette: Palette,
     cx: &mut Context<Self>,
 ) -> AnyElement {
@@ -1191,7 +1191,7 @@ fn preview_grid(
 /// 顺序就是 `files` 的顺序（= `item_file.pos`，用户的粘贴顺序），不排序、不分组。
 /// 不带大小：库里没有 size 列，逐行 stat 会卡。
 fn preview_rows(
-    item: &clipboard::ClipItem,
+    item: &clip_core::model::ClipItem,
     lang: crate::shell::i18n::Lang,
     palette: Palette,
 ) -> AnyElement {

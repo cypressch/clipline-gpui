@@ -12,7 +12,7 @@ use gpui_kit::*;
 use crate::clipboard;
 use crate::shell::app_state;
 use crate::shell::theme::{with_alpha, Palette};
-use crate::storage::model::Category;
+use clip_core::model::Category;
 
 use super::{fs, rs, LineView};
 

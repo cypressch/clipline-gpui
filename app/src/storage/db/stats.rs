@@ -197,7 +197,7 @@ impl Db {
 mod stats_tests {
     use super::*;
     use crate::storage::db::asset::{AssetKind, NewAsset};
-    use crate::storage::model::{ClipItem, Kind};
+    use clip_core::model::{ClipItem, Kind};
 
     /// 临时库根目录。
     fn temp_root(tag: &str) -> std::path::PathBuf {

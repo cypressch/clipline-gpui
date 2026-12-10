@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 
 use super::{new_uid, now_ms, Db};
-use crate::storage::model::Category;
+use clip_core::model::Category;
 
 impl Db {
     /// 全部分类，按 `sort_order` 升序（渲染与设置页共用）。
@@ -232,7 +232,7 @@ impl Db {
 #[cfg(test)]
 mod category_tests {
     use super::*;
-    use crate::storage::model::Kind;
+    use clip_core::model::Kind;
 
     /// 每个用例一个临时库。
     fn temp_db(name: &str) -> (std::path::PathBuf, Db) {
@@ -291,7 +291,7 @@ mod category_tests {
     fn delete_clears_items_but_keeps_cards() {
         let (root, mut db) = temp_db("delete");
         let cat = db.create_category("工作", 0).unwrap();
-        let mut item = crate::storage::model::ClipItem::fresh(
+        let mut item = clip_core::model::ClipItem::fresh(
             1,
             Kind::Text,
             "一条".to_string(),
@@ -316,7 +316,7 @@ mod category_tests {
     #[test]
     fn note_set_update_clear() {
         let (root, mut db) = temp_db("note");
-        let mut item = crate::storage::model::ClipItem::fresh(
+        let mut item = clip_core::model::ClipItem::fresh(
             7,
             Kind::Text,
             "带备注".to_string(),

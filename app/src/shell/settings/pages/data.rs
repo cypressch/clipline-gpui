@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 
-use crate::clipboard::Kind;
+use clip_core::model::Kind;
 use crate::migrate;
 use crate::shell::app_state;
 use crate::shell::i18n::{self, Lang};

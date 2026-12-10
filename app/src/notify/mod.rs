@@ -4,11 +4,9 @@ mod ticket;
 
 use crate::{
     shell::{app_state, i18n},
-    storage::{
-        Settings,
-        model::{ClipItem, Kind},
-    },
+    storage::Settings,
 };
+use clip_core::model::{ClipItem, Kind};
 use gpui_kit::*;
 use std::{
     collections::VecDeque,

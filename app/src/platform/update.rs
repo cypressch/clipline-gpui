@@ -17,7 +17,7 @@ static UPDATE_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         .timeout_connect(Duration::from_secs(4))
         .timeout_read(Duration::from_secs(4))
         .timeout_write(Duration::from_secs(4))
-        .user_agent(&format!("ClipLine/{} (+{HOME})", crate::version::VERSION))
+        .user_agent(&format!("ClipLine/{} (+{HOME})", clip_core::version::VERSION))
         .build()
 });
 
@@ -101,10 +101,10 @@ fn available(
     skipped: &str,
     writable: bool,
 ) -> Result<Option<Available>, String> {
-    let version = crate::version::parse(&release.tag_name).ok_or("Invalid release version")?;
-    let local = crate::version::parse(local).ok_or("Invalid local version")?;
+    let version = parse_version(&release.tag_name).ok_or("Invalid release version")?;
+    let local = parse_version(local).ok_or("Invalid local version")?;
     if !version.cmp_precedence(&local).is_gt()
-        || crate::version::parse(skipped).is_some_and(|skip| skip.cmp_precedence(&version).is_eq())
+        || parse_version(skipped).is_some_and(|skip| skip.cmp_precedence(&version).is_eq())
     {
         return Ok(None);
     }
@@ -295,7 +295,7 @@ pub fn check(skipped: &str) -> Result<Option<Available>, String> {
             })
         })
         .unwrap_or(false);
-    available(release, crate::version::VERSION, skipped, writable)
+    available(release, clip_core::version::VERSION, skipped, writable)
 }
 
 pub struct Verified {
@@ -419,9 +419,27 @@ pub fn restart(staged: &Verified) -> io::Result<()> {
     Ok(())
 }
 
+fn parse_version(tag: &str) -> Option<semver::Version> {
+    let tag = tag.trim();
+    semver::Version::parse(tag.strip_prefix(['v', 'V']).unwrap_or(tag)).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compares_release_tags_by_semver_precedence() {
+        let v = |s| parse_version(s).unwrap();
+        assert!(v("V2.1.0") > v("2.0.9"));
+        assert!(v("2.1.0-rc.10") > v("2.1.0-rc.2"));
+        assert!(v("2.1.0") > v("2.1.0-rc.10"));
+        assert_eq!(
+            v("2.1.0+build").cmp_precedence(&v("v2.1.0")),
+            std::cmp::Ordering::Equal
+        );
+        assert!(parse_version("v2.01.0").is_none());
+    }
 
     #[test]
     fn check_recovers_from_first_request_failure() {

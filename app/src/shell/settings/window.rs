@@ -119,7 +119,7 @@ impl Render for SettingsView {
                 .pb_4()
                 .text_size(px(10.5))
                 .text_color(palette.ink_soft)
-                .child(format!("ClipLine · v{}", crate::version::VERSION)),
+                .child(format!("ClipLine · v{}", clip_core::version::VERSION)),
         );
 
         // 右侧内容。

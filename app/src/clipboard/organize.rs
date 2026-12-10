@@ -4,7 +4,7 @@
 //! 免得界面显示的和库里不一致（这一条在 P1 的验收里踩过）。
 
 use crate::storage::db;
-use crate::storage::model::Category;
+use clip_core::model::Category;
 
 use super::store;
 

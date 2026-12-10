@@ -49,8 +49,8 @@ pub use organize::{
 pub use text::{backfill_thumbs, full_text, preview_text, search_ids};
 use text::cache_text;
 
-// 数据模型已下沉到 storage 层；这里继续对外 re-export，其他模块路径不变。
-pub use crate::storage::model::{ClipItem, Kind};
+use clip_core::model::{ClipItem, Kind};
+use clip_core::sort::{item_order, sort_items};
 
 /// 全局内存列表；界面线程读，监听线程写。
 static STORE: OnceLock<Arc<Mutex<Vec<ClipItem>>>> = OnceLock::new();
@@ -394,7 +394,7 @@ fn push_item(mut item: ClipItem, from_copy: bool, image_size: Option<(u32, u32)>
     let mut list = store().lock().unwrap();
     // 与最前面一条完全相同：什么都不做，避免重启后把同一内容重新插一遍。
     // 比指纹而不是比摘要：两条长文本可能前 160 字相同。
-    let incoming_hash = crate::storage::model::content_hash(item.kind, &item.text);
+    let incoming_hash = clip_core::model::content_hash(item.kind, &item.text);
     // 图片卡的 text 恒为空，指纹全相同；图片去重只看像素哈希（poll_once 里已比过），
     // 这里再按指纹比一次会直接把「连续复制的第二张图」整条丢掉。
     if item.kind != Kind::Image {
@@ -1033,14 +1033,6 @@ pub fn record_copy(ids: &[u64], promote: bool) {
     if promote { sort_items(&mut list); }
 }
 
-fn item_order(item: &ClipItem) -> (bool, Option<i64>, std::cmp::Reverse<i64>, std::cmp::Reverse<u64>) {
-    (item.topped_at.is_none(), item.topped_at, std::cmp::Reverse(item.ts), std::cmp::Reverse(item.id))
-}
-
-pub(crate) fn sort_items(items: &mut [ClipItem]) {
-    items.sort_unstable_by_key(item_order);
-}
-
 /// 库提交成功后再更新绳上的同一份快照。
 pub fn set_topped_many(ids: &[u64], topped: bool) -> Option<usize> {
     let mut list = store().lock().unwrap();
@@ -1161,7 +1153,7 @@ pub fn update_text(id: u64, text: &str) -> Option<ClipItem> {
     }
     cache_text(id, text);
     item.text = preview_text(text);
-    item.content_hash = crate::storage::model::content_hash(item.kind, text);
+    item.content_hash = clip_core::model::content_hash(item.kind, text);
     Some(item.clone())
 }
 #[cfg(test)]

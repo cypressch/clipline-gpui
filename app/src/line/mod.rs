@@ -30,8 +30,8 @@ use cards::{card, item_missing, parse_hex_color, temp_text_file};
 use clip::peg;
 use menu::{CardMenu, MenuAction};
 use wind::{slots_for, Wind};
-use scale::pitch;
-pub(crate) mod scale;
+use clip_core::scale::{self as card_scale, pitch};
+mod scale;
 mod search;
 use fold::{range_of, range_of_at, Range};
 use jolt::Jolt;
@@ -54,7 +54,7 @@ pub struct LineView {
     /// 本次按下是否落在卡片/按钮上；是的话不触发「点空白关闭」。
     swallow_blank: bool,
     /// 当前要展示的剪贴板记录（来自监听线程）。
-    items: Vec<clipboard::ClipItem>,
+    items: Vec<clip_core::model::ClipItem>,
     /// 刚刚复制成功的卡片 id 与起始时刻：卡片正中那块「已复制」纸片的动效按它算进度。
     copied: HashMap<u64, Instant>,
     /// 单击复制先挂在这里，等一个双击间隔再真的写剪贴板。
@@ -69,7 +69,7 @@ pub struct LineView {
     /// 本次手势已触发拖出，松手后不再当作点击复制。
     dragged: bool,
     /// 类型筛选；None 表示全部。
-    filter: Option<clipboard::Kind>,
+    filter: Option<clip_core::model::Kind>,
     /// 图片路径代数（`clipboard::asset_epoch`）：重压换过文件就跟着重解路径。
     asset_epoch: u64,
     /// 全文搜索命中的卡片 id（库里全文扫出来的；None = 还没算出来，先在摘要上过滤）。
@@ -138,7 +138,7 @@ pub struct LineView {
     /// 编辑浮层的多行输入状态。
     editor: Entity<TextareaState>,
     /// 整理后的撤销提示：整理前快照 + 起始时刻 + 删除条数（几秒后自动消失）。
-    undo_toast: Option<(Vec<clipboard::ClipItem>, Instant, usize)>,
+    undo_toast: Option<(Vec<clip_core::model::ClipItem>, Instant, usize)>,
     /// 编辑浮层范围，与稿纸同尺寸（640×300）。
     editor_bounds: Option<Bounds<Pixels>>,
     /// 编辑浮层的打开动画起点（落 8px / 120ms + 90ms 淡入）。
@@ -164,7 +164,7 @@ pub struct LineView {
     /// 是否显示右侧的折叠卡片（「按日期」按钮控制）。
     date_fold: bool,
     /// 全部分类（按 sort_order）与每个分类的卡片数。
-    categories: Vec<crate::storage::model::Category>,
+    categories: Vec<clip_core::model::Category>,
     /// 分类 id → 卡片数。
     category_counts: HashMap<i64, i64>,
     /// 当前按哪个分类筛选（None = 不按分类筛）。
@@ -468,8 +468,8 @@ impl LineView {
                 zoom_delta %= 120;
                 if steps != 0 {
                     let _ = this.update(cx, |_, cx| {
-                        let previous = scale::percent();
-                        let value = (i32::from(previous) + steps).clamp(i32::from(scale::MIN), i32::from(scale::MAX)) as u8;
+                        let previous = card_scale::percent();
+                        let value = (i32::from(previous) + steps).clamp(i32::from(card_scale::MIN), i32::from(card_scale::MAX)) as u8;
                         if value != previous {
                             let settings = app_state::update(cx, |settings| settings.card_scale = value);
                             let _ = crate::storage::save_settings(&settings);
@@ -591,7 +591,7 @@ impl LineView {
             scroll_duration: 0.22,
             scroll_accum: 0.0,
             page_size: 8,
-            layout_scale: scale::percent(),
+            layout_scale: card_scale::percent(),
             preview: None,
             images: peekimg::ImageCache::new(peekimg::DEFAULT_BUDGET),
             preview_bounds: None,
@@ -768,7 +768,7 @@ impl LineView {
     /// 一条卡片是否通过当前的类型筛选 / 搜索 / 分类筛选（不含日期折叠）。
     ///
     /// 渲染与「空列表不播动效」的判断共用这一个口径，避免两处筛选条件写歪。
-    pub(super) fn card_passes_filters(&self, item: &clipboard::ClipItem) -> bool {
+    pub(super) fn card_passes_filters(&self, item: &clip_core::model::ClipItem) -> bool {
         matches_filter(item, self.filter, self.favorites_only)
             && self.query_matches(item)
             && self
@@ -816,7 +816,7 @@ impl LineView {
     fn open_preview(&mut self, id: u64, cx: &mut Context<Self>) {
         // 图片卡：新窗口，纸卡预览不参与（多图网格点格子也走同一条路）。
         if let Some(item) = self.items.iter().find(|item| item.id == id) {
-            if item.kind == clipboard::Kind::Image {
+            if item.kind == clip_core::model::Kind::Image {
                 if let Some(target) = crate::preview::Target::of_item(item) {
                     crate::preview::open(target, cx);
                     return;
@@ -1011,7 +1011,7 @@ impl LineView {
             // 图片卡给图片所在目录。一律交给 Windows 外壳（不自己碰 GPUI）。
             MenuAction::OpenDir => {
                 let target = match item.kind {
-                    clipboard::Kind::Image => item
+                    clip_core::model::Kind::Image => item
                         .image_path
                         .as_ref()
                         .and_then(|path| path.parent().map(|dir| dir.to_path_buf())),
@@ -1055,17 +1055,17 @@ impl LineView {
 
     /// 把一条记录写回剪贴板，成功后点亮「已复制」并在 900ms 后清掉。
     /// 卡片点击与右键菜单共用这一个入口，免得两处各写一份。
-    fn copy_item(&mut self, item: &clipboard::ClipItem, cx: &mut Context<Self>) -> bool {
+    fn copy_item(&mut self, item: &clip_core::model::ClipItem, cx: &mut Context<Self>) -> bool {
         let result = match item.kind {
-            clipboard::Kind::Text | clipboard::Kind::Link | clipboard::Kind::Color => {
+            clip_core::model::Kind::Text | clip_core::model::Kind::Link | clip_core::model::Kind::Color => {
                 // 内存里只有 160 字摘要，复制必须取全文，否则长文本会被截断。
                 let full = clipboard::full_text(item.id).unwrap_or_else(|| item.text.clone());
                 clipboard::copy_text(&full)
             }
-            clipboard::Kind::File if item.pending_files > 0 => Err("本机缺少文件，无法复制整张卡片".into()),
-            clipboard::Kind::File if item.files.is_empty() => Err("文件列表为空".into()),
-            clipboard::Kind::File => clipboard::copy_files(&item.files),
-            clipboard::Kind::Image => item
+            clip_core::model::Kind::File if item.pending_files > 0 => Err("本机缺少文件，无法复制整张卡片".into()),
+            clip_core::model::Kind::File if item.files.is_empty() => Err("文件列表为空".into()),
+            clip_core::model::Kind::File => clipboard::copy_files(&item.files),
+            clip_core::model::Kind::Image => item
                 .image_path
                 .as_ref()
                 .map(|path| clipboard::copy_image(path))
@@ -1304,7 +1304,7 @@ impl LineView {
     ///
     /// 命中集（库里全文扫出来的）到了就按 id 判；还没到就先在摘要与文件名上
     /// 即时过滤一次，别让输入看起来没反应。
-    pub(super) fn query_matches(&self, item: &clipboard::ClipItem) -> bool {
+    pub(super) fn query_matches(&self, item: &clip_core::model::ClipItem) -> bool {
         if self.query.trim().is_empty() {
             return true;
         }
@@ -1316,7 +1316,7 @@ impl LineView {
 }
 
 /// 判断一条记录是否命中搜索词（内容或文件名）。只用于命中集到达前的即时过滤。
-fn matches_query(item: &clipboard::ClipItem, query: &str) -> bool {
+fn matches_query(item: &clip_core::model::ClipItem, query: &str) -> bool {
     if query.is_empty() {
         return true;
     }
@@ -1327,8 +1327,8 @@ fn matches_query(item: &clipboard::ClipItem, query: &str) -> bool {
 
 /// 判断一条记录是否通过当前筛选。
 fn matches_filter(
-    item: &clipboard::ClipItem,
-    filter: Option<clipboard::Kind>,
+    item: &clip_core::model::ClipItem,
+    filter: Option<clip_core::model::Kind>,
     favorites_only: bool,
 ) -> bool {
     if favorites_only && !item.pinned {

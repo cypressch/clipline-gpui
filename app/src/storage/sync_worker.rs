@@ -455,9 +455,9 @@ mod tests {
         assert!(run.try_lock().is_err());
         let mut db = db::Db::open_at(Path::new(":memory:")).unwrap();
         db.select_dav_root("folder", || Ok(())).unwrap();
-        let mut card = crate::clipboard::ClipItem::fresh(
+        let mut card = clip_core::model::ClipItem::fresh(
             42,
-            crate::clipboard::Kind::Text,
+            clip_core::model::Kind::Text,
             "text".into(),
             None,
             vec![],

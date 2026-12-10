@@ -62,7 +62,7 @@ fn stack_badge(total: usize) -> Option<String> {
 }
 
 /// 整条胶囊行的估算宽度（含胶囊之间的 4px 间距）。
-fn pill_row_width(categories: &[crate::storage::model::Category]) -> f32 {
+fn pill_row_width(categories: &[clip_core::model::Category]) -> f32 {
     if categories.is_empty() {
         return 0.;
     }
@@ -77,17 +77,17 @@ impl Render for LineView {
     /// 渲染绳子与示例卡片。
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let prefs = app_state::read(cx).settings.clone();
-        if self.layout_scale != scale::percent() {
-            self.layout_scale = scale::percent();
+        if self.layout_scale != card_scale::percent() {
+            self.layout_scale = card_scale::percent();
             self.page = 0;
             self.scroll_animating = false;
             self.wind.stop();
             self.hovered = None;
-            if let Err(err) = crate::platform::win_frame::fit_client_to_monitor(window, scale::window_height()) {
+            if let Err(err) = crate::platform::win_frame::fit_client_to_monitor(window, card_scale::window_height()) {
                 eprintln!("调整绳窗高度失败：{err}");
             }
         }
-        let pitch = scale::pitch();
+        let pitch = card_scale::pitch();
         if std::mem::take(&mut self.clear_search_pending) {
             // 程序设置 Input 值不保证发出 Change；搜索状态在这里同步清掉。
             self.query.clear();
@@ -197,7 +197,7 @@ impl Render for LineView {
         // 算在「窗口右 − 10 − n×200」，比结多出 36px，卡片会先越过结再消失。现在直接取结的左缘。
         let stage_right = fold::card_stage_right(width.as_f32(), fold_ranges.len(), EDGE_PAD);
         let stage_w = (stage_right - EDGE_PAD).max(cs(180.).as_f32());
-        let max_cards = scale::capacity(stage_w, pitch);
+        let max_cards = card_scale::capacity(stage_w, pitch);
         let filter = self.filter;
         let favorites_only = self.favorites_only;
         // Windows 的 WM_MOUSELEAVE 只刷新窗口，不一定派发元素离开事件。
@@ -424,9 +424,9 @@ impl Render for LineView {
                     .iter()
                     .find(|item| item.id == id)
                     .map(|item| match item.kind {
-                        clipboard::Kind::File if item.pending_files == 0 => item.files.clone(),
-                        clipboard::Kind::File => Vec::new(),
-                        clipboard::Kind::Image => item.image_path.iter().cloned().collect(),
+                        clip_core::model::Kind::File if item.pending_files == 0 => item.files.clone(),
+                        clip_core::model::Kind::File => Vec::new(),
+                        clip_core::model::Kind::Image => item.image_path.iter().cloned().collect(),
                         // 文字 / 链接 / 颜色卡拖出时先写一个临时文件，再走系统拖拽。
                         _ => temp_text_file(item).into_iter().collect(),
                     })
@@ -582,7 +582,7 @@ impl Render for LineView {
             let near = || visible_items.iter().skip(first).take(max_cards + 2).flatten();
             self.search_deep.retain(|id, _| near().any(|item| item.id == *id));
             let deep_ids: Vec<_> = near()
-                .filter(|item| matches!(item.kind, clipboard::Kind::Text | clipboard::Kind::Link)
+                .filter(|item| matches!(item.kind, clip_core::model::Kind::Text | clip_core::model::Kind::Link)
                     && !self.search_deep.contains_key(&item.id))
                 .map(|item| item.id).collect();
             if !deep_ids.is_empty() {
@@ -716,7 +716,7 @@ impl Render for LineView {
                 if event.click_count == 2
                     && matches!(
                         press_item.kind,
-                        clipboard::Kind::Text | clipboard::Kind::Link | clipboard::Kind::Color
+                        clip_core::model::Kind::Text | clip_core::model::Kind::Link | clip_core::model::Kind::Color
                     )
                 {
                     this.begin_edit_full(press_item.id, window, cx);
@@ -797,7 +797,7 @@ impl Render for LineView {
                 let edit_id = item.id;
                 let editable = matches!(
                     item.kind,
-                    clipboard::Kind::Text | clipboard::Kind::Link | clipboard::Kind::Color
+                    clip_core::model::Kind::Text | clip_core::model::Kind::Link | clip_core::model::Kind::Color
                 );
                 // 悬停图标：白色小圆包住图标，带一点投影。
                 let icon = |glyph: &'static str| {
@@ -915,7 +915,7 @@ impl Render for LineView {
                 div().into_any_element()
             };
             let webdav_available = prefs.sync.webdav_available;
-            let dav_badge_slot = webdav_available && item.kind != clipboard::Kind::File;
+            let dav_badge_slot = webdav_available && item.kind != clip_core::model::Kind::File;
             // 多选没有四角操作按钮，左上角的云朵不需要为悬停让位。
             let dav_badge = (dav_badge_slot && !show_actions && !menu_target && !drag_target)
                 .then_some(item.dav_synced);
@@ -937,7 +937,7 @@ impl Render for LineView {
             let shown = snippet.map_or_else(|| item.text.clone(), |hit| search::snippet(body_text, hit, cols * 3));
             let body = match item.kind {
                 // 文字卡：按设计稿留 14/12 的内边距，超出卡片直接裁掉。
-                clipboard::Kind::Text => {
+                clip_core::model::Kind::Text => {
                     let text_body = div()
                         .pt(body_top)
                         .px(cs(12.))
@@ -955,7 +955,7 @@ impl Render for LineView {
                     text_body.into_any_element()
                 }
                 // 链接卡：favicon 块 + 站点名 + 原始 URL。
-                clipboard::Kind::Link => {
+                clip_core::model::Kind::Link => {
                     let host = truncate_chars(&link_host(&item.text), 24);
                     div()
                         .pt(body_top)
@@ -999,7 +999,7 @@ impl Render for LineView {
                         .into_any_element()
                 }
                 // 颜色卡：色块铺满卡面，底部留 34px 给来源；色值用深底白字压在色块上。
-                clipboard::Kind::Color => {
+                clip_core::model::Kind::Color => {
                     let mut color_body = div().absolute().inset_0().overflow_hidden();
                     if let Some(color) = parse_hex_color(&item.text) {
                         color_body = color_body.child(
@@ -1033,7 +1033,7 @@ impl Render for LineView {
                         )
                         .into_any_element()
                 }
-                clipboard::Kind::Image => {
+                clip_core::model::Kind::Image => {
                     // 图片卡实测文件不在了：置灰提示，不再画图。
                     if item_invalid(item) {
                         div()
@@ -1070,7 +1070,7 @@ impl Render for LineView {
                         }
                     }
                 }
-                clipboard::Kind::File => {
+                clip_core::model::Kind::File => {
                     // 文件卡：44×54 纸型图标（十族）+ 文件名 + 元信息；
                     // 首项是图片且解码出了缩略图时直接铺满（多选图片就是「首张铺满 + 堆叠」）。
                     let missing = item_missing(item);
@@ -1265,7 +1265,7 @@ impl Render for LineView {
             // 多选堆叠：只画第一项，后面几项用两张「幽灵纸」露纸边，剩余数量写在绳上的红吊牌里。
             // 幽灵纸必须画在卡片之前（GPUI 没有 z-index，后画的压住先画的），
             // 而且必须是卡片的**兄弟**节点：写进卡片子层会盖住正文。
-            let stack_rest = if item.kind == clipboard::Kind::File {
+            let stack_rest = if item.kind == clip_core::model::Kind::File {
                 item.files.len().saturating_sub(1)
             } else {
                 0
@@ -1339,8 +1339,8 @@ impl Render for LineView {
             let count = spans.len() + note_count + extra_path.len();
             if index / max_cards == page { page_hit_count += count; }
             let file_index = active_hit.and_then(|i| i.checked_sub(spans.len() + note_count));
-            let strip = if item.kind == clipboard::Kind::Image { hit.map(|hit| search::snippet(body_text, hit, 24)) }
-                else if item.kind == clipboard::Kind::File { extra_path.get(file_index.unwrap_or(0)).cloned() }
+            let strip = if item.kind == clip_core::model::Kind::Image { hit.map(|hit| search::snippet(body_text, hit, 24)) }
+                else if item.kind == clip_core::model::Kind::File { extra_path.get(file_index.unwrap_or(0)).cloned() }
                 else { None };
             let body = if let Some(text) = strip {
                 div().absolute().inset_0().child(body).child(
@@ -2066,11 +2066,11 @@ impl Render for LineView {
         let mut bar_buttons = div().flex().items_center().gap_1().min_w(px(0.));
         for (value, label) in [
             (None, crate::shell::i18n::t(lang, "all")),
-            (Some(clipboard::Kind::Text), crate::shell::i18n::t(lang, "text")),
-            (Some(clipboard::Kind::Link), crate::shell::i18n::t(lang, "link")),
-            (Some(clipboard::Kind::Color), crate::shell::i18n::t(lang, "color")),
-            (Some(clipboard::Kind::Image), crate::shell::i18n::t(lang, "image")),
-            (Some(clipboard::Kind::File), crate::shell::i18n::t(lang, "file")),
+            (Some(clip_core::model::Kind::Text), crate::shell::i18n::t(lang, "text")),
+            (Some(clip_core::model::Kind::Link), crate::shell::i18n::t(lang, "link")),
+            (Some(clip_core::model::Kind::Color), crate::shell::i18n::t(lang, "color")),
+            (Some(clip_core::model::Kind::Image), crate::shell::i18n::t(lang, "image")),
+            (Some(clip_core::model::Kind::File), crate::shell::i18n::t(lang, "file")),
         ] {
             let selected = filter == value;
             bar_buttons = bar_buttons.child(
@@ -2808,7 +2808,7 @@ fn edge_shade(elapsed: f32) -> f32 {
 mod pill_width_tests {
     // 只测纯函数：胶囊宽度模型（决定箭头出不出现、翻页边界）。
     use super::{pill_row_width, pill_width_est};
-    use crate::storage::model::Category;
+    use clip_core::model::Category;
 
     /// 名字越长越宽；ASCII 比中文窄；空表为 0。
     #[test]

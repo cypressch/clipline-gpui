@@ -165,7 +165,7 @@ pub struct Target {
 
 impl Target {
     /// 图片卡（`Kind::Image`）：路径取落盘原图，名字取 `item.text`。
-    pub fn of_item(item: &crate::clipboard::ClipItem) -> Option<Self> {
+    pub fn of_item(item: &clip_core::model::ClipItem) -> Option<Self> {
         let path = item.image_path.clone()?;
         Some(Self {
             path,
@@ -177,7 +177,7 @@ impl Target {
     }
 
     /// 多图网格里的某一格：路径是原始文件，名字取文件自己的。
-    pub fn of_cell(item: &crate::clipboard::ClipItem, path: PathBuf) -> Self {
+    pub fn of_cell(item: &clip_core::model::ClipItem, path: PathBuf) -> Self {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().to_string())

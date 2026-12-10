@@ -8,7 +8,6 @@
 pub mod compress;
 pub mod db;
 pub mod maintenance;
-pub mod model;
 pub mod repack;
 pub(crate) mod sync_activity;
 mod sync_batch;
@@ -174,7 +173,7 @@ pub struct Settings {
     pub line_display: String,
     /// 60 / 90 / 120 FPS；0 跟随当前屏幕刷新率。
     pub animation_fps: u16,
-    #[serde(default = "crate::line::scale::default_percent")]
+    #[serde(default = "clip_core::scale::default_percent")]
     pub card_scale: u8,
     /// 底部胶囊 + 设置按钮的透明度（百分比，60–100）。
     pub dock_opacity: u8,
@@ -325,7 +324,7 @@ impl Default for Settings {
             lang: "auto".to_string(),
             line_display: "cursor".to_string(),
             animation_fps: crate::motion::DEFAULT_FPS,
-            card_scale: crate::line::scale::default_percent(),
+            card_scale: clip_core::scale::default_percent(),
             dock_opacity: 85,
             font_family: "system".to_string(),
             font_scale: 100,

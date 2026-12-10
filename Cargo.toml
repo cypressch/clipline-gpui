@@ -1,9 +1,8 @@
 # ClipLine-GPUI 工作区：Rust + GPUI 重构工程。
-# S0 只包含 app；后续库按 docs/MODULE_SPLIT.md 放入 crates/。
+# 工作区库按 docs/MODULE_SPLIT.md 放入 crates/。
 [workspace]
 resolver = "3"
-# Cargo 会把未匹配的通配符当作路径；S1 新建首个库时加入 crates/*。
-members = ["app"]
+members = ["app", "crates/*"]
 
 [workspace.package]
 version = "0.2.0"

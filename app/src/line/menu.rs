@@ -147,10 +147,10 @@ pub(super) struct CardMenu {
     sync_keyboard: bool,
 }
 
-fn supported(item: &clipboard::ClipItem) -> bool {
+fn supported(item: &clip_core::model::ClipItem) -> bool {
     matches!(
         item.kind,
-        clipboard::Kind::Text | clipboard::Kind::Link | clipboard::Kind::Color
+        clip_core::model::Kind::Text | clip_core::model::Kind::Link | clip_core::model::Kind::Color
     )
 }
 
@@ -225,7 +225,7 @@ impl CardMenu {
 }
 
 /// 按卡片类型拼菜单项：文字/颜色多一项「编辑内容」，链接多一项「编辑备注」。
-pub(super) fn rows_for(item: &clipboard::ClipItem, lang: Lang) -> Vec<MenuRow> {
+pub(super) fn rows_for(item: &clip_core::model::ClipItem, lang: Lang) -> Vec<MenuRow> {
     let invalid = super::cards::item_invalid(item);
     let mut rows = vec![
         MenuRow {
@@ -303,7 +303,7 @@ pub(super) fn rows_for(item: &clipboard::ClipItem, lang: Lang) -> Vec<MenuRow> {
         // 文件卡与图片卡都给「打开所在目录」（用户 2026-11-29：原来只有文件夹类型才有）。
         // 文件卡打开第一个文件所在目录（本身是文件夹就打开它），图片卡打开图片所在目录；
         // 一律交给 Win32 外壳（platform::shell_open），不自己调 GPUI。
-        clipboard::Kind::File | clipboard::Kind::Image => {
+        clip_core::model::Kind::File | clip_core::model::Kind::Image => {
             rows.push(MenuRow {
                 glyph: "▸",
                 label: t(lang, "open_dir"),
@@ -947,9 +947,9 @@ impl LineView {
             };
             if let Some(item) = self.items.iter().find(|item| item.id == menu.id) {
                 let (kind, excerpt) = match item.kind {
-                    clipboard::Kind::Image => (words("图片", "Image"), words("图片", "Image")),
-                    clipboard::Kind::File => (words("文件", "File"), item.text.as_str()),
-                    clipboard::Kind::Link => (words("链接", "Link"), item.text.as_str()),
+                    clip_core::model::Kind::Image => (words("图片", "Image"), words("图片", "Image")),
+                    clip_core::model::Kind::File => (words("文件", "File"), item.text.as_str()),
+                    clip_core::model::Kind::Link => (words("链接", "Link"), item.text.as_str()),
                     _ => (words("文本", "Text"), item.text.as_str()),
                 };
                 let multi = self.selected.contains(&menu.id) && self.selected.len() > 1;
@@ -1191,7 +1191,7 @@ mod tests {
         MENU_W, MenuAction, Peer, SUB_W, clip::clip_colors, cycle_sync_choice, menu_height, place,
         rows_for, sort_sync_targets, sync_choices, sync_device_height, sync_position,
     };
-    use crate::clipboard::{ClipItem, Kind};
+    use clip_core::model::{ClipItem, Kind};
     use crate::shell::i18n::{Lang, t};
     use gpui_kit::{point, px, size};
 

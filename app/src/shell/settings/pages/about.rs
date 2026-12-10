@@ -12,10 +12,15 @@ use crate::{
         theme::{self, Palette},
         update::{self, State},
     },
-    storage, version,
+    storage,
 };
+use clip_core::version;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+
+fn build_stamp() -> &'static str {
+    option_env!("CLIPLINE_BUILD_STAMP").unwrap_or("dev")
+}
 
 pub(in crate::shell::settings) fn update_dot() -> Div {
     div().size(px(6.)).rounded(rs(3.)).bg(rgb(0xd7643e))
@@ -298,7 +303,7 @@ pub(in crate::shell::settings) fn render(
                 .child(
                     row().mt(px(3.)).gap(px(4.))
                         .child(slim(tr("构建", "Build"), p))
-                        .child(slim(version::build_stamp(), p).font_family("Consolas"))
+                        .child(slim(build_stamp(), p).font_family("Consolas"))
                         .child(slim(tr("· 数据只在本机", "· Data stays on this device"), p))
                         .child(slim(path.file_name().unwrap_or_default().to_string_lossy().into_owned(), p).font_family("Consolas")),
                 ),

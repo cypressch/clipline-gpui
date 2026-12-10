@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::clipboard::Kind;
+use clip_core::model::Kind;
 use crate::storage::{self, Settings, db};
 
 /// 内存硬指标上限（字节）：主人拍板 50MB，看板与文档同步口径。

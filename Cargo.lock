@@ -1000,6 +1000,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip-core"
+version = "0.2.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "clipline-gpui"
 version = "0.2.0"
 dependencies = [
@@ -1008,6 +1015,7 @@ dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
  "chrono",
+ "clip-core",
  "getrandom 0.4.3",
  "gpui-kit",
  "hkdf",

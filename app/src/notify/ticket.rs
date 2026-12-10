@@ -2,7 +2,6 @@
 use crate::shell::theme::rs;
 use super::Class;
 use crate::{
-    clipboard::{ClipItem, Kind},
     line::{fileicon, peekimg},
     platform::win_frame,
     shell::{
@@ -10,6 +9,7 @@ use crate::{
         theme::Palette,
     },
 };
+use clip_core::model::{ClipItem, Kind};
 use gpui_kit::*;
 use std::{
     os::windows::ffi::OsStrExt,

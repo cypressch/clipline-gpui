@@ -77,7 +77,7 @@ impl SettingsView {
                 let _ = storage::save_settings(&updated);
             }),
         );
-        use crate::line::scale;
+        use clip_core::scale;
         let set_scale = |value: u8, _: &mut Window, cx: &mut App| {
             let value = value.clamp(scale::MIN, scale::MAX);
             if app_state::read(cx).settings.card_scale != value {

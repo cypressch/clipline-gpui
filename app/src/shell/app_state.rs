@@ -24,8 +24,8 @@ pub fn install(cx: &mut App, mut settings: Settings) {
     crate::line::set_font_scale(settings.font_scale);
     settings.radius_scale = settings.radius_scale.clamp(50, 200);
     super::theme::set_radius_scale(cx, settings.radius_scale);
-    crate::line::scale::set(settings.card_scale);
-    settings.card_scale = crate::line::scale::percent();
+    clip_core::scale::set(settings.card_scale);
+    settings.card_scale = clip_core::scale::percent();
     let theme = ThemeId::from_key(&settings.theme);
     cx.set_global(AppState { settings, theme });
 }

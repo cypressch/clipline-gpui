@@ -2050,7 +2050,7 @@ mod tests {
         let db = super::super::db::Db::open_at(std::path::Path::new(":memory:")).unwrap();
         let mut db = db;
         db.start_sync_journal().unwrap();
-        use super::super::model::{ClipItem, Kind};
+        use clip_core::model::{ClipItem, Kind};
         let mut item = ClipItem::fresh(1, Kind::Text, "one".into(), None, vec![], 1, None, None);
         db.insert_item(&mut item, "one").unwrap();
         let size = SyncChunkSize::Mb8;
