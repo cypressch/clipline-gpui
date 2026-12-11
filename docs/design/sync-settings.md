@@ -267,7 +267,7 @@
 
 ## 11｜未验证 / 后续可选项
 
-- **按设备独立范围**：`sync_device.scope` 列在，但没有任何读取点；要做需同时改发送侧过滤与冲突判定，本轮弹窗改的是全局开关。
+- **按设备独立范围**见第 12 节。现有两个浮层入口均编辑全局开关。
 - **候选设备带名字**：需在 UDP `RESPONSE` 后追加名字长度 + UTF-8，两端同版本才解析，混版会当脏包丢弃。建议放到下一次协议升级一起做。
 - **设备机型图标**：现在靠名字猜；协议里带 `platform`（windows/macos/linux + 机型）后可以换成真图标。
 - **云端缺件补传**：9459 那次是手工补的；稿里只写了「列出缺哪几个」，没写补传按钮。
@@ -276,3 +276,67 @@
 - 换口令的真机流程未验：本机现在的云端库里还有旧密文，换口令时机由使用者决定，不代为执行。
 - 换口令后其他设备的表现（旧口令登记被拒的文案）只在稿上写了，未实跑。
 - 「同步口令」弹窗没有单独出图，直接复用范围弹窗那套纸面（440 宽、遮罩、Esc 关闭）；里面三段文案已写死在 §4.2，实装时照抄。
+
+## 12｜S26 逐设备同步范围（待拍）
+
+建议等有第二台设备及明确的差异需求再实施。优先确认是否接受“仅限制 LAN 自动发送”和“旧协议下混载变更可能无法发送”两项条件。估算以 `7bb9ff8` 为基线。
+
+### 12.1 现有协议与数据流
+
+- `sync_device.scope` 已有 `TEXT NOT NULL DEFAULT '{}'`，全仓仅表定义引用该列。LAN 列表按 UID 读取，传输按已验证的 UID 和固定公钥定位设备行。两端各自维护配置，无需协商范围。见 [`sync.sql:14`](../../crates/clip-store/src/db/sync.sql#L14)、[`peers.rs:3–44`](../../crates/sync/src/db/sync/peers.rs#L3)、[`transfer.rs:129–200`](../../crates/sync/src/sync_lan_service/transfer.rs#L129)。
+- 五个 `publish_*` 开关经 `save_publish_scope` 写共享 `meta`。首次快照和增量触发器按全局开关决定是否写日志、是否固定字段。关掉图片可留下私有标记，关掉备注或置顶会影响首次快照，来源名称和图标也可在生成载荷时省略。现有发送读取用 `Batch::read_outgoing` 排除旧文件记录，未按设备过滤这五项。见 [`settings.rs:47–52`](../../crates/clip-store/src/settings.rs#L47)、[`scope.rs:19–37`](../../crates/sync/src/db/sync/scope.rs#L19)、[`journal.rs:247–393`](../../crates/clip-store/src/db/journal.rs#L247)、[`sync_records.rs:303–359`](../../crates/clip-store/src/db/sync_records.rs#L303)、[`sync_records.rs:591–643`](../../crates/clip-store/src/db/sync_records.rs#L591)。
+- `Batch` v1 允许序号有空档，要求序号递增、`after` 匹配，游标取最后一条。`v0.2.0:app/src/storage/sync_batch.rs:168–187` 同样验递增。入站按 `change_id` 对比原字段及载荷，关联父版本、裁决的两个父版本和图片依赖。改写同一 ID 的内容，在另一路收到原件时会触发 `Diverged`。自动 LAN 收端提交后才回游标，发送端据此确认。见 [`sync_batch.rs:127–185`](../../crates/sync/src/sync_batch.rs#L127)、[`receive.rs:149–196`](../../crates/sync/src/db/sync/incoming/receive.rs#L149)、[`receive.rs:301–375`](../../crates/sync/src/db/sync/incoming/receive.rs#L301)、[`transfer.rs:373–482`](../../crates/sync/src/sync_lan_service/transfer.rs#L373)。
+
+### 12.2 六项决策
+
+| 决策 | 推荐与理由 | 其他做法的后果 |
+| --- | --- | --- |
+| 1. 继承与持久化 | `{}` 表示跟随全局，旧行及新配对默认保留现状。进入自定义时复制五项，保存完整的五项布尔配置，后续全局编辑不改该配置。全局仍决定日志里有哪些原始记录，设备配置只能筛选可用日志，打开某项无法补出全局禁用期间缺失的记录。包含名称才能发送图标。无效 JSON 或缺字段时暂停该设备自动发送并显示配置错误，修复或重置后恢复。 | 逐字段覆盖需要区分继承、开、关三态，全局切换可能改变看似已自定义的设备。允许设备开启全局从未记录的字段，需要重做日志生成并重新定义存量隐私。把 `{}` 当全关会改变所有已配对设备。 |
+| 2. 发送筛选 | 在认证后的自动发送链传入一次解析的设备策略，保留全局日志生成和原有读库路径。已认证的目标在一轮内固定，过滤条件和依赖判断在单批内固定。有效范围应在扫描、载荷体积检查和图片传输之间一致。 | 叠加持久化 `meta` 后再恢复，前端、触发器、WebDAV 和其它设备均可读到临时值，且全局 setter 有快照及私有标记副作用。单独连接的临时表可以隔离状态，但每条查询仍需改造，还要管理连接与轮次，无法补出没生成的变更。 |
+| 3. 接收与冲突 | 首版仅控制发往指定 LAN 设备的自动变更。接收端和手动冲突裁决沿用现有规则。`resolve_sync_conflict` 的图片、`top`、`note` 三处检查约束对已存冲突的裁决，普通入站走独立的 `apply`。保留这两层现有语义可避免将“发出的范围”误读为“该设备可以修改本机的范围”。 | 若增加独立的接收策略，成功验收的原始变更仍须留存供去重、父链和游标使用，只在写业务表前决定是否应用。已应用的数据不会因关开关撤销，重新开启也不会自动重放。仍需处理已记录与已应用的差异、阻止跳过的原文被转发，并区分认证对端与转发记录的 `origin_device`。只改冲突三处既挡不住普通入站，也无法隔离混在 `item` 里的分类、收藏或来源。 |
+| 4. 右键手动发送 | LAN 显式选择卡片照常走 `cards_to_send`、`[3]` 及 `[2]` 回退，维持全局来源名称规则、文本类限制、去重、回执及出票。WebDAV 的右键发送仍按现有机制推进到选卡水位，继续使用全局日志。 | 共用设备自动范围会让显式发送成功入队却不送达，或需要新菜单提示解释为何被挡。改 WebDAV 右键为独立卡包还会改变现有云端日志链。 |
+| 5. 设备卡入口 | 复用 440 宽浮层与 Esc、遮罩、完成三种关闭方式。全局标题维持「同步范围」，设备标题显示「同步范围 · 设备名」，保存以 UID 定位。默认选「跟随全局」并展示只读的当前五项。选「自定义」复制当前值，开关写该设备行，提交成功后刷新。重新选择「跟随全局」写回 `{}`。设备浮层保留正文必含提示，白名单设置仍在全局浮层。 | 单开窗口增加焦点与关闭行为的维护。继续复用全局写入回调会让设备卡入口影响所有设备。把每项都设计成三态会让五个简单开关都需要解释继承关系。 |
+| 6. WebDAV 与旧库 | 根目录配置行沿用全局。WebDAV 的远端日志流另有拉取行，虽同表存放，也沿用现有接收语义。升级直接解释 LAN 行的 `{}`，采用原查询路径，不批量回填、不重置游标、不重建日志。 | 给 WebDAV 根行另设范围会影响该根共享发布的日志，不能区分不同下载端。给拉取行配置发布范围会错用记录身份。批量把全局值写入旧 LAN 行会冻结默认继承，旧库升级时还需额外迁移。 |
+
+接收事务在 `apply` 内分别处理变更日志、业务表和冲突记录，批末同事务推进 `pull_seq`。旧文件有专门的跳过路径，不能作为备注或置顶的接收过滤模板。WebDAV 手动发送用 `through` 限制批次上界，白名单设置另由 `sync_allowed_settings` 控制。见 [`receive.rs:18–58`](../../crates/sync/src/db/sync/incoming/receive.rs#L18)、[`receive.rs:344–375`](../../crates/sync/src/db/sync/incoming/receive.rs#L344)、[`conflict.rs:9–66`](../../crates/sync/src/db/sync/incoming/conflict.rs#L9)、[`push.rs:12–31`](../../crates/sync/src/sync_dav/push.rs#L12)、[`webdav.rs:204–220`](../../crates/sync/src/db/sync/webdav.rs#L204)、[`view.rs:614–674`](../../crates/ui-settings/src/pages/sync/view.rs#L614)、[`settings.html:2275`](../../design/clipline-rope/settings.html#L2275)。
+
+### 12.3 传参与依赖边界
+
+推荐用 `OutgoingFilter::{History, Global, Lan(&LanPublishPolicy)}` 表示精确历史读取、现有全局发送和需要检查依赖的 LAN 发送。`LanPublishPolicy` 含五项开关、配置代次及该目标已知的依赖状态。从未自定义的 LAN 设备走 `Global`。恢复跟随全局后，曾自定义的设备继续检查历史依赖，范围判定回到全局原有的日志生成语义。自定义关闭某项时，已生成但尚未发送的对应记录也受限。共享存储层接收本地查询参数，参数类型由 `clip-store` 持有，设备策略及批次编排归 `sync`。连接内以认证设备行读取策略，每个批次起点复核代次。设置修改在设备行事务中固定新代次及发布边界，后续批次读取新配置。正在发送的批次可完成，界面需标明生效边界。接收、手动发送、协议与载荷格式沿用原入口。
+
+| 签名或入口 | 调用点及改法 |
+| --- | --- |
+| `records::read_change_with_file_filter` 改成接收读取类型和参数 | `db/sync/journal.rs::read_sync_change` 是直接调用点。历史读取维持精确载荷，供 `matches_sync_history` 及 WebDAV 重试核对。自定义查询先在 SQL 排除可判定的整条记录，再读受限大小的载荷。 |
+| `SyncDbExt::read_sync_change` 声明与 `Db` 实现，及 `journal::read_sync_change` | 将 `exclude_files: bool` 改为读取类型。`journal::next_sync_change` 传 `History`，`Batch::read_scope` 传对应类型。`next_sync_change` 与 `matches_sync_history` 的对外签名维持原样。 |
+| `Batch::read_scope`、`Batch::read_outgoing` | `read_scope` 接读取类型，测试用 `Batch::read` 固定 `History`。`read_outgoing` 显式接 `Global` 或认证目标的 `Lan`。生产调用点是 `Lane::push`、`Endpoint::push_next`；`incoming/tests/batches.rs:219,257` 的旧文件测试传 `Global`。 |
+| `Lane::push`、WebDAV `push_next` | 现有签名足够。`Lane::push` 使用 `self.target` 和 `self.uid`，三个角色分支仍从 `transfer_connection` 调用，回环测试的两处调用维持原签名。`push_next` 内部固定 `Global`，`sync_dav/round.rs:31` 维持原实参。 |
+| `open_scope(window, cx)` | 增加 `ScopeTarget`，共用头传 `Global`，`lan_view.rs:59` 捕获设备 UID 并传 `Lan(uid)`。`scope_overlay` 由设置页状态取目标，维持原签名。新增逐设备查询及保存入口，`lan_peers`、`lan_trust` 和 `Peer` 可维持原签名。 |
+
+`can_publish_attachments`、`notes_scope_enabled`、`pins_scope_enabled` 保留全局语义。只用于冲突裁决的检查无需改签名。`apply_sync_batch_with_images`、`apply`、`cards_to_send` 也维持原签名。签名表覆盖生产调用点和直接调用的测试位置。见 [`sync.rs:63–92`](../../crates/sync/src/db/sync.rs#L63)、[`journal.rs:3–43`](../../crates/sync/src/db/sync/journal.rs#L3)、[`sync_batch.rs:55–100`](../../crates/sync/src/sync_batch.rs#L55)、[`push.rs:12–23`](../../crates/sync/src/sync_dav/push.rs#L12)。
+
+逐设备过滤需要保全依赖。分类与卡片关系、收藏字段、来源名称和图标可与正文同包，备注、置顶、图片关系和图片资产也有各自依赖。自定义规则只能整条发送原样记录。若原件包含禁发字段，或父版本、裁决父版本、分类及图片依赖无法确认对端已有且无法按范围先发送，则暂缓该变更及其依赖项，正文同载荷时也可能暂缓。不得把裁掉字段的内容沿用原 `change_id`。界面应提示存在受范围限制而暂缓的变更。若产品要求正文始终送达且五项可单独裁剪，需另定载荷拆分和版本身份规则，重新评估线上兼容。
+
+自定义发送要按设备保存已确认的依赖及可证明的在途批次边界。发送前持久化该设备的批次成员和末序号，确认时与 `push_seq` 一并提交。回执未知时保留在途证据，重连先核对对端水位。收紧后对端仍在旧水位时，按新范围重选批次，禁止重发已禁发内容。已有 `push_seq` 只能证明到达某个水位，不能证明每条较小序号都已收到。升级前的历史依赖无法证明时按未知处理。批次含可发送变更时，仅确认实际末序号，可越过确定省略的序号。只有被过滤的尾部时发送原有结束值并保持水位。放宽范围在保存时记录日志上界，生效后仅放行新产生且依赖可满足的变更，旧范围下省略的记录不补发。收紧范围照样保留已确认水位，已推记录留在对端。丢回执时只用保存的目标批次证据接受对端超前水位，无法对应时停轮并保留游标。自定义切回继承后仍须检查该设备过去省略的依赖，否则后续变更可能卡在缺失父版本。放宽后若要求补齐这种历史，应另定显式补齐流程。
+
+### 12.4 兼容矩阵
+
+下列九种组合各有一个预期。旧版以 `v0.2.0` 源码为参考，须用实际旧二进制复验。
+
+| 设备与版本 | 保持跟随全局或首次升级 | 首次自定义或不同设备使用不同范围 | 已有送达记录后修改范围 |
+| --- | --- | --- | --- |
+| 新版对已配对旧版 | `{}` 沿用原有全局发布、收取及游标。 | 旧版仍收 v1 原件，允许序号空档。依赖未知的变更暂缓。旧版无需读该设置。 | 保留双方水位和已落库数据。放宽仅影响边界后的新变更。旧包手动回退仍按既有逻辑。 |
+| 新版对已配对新版 | 原配对、公钥和日志流继续使用，无需重配。 | 双方各自配置发出范围。接收与裁决沿用原有语义，同一 ID 在不同路径保持同载荷。 | 收紧影响下一批，已发送批按原确认收尾。恢复跟随全局后仍检查曾省略的依赖。 |
+| 同时同步多台，含混版或 WebDAV | 每个 LAN 目标各用原有水位，WebDAV 根发布和每个下载流照常。 | LAN 范围、批次及回执各按认证设备隔离。WebDAV 按全局发布，来源相同的原件可在接收端去重。 | 仅修改目标设备的配置和边界。其它设备的水位、云端已推日志和共同 `meta` 均保持原值。 |
+
+### 12.5 实施影响与验收
+
+行数为实施阶段的改动规模估计，不含本节。工作量 1 为局部，2 为跨模块，3 为需要兼容性专项验证。
+
+| 步骤 | 文件与预计改动 | 工作量 |
+| --- | --- | --- |
+| 设备配置与目标状态 | `crates/sync/src/db/sync/peers.rs` 约 45 行，`crates/sync/src/db/sync.rs` 约 25 行，新增 `crates/sync/src/db/sync/device_scope.rs` 约 130 行，含配置解析、读写和重置。 | 1 |
+| 出站过滤、依赖及回执 | `crates/clip-store/src/db/sync_records.rs` 约 110 行，`crates/clip-store/src/db/sync.sql` 约 35 行，用新增表保存自定义目标的边界及必要的批次证据。`crates/sync/src/db/sync/journal.rs` 约 25 行，`crates/sync/src/sync_batch.rs` 约 55 行，`crates/sync/src/sync_lan_service/transfer.rs` 约 85 行，`crates/sync/src/sync_dav/push.rs` 约 5 行。新增 `crates/sync/src/sync_lan_service/transfer/scope.rs` 约 200 行，处理依赖判定及在途确认。 | 3 |
+| 复用浮层 | `crates/ui-settings/src/pages/sync.rs` 约 25 行，`sync/actions.rs` 约 70 行，`sync/lan_view.rs` 约 12 行，`sync/view.rs` 约 105 行，`crates/ui-kit/src/i18n/{zh-CN,en-US}.json` 各约 10 行。 | 2 |
+| 回归与混版验收 | `crates/sync/src/db/sync/incoming/tests/batches.rs` 约 20 行，新增 `crates/sync/src/sync_lan_service/transfer/scope_tests.rs` 约 250 行，挂到 `transfer.rs` 子模块。 | 3 |
+
+整体工作量 **3**。最贵的是出站过滤和游标确认，尤其是关闭后再开放同一父链、混载字段和丢回执重试。预计新增 3 个 Rust 文件。`render/cards.rs` 已有 996 行，设备范围的入口在设置页。第一阶段应通过同库双目标回归，覆盖独立策略、同一 ID 原样去重、被拒父链、仅过滤尾部、重试、收紧、放宽和恢复继承。第二阶段用新版与 `v0.2.0` 双机互联，并验证 WebDAV 同时运行、LAN 显式发送回退及旧库以 `{}` 升级。依赖无法在 v1 下可靠确认，或正文暂缓超出可接受范围时，应在开放设备入口前重新拍板。
