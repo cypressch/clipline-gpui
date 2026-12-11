@@ -178,6 +178,10 @@ enum PillKind {
 }
 
 /// 冲突策略选择器：三个胶囊，选中实底。
+fn tr(key: &'static str) -> &'static str {
+    ui_kit::i18n::t(ui_kit::i18n::Lang::Zh, key)
+}
+
 fn conflict_picker(
     current: Conflict,
     palette: Palette,
@@ -186,9 +190,9 @@ fn conflict_picker(
     let on_pick = std::rc::Rc::new(on_pick);
     let mut row = div().flex().items_center().gap_2();
     for (value, label) in [
-        (Conflict::Overwrite, "覆盖"),
-        (Conflict::Skip, "跳过"),
-        (Conflict::Merge, "合并"),
+        (Conflict::Overwrite, tr("overlay.migrate.overwrite")),
+        (Conflict::Skip, tr("overlay.migrate.skip")),
+        (Conflict::Merge, tr("overlay.migrate.merge")),
     ] {
         let selected = value == current;
         let pick = on_pick.clone();
@@ -237,38 +241,40 @@ impl Render for MigrationView {
         // 旧目录卡：找到就说规模，没找到就说没找到。
         let old_lines = match &self.preview {
             Some(preview) => vec![
-                format!("目录：{}", preview.data_dir.display()),
-                format!(
-                    "卡片 {} 条 · 图片 {} 张 · 旧设置{}",
-                    preview.clips,
-                    preview.images,
-                    if preview.settings { "有" } else { "无" }
-                ),
+                tr("overlay.migrate.directory_path").replace("{path}", &preview.data_dir.display().to_string()),
+                tr("overlay.migrate.directory_summary")
+                    .replace("{cards}", &preview.clips.to_string())
+                    .replace("{images}", &preview.images.to_string())
+                    .replace("{settings}", if preview.settings { tr("overlay.migrate.settings_present") } else { tr("overlay.migrate.settings_absent") }),
             ],
-            None => vec!["没找到旧版 ClipLine 的数据目录".to_string()],
+            None => vec![tr("overlay.migrate.old_directory_missing").to_string()],
         };
         // 上一代 data.json 卡：用户选过就以选的为准。
         let (json_title, json_lines) = match &self.picked {
             Some(picked) => (
-                "上一代 data.json（你选的这份）",
+                tr("overlay.migrate.json_selected"),
                 vec![
-                    format!("文件：{}", picked.path.display()),
-                    format!("卡片 {} 条 · 图片 {} 张", picked.clips, picked.images),
-                    "导入后原文件会改名为 .bak-时间戳 留底，可随时退回".to_string(),
+                    tr("overlay.migrate.file_path").replace("{path}", &picked.path.display().to_string()),
+                    tr("overlay.migrate.file_summary")
+                        .replace("{cards}", &picked.clips.to_string())
+                        .replace("{images}", &picked.images.to_string()),
+                    tr("overlay.migrate.backup_note").to_string(),
                 ],
             ),
             None => match &self.legacy {
                 Some(legacy) => (
-                    "上一代 data.json（自动找到的）",
+                    tr("overlay.migrate.json_found"),
                     vec![
-                        format!("文件：{}", legacy.path.display()),
-                        format!("卡片 {} 条 · 图片 {} 张", legacy.clips, legacy.images),
-                        "导入后原文件会改名为 .bak-时间戳 留底，可随时退回".to_string(),
+                        tr("overlay.migrate.file_path").replace("{path}", &legacy.path.display().to_string()),
+                        tr("overlay.migrate.file_summary")
+                            .replace("{cards}", &legacy.clips.to_string())
+                            .replace("{images}", &legacy.images.to_string()),
+                        tr("overlay.migrate.backup_note").to_string(),
                     ],
                 ),
                 None => (
-                    "上一代 data.json",
-                    vec!["三个候选位置里没有 data.json，可以自己选一份".to_string()],
+                    tr("overlay.migrate.json_title"),
+                    vec![tr("overlay.migrate.json_missing").to_string()],
                 ),
             },
         };
@@ -278,14 +284,14 @@ impl Render for MigrationView {
             .flex()
             .flex_col()
             .gap_3()
-            .child(paper_card(palette, "旧版 ClipLine（Tauri 版）", old_lines))
+            .child(paper_card(palette, tr("overlay.migrate.old_directory_title"), old_lines))
             .child(paper_card(palette, json_title, json_lines))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(pill("pick-json", "选择 data.json…", PillKind::Ghost, palette, cx.listener(
+                    .child(pill("pick-json", tr("overlay.migrate.choose_file"), PillKind::Ghost, palette, cx.listener(
                         |this, _, _, cx| this.pick_file(cx),
                     )))
                     .child(
@@ -294,7 +300,7 @@ impl Render for MigrationView {
                             .min_w(px(0.))
                             .text_size(px(11.))
                             .text_color(palette.ink_soft)
-                            .child(format!("导入只往新目录写：{new_dir}")),
+                            .child(tr("overlay.migrate.target_directory").replace("{path}", &new_dir)),
                     ),
             );
 
@@ -304,7 +310,7 @@ impl Render for MigrationView {
                     div()
                         .text_size(px(12.))
                         .text_color(palette.ink)
-                        .child("导入冲突的处理方式（无冲突时不影响结果）"),
+                        .child(tr("overlay.migrate.conflict_note")),
                 )
                 .child(conflict_picker(self.conflict, palette, cx.listener(
                     |this, value, _window, cx| {
@@ -316,7 +322,11 @@ impl Render for MigrationView {
                     div()
                         .text_size(px(11.))
                         .text_color(palette.ink_soft)
-                        .child(self.conflict.hint()),
+                        .child(match self.conflict {
+                            Conflict::Overwrite => tr("overlay.migrate.overwrite_hint"),
+                            Conflict::Skip => tr("overlay.migrate.skip_hint"),
+                            Conflict::Merge => tr("overlay.migrate.merge_hint"),
+                        }),
                 );
         }
 
@@ -332,19 +342,19 @@ impl Render for MigrationView {
         // 底部按钮：完成后只留「关闭」，否则导入 / 暂不 / 不再提示。
         let mut actions = div().flex().items_center().justify_end().gap_2();
         if self.finished {
-            actions = actions.child(pill("migrate-close", "关闭", PillKind::Primary, palette, |_, window, _| {
+            actions = actions.child(pill("migrate-close", tr("overlay.migrate.close"), PillKind::Primary, palette, |_, window, _| {
                 window.remove_window();
             }));
         } else {
             actions = actions
-                .child(pill("migrate-never", "以后不再提示", PillKind::Danger, palette, |_, window, _| {
+                .child(pill("migrate-never", tr("overlay.migrate.never_remind"), PillKind::Danger, palette, |_, window, _| {
                     migrate::mark_skipped();
                     window.remove_window();
                 }))
-                .child(pill("migrate-later", "暂不", PillKind::Ghost, palette, |_, window, _| {
+                .child(pill("migrate-later", tr("overlay.migrate.later"), PillKind::Ghost, palette, |_, window, _| {
                     window.remove_window();
                 }))
-                .child(pill("migrate-import", "导入", PillKind::Primary, palette, cx.listener(
+                .child(pill("migrate-import", tr("overlay.migrate.import"), PillKind::Primary, palette, cx.listener(
                     |this, _, _window, cx| this.run_import(cx),
                 )));
         }
@@ -379,7 +389,7 @@ impl Render for MigrationView {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(|_, window, _| window.remove_window()),
             )
-            .child(div().text_size(px(15.)).child("发现旧版 ClipLine 数据"))
+            .child(div().text_size(px(15.)).child(tr("overlay.migrate.title")))
             // 空白处按住可拖动窗口（自绘标题栏没有系统拖拽）。
             .on_mouse_down(MouseButton::Left, |_, window, _| {
                 let _ = clip_win::win_frame::begin_window_drag(window);
@@ -406,7 +416,7 @@ impl Render for MigrationView {
                         div()
                             .text_size(px(11.5))
                             .text_color(palette.ink_soft)
-                            .child("可以把旧数据导入到新目录；旧目录只读，不会被修改。"),
+                            .child(tr("overlay.migrate.introduction")),
                     )
                     .child(body)
                     .child(div().flex_1())
@@ -422,7 +432,7 @@ impl MigrationView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("选择旧版 data.json".into()),
+            prompt: Some(tr("overlay.migrate.file_prompt").into()),
         });
         cx.spawn(async move |this, cx| {
             let picked = match receiver.await {
@@ -438,7 +448,7 @@ impl MigrationView {
                     }
                     None => {
                         if picked.is_some() {
-                            view.status = Some("这个文件不是能读的 data.json".to_string());
+                            view.status = Some(tr("overlay.migrate.unreadable_json").to_string());
                             view.status_ok = false;
                         }
                     }
@@ -464,19 +474,19 @@ impl MigrationView {
                 }
                 (self.install_settings)(cx, settings);
                 migrate::mark_skipped();
-                self.status = Some(format!(
-                    "导入完成：卡片 {} 条，跳过 {} 条，图片 {} 张{}。",
-                    report.items_added,
-                    report.items_skipped,
-                    report.images_copied,
-                    if report.settings_written { "，设置已更新" } else { "" }
-                ));
+                self.status = Some(
+                    tr("overlay.migrate.completed")
+                        .replace("{added}", &report.items_added.to_string())
+                        .replace("{skipped}", &report.items_skipped.to_string())
+                        .replace("{images}", &report.images_copied.to_string())
+                        .replace("{settings}", if report.settings_written { tr("overlay.migrate.settings_updated") } else { "" }),
+                );
                 self.status_ok = true;
                 self.finished = true;
                 crate::notify::notice(crate::notify::Class::Status, "nt_imported", "");
             }
             Err(err) => {
-                self.status = Some(format!("导入失败：{err}"));
+                self.status = Some(tr("overlay.migrate.failed_with_detail").replace("{detail}", &err.to_string()));
                 self.status_ok = false;
                 crate::notify::notice(crate::notify::Class::Error, "nt_import_error", "");
             }

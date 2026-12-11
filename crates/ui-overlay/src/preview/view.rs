@@ -61,13 +61,11 @@ impl PreviewCard {
     pub(super) fn zoom_label(&self, lang: ui_kit::i18n::Lang) -> String {
         let percent = self.real_percent().round() as i32;
         if (self.zoom - 1.0).abs() < f32::EPSILON {
-            format!(
-                "{}%（{}）",
-                percent,
-                ui_kit::i18n::t(lang, "fit_window")
-            )
+            ui_kit::i18n::t(lang, "overlay.preview.fit_zoom")
+                .replace("{percent}", &percent.to_string())
+                .replace("{fit}", ui_kit::i18n::t(lang, "fit_window"))
         } else {
-            format!("{percent}%")
+            ui_kit::i18n::t(lang, "overlay.preview.zoom").replace("{percent}", &percent.to_string())
         }
     }
 
@@ -81,17 +79,16 @@ impl PreviewCard {
         let label = |key: &'static str| ui_kit::i18n::t(lang, key).to_string();
         let source = self.source.clone().unwrap_or_else(|| "—".to_string());
         let size = if self.image_size.0 > 0 {
-            format!(
-                "{} · {}×{}",
-                human_size(self.file_bytes),
-                self.image_size.0,
-                self.image_size.1
-            )
+            ui_kit::i18n::t(lang, "overlay.preview.size_with_dimensions")
+                .replace("{size}", &human_size(self.file_bytes))
+                .replace("{width}", &self.image_size.0.to_string())
+                .replace("{height}", &self.image_size.1.to_string())
         } else {
             human_size(self.file_bytes)
         };
         let time = clip_win::timefmt::day_and_time(self.ts);
-        let pastes = format!("{} 次", self.paste_count);
+        let pastes = ui_kit::i18n::t(lang, "overlay.preview.paste_count")
+            .replace("{count}", &self.paste_count.to_string());
         let name = self.name.clone();
         let format = self.format.clone();
         let zoom_label = self.zoom_label(lang);
