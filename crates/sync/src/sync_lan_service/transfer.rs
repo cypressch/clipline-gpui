@@ -15,6 +15,7 @@ use crate::db::sync::incoming::CARD_SEND_BYTES;
 use crate::db::sync::incoming::SentCard;
 use crate::db::sync::incoming::file_objects;
 use crate::db::sync::incoming::image_object;
+use crate::sync_activity::{Failure, ManualLanEventKind, record_manual_lan};
 use crate::sync_activity::Phase;
 use crate::sync_activity::Round;
 use crate::sync_activity::Transport;
@@ -42,16 +43,60 @@ pub fn paused() -> bool {
 }
 
 pub(super) fn send_cards(uid: &str, ids: &[u64]) -> io::Result<()> {
-    let cards = db::with(|db| db.cards_to_send(ids))
-        .ok_or_else(invalid)?
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Card selection no longer available"))?;
-    match connect_transfer(uid, Transfer::Cards { cards, ids: ids.to_vec(), extended: true }) {
+    send_cards_with(
+        uid,
+        ids,
+        || {
+            db::with(|db| db.cards_to_send(ids))
+                .ok_or_else(invalid)?
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Card selection no longer available"))
+        },
+        connect_transfer,
+    )
+}
+
+fn send_cards_with(
+    uid: &str,
+    ids: &[u64],
+    load: impl Fn() -> io::Result<Vec<SentCard>>,
+    mut connect: impl FnMut(&str, Transfer) -> io::Result<()>,
+) -> io::Result<()> {
+    let cards = load()?;
+    match connect(uid, Transfer::Cards { cards, ids: ids.to_vec(), extended: true }) {
         Err(error) if error.kind() == io::ErrorKind::Unsupported => {
-            let legacy = db::with(|db| db.cards_to_send(ids)).ok_or_else(invalid)?.map_err(|_| invalid())?
-                .into_iter().map(SentCard::into_legacy).collect();
-            connect_transfer(uid, Transfer::Cards { cards: legacy, ids: ids.to_vec(), extended: false })
+            record_manual_lan(uid, ManualLanEventKind::FallbackToLegacy);
+            let result = load()
+                .map_err(|_| invalid())
+                .and_then(|cards| {
+                    let cards = cards.into_iter().map(SentCard::into_legacy).collect();
+                    connect(uid, Transfer::Cards { cards, ids: ids.to_vec(), extended: false })
+                });
+            if let Err(error) = &result {
+                record_manual_lan(uid, ManualLanEventKind::LegacyFailed(legacy_failure(error.kind())));
+            }
+            result
         }
         result => result,
+    }
+}
+
+fn legacy_failure(kind: io::ErrorKind) -> Failure {
+    use io::ErrorKind::*;
+    let reason = match kind {
+        UnexpectedEof | ConnectionReset | ConnectionAborted | BrokenPipe | NotConnected => {
+            ("连接中断", "Connection interrupted")
+        }
+        TimedOut => ("连接或传输超时", "Connection or transfer timed out"),
+        ConnectionRefused => ("连接被拒绝", "Connection refused"),
+        WouldBlock => ("传输忙或等待超时", "Transfer busy or wait timed out"),
+        Interrupted => ("传输已暂停或中断", "Transfer paused or interrupted"),
+        InvalidData | InvalidInput => ("本地状态或对端数据无效", "Invalid local state or peer data"),
+        _ => ("旧包重试未完成", "Legacy retry did not complete"),
+    };
+    Failure {
+        stage: ("局域网旧包回退", "LAN legacy fallback"),
+        reason,
+        http: None,
     }
 }
 
@@ -130,21 +175,7 @@ pub(super) fn transfer_connection(
     match (role, mode) {
         (Role::Client, Transfer::Cards { cards, ids, extended }) => {
             activity.manual_lan(&uid, ids);
-            if extended {
-                // 旧接收端严格校验字段；先确认子操作，再发正文，避免失败后重复发送。
-                channel.send(&[3])?;
-                match channel.receive() {
-                    Ok(reply) if reply.as_slice() == [3] => {}
-                    Err(error) if matches!(error.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted) => {
-                        return Err(io::Error::new(io::ErrorKind::Unsupported, "Legacy LAN card receiver"));
-                    }
-                    Ok(_) => return Err(invalid()),
-                    Err(error) => return Err(error),
-                }
-            } else {
-                channel.send(&[2])?;
-            }
-            round.send_cards(&mut channel, &cards)?;
+            round.send_cards(&mut channel, &cards, extended)?;
         }
         (Role::Client, Transfer::Sync { pull_only }) => {
             channel.send(&[u8::from(!pull_only)])?;
@@ -274,7 +305,21 @@ impl Lane<'_> {
         self.live()
     }
 
-    pub(super) fn send_cards(&self, channel: &mut Channel, cards: &[SentCard]) -> io::Result<()> {
+    fn send_cards(&self, channel: &mut Channel, cards: &[SentCard], extended: bool) -> io::Result<()> {
+        if extended {
+            // 旧接收端严格校验字段；先确认子操作，再发正文，避免失败后重复发送。
+            channel.send(&[3])?;
+            match channel.receive() {
+                Ok(reply) if reply.as_slice() == [3] => {}
+                Err(error) if matches!(error.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted) => {
+                    return Err(io::Error::new(io::ErrorKind::Unsupported, "Legacy LAN card receiver"));
+                }
+                Ok(_) => return Err(invalid()),
+                Err(error) => return Err(error),
+            }
+        } else {
+            channel.send(&[2])?;
+        }
         self.begin_batch()?;
         if let Some(activity) = self.activity {
             activity.phase(Phase::Push);
@@ -293,6 +338,8 @@ impl Lane<'_> {
         if channel.receive()?.as_slice() != [1] {
             return Err(invalid());
         }
+        // 对端已提交收卡事务，本地收尾失败也不撤销已收到的确认。
+        record_manual_lan(self.uid, ManualLanEventKind::Delivered { extended });
         if let Some(activity) = self.activity {
             activity.committed(Phase::Push);
         }
@@ -500,7 +547,6 @@ mod tests {
         b.start_sync_journal().unwrap();
         assert!(a.cards_to_send(&[1, 3]).is_err());
         assert!(a.cards_to_send(&[1, 999]).is_err());
-        let cards = a.cards_to_send(&[1, 4]).unwrap();
         let target_a = a.lan_trust("B").unwrap().0;
         let target_b = b.lan_trust("A").unwrap().0;
         let a = Mutex::new(a);
@@ -522,38 +568,50 @@ mod tests {
             activity: None,
             isolated: Some(&b),
         };
-        let run = || {
-            thread::scope(|scope| {
-                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-                let mut local = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-                let (mut remote, _) = listener.accept().unwrap();
-                prepare(&local).unwrap();
-                prepare(&remote).unwrap();
-                let session_keys = Zeroizing::new([137; 64]);
-                let (out, input) = FrameCodec::pair(&session_keys, Role::Server);
-                let lane = &b_lane;
-                let receiver = scope.spawn(move || {
-                    lane.receive_cards(&mut Channel {
-                        wire: &mut remote,
-                        out,
-                        input,
-                    })
-                });
-                let (out, input) = FrameCodec::pair(&session_keys, Role::Client);
-                a_lane
-                    .send_cards(
-                        &mut Channel {
-                            wire: &mut local,
-                            out,
-                            input,
-                        },
+        let run = |legacy_only, drop_legacy_receipt| {
+            send_cards_with("B", &[1, 4], || a_lane.db(|db| db.cards_to_send(&[1, 4])), |uid, mode| {
+                assert_eq!(uid, a_lane.uid);
+                let Transfer::Cards { cards, extended, .. } = mode else { unreachable!() };
+                thread::scope(|scope| {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    let mut local = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+                    let (mut remote, _) = listener.accept().unwrap();
+                    prepare(&local).unwrap();
+                    prepare(&remote).unwrap();
+                    let session_keys = Zeroizing::new([137; 64]);
+                    let (out, input) = FrameCodec::pair(&session_keys, Role::Server);
+                    let lane = &b_lane;
+                    let receiver = scope.spawn(move || {
+                        let mut channel = Channel { wire: &mut remote, out, input };
+                        if legacy_only && extended {
+                            assert_eq!(channel.receive().unwrap().as_slice(), [3]);
+                            // 模拟只识别 [2] 的接收端，未确认扩展操作就关闭连接。
+                            return Ok(());
+                        }
+                        if legacy_only {
+                            assert_eq!(channel.receive().unwrap().as_slice(), [2]);
+                            if drop_legacy_receipt {
+                                channel.receive()?;
+                                return Ok(());
+                            }
+                        } else {
+                            assert_eq!(channel.receive().unwrap().as_slice(), [3]);
+                            channel.send(&[3])?;
+                        }
+                        lane.receive_cards(&mut channel)
+                    });
+                    let (out, input) = FrameCodec::pair(&session_keys, Role::Client);
+                    let result = a_lane.send_cards(
+                        &mut Channel { wire: &mut local, out, input },
                         &cards,
-                    )
-                    .unwrap();
-                receiver.join().unwrap().unwrap();
+                        extended,
+                    );
+                    receiver.join().unwrap().unwrap();
+                    result
+                })
             })
         };
-        run();
+        run(false, false).unwrap();
         let imported = rusqlite::Connection::open(b_root.join("data.db")).unwrap();
         let id: i64 = imported
             .query_row("SELECT id FROM item WHERE text = ?1", [&full], |r| r.get(0))
@@ -562,7 +620,7 @@ mod tests {
             .unwrap()
             .update_text(id as u64, "接收后编辑")
             .unwrap();
-        run();
+        run(false, false).unwrap();
         let mut q = imported
             .prepare("SELECT text FROM item WHERE deleted_at IS NULL ORDER BY id")
             .unwrap();
@@ -580,6 +638,26 @@ mod tests {
                 .unwrap(),
             0
         );
+
+        let outcomes = || {
+            crate::sync_activity::snapshot()
+                .manual_lan_recent
+                .iter()
+                .filter(|event| event.uid == "B")
+                .take(2)
+                .map(|event| event.kind)
+                .collect::<Vec<_>>()
+        };
+        use crate::sync_activity::ManualLanEventKind::*;
+        assert_eq!(outcomes(), [Delivered { extended: true }; 2]);
+
+        run(true, false).unwrap();
+        assert_eq!(outcomes(), [Delivered { extended: false }, FallbackToLegacy]);
+
+        run(true, true).unwrap_err();
+        assert!(matches!(outcomes().as_slice(), [LegacyFailed(Failure {
+            reason: ("连接中断", "Connection interrupted"), http: None, ..
+        }), FallbackToLegacy]));
     }
 
     #[test]

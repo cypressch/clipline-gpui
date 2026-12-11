@@ -88,6 +88,21 @@ pub struct ManualLan {
     pub bytes: Option<(u64, u64)>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManualLanEvent {
+    pub uid: String,
+    pub at: i64,
+    pub kind: ManualLanEventKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManualLanEventKind {
+    // 扩展操作的确认未收到，已进入旧包回退路径。
+    FallbackToLegacy,
+    Delivered { extended: bool },
+    LegacyFailed(Failure),
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub active: [Option<Progress>; 2],
@@ -98,6 +113,8 @@ pub struct Snapshot {
     pub manual_dav: Option<(u64, ManualDav)>,
     // 只有主动发送卡片的 LAN 轮次有目标和选中卡片，普通同步不占菜单进度。
     pub manual_lan: Option<ManualLan>,
+    // 手动发送诊断单独限长，避免挤占同步轮次历史。
+    pub manual_lan_recent: VecDeque<ManualLanEvent>,
     pub lan_peers: Option<std::sync::Arc<[super::sync_lan_service::Peer]>>,
 }
 
@@ -109,6 +126,7 @@ static ACTIVITY: Mutex<Snapshot> = Mutex::new(Snapshot {
     dav_badge: None,
     manual_dav: None,
     manual_lan: None,
+    manual_lan_recent: VecDeque::new(),
     lan_peers: None,
 });
 
@@ -125,6 +143,16 @@ pub(super) fn set_dav_badge(state: Option<DavBadge>) {
 
 pub(super) fn set_manual_dav(id: u64, state: ManualDav) {
     ACTIVITY.lock().unwrap().manual_dav = Some((id, state));
+}
+
+pub(super) fn record_manual_lan(uid: &str, kind: ManualLanEventKind) {
+    let mut activity = ACTIVITY.lock().unwrap();
+    activity.manual_lan_recent.truncate(HISTORY - 1);
+    activity.manual_lan_recent.push_front(ManualLanEvent {
+        uid: uid.to_owned(),
+        at: clip_store::db::now_ms(),
+        kind,
+    });
 }
 
 pub fn snapshot() -> Snapshot {
