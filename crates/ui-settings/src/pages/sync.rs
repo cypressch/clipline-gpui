@@ -48,7 +48,7 @@ pub(crate) struct SyncPage {
     lan_confirmation: Option<(String, PeerAction, std::time::Instant)>,
     checked: bool,
     tab: Option<SyncTab>,
-    pub(in crate::shell::settings) scroll: ScrollHandle,
+    pub(in crate::settings) scroll: ScrollHandle,
     scope_focus: Option<FocusHandle>,
     target: Option<String>,
     last_round: Option<RoundStatus>,
@@ -65,7 +65,7 @@ pub(crate) struct SyncPage {
 }
 
 impl SyncPage {
-    pub(in crate::shell::settings) fn show_tab(&mut self, tab: SyncTab) {
+    pub(in crate::settings) fn show_tab(&mut self, tab: SyncTab) {
         if self.tab != Some(tab) {
             self.scroll.set_offset(point(px(0.), px(0.)));
         }
@@ -79,7 +79,7 @@ impl SyncPage {
         self.last_round = status.flatten();
     }
 
-    pub(in crate::shell::settings) fn leave(&mut self) {
+    pub(in crate::settings) fn leave(&mut self) {
         self.visit = self.visit.wrapping_add(1);
         self.fields = None;
         self.port = None;
@@ -108,7 +108,7 @@ impl SyncPage {
     }
 }
 
-pub(crate) use ui_rope::SyncTab;
+use ui_kit::overlay::SyncTab;
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -134,7 +134,7 @@ impl SyncPage {
     }
 }
 
-pub(crate) fn device_glyph(name: &str) -> &'static str {
+pub fn device_glyph(name: &str) -> &'static str {
     let name = name.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
     if has(&["笔记本", "laptop", "macbook"]) { "\u{E770}" }
@@ -144,7 +144,7 @@ pub(crate) fn device_glyph(name: &str) -> &'static str {
         else { "\u{E772}" }
 }
 
-pub(crate) fn device_icon(p: Palette, name: &str, side: f32) -> Div {
+pub fn device_icon(p: Palette, name: &str, side: f32) -> Div {
     let glyph = device_glyph(name);
     div().size(px(side)).flex_none().flex().items_center().justify_center()
         .rounded(theme::rs(6.)).bg(theme::with_alpha(p.accent, 25)).text_color(p.ink)
@@ -365,7 +365,7 @@ fn controls() -> Div {
 }
 
 impl SettingsView {
-    pub(in crate::shell::settings) fn page_sync(
+    pub(in crate::settings) fn page_sync(
         &mut self,
         content: Div,
         settings: &SyncSettings,
@@ -804,7 +804,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub(in crate::shell::settings) fn scope_overlay(
+    pub(in crate::settings) fn scope_overlay(
         &self, settings: &SyncSettings, lang: Lang, p: Palette, cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let focus = self.sync.scope_focus.as_ref()?;
@@ -1409,7 +1409,7 @@ impl SettingsView {
         }
     }
 
-    pub(in crate::shell::settings) fn start_lan_pairing(&mut self, lang: Lang, cx: &mut Context<Self>) {
+    pub(in crate::settings) fn start_lan_pairing(&mut self, lang: Lang, cx: &mut Context<Self>) {
         let settings = app_state::read(cx).settings.sync.clone();
         if !settings.lan_enabled || self.sync.lan_job.is_some() {
             return;

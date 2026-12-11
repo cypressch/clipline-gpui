@@ -8,17 +8,16 @@ use clip_store::settings::Frequency;
 use ui_kit::i18n::Lang;
 use ui_kit::theme;
 use ui_kit::theme::Palette;
-use crate::shell::update;
-use crate::shell::update::State;
+use crate::hooks::{get, update::State};
 use clip_core::version;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 fn build_stamp() -> &'static str {
-    option_env!("CLIPLINE_BUILD_STAMP").unwrap_or("dev")
+    get().build_stamp
 }
 
-pub(in crate::shell::settings) fn update_dot() -> Div {
+pub(in crate::settings) fn update_dot() -> Div {
     div().size(px(6.)).rounded(rs(3.)).bg(rgb(0xd7643e))
 }
 
@@ -217,7 +216,7 @@ fn secondary_button(
         .active(|s| s.opacity(0.75))
 }
 
-pub(in crate::shell::settings) fn render(
+pub(in crate::settings) fn render(
     content: Div,
     s: &clip_store::settings::Settings,
     lang: Lang,
@@ -226,7 +225,7 @@ pub(in crate::shell::settings) fn render(
 ) -> Div {
     let zh = lang == Lang::Zh;
     let tr = |zh_text: &'static str, en_text: &'static str| if zh { zh_text } else { en_text };
-    let state = &update::read(cx).state;
+    let state = &(get().update.state)(cx);
     let never = s.update_check == Frequency::Never;
     let busy = matches!(
         state,
@@ -235,7 +234,7 @@ pub(in crate::shell::settings) fn render(
     let stamp = if s.update_last_check == 0 {
         tr("尚未检查", "Not checked yet").to_owned()
     } else {
-        let minutes = update::now().saturating_sub(s.update_last_check) / 60_000;
+        let minutes = (get().update.now)().saturating_sub(s.update_last_check) / 60_000;
         let ago = if minutes < 1 {
             tr("刚刚", "just now").to_owned()
         } else if minutes < 60 {
@@ -261,7 +260,7 @@ pub(in crate::shell::settings) fn render(
         .child(check_label)
         .when(!busy, |d| d.hover(move |s| {
             s.bg(p.card.blend(theme::with_alpha(p.accent, 116)))
-        }).on_click(|_, _, cx| update::check(cx, true)));
+        }).on_click(|_, _, cx| (get().update.check)(cx, true)));
     let path = clip_store::paths::data_dir();
     let version_card = row()
         .gap(px(18.))
@@ -329,7 +328,7 @@ pub(in crate::shell::settings) fn render(
         ]
         .map(|(value, label)| (value, label.to_owned())),
         s.update_check,
-        |freq, _, cx| update::frequency(cx, freq),
+        |freq, _, cx| (get().update.frequency)(cx, freq),
     );
     let (headline, color) = match state {
         State::Idle if never => (
@@ -357,7 +356,7 @@ pub(in crate::shell::settings) fn render(
             format!("{} v{}", tr("正在下载", "Downloading"), r.version),
             rgba(0xd7643eff),
         ),
-        State::Ready(r, _) => (
+        State::Ready(r) => (
             format!(
                 "{} v{}",
                 tr("校验通过，可重启更新", "Verified and ready to restart"),
@@ -422,14 +421,14 @@ pub(in crate::shell::settings) fn render(
                 ),
         );
     if let State::Error(_, details) = state {
-        updates = updates.child(slim(details.clone(), p)).child(
+        updates = updates.child(slim(*details, p)).child(
             row()
                 .children(matches!(state, State::Error(None, _)).then(|| {
                     button_ghost(
                         "about-recheck",
                         tr("重试检查", "Retry check"),
                         p,
-                        |_, _, cx| update::check(cx, true),
+                        |_, _, cx| (get().update.check)(cx, true),
                     )
                 }))
                 .child(button_ghost(
@@ -442,7 +441,7 @@ pub(in crate::shell::settings) fn render(
     }
     if let State::Available(r)
     | State::Downloading(r, _)
-    | State::Ready(r, _)
+    | State::Ready(r)
     | State::Error(Some(r), _) = state
     {
         let size = r.size().unwrap_or(0);
@@ -496,17 +495,17 @@ pub(in crate::shell::settings) fn render(
                     "about-restart",
                     tr("重启并更新", "Restart and update"),
                     p,
-                    |_, _, cx| update::restart(cx),
+                    |_, _, cx| (get().update.restart)(cx),
                 ));
             }
             _ => {
                 actions = if r.can_download() {
-                    let release = r.clone();
+                    let release = (*r).clone();
                     actions.child(primary_button(
                         "about-download",
                         tr("下载并更新", "Download update"),
                         p,
-                        move |_, _, cx| update::download(cx, release.clone()),
+                        move |_, _, cx| (get().update.download)(cx, release.clone()),
                     ))
                 } else {
                     actions.child(primary_button(
@@ -522,13 +521,13 @@ pub(in crate::shell::settings) fn render(
                         "about-later",
                         tr("稍后", "Later"),
                         p,
-                        |_, _, cx| update::dismiss(cx, None),
+                        |_, _, cx| (get().update.dismiss)(cx, None),
                     ))
                     .child(secondary_button(
                         "about-skip",
                         tr("跳过此版本", "Skip this version"),
                         p,
-                        move |_, _, cx| update::dismiss(cx, Some(version.clone())),
+                        move |_, _, cx| (get().update.dismiss)(cx, Some(version.clone())),
                     ));
             }
         }
@@ -537,7 +536,7 @@ pub(in crate::shell::settings) fn render(
                 "about-cancel",
                 tr("取消更新", "Cancel update"),
                 p,
-                |_, _, cx| update::cancel(cx),
+                |_, _, cx| (get().update.cancel)(cx),
             ));
         }
         let release_card = div()
@@ -616,7 +615,7 @@ pub(in crate::shell::settings) fn render(
                     "about-unskip",
                     tr("不再跳过", "Clear skip"),
                     p,
-                    |_, _, cx| update::clear_skip(cx),
+                    |_, _, cx| (get().update.clear_skip)(cx),
                 )),
         );
     }

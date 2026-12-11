@@ -18,7 +18,8 @@ use ui_kit::app_state;
 use clip_win::autostart;
 use ui_kit::i18n::{self, Lang};
 
-pub(crate) use pages::sync::{SyncTab, device_glyph, device_icon};
+use ui_kit::overlay::SyncTab;
+pub use pages::sync::{device_glyph, device_icon};
 
 /// 设置页标识。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -166,12 +167,9 @@ impl SettingsView {
     /// 订阅全局设置，语言 / 主题改动后立刻重绘。
     fn watch(&mut self, cx: &mut Context<Self>) {
         self._sub = Some(cx.observe_global::<app_state::AppState>(|_this, cx| cx.notify()));
-        cx.observe_global::<crate::shell::update::Updates>(|this, cx| {
-            if this.page == Page::About { cx.notify(); }
-        }).detach();
-        cx.observe_global::<crate::shell::update::Badge>(|_, cx| cx.notify()).detach();
+        (crate::hooks::get().observe_updates)(cx);
         cx.on_release(|this, cx| {
-            if this.page == Page::About { crate::shell::update::viewing(cx, false); }
+            if this.page == Page::About { crate::hooks::update::viewing(cx, false); }
         }).detach();
     }
 
@@ -259,7 +257,7 @@ impl SettingsView {
         match clip_store::settings::save_settings(&settings) {
             Ok(()) => {
                 clip_win::hotkey::configure_quick(&settings);
-                crate::shell::install_settings(cx, settings);
+                crate::hooks::install_settings(cx, settings);
                 self.status = None;
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
@@ -303,9 +301,9 @@ impl SettingsView {
         let notify_changed = app_state::read(cx).settings.notify_enabled != snapshot.notify_enabled;
         clip_win::hotkey::configure_quick(&snapshot);
         let notify_enabled = snapshot.notify_enabled;
-        crate::shell::install_settings(cx, snapshot);
+        crate::hooks::install_settings(cx, snapshot);
         if notify_changed {
-            ui_overlay::notify::set_enabled(notify_enabled, cx);
+            crate::hooks::notify::set_enabled(notify_enabled, cx);
         }
         Ok(())
     }
@@ -372,11 +370,11 @@ pub fn open(cx: &mut App) {
     open_at(cx, None, false);
 }
 
-pub(crate) fn open_sync(cx: &mut App, tab: SyncTab) {
+pub fn open_sync(cx: &mut App, tab: SyncTab) {
     open_at(cx, Some(tab), false);
 }
 
-pub(crate) fn open_sync_pairing(cx: &mut App) {
+pub fn open_sync_pairing(cx: &mut App) {
     open_at(cx, Some(SyncTab::Lan), true);
 }
 
@@ -477,4 +475,12 @@ fn open_at(cx: &mut App, tab: Option<SyncTab>, pairing: bool) {
         }
         Err(err) => eprintln!("打开设置窗口失败：{err}"),
     }
+}
+
+/// 订阅应用持有的更新状态和角标，维持原有重绘条件。
+pub fn observe_updates<Updates: Global, Badge: Global>(cx: &mut Context<SettingsView>) {
+    cx.observe_global::<Updates>(|this, cx| {
+        if this.page == Page::About { cx.notify(); }
+    }).detach();
+    cx.observe_global::<Badge>(|_, cx| cx.notify()).detach();
 }

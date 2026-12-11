@@ -1059,6 +1059,7 @@ dependencies = [
  "ui-kit",
  "ui-overlay",
  "ui-rope",
+ "ui-settings",
  "windows 0.62.2",
  "zeroize",
 ]
@@ -7702,6 +7703,21 @@ dependencies = [
  "sync",
  "ui-card",
  "ui-kit",
+]
+
+[[package]]
+name = "ui-settings"
+version = "0.2.0"
+dependencies = [
+ "clip-core",
+ "clip-store",
+ "clip-win",
+ "gpui-kit",
+ "migrate",
+ "sync",
+ "ui-card",
+ "ui-kit",
+ "zeroize",
 ]
 
 [[package]]

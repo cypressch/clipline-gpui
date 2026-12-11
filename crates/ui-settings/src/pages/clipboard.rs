@@ -2,7 +2,7 @@ use gpui_kit::*;
 
 use ui_kit::app_state;
 use ui_kit::i18n::{self, Lang};
-use crate::shell::settings::SettingsView;
+use crate::settings::SettingsView;
 use ui_kit::widgets::{button, row, row_desc, row_desc_with_hint, segmented, switch};
 use clip_store::repack;
 use clip_store::settings::Settings;

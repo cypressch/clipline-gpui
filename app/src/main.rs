@@ -17,7 +17,7 @@ mod storage;
 use gpui_kit::*;
 
 // 入口里按原来的模块名引用各层，避免把业务代码改成深层路径（模块搬家但名字不变）。
-use crate::shell::settings;
+use ui_settings as settings;
 use ui_kit::theme;
 use ui_overlay::{migrate_view, notify, preview};
 use clip_win::{
@@ -96,6 +96,7 @@ fn run_app() {
     let system_lang = if clip_win::locale::system_is_chinese() { Lang::Zh } else { Lang::En };
     i18n::set_system_lang(system_lang);
     storage::register_hooks();
+    shell::settings_hooks::register();
     ui_rope::register_hooks(ui_rope::Hooks {
         open_settings: settings::open,
         open_sync: settings::open_sync,

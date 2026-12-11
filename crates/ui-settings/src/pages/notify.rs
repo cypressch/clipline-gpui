@@ -1,10 +1,11 @@
 //! 通知偏好与音效设置；目录扫描不在界面线程执行。
 use ui_kit::theme::rs;
-use ui_overlay::notify::{self, sound::{self, Cue}};
+use crate::hooks::{get, notify};
+use ui_kit::notification_sound::{self as sound, Cue};
 use ui_kit::app_state;
 use ui_kit::i18n;
 use ui_kit::i18n::Lang;
-use crate::shell::settings::SettingsView;
+use crate::settings::SettingsView;
 use ui_kit::widgets::*;
 use ui_kit::theme;
 use ui_kit::theme::Palette;
@@ -36,9 +37,9 @@ fn save(cx: &mut App, change: impl FnOnce(&mut Settings)) {
             if enabled != next.notify_enabled {
                 notify::set_enabled(next.notify_enabled, cx);
             }
-            crate::shell::install_settings(cx, next);
+            crate::hooks::install_settings(cx, next);
         }
-        Err(err) => notify::notice(notify::Class::Error, "nt_settings_error", err),
+        Err(err) => (get().notify.settings_error)(err),
     }
 }
 
@@ -82,10 +83,10 @@ impl SettingsView {
             let (files, invalid) = cx
                 .background_executor()
                 .spawn(async move {
-                    let files = sound::scan();
+                    let files = (get().notify.scan_sounds)();
                     let invalid = selected
                         .into_iter()
-                        .filter(|key| files.get(key).is_some_and(|path| !sound::readable(path)))
+                        .filter(|key| files.get(key).is_some_and(|path| !(get().notify.sound_readable)(path)))
                         .collect();
                     (files, invalid)
                 })
@@ -462,7 +463,7 @@ fn sound_row(
                 &format!("{key}-preview"),
                 t("nt_preview"),
                 p,
-                move |_, _, cx| notify::play(cue, &app_state::read(cx).settings, true),
+                move |_, _, cx| (get().notify.preview_sound)(cue, &app_state::read(cx).settings, true),
             ))
             .into_any_element()
     } else {

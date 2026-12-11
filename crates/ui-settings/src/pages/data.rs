@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 use gpui_kit::*;
 
 use clip_core::model::Kind;
-use ui_overlay::{migrate_view, notify};
+use crate::hooks::{FileCleanup, FileCleanupError, get};
 use ui_kit::app_state;
 use ui_kit::i18n::{self, Lang};
-use crate::shell::settings::SettingsView;
+use crate::settings::SettingsView;
 use ui_kit::widgets::{
     button, button_danger, button_danger_armed, button_ghost, row_desc, segmented, settings_row,
     switch,
@@ -77,7 +77,7 @@ pub(crate) struct DataPage {
     scanning: bool,
     /// 清理失效文件的回话。
     sweep_note: Option<String>,
-    file_cleanup: Option<crate::storage::sync_maintenance::FileCleanup>,
+    file_cleanup: Option<FileCleanup>,
     file_cleanup_busy: bool,
     file_cleanup_note: Option<String>,
     /// 保留规则的回话。
@@ -442,7 +442,7 @@ impl SettingsView {
             i18n::t(lang, "legacy_import"),
             palette,
             cx.listener(|_this, _, _, cx| {
-                migrate_view::open(cx, crate::shell::install_settings);
+                (get().open_migration)(cx, crate::hooks::install_settings);
             }),
         );
         let controls = div()
@@ -490,10 +490,10 @@ impl SettingsView {
                 .background_executor()
                 .spawn(async move {
                     if execute {
-                        let plan = expected.ok_or(crate::storage::sync_maintenance::FileCleanupError::Changed)?;
-                        crate::storage::sync_maintenance::clean_file_cards(plan).map(Err)
+                        let plan = expected.ok_or(FileCleanupError::Changed)?;
+                        plan.execute().map(Err)
                     } else {
-                        crate::storage::sync_maintenance::scan_file_cleanup().map(Ok)
+                        (get().scan_file_cleanup)().map(Ok)
                     }
                 })
                 .await;
@@ -521,9 +521,9 @@ impl SettingsView {
                         i18n::t(
                             lang,
                             match err {
-                                crate::storage::sync_maintenance::FileCleanupError::Busy => "file_cleanup_busy_sync",
-                                crate::storage::sync_maintenance::FileCleanupError::Changed => "file_cleanup_changed",
-                                crate::storage::sync_maintenance::FileCleanupError::Database => "file_cleanup_db_error",
+                                FileCleanupError::Busy => "file_cleanup_busy_sync",
+                                FileCleanupError::Changed => "file_cleanup_changed",
+                                FileCleanupError::Database => "file_cleanup_db_error",
                             },
                         )
                         .to_string(),
@@ -628,7 +628,7 @@ impl SettingsView {
                 cx.listener(move |this, _, _, cx| {
                     let lang = i18n::resolve(&app_state::read(cx).settings.lang);
                     let cleaned = maintenance::clean();
-                    notify::count(notify::Class::Status, "nt_cleaned", cleaned.cards);
+                    (get().notify.cleaned)(cleaned.cards);
                     clip_store::history::reload_from_disk();
                     this.data.scan = None;
                     this.data.sweep_note = Some(
@@ -684,7 +684,7 @@ impl SettingsView {
                     cx.listener(|this, _, _, cx| {
                         this.data.armed = None;
                         let lang = i18n::resolve(&app_state::read(cx).settings.lang);
-                        match crate::storage::sync_maintenance::wipe_history() {
+                        match (get().wipe_history)() {
                             Ok((items, freed)) => {
                                 this.data.action_note = Some(
                                     i18n::t(lang, "wipe_done")
@@ -733,10 +733,10 @@ impl SettingsView {
                     cx.listener(|this, _, _window, cx| {
                         this.data.armed = None;
                         let lang = i18n::resolve(&app_state::read(cx).settings.lang);
-                        match crate::storage::sync_maintenance::reset() {
+                        match (get().reset)() {
                             Ok(()) => {
                                 let defaults = clip_store::settings::Settings::default();
-                                crate::shell::install_settings(cx, defaults);
+                                crate::hooks::install_settings(cx, defaults);
                                 this.data.action_note =
                                     Some(i18n::t(lang, "reset_done").to_string());
                                 this.data.scan = None;
@@ -921,7 +921,7 @@ impl SettingsView {
                     i18n::t(lang, "restart_now"),
                     palette,
                     |_, _, _| {
-                        if let Err(err) = crate::storage::sync_maintenance::restart_app() {
+                        if let Err(err) = (get().restart_app)() {
                             eprintln!("重启失败：{err}");
                         }
                     },

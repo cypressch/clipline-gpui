@@ -18,7 +18,7 @@ impl Render for SettingsView {
         let t = (self.opened.elapsed().as_secs_f32() / 0.28).min(1.0);
         let enter = 1.0 - (1.0 - t).powi(3);
         if t < 1.0 {
-            self.frames.request(window, cx, crate::motion::window_hz);
+            self.frames.request(window, cx, clip_win::motion::window_hz);
         }
         let maximized = self.restore_frame.is_some();
         let corner = rs(if maximized { 0. } else { 14. });
@@ -99,7 +99,7 @@ impl Render for SettingsView {
                             ),
                     )
                     .child(page.title(lang))
-                    .children((page == Page::About && cx.global::<crate::shell::update::Badge>().0)
+                    .children((page == Page::About && (crate::hooks::get().update.badge)(cx))
                         .then(|| super::pages::about::update_dot()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.page != page {
@@ -107,7 +107,7 @@ impl Render for SettingsView {
                             if this.page == Page::Sync { this.sync.leave(); }
                         }
                         this.page = page;
-                        crate::shell::update::viewing(cx, page == Page::About);
+                        crate::hooks::update::viewing(cx, page == Page::About);
                         cx.notify();
                     })),
             );

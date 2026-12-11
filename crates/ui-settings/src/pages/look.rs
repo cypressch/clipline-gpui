@@ -4,7 +4,7 @@ use gpui_kit::*;
 use ui_card::clip::{mix, peg_element, ClipStyle};
 use ui_kit::app_state;
 use ui_kit::i18n::{self, Lang};
-use crate::shell::settings::SettingsView;
+use crate::settings::SettingsView;
 use ui_kit::widgets::{ActionTone, paper_action, rope_slider, row, row_desc, row_desc_with_hint, segmented, switch_track};
 use ui_kit::theme::{self, Palette, ThemeId};
 use clip_store::settings::Settings;

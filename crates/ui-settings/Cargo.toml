@@ -1,0 +1,17 @@
+[package]
+name = "ui-settings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+clip-core = { path = "../clip-core" }
+clip-store = { path = "../clip-store" }
+clip-win = { path = "../clip-win" }
+migrate = { path = "../migrate" }
+sync = { path = "../sync" }
+ui-card = { path = "../ui-card" }
+ui-kit = { path = "../ui-kit" }
+gpui-kit.workspace = true
+zeroize.workspace = true

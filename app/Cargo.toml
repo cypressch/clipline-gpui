@@ -7,6 +7,7 @@ license.workspace = true
 description = "ClipLine 的 Rust + GPUI 重构实现"
 
 [dependencies]
+ui-settings = { path = "../crates/ui-settings" }
 ui-card = { path = "../crates/ui-card" }
 ui-rope = { path = "../crates/ui-rope" }
 ui-overlay = { path = "../crates/ui-overlay" }

@@ -50,3 +50,9 @@ impl PreviewTarget {
         }
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SyncTab {
+    Lan,
+    Dav,
+}

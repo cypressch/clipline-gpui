@@ -6,3 +6,4 @@ pub mod motion;
 pub mod overlay;
 pub mod theme;
 pub mod widgets;
+pub mod notification_sound;

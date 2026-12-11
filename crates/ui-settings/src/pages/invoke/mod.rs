@@ -11,7 +11,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use ui_kit::i18n::{self, Lang};
-use crate::shell::settings::SettingsView;
+use crate::settings::SettingsView;
 use ui_kit::widgets;
 use ui_kit::theme::{self, Palette};
 use clip_store::settings::Settings;
@@ -76,7 +76,7 @@ impl SettingsView {
         let elapsed = self.key_motion.map_or(0.26, |at| at.elapsed().as_secs_f32());
         let motion = if settings.reduced_motion { None } else { Some(elapsed) };
         if motion.is_some_and(|t| capturing || ((status_ok || rejecting) && t < 0.26)) {
-            self.frames.request(window, cx, crate::motion::window_hz);
+            self.frames.request(window, cx, clip_win::motion::window_hz);
         }
         let button_label = if capturing {
             i18n::t(lang, "capturing")

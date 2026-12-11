@@ -7,11 +7,7 @@ use gpui_kit::{App, Div, Global, Window};
 use ui_kit::overlay::{NotifyClass, PreviewTarget};
 use ui_kit::theme::Palette;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum SyncTab {
-    Lan,
-    Dav,
-}
+use ui_kit::overlay::SyncTab;
 
 /// 晾衣绳观察的更新角标，由 app 更新。
 pub struct UpdateBadge(pub bool);
@@ -45,7 +41,7 @@ fn hooks() -> &'static Hooks {
 
 pub(super) mod settings {
     use super::{App, Div, Palette, hooks};
-    pub(crate) use super::SyncTab;
+    pub(crate) use ui_kit::overlay::SyncTab;
 
     pub(crate) fn open(cx: &mut App) {
         (hooks().open_settings)(cx);
