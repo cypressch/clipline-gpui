@@ -276,7 +276,7 @@ pub(in crate::settings) fn render(
             div().flex_1().min_w(px(160.)).flex().flex_col()
                 .child(
                     row()
-                        .child(div().text_size(px(19.)).font_weight(FontWeight::SEMIBOLD).child("ClipLine"))
+                        .child(div().text_size(px(19.)).font_weight(FontWeight::SEMIBOLD).child(ui_kit::i18n::t(lang, "settings.about.product_name")))
                         .child(
                             div().px_2().py(px(2.)).rounded(rs(9.))
                                 .bg(theme::with_alpha(p.accent, 30)).text_color(p.ink)

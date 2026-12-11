@@ -82,7 +82,7 @@ impl SettingsView {
     ) -> [Div; 3] {
         if self.sync.port.is_none() {
             let value = settings.lan_port.to_string();
-            let port = cx.new(|cx| InputState::new(window, cx).placeholder("47821"));
+            let port = cx.new(|cx| InputState::new(window, cx).placeholder(ui_kit::i18n::t(lang, "settings.sync.lan_port_placeholder")));
             port.update(cx, |input, cx| input.set_value(value, window, cx));
             cx.subscribe(&port, move |view, _, event: &InputEvent, cx| match event {
                 InputEvent::PressEnter { .. } => view.save_lan_port(lang, cx),
@@ -175,7 +175,7 @@ impl SettingsView {
                 }
                 PairState::EnterCode => {
                     let input = self.sync.lan_code.get_or_insert_with(|| {
-                        let input = cx.new(|cx| InputState::new(window, cx).placeholder("000000"));
+                        let input = cx.new(|cx| InputState::new(window, cx).placeholder(ui_kit::i18n::t(lang, "settings.sync.pairing_code_placeholder")));
                         cx.subscribe(&input, |view, _, event: &InputEvent, cx| match event {
                             InputEvent::PressEnter { .. } => view.submit_lan_code(cx),
                             InputEvent::Focus | InputEvent::Blur | InputEvent::Change => cx.notify(),

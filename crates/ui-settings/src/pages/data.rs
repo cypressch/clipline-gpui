@@ -612,7 +612,7 @@ impl SettingsView {
                             }
                             Err(err) => {
                                 this.data.action_note =
-                                    Some(format!("{}：{err}", i18n::t(lang, "action_failed")));
+                                    Some(data_error_with_detail(lang, &err));
                             }
                         }
                         this.data.scan = None;
@@ -663,7 +663,7 @@ impl SettingsView {
                             }
                             Err(err) => {
                                 this.data.action_note =
-                                    Some(format!("{}：{err}", i18n::t(lang, "action_failed")));
+                                    Some(data_error_with_detail(lang, &err));
                             }
                         }
                         cx.notify();
@@ -890,13 +890,19 @@ impl SettingsView {
                     Ok(bytes) => i18n::t(lang, "move_done")
                         .replace("{path}", &clip_store::paths::data_dir().display().to_string())
                         .replace("{bytes}", &maintenance::human_bytes(bytes)),
-                    Err(err) => format!("{}：{err}", i18n::t(lang, "action_failed")),
+                    Err(err) => data_error_with_detail(lang, &err),
                 });
                 cx.notify();
             });
         })
         .detach();
     }
+}
+
+fn data_error_with_detail(lang: Lang, detail: &impl std::fmt::Display) -> String {
+    i18n::t(lang, "settings.data.error_with_detail")
+        .replace("{label}", i18n::t(lang, "action_failed"))
+        .replace("{detail}", &detail.to_string())
 }
 
 /// 操作行：左标题 + 说明（可多行），右控件。

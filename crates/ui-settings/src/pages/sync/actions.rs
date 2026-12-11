@@ -441,7 +441,7 @@ impl SettingsView {
                         (Action::Transfer(direction), _) => {
                             sync_worker::transfer(direction, size).map(|uploaded| (None, uploaded))
                         }
-                        _ => Err("同步操作无效"),
+                        _ => Err(ui_kit::i18n::t(Lang::Zh, "settings.sync.invalid_action")),
                     };
                     let registered = if matches!(action, Action::Register | Action::Transfer(_)) {
                         sync_worker::configured_target()

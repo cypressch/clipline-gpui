@@ -733,5 +733,10 @@
   "rope.menu.webdav": "WebDAV",
   "rope.category.page_number": "{page} / {pages}",
   "rope.card.preview_copy_all_count": "{label}（{count}）",
-  "rope.dock.peer_status_time": "{status} · {time}"
+  "rope.dock.peer_status_time": "{status} · {time}",
+  "settings.sync.invalid_action": "同步操作无效",
+  "settings.sync.lan_port_placeholder": "47821",
+  "settings.sync.pairing_code_placeholder": "000000",
+  "settings.about.product_name": "ClipLine",
+  "settings.data.error_with_detail": "{label}：{detail}"
 }
