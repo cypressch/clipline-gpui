@@ -1,21 +1,16 @@
 //! 由应用接入设置窗口、图片预览、通知与屏幕刷新率。
 
-use std::{path::PathBuf, sync::OnceLock, time::Duration};
+use std::{sync::OnceLock, time::Duration};
 
 use clip_core::model::ClipItem;
 use gpui_kit::{App, Div, Global, Window};
+use ui_kit::overlay::{NotifyClass, PreviewTarget};
 use ui_kit::theme::Palette;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SyncTab {
     Lan,
     Dav,
-}
-
-pub enum NotifyClass {
-    Result,
-    Warning,
-    Error,
 }
 
 /// 晾衣绳观察的更新角标，由 app 更新。
@@ -75,7 +70,7 @@ pub(super) mod settings {
 
 pub(super) mod preview {
     use super::{App, hooks};
-    pub(crate) use super::PreviewTarget as Target;
+    pub(crate) use ui_kit::overlay::PreviewTarget as Target;
 
     pub(crate) fn is_open() -> bool {
         (hooks().preview_is_open)()
@@ -92,7 +87,7 @@ pub(super) mod preview {
 
 pub(super) mod notify {
     use super::{ClipItem, hooks};
-    pub(crate) use super::NotifyClass as Class;
+    pub(crate) use ui_kit::overlay::NotifyClass as Class;
 
     pub(crate) fn notice(class: Class, label: &'static str, detail: impl Into<String>) {
         (hooks().notice)(class, label, detail.into());
@@ -113,48 +108,4 @@ pub(super) fn window_hz(window: &Window) -> Option<u32> {
 
 pub(super) fn window_interval(window: &Window) -> Duration {
     ui_kit::motion::frame_interval(window_hz(window))
-}
-
-
-/// 打开预览要的信息：图片路径 + 卡片上那几项元数据。
-pub struct PreviewTarget {
-    /// 要显示的图片文件（落盘路径或原始文件路径）。
-    pub path: PathBuf,
-    /// 卡片正文里的名字（`item.text`，例如 `xxx.jpg`）；空时回退成文件名。
-    pub name: String,
-    /// 来源应用名。
-    pub source: Option<String>,
-    /// 最近复制时间（Unix 毫秒）。
-    pub ts: i64,
-    /// 粘贴次数。
-    pub paste_count: u64,
-}
-
-impl PreviewTarget {
-    /// 图片卡（`Kind::Image`）：路径取落盘原图，名字取 `item.text`。
-    pub fn of_item(item: &clip_core::model::ClipItem) -> Option<Self> {
-        let path = item.image_path.clone()?;
-        Some(Self {
-            path,
-            name: item.text.clone(),
-            source: item.source.clone(),
-            ts: item.ts,
-            paste_count: item.paste_count,
-        })
-    }
-
-    /// 多图网格里的某一格：路径是原始文件，名字取文件自己的。
-    pub fn of_cell(item: &clip_core::model::ClipItem, path: PathBuf) -> Self {
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_default();
-        Self {
-            path,
-            name,
-            source: item.source.clone(),
-            ts: item.ts,
-            paste_count: item.paste_count,
-        }
-    }
 }

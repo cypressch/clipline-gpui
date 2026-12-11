@@ -506,13 +506,13 @@ impl Render for Ticket {
         } else if let Some(start) = self.exit {
             let t = (start.elapsed().as_secs_f32() / 0.140).min(1.);
             if t < 1. {
-                self.frames.request(window, cx, crate::motion::window_hz);
+                self.frames.request(window, cx, clip_win::motion::window_hz);
             }
             (-6. * t, 1. - t)
         } else if let Some(start) = self.opened {
             let t = (start.elapsed().as_secs_f32() / 0.120).min(1.);
             if t < 1. {
-                self.frames.request(window, cx, crate::motion::window_hz);
+                self.frames.request(window, cx, clip_win::motion::window_hz);
             }
             (-8. * (1. - t).powi(3), 1. - (1. - t).powi(3))
         } else {

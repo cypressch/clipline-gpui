@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::*;
 
 use clip_core::model::Kind;
-use crate::migrate_view;
+use ui_overlay::{migrate_view, notify};
 use ui_kit::app_state;
 use ui_kit::i18n::{self, Lang};
 use crate::shell::settings::SettingsView;
@@ -442,7 +442,7 @@ impl SettingsView {
             i18n::t(lang, "legacy_import"),
             palette,
             cx.listener(|_this, _, _, cx| {
-                migrate_view::open(cx);
+                migrate_view::open(cx, crate::shell::install_settings);
             }),
         );
         let controls = div()
@@ -628,7 +628,7 @@ impl SettingsView {
                 cx.listener(move |this, _, _, cx| {
                     let lang = i18n::resolve(&app_state::read(cx).settings.lang);
                     let cleaned = maintenance::clean();
-                    crate::notify::count(crate::notify::Class::Status, "nt_cleaned", cleaned.cards);
+                    notify::count(notify::Class::Status, "nt_cleaned", cleaned.cards);
                     clip_store::history::reload_from_disk();
                     this.data.scan = None;
                     this.data.sweep_note = Some(

@@ -10,6 +10,11 @@ use windows::core::PCWSTR;
 
 use clip_core::cadence::frame_interval;
 
+/// 查询窗口所在屏幕的刷新率。
+pub fn window_hz(window: &(impl raw_window_handle::HasWindowHandle + ?Sized)) -> Option<u32> {
+    crate::win_frame::hwnd_of(window).ok().and_then(screen_hz)
+}
+
 pub fn screen_hz(hwnd: HWND) -> Option<u32> {
     monitor_hz(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
 }

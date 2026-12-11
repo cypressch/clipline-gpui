@@ -9,6 +9,7 @@ description = "ClipLine 的 Rust + GPUI 重构实现"
 [dependencies]
 ui-card = { path = "../crates/ui-card" }
 ui-rope = { path = "../crates/ui-rope" }
+ui-overlay = { path = "../crates/ui-overlay" }
 ui-kit = { path = "../crates/ui-kit" }
 migrate = { path = "../crates/migrate" }
 clip-win = { path = "../crates/clip-win" }
@@ -21,9 +22,5 @@ sha2.workspace = true
 getrandom.workspace = true
 zeroize.workspace = true
 tempfile.workspace = true
-image.workspace = true
 gpui-kit.workspace = true
-async-channel.workspace = true
-rodio.workspace = true
-url.workspace = true
 windows.workspace = true

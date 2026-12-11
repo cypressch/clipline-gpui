@@ -3,5 +3,6 @@
 pub mod app_state;
 pub mod i18n;
 pub mod motion;
+pub mod overlay;
 pub mod theme;
 pub mod widgets;

@@ -3,7 +3,7 @@ pub mod sound;
 mod ticket;
 
 use ui_kit::app_state;
-use ui_kit::i18n;
+use ui_kit::{i18n, overlay::NotifyClass};
 use clip_store::settings::Settings;
 use clip_core::model::{ClipItem, Kind};
 use gpui_kit::*;
@@ -35,12 +35,12 @@ impl From<clip_win::NotifyClass> for Class {
     }
 }
 
-impl From<ui_rope::NotifyClass> for Class {
-    fn from(class: ui_rope::NotifyClass) -> Self {
+impl From<NotifyClass> for Class {
+    fn from(class: NotifyClass) -> Self {
         match class {
-            ui_rope::NotifyClass::Result => Self::Result,
-            ui_rope::NotifyClass::Warning => Self::Warning,
-            ui_rope::NotifyClass::Error => Self::Error,
+            NotifyClass::Result => Self::Result,
+            NotifyClass::Warning => Self::Warning,
+            NotifyClass::Error => Self::Error,
         }
     }
 }

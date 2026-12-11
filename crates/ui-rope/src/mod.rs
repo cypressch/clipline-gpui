@@ -10,7 +10,7 @@ use gpui_kit::*;
 
 mod actions;
 mod hooks;
-pub use hooks::{Hooks, NotifyClass, PreviewTarget, SyncTab, UpdateBadge, register_hooks};
+pub use hooks::{Hooks, SyncTab, UpdateBadge, register_hooks};
 pub mod category;
 mod catpick;
 mod dye_picker;

@@ -305,7 +305,7 @@ impl SettingsView {
         let notify_enabled = snapshot.notify_enabled;
         crate::shell::install_settings(cx, snapshot);
         if notify_changed {
-            crate::notify::set_enabled(notify_enabled, cx);
+            ui_overlay::notify::set_enabled(notify_enabled, cx);
         }
         Ok(())
     }

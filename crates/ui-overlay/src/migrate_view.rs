@@ -14,11 +14,14 @@ use ui_kit::theme::rs;
 use gpui_kit::*;
 
 use migrate::Conflict;
+use clip_store::settings::Settings;
 use ui_kit::app_state;
 use ui_kit::theme::{self, Palette};
 
 /// 迁移提示窗口的根视图。
 pub struct MigrationView {
+    /// 导入后由应用安装设置并更新字体缩放。
+    install_settings: fn(&mut App, Settings),
     /// 当前选中的冲突策略。
     conflict: Conflict,
     /// 操作结果提示。
@@ -39,8 +42,9 @@ pub struct MigrationView {
 
 impl MigrationView {
     /// 创建视图，默认选择「合并」并统计旧数据规模。
-    fn new() -> Self {
+    fn new(install_settings: fn(&mut App, Settings)) -> Self {
         Self {
+            install_settings,
             conflict: Conflict::Merge,
             status: None,
             status_ok: true,
@@ -54,7 +58,7 @@ impl MigrationView {
 }
 
 /// 打开迁移提示窗口（无系统标题栏、纸张底、置顶）。
-pub fn open(cx: &mut App) {
+pub fn open(cx: &mut App, install_settings: fn(&mut App, Settings)) {
     const WIDTH: f32 = 620.0;
     const HEIGHT: f32 = 560.0;
     let (x, y) = clip_win::win_frame::centered_origin(WIDTH, HEIGHT);
@@ -73,8 +77,8 @@ pub fn open(cx: &mut App) {
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    let result = cx.open_window(options, |window, cx| {
-        let view = cx.new(|_| MigrationView::new());
+    let result = cx.open_window(options, move |window, cx| {
+        let view = cx.new(|_| MigrationView::new(install_settings));
         cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
     });
     match result {
@@ -458,7 +462,7 @@ impl MigrationView {
                 if let Some(warning) = warning {
                     eprintln!("导入后读取设置警告：{warning}");
                 }
-                crate::shell::install_settings(cx, settings);
+                (self.install_settings)(cx, settings);
                 migrate::mark_skipped();
                 self.status = Some(format!(
                     "导入完成：卡片 {} 条，跳过 {} 条，图片 {} 张{}。",

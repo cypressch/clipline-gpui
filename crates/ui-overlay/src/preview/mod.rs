@@ -19,7 +19,7 @@ use gpui_kit::*;
 use clip_win::PanEvent;
 
 use ui_card::peekimg;
-use ui_rope::PreviewTarget;
+use ui_kit::overlay::PreviewTarget;
 use ui_card::fs;
 use ui_kit::theme::rs;
 use ui_kit::app_state;
@@ -74,7 +74,7 @@ pub fn is_open() -> bool {
 }
 
 /// 预览窗口的原生句柄（0 = 没开）。绳子上来时用它把预览重新抬到最上层。
-pub(crate) fn open_hwnd() -> Option<isize> {
+pub fn open_hwnd() -> Option<isize> {
     let raw = PREVIEW_HWND.load(Ordering::Relaxed);
     (raw != 0).then_some(raw)
 }
@@ -886,7 +886,7 @@ impl Render for PreviewCard {
                     .child(ui_kit::i18n::t(lang, "preview_hint")),
             );
             // 淡出结束后回到静态零重绘。
-            self.frames.request(window, cx, crate::motion::window_hz);
+            self.frames.request(window, cx, clip_win::motion::window_hz);
         }
         // 大图才露的「用系统看图器打开」：应用内最多 3M 像素，要看 1:1 就走外壳。
         if self.large {

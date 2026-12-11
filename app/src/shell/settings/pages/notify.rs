@@ -1,8 +1,6 @@
 //! 通知偏好与音效设置；目录扫描不在界面线程执行。
 use ui_kit::theme::rs;
-use crate::notify;
-use crate::notify::sound;
-use crate::notify::sound::Cue;
+use ui_overlay::notify::{self, sound::{self, Cue}};
 use ui_kit::app_state;
 use ui_kit::i18n;
 use ui_kit::i18n::Lang;

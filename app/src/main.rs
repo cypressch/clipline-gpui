@@ -11,9 +11,6 @@
 #![windows_subsystem = "windows"]
 
 mod shell;
-mod migrate_view;
-mod notify;
-mod preview;
 mod motion;
 mod storage;
 
@@ -22,6 +19,7 @@ use gpui_kit::*;
 // 入口里按原来的模块名引用各层，避免把业务代码改成深层路径（模块搬家但名字不变）。
 use crate::shell::settings;
 use ui_kit::theme;
+use ui_overlay::{migrate_view, notify, preview};
 use clip_win::{
     esc_hook, global_click, hotkey, single_instance, tray, win_frame,
 };
@@ -215,7 +213,7 @@ fn run_app() {
         // P-05：首次发现旧版数据时弹迁移提示；关掉启动检测或选过「不再提示」就不弹。
         // 放在窗口对齐之后：对齐会把绳子窗口重新提到 topmost，提示窗必须最后打开才能在上面。
         if settings.detect_legacy && migrate::has_pending() && !migrate::prompt_skipped() {
-            migrate_view::open(cx);
+            migrate_view::open(cx, shell::install_settings);
         }
     });
 }
