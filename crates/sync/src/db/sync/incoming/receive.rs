@@ -90,7 +90,7 @@ impl IncomingDbExt for Db {
             .collect()
     }
 
-    fn receive_sent_cards(&mut self, peer: &str, cards: Vec<SentCard>) -> Result<usize, Error> {
+    fn receive_sent_cards(&mut self, peer: &str, cards: Vec<SentCard>) -> Result<ReceivedCards, Error> {
         dedup::receive_sent_cards(self, peer, cards)
     }
 }

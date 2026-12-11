@@ -36,6 +36,20 @@ impl Db {
         map
     }
 
+    /// 读取入库缩略图的尺寸，不打开图片文件。
+    pub fn thumbnail_dimensions(&self, uid: &str) -> Option<(u32, u32)> {
+        if uid.is_empty() {
+            return None;
+        }
+        self.conn
+            .query_row(
+                "SELECT width, height FROM asset WHERE uid = ?1 AND deleted_at IS NULL AND width > 0 AND height > 0",
+                [uid],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .ok()
+    }
+
     /// 资源被引用次数（只给单测核对引用计数用）。
     #[cfg(test)]
     pub fn asset_ref_count(&self, uid: &str) -> i64 {

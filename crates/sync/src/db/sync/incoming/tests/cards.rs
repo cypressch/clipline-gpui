@@ -26,8 +26,9 @@ fn manual_card_same_uid_and_revision_does_not_replace_text() {
     let mut db = direct_card_db();
     assert_eq!(
         db.receive_sent_cards("peer", vec![direct_card("card", "unexpected", 1)])
-            .unwrap(),
-        0
+            .unwrap()
+            .uids,
+        Vec::<String>::new()
     );
     assert_eq!(text(&db), "original");
     assert_eq!(db.count_items(), 1);
@@ -36,9 +37,12 @@ fn manual_card_same_uid_and_revision_does_not_replace_text() {
 #[test]
 fn manual_card_newer_conflict_preserves_both_texts_until_resolution() {
     let mut db = direct_card_db();
-    for _ in 0..2 {
-        db.receive_sent_cards("peer", vec![direct_card("card", "remote edit", 2)])
+    for first in [true, false] {
+        let received = db
+            .receive_sent_cards("peer", vec![direct_card("card", "remote edit", 2)])
             .unwrap();
+        assert!(received.uids.is_empty());
+        assert_eq!(received.refresh, first);
     }
     assert_eq!(text(&db), "original");
     assert_eq!(db.count_items(), 1);
@@ -52,6 +56,50 @@ fn manual_card_newer_conflict_preserves_both_texts_until_resolution() {
     db.resolve_sync_conflict(id, ConflictChoice::Remote)
         .unwrap();
     assert_eq!(text(&db), "remote edit");
+}
+
+#[test]
+fn manual_card_ticket_candidates_follow_committed_dedup_outcomes() {
+    let mut db = direct_card_db();
+    let alias = || {
+        let mut card = direct_card("other-card", "original", 1);
+        card.source = None;
+        card.paste_count = None;
+        card
+    };
+    // 旧版跳过，首次登记别名即使不改元数据也要出票。
+    let received = db
+        .receive_sent_cards("peer", vec![direct_card("card", "unexpected", 1), alias()])
+        .unwrap();
+    assert_eq!(received.uids, ["card"]);
+    assert!(db.receive_sent_cards("peer", vec![alias()]).unwrap().uids.is_empty());
+
+    let received = db
+        .receive_sent_cards("peer", vec![direct_card("card", "original", 2)])
+        .unwrap();
+    assert_eq!(received.uids, ["card"]);
+    let (_, rev, _, _) = records::text_card_revision(db.connection(), "card")
+        .unwrap()
+        .unwrap();
+    assert_eq!(rev, 2);
+    assert!(db.receive_sent_cards("peer", vec![direct_card("card", "original", 2)])
+        .unwrap().uids.is_empty());
+}
+
+#[test]
+fn manual_card_rollback_leaves_no_ticket_candidates_or_alias() {
+    let mut db = direct_card_db();
+    let mut invalid = direct_card("invalid-card", "other", 1);
+    invalid.kind = 3;
+    assert!(matches!(
+        db.receive_sent_cards("peer", vec![direct_card("other-card", "original", 1), invalid]),
+        Err(Error::Invalid)
+    ));
+    // 重试仍是第一次提交，回传可查到的本地 UID。
+    let received = db
+        .receive_sent_cards("peer", vec![direct_card("other-card", "original", 1)])
+        .unwrap();
+    assert_eq!(received.uids, ["card"]);
 }
 
 #[test]

@@ -310,11 +310,14 @@ impl Lane<'_> {
         }
         let cards = serde_json::from_slice(&body).map_err(io::Error::other)?;
         self.live()?;
-        let inserted = self.db(|db| db.receive_sent_cards(self.uid, cards))?;
+        let received = self.db(|db| db.receive_sent_cards(self.uid, cards))?;
         if let Some(activity) = self.activity {
             activity.committed(Phase::Pull);
-            if inserted > 0 {
+            if received.refresh || !received.uids.is_empty() {
                 clip_store::hooks::reload_from_disk();
+            }
+            if !received.uids.is_empty() {
+                clip_store::hooks::manual_cards_received(&received.uids);
             }
         }
         channel.send(&[1])

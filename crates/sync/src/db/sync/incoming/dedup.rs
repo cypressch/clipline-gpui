@@ -38,7 +38,7 @@ pub(super) fn receive_sent_cards(
     db: &Db,
     peer: &str,
     cards: Vec<SentCard>,
-) -> Result<usize, Error> {
+) -> Result<ReceivedCards, Error> {
     use sha2::{Digest, Sha256};
     if !valid_device(peer)
         || cards.is_empty()
@@ -49,7 +49,7 @@ pub(super) fn receive_sent_cards(
     }
     let tx = db.connection().unchecked_transaction()?;
     let now = now_ms();
-    let mut inserted = 0;
+    let mut received = ReceivedCards::default();
     for card in cards {
         if !valid_device(&card.uid) || !(0..=2).contains(&card.kind) {
             return Err(Error::Invalid);
@@ -81,8 +81,9 @@ pub(super) fn receive_sent_cards(
                 if !deleted && rev > local_rev && kind < 3 {
                     if kind == card.kind && text == card.text {
                         records::set_item_revision(&tx, &uid_or_alias, rev)?;
-                    } else if direct_conflict(&tx, &uid_or_alias, &uid, &card, local_rev, now)? {
-                        inserted += 1;
+                        received.uids.push(uid_or_alias);
+                    } else {
+                        received.refresh |= direct_conflict(&tx, &uid_or_alias, &uid, &card, local_rev, now)?;
                     }
                 }
                 continue;
@@ -91,25 +92,30 @@ pub(super) fn receive_sent_cards(
             let same: Option<String> =
                 records::same_live_text_card(&tx, card.kind, fingerprint, &card.text)?;
             if let Some(same) = same {
-                tx.execute(
+                let aliased = tx.execute(
                     "INSERT OR IGNORE INTO sync_card_alias(remote_uid, local_uid) VALUES (?1, ?2)",
                     params![card.uid, same],
-                )?;
+                )? != 0;
                 let source = card
                     .source
                     .as_deref()
                     .and_then(|name| Db::source_app_upsert_at(&tx, name, "", false));
-                inserted += records::merge_text_card_fields(
+                received.refresh |= records::merge_text_card_fields(
                     &tx,
                     &same,
                     source,
                     card.paste_count.unwrap_or(0),
-                )?;
+                )? != 0;
+                if aliased {
+                    received.uids.push(same);
+                }
                 continue;
             }
         }
-        inserted += usize::from(accept_new_card(&tx, db.root(), card, &uid, now)?);
+        if accept_new_card(&tx, db.root(), card, &uid, now)? {
+            received.uids.push(uid);
+        }
     }
     tx.commit()?;
-    Ok(inserted)
+    Ok(received)
 }

@@ -7,6 +7,7 @@ pub(super) fn register() {
     ::sync::register_secret_transform(super::sync_dpapi::transform);
     clip_store::hooks::register(Hooks {
         reload_from_disk: Some(clip_store::history::reload_from_disk),
+        manual_cards_received: Some(notify_received_cards),
         remove_items: Some(clip_win::remove_items),
         refresh_asset_paths: Some(clip_store::history::refresh_asset_paths),
         cache_bytes: Some(ui_card::peekimg::cached_bytes),
@@ -16,6 +17,34 @@ pub(super) fn register() {
         settings_saved: Some(super::start_sync_workers),
         recover: Some(::sync::db::sync::recover),
     });
+}
+
+/// 从已刷新的存储快照取摘要，按收卡顺序交给现有复制票队列。
+fn notify_received_cards(uids: &[String]) {
+    use clip_core::model::Kind;
+    use std::collections::{HashMap, HashSet};
+
+    let wanted: HashSet<&str> = uids.iter().map(String::as_str).collect();
+    let items: HashMap<_, _> = clip_store::history::store()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|item| wanted.contains(item.uid.as_str()))
+        .map(|item| (item.uid.clone(), item.clone()))
+        .collect();
+    for uid in uids {
+        let Some(mut item) = items.get(uid).cloned() else {
+            continue;
+        };
+        let size = if item.kind == Kind::Image {
+            // 纸票只用入库缩略图，缺图时也不回退到原图路径。
+            item.image_path = None;
+            clip_store::db::with(|db| db.thumbnail_dimensions(&item.thumb_uid)).flatten()
+        } else {
+            None
+        };
+        ui_overlay::notify::copied(&item, size);
+    }
 }
 
 /// 进程内存：`(工作集, 私用)` 字节；读不到返回 `(0, 0)`。

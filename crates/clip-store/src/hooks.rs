@@ -12,6 +12,7 @@ pub type SaveSettings = fn(&Settings) -> Result<(), String>;
 #[derive(Default)]
 pub struct Hooks {
     pub reload_from_disk: Option<fn()>,
+    pub manual_cards_received: Option<fn(&[String])>,
     pub remove_items: Option<fn(&[u64])>,
     pub refresh_asset_paths: Option<fn()>,
     pub cache_bytes: Option<fn() -> usize>,
@@ -25,6 +26,7 @@ pub struct Hooks {
 static HOOKS: OnceLock<Hooks> = OnceLock::new();
 static DEFAULT: Hooks = Hooks {
     reload_from_disk: None,
+    manual_cards_received: None,
     remove_items: None,
     refresh_asset_paths: None,
     cache_bytes: None,
@@ -49,6 +51,13 @@ pub(crate) fn get() -> &'static Hooks {
 pub fn reload_from_disk() {
     if let Some(reload) = get().reload_from_disk {
         reload();
+    }
+}
+
+/// 交付已提交的手动收卡本地 UID，保留收卡顺序。
+pub fn manual_cards_received(uids: &[String]) {
+    if let Some(received) = get().manual_cards_received {
+        received(uids);
     }
 }
 

@@ -49,6 +49,13 @@ pub(crate) struct Applied {
     pub conflicts: usize,
 }
 
+/// 手动收卡事务的结果。冲突留档需要刷新列表，但没有可出票的卡片。
+#[derive(Default)]
+pub(crate) struct ReceivedCards {
+    pub uids: Vec<String>,
+    pub refresh: bool,
+}
+
 /// 应用端同步操作，复用存储库的写连接。
 pub(crate) trait IncomingDbExt {
     fn sync_pull_cursor(&self, target: i64, sender: &str) -> Result<i64, Error>;
@@ -66,7 +73,7 @@ pub(crate) trait IncomingDbExt {
         images: &BTreeSet<ImageObject>,
     ) -> Result<Applied, Error>;
     fn cards_to_send(&self, ids: &[u64]) -> Result<Vec<SentCard>, Error>;
-    fn receive_sent_cards(&mut self, peer: &str, cards: Vec<SentCard>) -> Result<usize, Error>;
+    fn receive_sent_cards(&mut self, peer: &str, cards: Vec<SentCard>) -> Result<ReceivedCards, Error>;
 }
 
 pub(crate) const CARD_SEND_LIMIT: usize = 100;
