@@ -8,7 +8,6 @@ use std::time::Instant;
 
 use gpui_kit::*;
 
-use crate::clipboard;
 use crate::line::menu;
 use crate::shell::app_state;
 use crate::shell::i18n::{t, Lang};
@@ -146,11 +145,11 @@ impl LineView {
         let ids: std::collections::HashSet<_> = self.batch_category.take().unwrap_or_else(|| vec![item_id]).into_iter().collect();
         let changed: Vec<_> = self.items.iter().filter(|item| ids.contains(&item.id) && item.category_id != category_id).map(|item| item.id).collect();
         if !changed.is_empty() {
-            clipboard::assign_category(&changed, category_id);
+            clip_store::history::assign_category(&changed, category_id);
             for item in self.items.iter_mut().filter(|item| ids.contains(&item.id)) {
                 item.category_id = category_id;
             }
-            self.category_counts = clipboard::category_counts();
+            self.category_counts = clip_store::history::category_counts();
         }
         let text = match (name, lang) {
             (Some(name), Lang::Zh) => format!("已归到「{name}」"),

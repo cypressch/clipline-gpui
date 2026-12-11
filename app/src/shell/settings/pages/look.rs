@@ -322,7 +322,7 @@ impl SettingsView {
                     .on_click(cx.listener(move |_, _, _, cx| {
                         let updated = app_state::update(cx, |s| s.accent = key_owned.clone());
                         let _ = clip_store::settings::save_settings(&updated);
-                        crate::platform::tray::refresh_icon(&updated.accent);
+                        clip_win::tray::refresh_icon(&updated.accent);
                     })),
             );
         }
@@ -375,7 +375,7 @@ impl SettingsView {
                     .on_click(cx.listener(move |_, _, _, cx| {
                         let updated = app_state::update(cx, |s| s.accent = key.clone());
                         let _ = clip_store::settings::save_settings(&updated);
-                        crate::platform::tray::refresh_icon(&updated.accent);
+                        clip_win::tray::refresh_icon(&updated.accent);
                     })),
             );
         }

@@ -57,7 +57,7 @@ impl MigrationView {
 pub fn open(cx: &mut App) {
     const WIDTH: f32 = 620.0;
     const HEIGHT: f32 = 560.0;
-    let (x, y) = crate::platform::win_frame::centered_origin(WIDTH, HEIGHT);
+    let (x, y) = clip_win::win_frame::centered_origin(WIDTH, HEIGHT);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
             origin: point(px(x), px(y)),
@@ -80,10 +80,10 @@ pub fn open(cx: &mut App) {
     match result {
         Ok(handle) => {
             let _ = handle.update(cx, |_root, window, _cx| {
-                let _ = crate::platform::win_frame::center_on_monitor(window, WIDTH, HEIGHT);
-                let _ = crate::platform::app_icon::set_window_icon(window);
-                let _ = crate::platform::win_frame::set_topmost(window);
-                let Ok(hwnd) = crate::platform::win_frame::hwnd_of(window) else {
+                let _ = clip_win::win_frame::center_on_monitor(window, WIDTH, HEIGHT);
+                let _ = clip_win::app_icon::set_window_icon(window);
+                let _ = clip_win::win_frame::set_topmost(window);
+                let Ok(hwnd) = clip_win::win_frame::hwnd_of(window) else {
                     return;
                 };
                 // 隐藏的 HWND 不保证收到系统绘制消息，主动请求一帧。
@@ -99,7 +99,7 @@ pub fn open(cx: &mut App) {
                     // GPUI 在此回调之后提交画面；下一轮 UI 任务再显示 HWND。
                     cx.spawn(async move |cx| {
                         let _ = handle.update(cx, |_root, window, _cx| {
-                            let _ = crate::platform::win_frame::show_window(window);
+                            let _ = clip_win::win_frame::show_window(window);
                             window.activate_window();
                         });
                     })
@@ -378,7 +378,7 @@ impl Render for MigrationView {
             .child(div().text_size(px(15.)).child("发现旧版 ClipLine 数据"))
             // 空白处按住可拖动窗口（自绘标题栏没有系统拖拽）。
             .on_mouse_down(MouseButton::Left, |_, window, _| {
-                let _ = crate::platform::win_frame::begin_window_drag(window);
+                let _ = clip_win::win_frame::begin_window_drag(window);
             });
 
         // 面板铺满窗口（和设置窗同一口径）：外面不再留一圈透明边，避免看起来被一个透明框套住。
@@ -451,7 +451,7 @@ impl MigrationView {
         match migrate::import(self.conflict, file) {
             Ok(report) => {
                 // 导入后立刻重载内存列表并广播设置，绳子窗口 300ms 内自动刷新。
-                crate::clipboard::reload_from_disk();
+                clip_store::history::reload_from_disk();
                 let (settings, warning) = clip_store::settings::load_settings();
                 if let Some(warning) = warning {
                     eprintln!("导入后读取设置警告：{warning}");

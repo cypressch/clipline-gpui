@@ -11,7 +11,7 @@
 
 use gpui_kit::*;
 
-use crate::platform::win_frame;
+use clip_win::win_frame;
 
 use super::SettingsView;
 

@@ -67,7 +67,7 @@ impl SettingsView {
             .unwrap_or_else(|| current_hotkey.clone());
         let capturing = self.capturing && self.quick_capture.is_none();
         let status = self.status.clone().or_else(|| {
-            crate::platform::hotkey::startup_error()
+            clip_win::hotkey::startup_error()
                 .map(|_| i18n::t(lang, "hotkey_taken").to_string())
         });
         let status_ok = self.status_ok;
@@ -124,7 +124,7 @@ impl SettingsView {
         let custom = settings.quick_paste_mode == "custom";
         let enabled = settings.quick_paste;
         let bindings = settings.quick_bindings();
-        let registered = crate::platform::hotkey::quick_status();
+        let registered = clip_win::hotkey::quick_status();
         let editable = enabled && !self.capturing;
         let border = theme::with_alpha(palette.ink_soft, 55);
         let small = |label: &'static str| {

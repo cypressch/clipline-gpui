@@ -110,7 +110,7 @@ pub(super) fn write_formats(formats: &[(u32, &[u8])], signature: String) -> Resu
         .iter()
         .map(|(_, bytes)| Block::new(bytes))
         .collect::<Result<Vec<_>, _>>()?;
-    let raw = crate::platform::hotkey::line_hwnd();
+    let raw = crate::hotkey::line_hwnd();
     unsafe {
         OpenClipboard((raw != 0).then_some(HWND(raw as _))).map_err(|e| e.to_string())?;
         let _guard = ClipboardGuard;
@@ -276,7 +276,7 @@ pub fn submit_selection(ids: Vec<u64>, paste: bool, target: isize) {
         send
     });
     if queue.try_send((ids, paste, target)).is_err() {
-        crate::notify::notice(crate::notify::Class::Error, "merge_busy", "");
+        crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "merge_busy", "");
     }
 }
 
@@ -302,16 +302,16 @@ fn apply_selection(ids: &[u64], paste: bool, target: isize) {
                 "merge_copied"
             };
             if truncated {
-                crate::notify::notice(
-                    crate::notify::Class::Copy,
+                crate::hooks::notify::notice(
+                    crate::hooks::notify::Class::Copy,
                     label,
                     "内容达到上限，已截断 / Truncated",
                 );
             } else {
-                crate::notify::count(crate::notify::Class::Copy, label, used.len());
+                crate::hooks::notify::count(crate::hooks::notify::Class::Copy, label, used.len());
             }
         }
-        Err(err) => crate::notify::notice(crate::notify::Class::Error, "save_failed", err),
+        Err(err) => crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "save_failed", err),
     }
 }
 

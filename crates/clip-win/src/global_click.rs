@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MSLLHOOKSTRUCT, MSG, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
 };
 
-use crate::platform::hotkey;
+use crate::hotkey;
 
 /// 「点绳子外面就收起绳子」的临时豁免截止时刻。
 ///
@@ -73,7 +73,7 @@ fn handle_click(point: POINT) {
             return;
         }
         // 其余情况视为点到了绳子之外的空白/其它程序，收起绳子（走同一段上收动画）。
-        crate::platform::win_frame::hide_rope(hwnd);
+        crate::win_frame::hide_rope(hwnd);
     }
 }
 
@@ -100,7 +100,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                 // 点在预览卡里这一下同时开启一次拖拽平移（与滚轮同理，不能靠窗口自己收）。
                 let inside = preview_rect().map(|rect| contains(rect, info.pt)).unwrap_or(false);
                 if inside {
-                    crate::preview::queue_pan(crate::preview::PanEvent::Start(
+                    crate::hooks::preview::queue_pan(crate::hooks::preview::PanEvent::Start(
                         info.pt.x as f32,
                         info.pt.y as f32,
                     ));
@@ -108,18 +108,18 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                 handle_click(info.pt)
             }
             WM_MOUSEMOVE => {
-                if crate::preview::is_open()
+                if crate::hooks::preview::is_open()
                     && preview_rect().map(|rect| contains(rect, info.pt)).unwrap_or(false)
                 {
-                    crate::preview::queue_pan(crate::preview::PanEvent::Move(
+                    crate::hooks::preview::queue_pan(crate::hooks::preview::PanEvent::Move(
                         info.pt.x as f32,
                         info.pt.y as f32,
                     ));
                 }
             }
             WM_LBUTTONUP => {
-                if crate::preview::is_open() {
-                    crate::preview::queue_pan(crate::preview::PanEvent::End);
+                if crate::hooks::preview::is_open() {
+                    crate::hooks::preview::queue_pan(crate::hooks::preview::PanEvent::End);
                 }
             }
             WM_MOUSEWHEEL => {
@@ -137,8 +137,8 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
 
 /// 预览窗当前的屏幕矩形（物理像素）；没开时 None。
 fn preview_rect() -> Option<(i32, i32, i32, i32)> {
-    let raw = crate::preview::open_hwnd()?;
-    crate::platform::win_frame::window_rect_raw(raw)
+    let raw = crate::hooks::preview::open_hwnd()?;
+    crate::win_frame::window_rect_raw(raw)
 }
 
 /// 点在矩形里（右/下边界开区间，与 Win32 的命中习惯一致）。
@@ -159,11 +159,11 @@ fn handle_wheel(info: &MSLLHOOKSTRUCT) -> bool {
     let delta = i32::from((info.mouseData >> 16) as i16);
     if delta == 0 { return false; }
     let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } < 0;
-    if crate::preview::open_hwnd()
-        .and_then(crate::platform::win_frame::window_rect_raw)
+    if crate::hooks::preview::open_hwnd()
+        .and_then(crate::win_frame::window_rect_raw)
         .is_some_and(|rect| contains(rect, info.pt))
     {
-        crate::preview::queue_wheel(delta as f32, ctrl);
+        crate::hooks::preview::queue_wheel(delta as f32, ctrl);
         return true;
     }
     let hwnd = HWND(hotkey::line_hwnd() as *mut core::ffi::c_void);

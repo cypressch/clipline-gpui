@@ -2,8 +2,8 @@
 
 use crate::shell::theme::rs;
 use super::super::widgets::{ActionTone, button, button_ghost, paper_action, segmented};
-use crate::platform::shell_open;
-use crate::platform::update::self as net;
+use clip_win::shell_open;
+use clip_win::update::self as net;
 use clip_store::settings::Frequency;
 use crate::shell::i18n::Lang;
 use crate::shell::theme;

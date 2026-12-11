@@ -2,7 +2,6 @@
 
 use gpui_kit::*;
 
-use crate::clipboard;
 use crate::shell::theme::Palette;
 use crate::line::clip::{peg_at, ClipStyle};
 use crate::line::{fs, rs};
@@ -578,7 +577,7 @@ pub(super) fn temp_text_file(item: &clip_core::model::ClipItem) -> Option<std::p
     };
     let path = directory.join(format!("{}.{ext}", item.id));
     // 拖出去的是文件，内容必须是全文（内存里只有摘要）。
-    let full = clipboard::full_text(item.id).unwrap_or_else(|| item.text.clone());
+    let full = clip_store::history::full_text(item.id).unwrap_or_else(|| item.text.clone());
     std::fs::write(&path, full.as_bytes()).ok()?;
     Some(path)
 }

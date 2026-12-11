@@ -40,10 +40,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use crate::shell::app_state;
-use crate::clipboard;
 use crate::shell::settings;
 use crate::shell::theme::{Palette, ThemeId};
-use crate::storage::timefmt;
+use clip_win::timefmt;
 
 /// 绳子与卡片的主视图。
 pub struct LineView {
@@ -70,7 +69,7 @@ pub struct LineView {
     dragged: bool,
     /// 类型筛选；None 表示全部。
     filter: Option<clip_core::model::Kind>,
-    /// 图片路径代数（`clipboard::asset_epoch`）：重压换过文件就跟着重解路径。
+    /// 图片路径代数（`clip_store::history::asset_epoch`）：重压换过文件就跟着重解路径。
     asset_epoch: u64,
     /// 全文搜索命中的卡片 id（库里全文扫出来的；None = 还没算出来，先在摘要上过滤）。
     search_hits: Option<std::collections::HashSet<u64>>,
@@ -302,7 +301,7 @@ impl LineView {
             this.refresh_sync_badges(cx);
             cx.notify();
         });
-        let items = clipboard::store().lock().unwrap().clone();
+        let items = clip_store::history::store().lock().unwrap().clone();
         // 记住最前面一条，后续发现变化时触发落绳动画。
         let front_id = items.iter().find(|item| item.topped_at.is_none()).map(|item| item.id);
         // 搜索框：输入即过滤。
@@ -336,7 +335,7 @@ impl LineView {
                         // 全表扫正文放到后台线程，别卡住这一帧。
                         let hits = cx
                             .background_executor()
-                            .spawn(async move { clipboard::search_ids(&needle) })
+                            .spawn(async move { clip_store::history::search_ids(&needle) })
                             .await;
                         let set: std::collections::HashSet<u64> = hits.into_iter().collect();
                         let _ = this.update(cx, |view, cx| {
@@ -354,17 +353,17 @@ impl LineView {
                 cx.notify();
             } else if matches!(event, InputEvent::Focus) {
                 this.search_focused = true;
-                crate::platform::esc_hook::set_search_focused(true);
+                clip_win::esc_hook::set_search_focused(true);
                 cx.notify();
             } else if matches!(event, InputEvent::Blur) {
                 this.search_focused = false;
-                crate::platform::esc_hook::set_search_focused(false);
+                clip_win::esc_hook::set_search_focused(false);
                 cx.notify();
             }
         });
         // 分类：启动读一次，之后增删改都重读（量小，几十行）。
-        let categories = clipboard::categories();
-        let mut category_counts = clipboard::category_counts();
+        let categories = clip_store::history::categories();
+        let mut category_counts = clip_store::history::category_counts();
         category_counts.retain(|id, _| categories.iter().any(|cat| cat.id == *id));
         // 分类名输入框（管理面板里新建/改名共用）。
         let cat_name = cx.new(|cx| {
@@ -402,13 +401,13 @@ impl LineView {
                     .timer(std::time::Duration::from_millis(wait_ms))
                     .await;
                 // 托盘菜单的「设置」不能在托盘线程开 GPUI 窗口，交给界面线程处理。
-                if crate::platform::tray::take_action() == Some(crate::platform::tray::TrayAction::OpenSettings) {
+                if clip_win::tray::take_action() == Some(clip_win::tray::TrayAction::OpenSettings) {
                     let _ = this.update(cx, |_view, cx| {
                         crate::shell::settings::open(cx);
                     });
                 }
                 // Esc：按图层从最上层关闭（预览弹窗 → 编辑浮层 → 多选 → 收起绳子）。
-                if crate::platform::esc_hook::take_escape() {
+                if clip_win::esc_hook::take_escape() {
                     let _ = this.update(cx, |view, cx| {
                         // 分类管理面板在最上层（画在菜单/预览之后）：先关它。
                         if view.cat_picker {
@@ -458,12 +457,12 @@ impl LineView {
                         } else if view.multi {
                             view.multi = false;
                         } else {
-                            crate::platform::esc_hook::hide_rope();
+                            clip_win::esc_hook::hide_rope();
                         }
                         cx.notify();
                     });
                 }
-                zoom_delta += crate::platform::global_click::take_card_wheel();
+                zoom_delta += clip_win::global_click::take_card_wheel();
                 let steps = zoom_delta / 120;
                 zoom_delta %= 120;
                 if steps != 0 {
@@ -476,7 +475,7 @@ impl LineView {
                         }
                     });
                 }
-                let hit_step = crate::platform::esc_hook::take_hit_steps();
+                let hit_step = clip_win::esc_hook::take_hit_steps();
                 if hit_step != 0 {
                     let _ = this.update(cx, |view, cx| {
                         view.hit_step = hit_step;
@@ -484,11 +483,11 @@ impl LineView {
                     });
                 }
                 // 空格预览：钩子线程置位，这里打开/关闭预览弹窗。
-                if crate::platform::esc_hook::take_space_preview() {
+                if clip_win::esc_hook::take_space_preview() {
                     let _ = this.update(cx, |view, cx| {
                         if view.search_focused {
                             view.search_focused = false;
-                            crate::platform::esc_hook::set_search_focused(false);
+                            clip_win::esc_hook::set_search_focused(false);
                         }
                         if view.preview.is_some() {
                             view.close_preview(cx);
@@ -502,15 +501,15 @@ impl LineView {
                     });
                 }
                 // OLE 拖拽是模态循环，期间任何实体更新都会互锁，直接跳过这一拍。
-                if crate::platform::drag_out::is_dragging() {
+                if clip_win::drag_out::is_dragging() {
                     continue;
                 }
                 let updated = this.update(cx, |view, cx| {
                     view.refresh_sync_badges(cx);
                     view.refresh_sync_menu(cx);
-                    let snapshot = clipboard::store().lock().unwrap().clone();
+                    let snapshot = clip_store::history::store().lock().unwrap().clone();
                     // 图片卡正文恒空、指纹恒同，换过落盘文件只能靠代数发现。
-                    let epoch = clipboard::asset_epoch();
+                    let epoch = clip_store::history::asset_epoch();
                     let changed = snapshot.len() != view.items.len()
                         || epoch != view.asset_epoch
                         || snapshot.iter().zip(&view.items).any(|(a, b)|
@@ -536,7 +535,7 @@ impl LineView {
                     }
                     // 菜单按键已到、还没被 render 取走：催一帧；
                     // 同时把下一拍的间隔调好（菜单开着用短拍，平时还是 300ms）。
-                    if crate::platform::esc_hook::menu_key_pending() {
+                    if clip_win::esc_hook::menu_key_pending() {
                         cx.notify();
                     }
                     wait_ms = if view.menu.is_some() || view.search_focused || !view.query.is_empty() { 30 } else { 300 };
@@ -574,7 +573,7 @@ impl LineView {
             clear_search_pending: false,
             note_hovered: None,
             search_epoch: 0,
-            asset_epoch: clipboard::asset_epoch(),
+            asset_epoch: clip_store::history::asset_epoch(),
             editing_original: String::new(),
             favorites_only: false,
             search,
@@ -915,7 +914,7 @@ impl LineView {
     fn queue_copy(&mut self, id: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
         let start = Instant::now();
         self.pending_copy.insert(id, start);
-        let wait = crate::platform::global_click::double_click_ms();
+        let wait = clip_win::global_click::double_click_ms();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(wait))
@@ -976,7 +975,7 @@ impl LineView {
             }
             MenuAction::Preview => self.preview_card(id, cx),
             MenuAction::Pin => {
-                let pinned = clipboard::toggle_pin(id);
+                let pinned = clip_win::toggle_pin(id);
                 if let Some(entry) = self.items.iter_mut().find(|item| item.id == id) {
                     entry.pinned = pinned;
                 }
@@ -988,7 +987,7 @@ impl LineView {
             MenuAction::Note => self.open_note(id, window, cx),
             // 删备注：清空正文（clear_note），内存里同步成 None，弹一条 1.2s 提示。
             MenuAction::DeleteNote => {
-                clipboard::set_note(id, "");
+                clip_store::history::set_note(id, "");
                 if let Some(entry) = self.items.iter_mut().find(|entry| entry.id == id) {
                     entry.note = None;
                 }
@@ -1024,7 +1023,7 @@ impl LineView {
                     }),
                 };
                 if let Some(path) = target {
-                    if let Err(err) = crate::platform::shell_open::open_path(&path) {
+                    if let Err(err) = clip_win::shell_open::open_path(&path) {
                         eprintln!("打开所在目录失败：{err}");
                     }
                 }
@@ -1037,7 +1036,7 @@ impl LineView {
                 }
             }
             MenuAction::Delete => {
-                clipboard::remove_item(id);
+                clip_win::remove_item(id);
                 self.items.retain(|item| item.id != id);
                 self.selected.remove(&id);
                 if self.hovered == Some(id) {
@@ -1059,16 +1058,16 @@ impl LineView {
         let result = match item.kind {
             clip_core::model::Kind::Text | clip_core::model::Kind::Link | clip_core::model::Kind::Color => {
                 // 内存里只有 160 字摘要，复制必须取全文，否则长文本会被截断。
-                let full = clipboard::full_text(item.id).unwrap_or_else(|| item.text.clone());
-                clipboard::copy_text(&full)
+                let full = clip_store::history::full_text(item.id).unwrap_or_else(|| item.text.clone());
+                clip_win::copy_text(&full)
             }
             clip_core::model::Kind::File if item.pending_files > 0 => Err("本机缺少文件，无法复制整张卡片".into()),
             clip_core::model::Kind::File if item.files.is_empty() => Err("文件列表为空".into()),
-            clip_core::model::Kind::File => clipboard::copy_files(&item.files),
+            clip_core::model::Kind::File => clip_win::copy_files(&item.files),
             clip_core::model::Kind::Image => item
                 .image_path
                 .as_ref()
-                .map(|path| clipboard::copy_image(path))
+                .map(|path| clip_win::copy_image(path))
                 .unwrap_or_else(|| Err("图片路径不存在".into())),
         };
         match result {
@@ -1116,7 +1115,7 @@ impl LineView {
     /// 悬停左下 ✎）都得先回数据层拿全文；拿不到（已被淘汰/替换）才回退到摘要，
     /// 不能直接把空串塞进编辑器——那就是「点 ✎ 打开是空的」那个 bug。
     fn begin_edit_full(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let full = clipboard::full_text(id).unwrap_or_else(|| {
+        let full = clip_store::history::full_text(id).unwrap_or_else(|| {
             self.items
                 .iter()
                 .find(|item| item.id == id)
@@ -1183,7 +1182,7 @@ impl LineView {
             return;
         }
         // 落库 + 摘要回填都交给 clipboard（内存里不留全文）。
-        let Some(updated) = clipboard::update_text(id, &text) else {
+        let Some(updated) = clip_win::update_text(id, &text) else {
             crate::notify::notice(crate::notify::Class::Error, "save_failed", "");
             return;
         };
@@ -1290,7 +1289,7 @@ impl LineView {
         self.hit_focus = None;
         let epoch = self.search_epoch;
         cx.spawn(async move |this, cx| {
-            let hits = cx.background_executor().spawn(async move { clipboard::search_ids(&needle) }).await;
+            let hits = cx.background_executor().spawn(async move { clip_store::history::search_ids(&needle) }).await;
             let _ = this.update(cx, |view, cx| {
                 if view.search_epoch == epoch {
                     view.search_hits = Some(hits.into_iter().collect());

@@ -2,7 +2,7 @@ use crate::shell::theme::rs;
 use gpui_kit::*;
 
 use crate::shell::app_state;
-use crate::shell::autostart;
+use clip_win::autostart;
 use crate::shell::i18n::{self, Lang};
 use crate::shell::settings::SettingsView;
 use crate::shell::settings::widgets::{rope_slider, row_desc, segmented, switch};

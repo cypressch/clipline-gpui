@@ -2,6 +2,7 @@
 
 pub mod compress;
 pub mod db;
+pub mod history;
 pub mod hooks;
 pub mod maintenance;
 pub mod paths;

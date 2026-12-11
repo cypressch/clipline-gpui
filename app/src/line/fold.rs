@@ -9,7 +9,7 @@
 //! 四段是**互斥单选**：`LineView.selected_date` 只存一个值，互斥由结构保证，
 //! 不靠遍历清空集合。右侧三张时间札只列后三段（今日在绳上，不需要抽屉把手）。
 
-use crate::platform::clock;
+use clip_win::clock;
 
 /// 一天的毫秒数（本地自然日按 24h 折算，夏令时那次跳变忽略）。
 const DAY: i64 = 86_400_000;

@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::time::Instant;
 
 use gpui_kit::*;
+use clip_win::PanEvent;
 
 use crate::line::peekimg;
 use crate::line::fs;
@@ -25,20 +26,6 @@ use crate::shell::theme::Palette;
 
 /// 当前开着的预览窗口句柄（0 = 没开）。给 Esc 链与「点外面收绳子」的豁免用。
 static PREVIEW_HWND: AtomicIsize = AtomicIsize::new(0);
-
-/// 预览卡上的拖拽平移事件（屏幕物理像素坐标）。
-///
-/// 为什么也走钩子：预览窗没拿到焦点时，第一下左键会被系统当成「激活窗口」吞掉，
-/// gpui 的 on_mouse_down / pressed_button 全都不动（实机 + 注入双证）。
-/// 低级鼠标钩子能看到所有左键，与焦点无关。
-pub enum PanEvent {
-    /// 按下：记下起点。
-    Start(f32, f32),
-    /// 拖动到某点。
-    Move(f32, f32),
-    /// 松手。
-    End,
-}
 
 /// 待处理的平移事件。
 static PAN_QUEUE: std::sync::Mutex<Vec<PanEvent>> = std::sync::Mutex::new(Vec::new());
@@ -82,11 +69,11 @@ fn take_wheel() -> Vec<(f32, bool)> {
 
 /// 预览窗口是否开着。
 pub fn is_open() -> bool {
-    PREVIEW_HWND.load(Ordering::Relaxed) != 0
+    open_hwnd().is_some()
 }
 
 /// 预览窗口的原生句柄（0 = 没开）。绳子上来时用它把预览重新抬到最上层。
-pub fn open_hwnd() -> Option<isize> {
+pub(crate) fn open_hwnd() -> Option<isize> {
     let raw = PREVIEW_HWND.load(Ordering::Relaxed);
     (raw != 0).then_some(raw)
 }
@@ -97,7 +84,7 @@ pub fn open_hwnd() -> Option<isize> {
 pub fn close() {
     let raw = PREVIEW_HWND.swap(0, Ordering::Relaxed);
     if raw != 0 {
-        crate::platform::win_frame::close_window(raw);
+        clip_win::win_frame::close_window(raw);
     }
 }
 
@@ -326,7 +313,7 @@ impl PreviewCard {
                 .await;
             let pending = take_wheel();
             // 键盘缩放也在这里取：预览窗不一定有焦点，键是低级键盘钩子截下来的。
-            let key = crate::platform::esc_hook::take_preview_key();
+            let key = clip_win::esc_hook::take_preview_key();
             // 拖拽平移同样来自钩子（窗口自己的 on_mouse_down 在没焦点时根本不来）。
             let pans = take_pan();
             if pending.is_empty() && key.is_none() && pans.is_empty() {
@@ -496,7 +483,7 @@ impl PreviewCard {
         } else {
             human_size(self.file_bytes)
         };
-        let time = crate::storage::timefmt::day_and_time(self.ts);
+        let time = clip_win::timefmt::day_and_time(self.ts);
         let pastes = format!("{} 次", self.paste_count);
         let name = self.name.clone();
         let format = self.format.clone();
@@ -814,7 +801,7 @@ impl Render for PreviewCard {
                 if key == "escape" {
                     // 低级键盘钩子比这扇窗先看到 Esc，会把「关一层」的请求留给界面线程；
                     // 这里既然自己处理了，就把那份请求取走，否则同一个 Esc 会把绳子也收掉。
-                    let _ = crate::platform::esc_hook::take_escape();
+                    let _ = clip_win::esc_hook::take_escape();
                     this.close(window, cx);
                     return;
                 }
@@ -972,8 +959,8 @@ impl Render for PreviewCard {
                     .child(crate::shell::i18n::t(lang, "open_in_viewer"))
                     .on_click(cx.listener(move |_this, _event, _window, _cx| {
                         // 看图器立刻抢前台，用户下一步就是点它：这几下不算「点绳子外面」。
-                        crate::platform::global_click::keep_open_for(1500);
-                        if let Err(err) = crate::platform::shell_open::open_image(&path) {
+                        clip_win::global_click::keep_open_for(1500);
+                        if let Err(err) = clip_win::shell_open::open_image(&path) {
                             eprintln!("用系统看图器打开失败：{err}");
                         }
                     })),
@@ -1003,9 +990,9 @@ pub fn open(target: Target, cx: &mut App) {
     let (width, height) = image::image_dimensions(&target.path).unwrap_or((0, 0));
     let (card_w, card_h) = card_size(
         (width, height),
-        crate::platform::win_frame::primary_work_area_logical(),
+        clip_win::win_frame::primary_work_area_logical(),
     );
-    let (origin_x, origin_y) = crate::platform::win_frame::centered_origin(card_w, card_h);
+    let (origin_x, origin_y) = clip_win::win_frame::centered_origin(card_w, card_h);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
             origin: point(px(origin_x), px(origin_y)),
@@ -1032,31 +1019,31 @@ pub fn open(target: Target, cx: &mut App) {
         return;
     };
     let _ = handle.update(cx, |_root, window, _cx| {
-        let Ok(hwnd) = crate::platform::win_frame::hwnd_of(window) else {
+        let Ok(hwnd) = clip_win::win_frame::hwnd_of(window) else {
             window.remove_window();
             return;
         };
         let raw = hwnd.0 as isize;
         PREVIEW_HWND.store(raw, Ordering::Relaxed);
-        let _ = crate::platform::win_frame::center_on_monitor(window, card_w, card_h);
-        let _ = crate::platform::win_frame::set_topmost(window);
-        let _ = crate::platform::win_frame::disable_window_edge_shadow(window);
-        let _ = crate::platform::app_icon::set_window_icon(window);
+        let _ = clip_win::win_frame::center_on_monitor(window, card_w, card_h);
+        let _ = clip_win::win_frame::set_topmost(window);
+        let _ = clip_win::win_frame::disable_window_edge_shadow(window);
+        let _ = clip_win::app_icon::set_window_icon(window);
         window.on_next_frame(move |_, cx| {
             // 回调之后 GPUI 才提交首帧；下一轮 UI 任务再显示原生窗口。
             cx.spawn(async move |cx| {
                 let _ = handle.update(cx, |_root, window, _cx| {
                     if open_hwnd() == Some(raw) {
-                        let _ = crate::platform::win_frame::show_window(window);
+                        let _ = clip_win::win_frame::show_window(window);
                         window.activate_window();
                     }
                 });
             }).detach();
         });
-        crate::platform::win_frame::request_paint(window);
+        clip_win::win_frame::request_paint(window);
     });
     // 打开瞬间的几下点击（用户常常一点就动）：别被「点绳子外面」收掉绳子。
-    crate::platform::global_click::keep_open_for(800);
+    clip_win::global_click::keep_open_for(800);
 }
 
 #[cfg(test)]

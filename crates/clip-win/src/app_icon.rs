@@ -1,7 +1,7 @@
 //! 应用图标：把打包进 exe 的 .ico 落到临时文件，再交给 Win32 读成 HICON。
 //! 供托盘与窗口（任务栏/Alt-Tab）使用，避免依赖资源文件是否随包安装。
 
-use gpui_kit::Window;
+use raw_window_handle::HasWindowHandle;
 use windows::core::HSTRING;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -11,12 +11,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// 各强调色对应的 ico 资源。
 fn ico_bytes(key: &str) -> &'static [u8] {
     match key {
-        "terracotta" => include_bytes!("../../assets/icon-terracotta.ico"),
-        "mint" => include_bytes!("../../assets/icon-mint.ico"),
-        "sky" => include_bytes!("../../assets/icon-sky.ico"),
-        "navy" => include_bytes!("../../assets/icon-navy.ico"),
-        "leica" => include_bytes!("../../assets/icon-leica.ico"),
-        _ => include_bytes!("../../assets/icon.ico"),
+        "terracotta" => include_bytes!("../../../app/assets/icon-terracotta.ico"),
+        "mint" => include_bytes!("../../../app/assets/icon-mint.ico"),
+        "sky" => include_bytes!("../../../app/assets/icon-sky.ico"),
+        "navy" => include_bytes!("../../../app/assets/icon-navy.ico"),
+        "leica" => include_bytes!("../../../app/assets/icon-leica.ico"),
+        _ => include_bytes!("../../../app/assets/icon.ico"),
     }
 }
 
@@ -48,12 +48,12 @@ pub fn app_icon() -> HICON {
 }
 
 /// 给窗口设置大/小图标（任务栏、Alt-Tab）。
-pub fn set_window_icon(window: &Window) -> Result<(), String> {
-    let hwnd = crate::platform::win_frame::hwnd_of(window)?;
-    set_window_icon_key(window, hwnd, "leica")
+pub fn set_window_icon(window: &(impl HasWindowHandle + ?Sized)) -> Result<(), String> {
+    let hwnd = crate::win_frame::hwnd_of(window)?;
+    set_window_icon_key(hwnd, "leica")
 }
 
-fn set_window_icon_key(_window: &Window, hwnd: windows::Win32::Foundation::HWND, key: &str) -> Result<(), String> {
+fn set_window_icon_key(hwnd: windows::Win32::Foundation::HWND, key: &str) -> Result<(), String> {
     let icon = app_icon_for(key);
     if icon.0.is_null() {
         return Ok(());

@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_RBUTTONUP, WNDCLASSW,
 };
 
-use crate::platform::hotkey;
+use crate::hotkey;
 
 /// 托盘回调消息号。
 const WM_TRAY: u32 = WM_APP + 1;
@@ -59,10 +59,10 @@ fn toggle_rope() {
         return;
     }
     let hwnd = HWND(raw as *mut core::ffi::c_void);
-    if crate::platform::win_frame::rope_intent_shown() {
-        crate::platform::win_frame::hide_rope(hwnd);
+    if crate::win_frame::rope_intent_shown() {
+        crate::win_frame::hide_rope(hwnd);
     } else {
-        crate::platform::win_frame::show_rope(hwnd);
+        crate::win_frame::show_rope(hwnd);
     }
 }
 
@@ -177,7 +177,7 @@ pub fn install(tip: &str) {
             eprintln!("创建托盘窗口失败");
             return;
         };
-        let mut icon = crate::platform::app_icon::app_icon();
+        let mut icon = crate::app_icon::app_icon();
         if icon.0.is_null() {
             icon = LoadIconW(None, IDI_APPLICATION).unwrap_or_default();
         }
@@ -217,7 +217,7 @@ pub fn refresh_icon(accent: &str) {
     if raw == 0 {
         return;
     }
-    let icon = crate::platform::app_icon::app_icon_for(accent);
+    let icon = crate::app_icon::app_icon_for(accent);
     if icon.0.is_null() {
         return;
     }

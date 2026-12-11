@@ -6,25 +6,23 @@
 //! storage（数据与时间）/ migrate（旧数据迁移）/ platform（Win32 集成）。
 //!
 //! 双击 exe 不弹黑色终端窗口：日志改写到 %APPDATA%\clipline.chenclub.top\clipline.log，
-//! 见 platform::log_file（它把 stdout/stderr 接到日志文件上，所以现有的
+//! 见 clip_win::log_file（它把 stdout/stderr 接到日志文件上，所以现有的
 //! println!/eprintln! 全部原样落盘）。
 #![windows_subsystem = "windows"]
 
 mod shell;
-mod clipboard;
 mod line;
 mod migrate;
 mod notify;
 mod preview;
 mod motion;
-mod platform;
 mod storage;
 
 use gpui_kit::*;
 
 // 入口里按原来的模块名引用各层，避免把业务代码改成深层路径（模块搬家但名字不变）。
 use crate::shell::{app_state, settings, theme};
-use crate::platform::{
+use clip_win::{
     esc_hook, global_click, hotkey, single_instance, tray, win_frame,
 };
 
@@ -96,14 +94,23 @@ fn main() {
 /// 真正的主逻辑：DPI、单实例、创建窗口与全局钩子。
 fn run_app() {
     storage::register_hooks();
+    clip_win::register_hooks(clip_win::Hooks {
+        notice: |class, label, detail| notify::notice(class.into(), label, detail),
+        count: |class, label, count| notify::count(class.into(), label, count),
+        copied: notify::copied,
+        paste: notify::paste,
+        open_hwnd: preview::open_hwnd,
+        queue_pan: preview::queue_pan,
+        queue_wheel: preview::queue_wheel,
+    });
     // 先把日志接到文件：GUI 子系统没有控制台，越早接管越不会丢开头的日志。
-    platform::log_file::install();
+    clip_win::log_file::install();
     // 数据目录骨架（便携版 exe 同级 ClipLineData）：data/images、data/icons、log。
     if let Err(err) = clip_store::paths::prepare_dirs() {
         eprintln!("准备数据目录失败：{err}");
     }
     // 上次交给系统看图器的临时 PNG 已经没用了（WebP 解码出的副本）。
-    platform::shell_open::clean_decoded_copies();
+    clip_win::shell_open::clean_decoded_copies();
     // 后台清掉没人引用的图片文件（整理留下的孤儿、写了一半的 .tmp），不挡首帧。
     std::thread::Builder::new()
         .name("clipline-sweep".to_string())
@@ -147,7 +154,7 @@ fn run_app() {
         shell::update::install(cx);
         notify::install(cx, &settings);
         // 先启动剪贴板监听并加载已有数据，再创建窗口，保证首帧就能读到已有卡片。
-        clipboard::start();
+        clip_win::start();
         // 先按主屏尺寸算出窗口参数，再创建窗口。
         let options = line_window_options(cx);
         let handle = open_transparent_window(options, theme, cx);
@@ -168,7 +175,7 @@ fn run_app() {
         }
         // 窗口/任务栏图标（构建时嵌入的 icon.ico）。
         let _ = handle.update(cx, |_root, window, _cx| {
-            let _ = crate::platform::app_icon::set_window_icon(window);
+            let _ = clip_win::app_icon::set_window_icon(window);
             // 透明覆盖层不该带系统窗口阴影/圆角/边框（用户反馈「边缘像有阴影」）。
             let _ = win_frame::disable_window_edge_shadow(window);
         });

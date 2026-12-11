@@ -7,6 +7,7 @@ license.workspace = true
 description = "ClipLine 的 Rust + GPUI 重构实现"
 
 [dependencies]
+clip-win = { path = "../crates/clip-win" }
 sync = { path = "../crates/sync" }
 clip-store = { path = "../crates/clip-store" }
 clip-core = { path = "../crates/clip-core" }
@@ -16,15 +17,10 @@ svgtypes.workspace = true
 sha2.workspace = true
 getrandom.workspace = true
 zeroize.workspace = true
-semver.workspace = true
 tempfile.workspace = true
 image.workspace = true
-webp.workspace = true
 gpui-kit.workspace = true
-raw-window-handle.workspace = true
 async-channel.workspace = true
 rodio.workspace = true
 url.workspace = true
-ureq.workspace = true
-windows-core.workspace = true
 windows.workspace = true

@@ -15,7 +15,7 @@ impl SettingsView {
         let current = &app_state::read(cx).settings.font_family;
         let query = self.font_input.read(cx).value().to_lowercase();
         let fonts: Vec<_> = std::iter::once(("system", system))
-            .chain(crate::platform::fonts::system_fonts().iter().map(|name| (name.as_str(), name.as_str())))
+            .chain(clip_win::fonts::system_fonts().iter().map(|name| (name.as_str(), name.as_str())))
             .filter(|(key, label)| key.to_lowercase().contains(&query) || label.to_lowercase().contains(&query))
             .collect();
         let per_page = 6;

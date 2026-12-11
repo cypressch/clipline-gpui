@@ -315,7 +315,7 @@ impl SettingsView {
                     cx.listener(move |view, _, _, cx| {
                         view.sound_files.error = std::fs::create_dir_all(&dir)
                             .map_err(|err| err.to_string())
-                            .and_then(|_| crate::platform::shell_open::open_path(&dir))
+                            .and_then(|_| clip_win::shell_open::open_path(&dir))
                             .err();
                         cx.notify();
                     }),

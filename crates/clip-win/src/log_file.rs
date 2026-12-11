@@ -50,7 +50,7 @@ pub fn install() {
             eprintln!(
                 "=== ClipLine {} 启动 · {} ===",
                 clip_core::version::VERSION,
-                crate::storage::timefmt::day_and_time(now_ms())
+                crate::timefmt::day_and_time(now_ms())
             );
         }
         // 日志装不上就安静继续：不能因为写日志失败让程序打不开。

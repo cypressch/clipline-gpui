@@ -41,10 +41,10 @@ impl LineView {
         cx: &mut Context<Self>,
     ) {
         use crate::notify::{self, Class};
-        match clipboard::set_topped_many(ids, topped) {
+        match clip_win::set_topped_many(ids, topped) {
             Some(0) => return,
             Some(n) => {
-                self.items = clipboard::store().lock().unwrap().clone();
+                self.items = clip_store::history::store().lock().unwrap().clone();
                 self.front_id = self
                     .items
                     .iter()
@@ -80,8 +80,8 @@ impl LineView {
     pub(super) fn record_card_copy(&mut self, ids: &[u64], cx: &mut Context<Self>) {
         let prefs = &app_state::read(cx).settings;
         let (promote, jump) = (prefs.copy_to_front, prefs.copy_to_front && prefs.copy_jump);
-        clipboard::record_copy(ids, promote);
-        self.items = clipboard::store().lock().unwrap().clone();
+        clip_win::record_copy(ids, promote);
+        self.items = clip_store::history::store().lock().unwrap().clone();
         if promote {
             self.front_id = self
                 .items

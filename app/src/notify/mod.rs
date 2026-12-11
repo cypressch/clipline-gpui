@@ -24,6 +24,17 @@ pub enum Class {
     Error,
 }
 
+impl From<clip_win::NotifyClass> for Class {
+    /// 将 Windows 事件映射到通知票分类。
+    fn from(class: clip_win::NotifyClass) -> Self {
+        match class {
+            clip_win::NotifyClass::Copy => Self::Copy,
+            clip_win::NotifyClass::Result => Self::Result,
+            clip_win::NotifyClass::Error => Self::Error,
+        }
+    }
+}
+
 struct Event {
     class: Class,
     label: &'static str,

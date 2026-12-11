@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_KEYDOWN, WM_KEYUP,
 };
 
-use crate::platform::hotkey;
+use crate::hotkey;
 
 /// 空格预览请求：钩子线程置位，界面线程 300ms 轮询消费。
 static PASTE_HELD: AtomicBool = AtomicBool::new(false);
@@ -103,7 +103,7 @@ fn cursor_over_rope(hwnd: HWND) -> bool {
 /// 尝试收起绳子；返回是否真的收起了（用来决定要不要吞掉这次按键）。
 fn hide_rope_if_visible() -> bool {
     let raw = hotkey::line_hwnd();
-    if raw == 0 || !crate::platform::win_frame::rope_intent_shown() {
+    if raw == 0 || !crate::win_frame::rope_intent_shown() {
         return false;
     }
     let hwnd = HWND(raw as *mut core::ffi::c_void);
@@ -112,7 +112,7 @@ fn hide_rope_if_visible() -> bool {
             return false;
         }
         // 收起也走同一段动画（往上收），滑完才真正隐藏。
-        crate::platform::win_frame::hide_rope(hwnd);
+        crate::win_frame::hide_rope(hwnd);
         true
     }
 }
@@ -134,7 +134,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                 || (key == u32::from(VK_INSERT.0) && GetAsyncKeyState(VK_SHIFT.0.into()) < 0))
                 && !PASTE_HELD.swap(true, Ordering::Relaxed) {
                 // 只回馈粘贴快捷键，不吞键，不观察目标应用的内容。
-                crate::notify::paste();
+                crate::hooks::notify::paste();
             }
         }
     }
@@ -146,8 +146,8 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             if ESCAPE_HELD.load(Ordering::Relaxed) {
                 return LRESULT(1);
             }
-            if crate::preview::is_open()
-                || (crate::platform::win_frame::rope_intent_shown() && IsWindowVisible(hwnd).as_bool())
+            if crate::hooks::preview::is_open()
+                || (crate::win_frame::rope_intent_shown() && IsWindowVisible(hwnd).as_bool())
             {
                 ESCAPE_HELD.store(true, Ordering::Relaxed);
                 ESCAPE_PRESSED.store(true, Ordering::Relaxed);
@@ -176,7 +176,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
     //
     // 预览窗不一定拿得到焦点（前台被别的程序占着时 Windows 不肯让它抢），
     // 所以缩放键和 Esc / 空格一样走低级键盘钩子，由预览卡自己去取。
-    if code >= 0 && wparam.0 as u32 == WM_KEYDOWN && crate::preview::is_open() {
+    if code >= 0 && wparam.0 as u32 == WM_KEYDOWN && crate::hooks::preview::is_open() {
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         let vk = info.vkCode;
         if vk == VK_OEM_PLUS.0 as u32

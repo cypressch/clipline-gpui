@@ -3,11 +3,21 @@
 //! 这一层只负责与系统打交道，业务状态通过参数或 crate 内公开接口传入。
 
 pub mod app_icon;
+pub mod autostart;
+mod clipboard;
+pub use clipboard::{
+    add_files, copy_files, copy_image, copy_text, record_copy, remove_item, remove_items,
+    replace_items, set_topped_many, start, submit_selection, summon_target, toggle_pin, update_text,
+};
 pub mod clock;
 pub mod drag_out;
 pub mod esc_hook;
 pub mod fonts;
-pub mod ghost;
+mod ghost;
+mod hooks;
+pub mod motion;
+pub mod timefmt;
+pub use hooks::{Hooks, NotifyClass, PanEvent, register_hooks};
 pub mod global_click;
 pub mod hotkey;
 pub mod hotkey_capture;

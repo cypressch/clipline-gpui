@@ -271,7 +271,7 @@ pub fn import_file(conflict: Conflict, file: &Path) -> Result<Report, String> {
     })
     .ok_or("数据库不可用")??;
     // 留底：改名不删，随时能退回去。用户自选的文件就落在它自己那个目录里。
-    let stamp = crate::storage::timefmt::day_and_time(clip_store::db::now_ms());
+    let stamp = clip_win::timefmt::day_and_time(clip_store::db::now_ms());
     let safe_stamp = stamp.replace([' ', ':', '/', '\\'], "-");
     let name = file
         .file_name()

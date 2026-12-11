@@ -388,7 +388,7 @@ impl SettingsView {
             removed.extend(db::with(|db| db.trim(limit)).unwrap_or_default());
         }
         if !removed.is_empty() {
-            crate::clipboard::remove_items(&removed);
+            clip_win::remove_items(&removed);
         }
         // 删完重算概览，让上面的数字跟着掉。
         self.data.stats = None;
@@ -629,7 +629,7 @@ impl SettingsView {
                     let lang = i18n::resolve(&app_state::read(cx).settings.lang);
                     let cleaned = maintenance::clean();
                     crate::notify::count(crate::notify::Class::Status, "nt_cleaned", cleaned.cards);
-                    crate::clipboard::reload_from_disk();
+                    clip_store::history::reload_from_disk();
                     this.data.scan = None;
                     this.data.sweep_note = Some(
                         i18n::t(lang, "sweep_done")
@@ -851,7 +851,7 @@ impl SettingsView {
             i18n::t(lang, "open_folder"),
             palette,
             cx.listener(|_, _, _, _cx| {
-                if let Err(err) = crate::platform::shell_open::open_path(&clip_store::paths::data_dir()) {
+                if let Err(err) = clip_win::shell_open::open_path(&clip_store::paths::data_dir()) {
                     eprintln!("打开数据目录失败：{err}");
                 }
             }),

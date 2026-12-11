@@ -1,9 +1,9 @@
 //! 纸票与工作区定位；只在入场/退场时请求动画帧。
 use crate::shell::theme::rs;
 use super::Class;
+use clip_win::win_frame;
 use crate::{
     line::{fileicon, peekimg},
-    platform::win_frame,
     shell::{
         i18n::{self, Lang},
         theme::Palette,

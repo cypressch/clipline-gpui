@@ -6,12 +6,12 @@ use clip_store::hooks::Hooks;
 pub(super) fn register() {
     ::sync::register_secret_transform(super::sync_dpapi::transform);
     clip_store::hooks::register(Hooks {
-        reload_from_disk: Some(crate::clipboard::reload_from_disk),
-        remove_items: Some(crate::clipboard::remove_items),
-        refresh_asset_paths: Some(crate::clipboard::refresh_asset_paths),
+        reload_from_disk: Some(clip_store::history::reload_from_disk),
+        remove_items: Some(clip_win::remove_items),
+        refresh_asset_paths: Some(clip_store::history::refresh_asset_paths),
         cache_bytes: Some(crate::line::peekimg::cached_bytes),
         process_memory: Some(process_memory),
-        backup_stamp: Some(super::timefmt::day_and_time),
+        backup_stamp: Some(clip_win::timefmt::day_and_time),
         save_settings: Some(super::save_sync_settings),
         settings_saved: Some(super::start_sync_workers),
         recover: Some(::sync::db::sync::recover),

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Once;
 
-use gpui_kit::Window;
+use raw_window_handle::HasWindowHandle;
 use windows::core::{implement, BOOL, PCWSTR};
 use windows::Win32::Foundation::{
     DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK,
@@ -95,10 +95,10 @@ impl IDropSource_Impl for FileDropSource_Impl {
 
 /// 在给定窗口上发起一次系统文件拖拽；返回是否成功放下。
 /// 必须在 UI 线程调用：DoDragDrop 会进入系统模态拖拽循环，直到用户松手或取消。
-pub fn begin_file_drag(window: &Window, paths: &[PathBuf]) -> Result<bool, String> {
+pub fn begin_file_drag(window: &(impl HasWindowHandle + ?Sized), paths: &[PathBuf]) -> Result<bool, String> {
     init_ole();
     // 只是确认窗口确实是 Win32 句柄、且当前在 UI 线程上。
-    let _ = crate::platform::win_frame::hwnd_of(window)?;
+    let _ = crate::win_frame::hwnd_of(window)?;
     let data = shell_file_object(paths)?;
     let source: IDropSource = FileDropSource.into();
     let mut effect = DROPEFFECT::default();
@@ -110,7 +110,7 @@ pub fn begin_file_drag(window: &Window, paths: &[PathBuf]) -> Result<bool, Strin
         .and_then(|path| path.file_name())
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "文件".to_string());
-    let ghost = crate::platform::ghost::Ghost::spawn(&label);
+    let ghost = crate::ghost::Ghost::spawn(&label);
     // 进入模态循环前置位，避免 300ms 定时刷新在循环内部更新实体导致互锁。
     DRAG_ACTIVE.store(true, Ordering::Relaxed);
     let hr = unsafe { DoDragDrop(&data, &source, DROPEFFECT_COPY, &mut effect) };

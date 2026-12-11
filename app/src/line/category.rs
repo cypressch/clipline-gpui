@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::input::Input;
 use gpui_kit::*;
 
-use crate::clipboard;
 use crate::shell::app_state;
 use crate::shell::theme::{with_alpha, Palette};
 use clip_core::model::Category;
@@ -647,8 +646,8 @@ pub(crate) fn right_press_is_drag(elapsed: Duration, moved: f32) -> bool {
 /// 分类相关的视图动作：筛选、管理面板、拖拽归类。
 impl LineView {    /// 重新读分类与计数（增删改之后调用；量小，直接重读）。
     pub(crate) fn reload_categories(&mut self) {
-        self.categories = clipboard::categories();
-        self.category_counts = clipboard::category_counts();
+        self.categories = clip_store::history::categories();
+        self.category_counts = clip_store::history::category_counts();
         if let Some(id) = self.category_filter {
             if !self.categories.iter().any(|cat| cat.id == id) {
                 self.category_filter = None;
@@ -723,8 +722,8 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
     pub(crate) fn cat_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.cat_name.read(cx).value().to_string();
         let result = match self.cat_editing {
-            Some(id) => clipboard::update_category(id, Some(&name), Some(self.cat_color)),
-            None => clipboard::create_category(&name, self.cat_color).map(|_| ()),
+            Some(id) => clip_store::history::update_category(id, Some(&name), Some(self.cat_color)),
+            None => clip_store::history::create_category(&name, self.cat_color).map(|_| ()),
         };
         match result {
             Ok(()) => {
@@ -741,7 +740,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
 
     /// 删分类（卡片保留、引用清空，库里同一次操作处理）。
     pub(crate) fn cat_delete(&mut self, id: i64, cx: &mut Context<Self>) {
-        clipboard::delete_category(id);
+        clip_store::history::delete_category(id);
         if self.cat_editing == Some(id) {
             self.cat_editing = None;
         }
@@ -758,7 +757,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
         let moved = ids.remove(from);
         let to = target.min(ids.len());
         ids.insert(to, moved);
-        clipboard::reorder_categories(&ids);
+        clip_store::history::reorder_categories(&ids);
         self.reload_categories();
         cx.notify();
     }
@@ -793,7 +792,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                 let active = this.update(cx, |view, cx| {
                     let Some(drag) = &view.cat_row_drag else { return false; };
                     if drag.started != started { return false; }
-                    if !crate::platform::win_frame::left_button_down() {
+                    if !clip_win::win_frame::left_button_down() {
                         view.finish_cat_row_drag(cx);
                         return false;
                     }
@@ -938,11 +937,11 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
             .map(|item| item.category_id == Some(category_id))
             .unwrap_or(false);
         if !already {
-            clipboard::assign_category(&[item_id], Some(category_id));
+            clip_store::history::assign_category(&[item_id], Some(category_id));
             if let Some(item) = self.items.iter_mut().find(|item| item.id == item_id) {
                 item.category_id = Some(category_id);
             }
-            self.category_counts = clipboard::category_counts();
+            self.category_counts = clip_store::history::category_counts();
         }
         let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
         let text = if lang == crate::shell::i18n::Lang::Zh {

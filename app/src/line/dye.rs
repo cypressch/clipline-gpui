@@ -102,7 +102,7 @@ impl LineView {
             .bg(palette.card).border_1().border_color(with_alpha(palette.ink_soft, 75)).rounded(rs(8.)).shadow_lg().occlude()
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
                 if let Some(kind) = this.dye_drag {
-                    if crate::platform::win_frame::left_button_down() {
+                    if clip_win::win_frame::left_button_down() {
                         this.sample_dye(kind, e.position, window, cx);
                     } else { this.dye_drag = None; }
                 }

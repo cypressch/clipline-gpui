@@ -6,7 +6,6 @@ use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::clipboard;
 use crate::shell::theme::{with_alpha, Palette};
 
 use super::category::NoteStyle;
@@ -276,7 +275,7 @@ fn note_line(text: &str, max_w: f32, hit: Option<&Range<usize>>) -> (String, Ran
 
 /// 备注输入条：贴在「被点的那张卡片」下沿（208×34），唯一的输入形态。
 ///
-/// 这里三件事：打开时载入原文、Enter 存盘（`clipboard::set_note`）、渲染那条输入条。
+/// 这里三件事：打开时载入原文、Enter 存盘（`clip_store::history::set_note`）、渲染那条输入条。
 /// 三款常驻展示在 `card_note` 里，互不依赖。
 impl LineView {
     /// 打开备注输入条（已有备注就带出来）。
@@ -325,7 +324,7 @@ impl LineView {
         let body: String = body.chars().take(NOTE_LIMIT).collect();
         let body = body.trim().to_string();
         // set_note 内部会写库 + 同步内存列表（空内容 = 删备注），这里只补一次重绘。
-        clipboard::set_note(id, &body);
+        clip_store::history::set_note(id, &body);
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.note = if body.is_empty() { None } else { Some(body) };
         }

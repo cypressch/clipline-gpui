@@ -173,7 +173,7 @@ impl Render for SettingsView {
             // 最大化时保持贴合工作区，不允许把窗口拖离边界。
             .on_mouse_down(MouseButton::Left, move |_, window, _| {
                 if !maximized {
-                    let _ = crate::platform::win_frame::begin_window_drag(window);
+                    let _ = clip_win::win_frame::begin_window_drag(window);
                 }
             })
             .child(
@@ -204,7 +204,7 @@ impl Render for SettingsView {
                             }))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(|_, window, _| {
-                                crate::platform::win_frame::restore_main_window(window);
+                                clip_win::win_frame::restore_main_window(window);
                                 window.remove_window();
                             }),
                     )
@@ -335,7 +335,7 @@ impl Render for SettingsView {
                     cx.notify();
                     return;
                 }
-                crate::platform::win_frame::restore_main_window(window);
+                clip_win::win_frame::restore_main_window(window);
                 window.remove_window();
             }));
         let save_btn = paper_action("save-settings", palette, ActionTone::Primary, true)
@@ -348,7 +348,7 @@ impl Render for SettingsView {
                     cx.notify();
                     return;
                 }
-                crate::platform::win_frame::restore_main_window(window);
+                clip_win::win_frame::restore_main_window(window);
                 window.remove_window();
             }));
         let footer = div()

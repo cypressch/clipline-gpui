@@ -17,7 +17,6 @@ use crate::shell::app_state;
 use crate::shell::i18n::Lang;
 use crate::shell::theme;
 use crate::shell::theme::Palette;
-use crate::storage;
 use clip_store::settings::SyncChunkSize;
 use clip_store::settings::SyncSettings;
 use ::sync::db::sync::incoming::ConflictChoice;
@@ -746,7 +745,7 @@ impl SettingsView {
                     div().flex().flex_col().gap_1().pt_2()
                         .child(note(p, tr("本次运行 · 最近同步", "Recent sync · This session")))
                         .children(activity.recent.iter().filter(|entry| entry.progress.transport == selected_transport).map(|entry| {
-                            let time = storage::timefmt::day_and_time(entry.finished_at);
+                            let time = clip_win::timefmt::day_and_time(entry.finished_at);
                             let (mark, result) = match entry.outcome {
                                 Outcome::Complete => ("✓", tr("本轮完成", "Round complete")),
                                 Outcome::Incomplete => ("!", tr("本轮未完成", "Round incomplete")),
@@ -935,7 +934,7 @@ impl SettingsView {
         for (caption, time) in [(tr("上次同步", "Last sync"), peer.last_sync), (tr("上次在线", "Last online"), peer.last_seen)] {
             if let Some(time) = time {
                 if !meta.is_empty() { meta.push_str(" · "); }
-                meta.push_str(&format!("{caption} {}", storage::timefmt::day_and_time(time)));
+                meta.push_str(&format!("{caption} {}", clip_win::timefmt::day_and_time(time)));
             }
         }
         let available = settings.lan_enabled && !self.sync.lan_transferring;
@@ -1804,7 +1803,7 @@ impl SettingsView {
                     })
                     .unwrap_or((false, None, Err(())));
                     if result.0 {
-                        crate::clipboard::reload_from_disk();
+                        clip_store::history::reload_from_disk();
                     }
                     result
                 })

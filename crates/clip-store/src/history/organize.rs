@@ -1,9 +1,9 @@
-//! 分类与备注的对外接口：界面只认这里，不直接碰 `clip_store::db`。
+//! 分类与备注的对外接口：界面只认这里，不直接碰 `crate::db`。
 //!
 //! 每条写操作都是「先落库，再同步内存列表」：库里失败就只报错不改内存，
 //! 免得界面显示的和库里不一致（这一条在 P1 的验收里踩过）。
 
-use clip_store::db;
+use crate::db;
 use clip_core::model::Category;
 
 use super::store;

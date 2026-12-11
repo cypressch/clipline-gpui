@@ -1,6 +1,6 @@
 //! 检查状态归 UI 线程，网络请求、磁盘复制和校验走后台。
 
-use crate::platform::update as net;
+use clip_win::update as net;
 use crate::shell::app_state;
 use gpui_kit::{App, Global};
 use std::{

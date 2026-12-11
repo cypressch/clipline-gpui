@@ -151,17 +151,17 @@ fn toggle_line() {
     let hwnd = HWND(raw as *mut core::ffi::c_void);
     // 用「界面层认为开着没有」判断，不看 IsWindowVisible：显示/收起动画期间窗口
     // 本身还是可见的，拿可见性做开关会在动画途中把第二次按键变成「再收一次」。
-    if crate::platform::win_frame::rope_intent_shown() {
-        crate::platform::win_frame::hide_rope(hwnd);
+    if crate::win_frame::rope_intent_shown() {
+        crate::win_frame::hide_rope(hwnd);
     } else {
         // 跟随鼠标模式：每次呼出都挪到鼠标所在显示器的顶部。
         if clip_store::settings::load_settings().0.line_display == "cursor" {
-            if let Err(err) = crate::platform::win_frame::place_on_cursor_monitor(hwnd, clip_core::scale::window_height()) {
+            if let Err(err) = crate::win_frame::place_on_cursor_monitor(hwnd, clip_core::scale::window_height()) {
                 eprintln!("移动绳子窗口失败：{err}");
             }
         }
         // show_rope 内部按 SW_SHOWNOACTIVATE 显示，并且只移动位置、不重排 z 序。
-        crate::platform::win_frame::show_rope(hwnd);
+        crate::win_frame::show_rope(hwnd);
     }
 }
 
@@ -329,7 +329,7 @@ pub fn spawn(spec: &str) -> Result<(), String> {
             None,
         ) else {
             eprintln!("创建快捷键消息窗口失败");
-            crate::notify::notice(crate::notify::Class::Error, "nt_hotkey_error", "");
+            crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "nt_hotkey_error", "");
             return;
         };
         // 先挂出窗口句柄：之后无论初始组合键是否被别人占用，改键都能通知到这里。
@@ -343,7 +343,7 @@ pub fn spawn(spec: &str) -> Result<(), String> {
                     // 被占用也继续跑消息循环，让用户能在设置页换一个组合键。
                     let reason = format!("注册全局快捷键失败（{spec}）：{err}");
                     eprintln!("{reason}");
-                    crate::notify::notice(crate::notify::Class::Error, "nt_hotkey_error", spec.clone());
+                    crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "nt_hotkey_error", spec.clone());
                     if let Ok(mut slot) = STARTUP_ERROR.lock() {
                         *slot = Some(reason);
                     }

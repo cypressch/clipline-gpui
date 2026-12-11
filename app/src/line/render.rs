@@ -83,7 +83,7 @@ impl Render for LineView {
             self.scroll_animating = false;
             self.wind.stop();
             self.hovered = None;
-            if let Err(err) = crate::platform::win_frame::fit_client_to_monitor(window, card_scale::window_height()) {
+            if let Err(err) = clip_win::win_frame::fit_client_to_monitor(window, card_scale::window_height()) {
                 eprintln!("调整绳窗高度失败：{err}");
             }
         }
@@ -94,12 +94,12 @@ impl Render for LineView {
             self.reset_search_results();
             self.search.update(cx, |state, cx| state.set_value("", window, cx));
             self.search_focused = false;
-            crate::platform::esc_hook::set_search_focused(false);
+            clip_win::esc_hook::set_search_focused(false);
             window.blur(cx);
         }
         let needle = self.query.trim().to_owned();
         let amber = rgb(0xC08A2E);
-        crate::platform::esc_hook::set_search_active(!needle.is_empty() && self.editing.is_none()
+        clip_win::esc_hook::set_search_active(!needle.is_empty() && self.editing.is_none()
             && self.note_target.is_none() && !self.cat_manager && self.cat_pick.is_none());
         // 胶囊/设置按钮的透明度由设置页控制（60–100%）。
         let dock_alpha = ((app_state::read(cx).settings.dock_opacity.clamp(60, 100) as u32) * 255 / 100) as u32;
@@ -123,8 +123,8 @@ impl Render for LineView {
             self.blurred_once = true;
         }
         // 右键菜单的键盘操作：钩子只负责拦键，真正执行放这里（动作要用 window）。
-        crate::platform::esc_hook::set_menu_open(self.menu.is_some());
-        if let Some(vk) = crate::platform::esc_hook::take_menu_key() {
+        clip_win::esc_hook::set_menu_open(self.menu.is_some());
+        if let Some(vk) = clip_win::esc_hook::take_menu_key() {
             self.handle_menu_key(vk, window, cx);
         }
         let width = window.viewport_size().width;
@@ -135,7 +135,7 @@ impl Render for LineView {
         let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
         // 先应用类型、分类、收藏与搜索，再按同一份结果分段。
         let filtered = self.items.iter().filter(|item| self.card_passes_filters(item));
-        let midnight = crate::platform::clock::local_midnight_ms();
+        let midnight = clip_win::clock::local_midnight_ms();
         let selected_date = self.selected_date;
         let mut range_counts = [0usize; 3];
         let mut visible_items = Vec::new();
@@ -173,9 +173,9 @@ impl Render for LineView {
         let visible_items = slots;
         self.visible_ids.clear();
         self.visible_ids.extend(visible_items.iter().flatten().map(|item| item.id));
-        crate::platform::hotkey::set_slots(self.visible_ids.iter().copied());
+        clip_win::hotkey::set_slots(self.visible_ids.iter().copied());
         self.layout_slots = visible_items.len();
-        let quick = prefs.quick_paste.then(|| (prefs.quick_bindings(), crate::platform::hotkey::quick_status()));
+        let quick = prefs.quick_paste.then(|| (prefs.quick_bindings(), clip_win::hotkey::quick_status()));
         // 右侧常驻时间札：只保留有卡片的范围，按日期开关控制显隐。
         let fold_ranges: Vec<(Range, usize)> = if self.date_fold {
             Range::all()
@@ -242,7 +242,7 @@ impl Render for LineView {
                     };
                     if !inside_search && this.search_focused {
                         this.search_focused = false;
-                        crate::platform::esc_hook::set_search_focused(false);
+                        clip_win::esc_hook::set_search_focused(false);
                         window.blur(cx);
                     }
                     // 分类管理面板自行处理内外点击，不让根层关闭下一层。
@@ -323,8 +323,8 @@ impl Render for LineView {
                     // 走 hide_rope（与快捷键/托盘/Esc/点外部同一个入口）：它有收起动画，
                     // 并且会把「意图位」置成关。直接 hide_window 会跳过动画、还把意图位留成“开着”，
                     // 下一次按快捷键就变成「再关一次」，快捷键看着像失灵。
-                    if let Ok(hwnd) = crate::platform::win_frame::hwnd_of(window) {
-                        crate::platform::win_frame::hide_rope(hwnd);
+                    if let Ok(hwnd) = clip_win::win_frame::hwnd_of(window) {
+                        clip_win::win_frame::hide_rope(hwnd);
                     }
                 }),
             )
@@ -439,7 +439,7 @@ impl Render for LineView {
                 // 开始拖出：这次点击不算单击复制。
                 this.pending_copy.remove(&id);
                 cx.defer_in(window, move |_this, window, cx| {
-                    match crate::platform::drag_out::begin_file_drag(window, &paths) {
+                    match clip_win::drag_out::begin_file_drag(window, &paths) {
                         Ok(dropped) => eprintln!("DRAG out id={id} dropped={dropped}"),
                         Err(err) => eprintln!("拖出失败：{err}"),
                     }
@@ -475,8 +475,8 @@ impl Render for LineView {
             .can_drop(|value, _window, _cx| value.downcast_ref::<ExternalPaths>().is_some())
             .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
                 let files = paths.paths().to_vec();
-                if clipboard::add_files(&files) {
-                    this.items = clipboard::store().lock().unwrap().clone();
+                if clip_win::add_files(&files) {
+                    this.items = clip_store::history::store().lock().unwrap().clone();
                     this.front_id = this.items.iter().find(|item| item.topped_at.is_none()).map(|item| item.id);
                     this.drop_in = this
                         .front_id
@@ -592,7 +592,7 @@ impl Render for LineView {
                 cx.spawn(async move |this, cx| {
                     let results = cx.background_executor().spawn(async move {
                         deep_ids.into_iter().map(|id| {
-                            let text = clipboard::full_text(id).filter(|text| !search::ranges(text, &needle).is_empty());
+                            let text = clip_store::history::full_text(id).filter(|text| !search::ranges(text, &needle).is_empty());
                             (id, text)
                         }).collect::<Vec<_>>()
                     }).await;
@@ -877,7 +877,7 @@ impl Render for LineView {
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.skip_card_click = true;
-                                clipboard::remove_item(remove_id);
+                                clip_win::remove_item(remove_id);
                                 this.items.retain(|item| item.id != remove_id);
                                 if this.hovered == Some(remove_id) {
                                     this.hovered = None;
@@ -903,7 +903,7 @@ impl Render for LineView {
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.skip_card_click = true;
-                                let new_state = clipboard::toggle_pin(pin_id);
+                                let new_state = clip_win::toggle_pin(pin_id);
                                 if let Some(item) = this.items.iter_mut().find(|item| item.id == pin_id) {
                                     item.pinned = new_state;
                                 }
@@ -2427,7 +2427,7 @@ impl Render for LineView {
                         let before = this.items.clone();
                         let removed = invalid_ids.len();
                         crate::notify::count(crate::notify::Class::Warning, "nt_invalid", removed);
-                        clipboard::remove_items(&invalid_ids);
+                        clip_win::remove_items(&invalid_ids);
                         crate::notify::count(crate::notify::Class::Result, "nt_organized", removed);
                         this.items.retain(|item| !invalid_ids.contains(&item.id));
                         // 选中的失效卡片一并从选择集里清掉。
@@ -2578,7 +2578,7 @@ impl Render for LineView {
                                 .child(div().text_sm().text_color(palette.ink).child(text))
                                 .child(Button::new("toast-undo").label(crate::shell::i18n::t(lang, "undo")).on_click(
                                     cx.listener(move |this, _, _, cx| {
-                                        clipboard::replace_items(restore.clone());
+                                        clip_win::replace_items(restore.clone());
                                         crate::notify::notice(crate::notify::Class::Result, "nt_undo", "");
                                         this.items = restore.clone();
                                         this.undo_toast = None;

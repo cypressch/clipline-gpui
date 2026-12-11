@@ -4,7 +4,6 @@
 //! 设置窗本身在 `settings/` 下按「壳 / 页面 / 构件」拆文件。
 
 pub mod app_state;
-pub mod autostart;
 pub mod i18n;
 pub mod settings;
 pub mod theme;

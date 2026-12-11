@@ -9,7 +9,7 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
@@ -35,25 +35,15 @@ use clip_store::db;
 use clip_store::db::asset::AssetKind;
 use clip_store::db::asset::NewAsset;
 
-mod organize;
 mod selection;
 pub use selection::{paste_target, remember_target, submit_selection, summon_target};
 mod source;
-mod text;
 use source::clipboard_source;
-// 全文按需读取与搜索放到 text.rs，这里继续对外 re-export，调用方路径不变。
-pub use organize::{
-    assign_category, categories, category_counts, create_category, delete_category,
-    reorder_categories, set_note, update_category,
-};
-pub use text::{backfill_thumbs, full_text, preview_text, search_ids};
-use text::cache_text;
+use clip_store::history::{backfill_thumbs, cache_text, full_text, load_items, preview_text, reload_from_disk, store};
 
 use clip_core::model::{ClipItem, Kind};
 use clip_core::sort::{item_order, sort_items};
 
-/// 全局内存列表；界面线程读，监听线程写。
-static STORE: OnceLock<Arc<Mutex<Vec<ClipItem>>>> = OnceLock::new();
 /// 生成 id 用的递增序号。
 static SEQ: Mutex<u64> = Mutex::new(0);
 /// 本程序自己写剪贴板时记录的签名，监听线程看到同样的内容会跳过，避免自我循环。
@@ -73,45 +63,6 @@ fn consume_suppressed(key: &str) -> bool {
     } else {
         false
     }
-}
-
-/// 取出全局列表。
-pub fn store() -> &'static Arc<Mutex<Vec<ClipItem>>> {
-    STORE.get_or_init(|| Arc::new(Mutex::new(Vec::new())))
-}
-
-/// 图片路径代数：重压换过落盘文件后 +1，绳子窗口靠它发现「路径得重解」。
-static ASSET_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// 当前路径代数。
-pub fn asset_epoch() -> u64 {
-    ASSET_EPOCH.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// 按 `asset` 表把内存里的图片路径重解一遍（重压换文件后调）。
-///
-/// 重压在后台改的是 `asset.rel_path`，内存里还挂着旧路径：不重解的话卡片会指向
-/// 刚被删掉的文件（显示失效、预览也打不开），得重启才对得上。
-pub fn refresh_asset_paths() {
-    let root = clip_store::paths::data_dir();
-    let Some(map) = db::with(|db| db.asset_paths()) else {
-        return;
-    };
-    let mut list = store().lock().unwrap();
-    for item in list.iter_mut() {
-        if !item.image_uid.is_empty() {
-            item.image_path = map
-                .get(&item.image_uid)
-                .map(|rel| root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)));
-        }
-        if !item.thumb_uid.is_empty() {
-            item.thumb_path = map
-                .get(&item.thumb_uid)
-                .map(|rel| root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)));
-        }
-    }
-    drop(list);
-    ASSET_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// 生成一个唯一 id。
@@ -206,7 +157,7 @@ impl Watcher {
                         }
                         Err(err) => {
                             eprintln!("截图编码 PNG 失败：{err}");
-                            crate::notify::notice(crate::notify::Class::Error, "nt_image_error", "");
+                            crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "nt_image_error", "");
                         }
                     }
                 }
@@ -276,7 +227,7 @@ impl Watcher {
             }
             Err(err) => {
                 eprintln!("保存图片失败：{err}");
-                crate::notify::notice(crate::notify::Class::Error, "nt_image_error", "");
+                crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "nt_image_error", "");
             }
         }
     }
@@ -435,10 +386,10 @@ fn push_item(mut item: ClipItem, from_copy: bool, image_size: Option<(u32, u32)>
     if saved {
         if let Some(old) = duplicate { list.retain(|existing| existing.id != old); }
         cache_text(item.id, &full_text);
-        if from_copy { crate::notify::copied(&item, image_size); }
+        if from_copy { crate::hooks::notify::copied(&item, image_size); }
     } else {
         eprintln!("卡片入库失败，仅保留在内存：{}", item.id);
-        crate::notify::notice(crate::notify::Class::Error, "nt_write_error", "");
+        crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "nt_write_error", "");
         if duplicate.is_some() { return; }
     }
     let at = list.partition_point(|other| item_order(other) <= item_order(&item));
@@ -460,63 +411,6 @@ fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or(0)
-}
-
-/// 从库里读出全部卡片（新的在前）；库打不开时返回空列表。
-///
-/// 只装索引层（摘要）：1w 条进驻约 3MB，全文留在库里按需取。
-pub fn load_items() -> Vec<ClipItem> {
-    let items = db::with(|db| db.load_items()).unwrap_or_default();
-    eprintln!(
-        "内存列表 {} 条，摘要与字段估算 {} KB",
-        items.len(),
-        items_footprint(&items) / 1024
-    );
-    items
-}
-
-/// 估算列表在内存里的占用（结构体 + 各字段容量），给「内存瘦身」验收用。
-fn items_footprint(items: &[ClipItem]) -> usize {
-    items
-        .iter()
-        .map(|item| {
-            std::mem::size_of::<ClipItem>()
-                + item.text.capacity()
-                + item.uid.capacity()
-                + item.thumb_uid.capacity()
-                + item.image_uid.capacity()
-                + item.source.as_ref().map(String::capacity).unwrap_or(0)
-                + item.note.as_ref().map(String::capacity).unwrap_or(0)
-                + item
-                    .source_icon
-                    .as_ref()
-                    .map(|path| path.as_os_str().len())
-                    .unwrap_or(0)
-                + item
-                    .image_path
-                    .as_ref()
-                    .map(|path| path.as_os_str().len())
-                    .unwrap_or(0)
-                + item
-                    .thumb_path
-                    .as_ref()
-                    .map(|path| path.as_os_str().len())
-                    .unwrap_or(0)
-                + item
-                    .files
-                    .iter()
-                    .map(|path| path.as_os_str().len() + std::mem::size_of::<std::path::PathBuf>())
-                    .sum::<usize>()
-        })
-        .sum()
-}
-
-
-/// 迁移导入 / 外部改动后重新从库装载内存列表。
-pub fn reload_from_disk() {
-    // 与剪贴板写入同为列表锁 → 数据库锁，防止旧快照盖掉刚入库的卡片。
-    let mut list = store().lock().unwrap();
-    *list = load_items();
 }
 
 /// 读取文件列表（CF_HDROP）；没有文件时返回 None。
@@ -563,7 +457,7 @@ fn read_files() -> Option<Vec<PathBuf>> {
 /// 落盘前会按设置里的档位重编码（见 `clip_store::compress`）：能压小的换 WebP，
 /// 压不动的保留原字节。`name` 始终是用户看到的名字，跟实际落盘格式无关。
 #[derive(Clone)]
-pub struct RawImage {
+struct RawImage {
     /// 落盘用的字节。
     pub bytes: Vec<u8>,
     /// 扩展名（小写、不带点）。
@@ -592,7 +486,7 @@ impl RawImage {
             .extension()
             .and_then(|ext| ext.to_str())
             .map(|ext| ext.to_ascii_lowercase())
-            .filter(|ext| crate::clipboard::is_image_ext(ext))
+            .filter(|ext| is_image_ext(ext))
             .or_else(|| {
                 image::guess_format(&bytes).ok().and_then(|format| {
                     format.extensions_str().first().map(|ext| ext.to_string())
@@ -1121,7 +1015,7 @@ pub fn remove_item(id: u64) {
     let mut list = store().lock().unwrap();
     let before = list.len();
     list.retain(|item| item.id != id);
-    if list.len() != before { crate::notify::count(crate::notify::Class::Result, "nt_deleted", 1); }
+    if list.len() != before { crate::hooks::notify::count(crate::hooks::notify::Class::Result, "nt_deleted", 1); }
 }
 
 /// 切换某条记录的收藏状态并落库（悬停 ☆），返回切换后的状态。
@@ -1136,8 +1030,8 @@ pub fn toggle_pin(id: u64) -> bool {
     }
     db::with(|db| db.set_pinned(&[id], pinned));
     reload_from_disk();
-    if pinned { crate::notify::count(crate::notify::Class::Result, "nt_pinned", 1); }
-    else { crate::notify::notice(crate::notify::Class::Result, "nt_unpinned", ""); }
+    if pinned { crate::hooks::notify::count(crate::hooks::notify::Class::Result, "nt_pinned", 1); }
+    else { crate::hooks::notify::notice(crate::hooks::notify::Class::Result, "nt_unpinned", ""); }
     pinned
 }
 /// 读取剪贴板当前所有者窗口的进程名（去掉扩展名）和它的应用图标。

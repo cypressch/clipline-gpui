@@ -302,7 +302,7 @@ pub(super) fn rows_for(item: &clip_core::model::ClipItem, lang: Lang) -> Vec<Men
     match item.kind {
         // 文件卡与图片卡都给「打开所在目录」（用户 2026-11-29：原来只有文件夹类型才有）。
         // 文件卡打开第一个文件所在目录（本身是文件夹就打开它），图片卡打开图片所在目录；
-        // 一律交给 Win32 外壳（platform::shell_open），不自己调 GPUI。
+        // 一律交给 Win32 外壳（clip_win::shell_open），不自己调 GPUI。
         clip_core::model::Kind::File | clip_core::model::Kind::Image => {
             rows.push(MenuRow {
                 glyph: "▸",
@@ -1079,7 +1079,7 @@ impl LineView {
                         .text_color(rgb(0x766D68))
                         .child(div().size(px(6.)).rounded_full().bg(color))
                         .child(
-                            time.map(crate::storage::timefmt::day_and_time)
+                            time.map(clip_win::timefmt::day_and_time)
                                 .unwrap_or_else(|| {
                                     if presence == Presence::Offline {
                                         t(lang, "sync_row_offline").into()

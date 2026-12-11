@@ -3,7 +3,6 @@
 mod hooks;
 mod sync_dpapi;
 pub(crate) mod sync_maintenance;
-pub mod timefmt;
 
 use clip_store::{
     db as store_db,

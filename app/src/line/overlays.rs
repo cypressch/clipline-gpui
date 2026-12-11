@@ -51,7 +51,7 @@ impl LineView {
             // 隔着 `self.items` 的借用没法调。预览是静态画面，只在重绘时拷一次。
             if let Some(item) = self.items.iter().find(|item| item.id == preview_id).cloned() {
                 // 列表里只有 160 字摘要：预览要看全文，按需从库里取一次。
-                let body = clipboard::full_text(item.id).unwrap_or_else(|| item.text.clone());
+                let body = clip_store::history::full_text(item.id).unwrap_or_else(|| item.text.clone());
                 // 多选的两种形态：全是图片（有缩略图）→ 图片网格；否则文件/文件夹列表。
                 let multi = item.kind == clip_core::model::Kind::File && item.files.len() > 1;
                 let multi_images = multi && (item.thumb_path.is_some() || item.image_path.is_some());
@@ -450,7 +450,7 @@ impl LineView {
                                     )
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(id) = this.preview {
-                                            let new_state = clipboard::toggle_pin(id);
+                                            let new_state = clip_win::toggle_pin(id);
                                             if let Some(item) =
                                                 this.items.iter_mut().find(|item| item.id == id)
                                             {
@@ -499,7 +499,7 @@ impl LineView {
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 if let Some(path) = target.clone() {
                                                     if let Err(err) =
-                                                        crate::platform::shell_open::open_path(&path)
+                                                        clip_win::shell_open::open_path(&path)
                                                     {
                                                         eprintln!("打开文件夹失败：{err}");
                                                     }
@@ -537,7 +537,7 @@ impl LineView {
                                                         .find(|item| item.id == id)
                                                     {
                                                         if let Some(path) = item.files.first() {
-                                                            if clipboard::copy_files(&[path.clone()])
+                                                            if clip_win::copy_files(&[path.clone()])
                                                                 .is_ok()
                                                             {
                                                                 this.record_card_copy(&[item.id], cx);

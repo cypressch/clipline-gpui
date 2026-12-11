@@ -3,7 +3,6 @@
 //! GPUI 创建窗口时按「窗口矩形」（含不可见边框）落位，实测客户区会比目标位置
 //! 高 3px、宽度少 1px。这里在窗口创建后用 Win32 把客户区精确对齐到显示器左上角。
 
-use gpui_kit::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -32,7 +31,7 @@ pub fn enable_per_monitor_dpi() {
 }
 
 /// 从 GPUI 的 Window 取原生 HWND；失败时返回可读的错误字符串。
-pub fn hwnd_of(window: &Window) -> Result<HWND, String> {
+pub fn hwnd_of(window: &(impl HasWindowHandle + ?Sized)) -> Result<HWND, String> {
     // GPUI 的 Window 实现了 raw-window-handle 的 HasWindowHandle，需用 UFCS 调用，
     // 否则会命中同名但返回 AnyWindowHandle 的固有方法。
     let handle = HasWindowHandle::window_handle(window)
@@ -45,7 +44,7 @@ pub fn hwnd_of(window: &Window) -> Result<HWND, String> {
 
 /// 把窗口客户区对齐到所在显示器左上角，并把客户区尺寸设为「整屏宽 × 指定逻辑高度」。
 /// 返回 Ok 表示已按物理像素完成对齐。
-pub fn fit_client_to_monitor(window: &Window, client_height: f32) -> Result<(), String> {
+pub fn fit_client_to_monitor(window: &(impl HasWindowHandle + ?Sized), client_height: f32) -> Result<(), String> {
     let hwnd = hwnd_of(window)?;
     unsafe {
         // 找到窗口当前所在的显示器。
@@ -254,7 +253,7 @@ pub fn show_rope(hwnd: HWND) {
     );
     // 预览卡开着时，绳子上来不能盖住它：两个都是置顶窗，谁后抬谁在上，
     // 这里把预览再抬一次（用户点开的那张图应当压住绳子）。
-    if let Some(raw) = crate::preview::open_hwnd() {
+    if let Some(raw) = crate::hooks::preview::open_hwnd() {
         set_topmost_raw(raw);
     }
 }
@@ -318,7 +317,7 @@ impl WindowFrame {
 }
 
 /// 读取窗口当前的外框与客户区尺寸（物理像素）。
-pub fn window_frame(window: &Window) -> Result<WindowFrame, String> {
+pub fn window_frame(window: &(impl HasWindowHandle + ?Sized)) -> Result<WindowFrame, String> {
     let hwnd = hwnd_of(window)?;
     measure_frame(hwnd)
 }
@@ -355,7 +354,7 @@ pub fn apply_window_frame_raw(raw: isize, frame: WindowFrame) -> Result<(), Stri
 }
 
 /// 透明窗没有系统背景擦除，主动排队一次绘制。
-pub fn request_paint(window: &Window) {
+pub fn request_paint(window: &(impl HasWindowHandle + ?Sized)) {
     if let Ok(hwnd) = hwnd_of(window) {
         post_paint(hwnd);
     }
@@ -408,7 +407,7 @@ pub fn left_button_down() -> bool {
 /// 顺带在 Win11 上禁用圆角与 1px 边框，透明窗口看起来才真的是一整片透明。
 ///
 /// 不改窗口样式（我们本来就是无边框 popup），只是让 DWM 不要再替它加装饰。
-pub fn disable_window_edge_shadow(window: &Window) -> Result<(), String> {
+pub fn disable_window_edge_shadow(window: &(impl HasWindowHandle + ?Sized)) -> Result<(), String> {
     use windows::Win32::Graphics::Dwm::{
         DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY,
         DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
@@ -459,7 +458,7 @@ pub fn set_topmost_raw(raw: isize) {
     }
 }
 
-pub fn set_topmost(window: &Window) -> Result<(), String> {
+pub fn set_topmost(window: &(impl HasWindowHandle + ?Sized)) -> Result<(), String> {
     let hwnd = hwnd_of(window)?;
     unsafe {
         SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
@@ -469,7 +468,7 @@ pub fn set_topmost(window: &Window) -> Result<(), String> {
 }
 
 /// 设置窗无系统边框，可以直接用当前显示器的工作区作为窗口外框。
-pub fn monitor_work_frame(window: &Window) -> Result<WindowFrame, String> {
+pub fn monitor_work_frame(window: &(impl HasWindowHandle + ?Sized)) -> Result<WindowFrame, String> {
     work_frame_for_hwnd(hwnd_of(window)?)
 }
 
@@ -492,7 +491,7 @@ fn work_frame_for_hwnd(hwnd: HWND) -> Result<WindowFrame, String> {
 }
 
 /// 把窗口客户区按「逻辑尺寸」居中放到所在显示器的工作区里（设置窗用）。
-pub fn center_on_monitor(window: &Window, client_width: f32, client_height: f32) -> Result<(), String> {
+pub fn center_on_monitor(window: &(impl HasWindowHandle + ?Sized), client_width: f32, client_height: f32) -> Result<(), String> {
     let hwnd = hwnd_of(window)?;
     unsafe {
         let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
@@ -607,7 +606,7 @@ pub fn centered_origin(client_width: f32, client_height: f32) -> (f32, f32) {
 }
 
 /// 显示窗口（配合 show:false 使用，避免创建时的黑框闪一下）。
-pub fn show_window(window: &Window) -> Result<(), String> {
+pub fn show_window(window: &(impl HasWindowHandle + ?Sized)) -> Result<(), String> {
     let hwnd = hwnd_of(window)?;
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
@@ -619,7 +618,7 @@ pub fn show_window(window: &Window) -> Result<(), String> {
 
 /// 开始拖动无边框窗口：Windows 后端没有实现 start_window_move（默认空实现），
 /// 这里用标准做法给窗口发 WM_NCLBUTTONDOWN(HTCAPTION)，让系统进入原生移动循环。
-pub fn begin_window_drag(window: &Window) -> Result<(), String> {
+pub fn begin_window_drag(window: &(impl HasWindowHandle + ?Sized)) -> Result<(), String> {
     use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
     use windows::Win32::UI::WindowsAndMessaging::{
         PostMessageW, HTCAPTION, WM_NCLBUTTONDOWN,
@@ -641,7 +640,7 @@ pub fn begin_window_drag(window: &Window) -> Result<(), String> {
 
 
 /// 设置窗是独立任务栏窗口：保留系统菜单和最小化能力，但不留系统边框。
-pub fn configure_settings_frame(window: &Window) -> Result<(), String> {
+pub fn configure_settings_frame(window: &(impl HasWindowHandle + ?Sized)) -> Result<(), String> {
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_STYLE, SWP_FRAMECHANGED, SetWindowLongPtrW, WS_MINIMIZEBOX,
         WS_POPUP, WS_SYSMENU,
@@ -733,7 +732,7 @@ pub fn close_window(raw: isize) {
 }
 
 /// 设置窗关闭后把主窗恢复置顶。
-pub fn restore_main_window(settings_window: &Window) {
+pub fn restore_main_window(settings_window: &(impl HasWindowHandle + ?Sized)) {
     let Ok(settings_hwnd) = hwnd_of(settings_window) else { return; };
     if let Some(main) = find_main_window(settings_hwnd) {
         unsafe {

@@ -8,7 +8,7 @@ use ::sync::sync_activity;
 use ::sync::sync_activity::Transport;
 use ::sync::sync_lan_service::Peer;
 use ::sync::sync_lan_service::Presence;
-use crate::storage::timefmt;
+use clip_win::timefmt;
 use std::{sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -264,15 +264,15 @@ impl LineView {
         }
         match action {
             Action::Copy | Action::Paste => {
-                let target = clipboard::summon_target();
-                clipboard::submit_selection(ids, action == Action::Paste, target);
+                let target = clip_win::summon_target();
+                clip_win::submit_selection(ids, action == Action::Paste, target);
             }
             Action::Category => {
                 self.open_cat_pick(ids[0], at, cx);
                 self.batch_category = Some(ids);
             }
             Action::Delete => {
-                clipboard::remove_items(&ids);
+                clip_win::remove_items(&ids);
                 crate::notify::count(crate::notify::Class::Result, "nt_deleted", ids.len());
                 self.items.retain(|item| !self.selected.contains(&item.id));
                 self.selected.clear();
@@ -514,7 +514,7 @@ impl LineView {
                         cx.listener(|view, _, _, _| view.swallow_blank = true),
                     )
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        crate::platform::global_click::keep_open_for(800);
+                        clip_win::global_click::keep_open_for(800);
                         cx.defer(move |cx| settings::open_sync(cx, tab));
                     }))
                     .tooltip_show_delay(Duration::from_millis(150)),
