@@ -135,7 +135,7 @@ pub fn ext_label(path: &std::path::Path) -> String {
 fn unknown_label(path: &std::path::Path) -> String {
     let label = ext_label(path);
     if label.is_empty() {
-        "FILE".to_string()
+        ui_kit::i18n::t(ui_kit::i18n::Lang::Zh, "card.file.generic_badge").to_string()
     } else {
         label
     }
@@ -379,7 +379,7 @@ fn dir_glyph(width: f32, height: f32, small: bool) -> AnyElement {
                         .text_size(px(8.5))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(rgb(DIR_INK))
-                        .child("DIR"),
+                        .child(ui_kit::i18n::t(ui_kit::i18n::Lang::Zh, "card.file.directory_badge")),
                 ),
         );
     folder.into_any_element()

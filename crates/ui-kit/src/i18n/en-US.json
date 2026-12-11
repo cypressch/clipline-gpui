@@ -738,5 +738,7 @@
   "settings.sync.lan_port_placeholder": "47821",
   "settings.sync.pairing_code_placeholder": "000000",
   "settings.about.product_name": "ClipLine",
-  "settings.data.error_with_detail": "{label}：{detail}"
+  "settings.data.error_with_detail": "{label}：{detail}",
+  "card.file.generic_badge": "FILE",
+  "card.file.directory_badge": "DIR"
 }
