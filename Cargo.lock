@@ -1051,6 +1051,7 @@ dependencies = [
  "getrandom 0.4.3",
  "gpui-kit",
  "image",
+ "migrate",
  "rodio",
  "serde",
  "serde_json",
@@ -4384,6 +4385,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "migrate"
+version = "0.2.0"
+dependencies = [
+ "clip-core",
+ "clip-store",
+ "image",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

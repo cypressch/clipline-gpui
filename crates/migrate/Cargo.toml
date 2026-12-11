@@ -1,0 +1,12 @@
+[package]
+name = "migrate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+clip-core = { path = "../clip-core" }
+clip-store = { path = "../clip-store" }
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true

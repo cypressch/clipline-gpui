@@ -10,7 +10,6 @@
 //! - 导入成功或用户选「以后不再提示」后写 .migrate.json，避免每次启动都弹窗。
 
 pub mod legacy_json;
-pub mod view;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -127,7 +126,7 @@ struct OldData {
 }
 
 /// 旧版配置目录：%APPDATA%\com.clipline.app。
-pub fn old_dir() -> Option<PathBuf> {
+fn old_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|root| PathBuf::from(root).join("com.clipline.app"))
 }
 
@@ -150,7 +149,7 @@ fn state_path() -> PathBuf {
 }
 
 /// 旧版是否存在可迁移内容。
-pub fn has_old_data() -> bool {
+fn has_old_data() -> bool {
     let Some(root) = old_dir() else {
         return false;
     };
@@ -205,10 +204,14 @@ pub fn has_pending() -> bool {
 ///
 /// `legacy_file` 是用户在提示窗里自己选的一份 `data.json`：给了就只导它，
 /// 不再去三个候选位置找（选文件本来就是「我知道旧数据在哪」的意思）。
-pub fn import(conflict: Conflict, legacy_file: Option<PathBuf>) -> Result<Report, String> {
+pub fn import(
+    conflict: Conflict,
+    legacy_file: Option<PathBuf>,
+    backup_stamp: impl FnOnce() -> String,
+) -> Result<Report, String> {
     // 用户自己选了一份 data.json：他说了用这份，就只导这份，不再去旧目录找。
     if let Some(path) = legacy_file {
-        return import_file(conflict, &path);
+        return import_file(conflict, &path, backup_stamp);
     }
     let mut report = Report::default();
     if has_old_data() {
@@ -223,7 +226,7 @@ pub fn import(conflict: Conflict, legacy_file: Option<PathBuf>) -> Result<Report
         }
     }
     if let Some(path) = legacy_json::pending() {
-        let one = import_file(conflict, &path)?;
+        let one = import_file(conflict, &path, backup_stamp)?;
         report.items_added += one.items_added;
         report.items_skipped += one.items_skipped;
         report.images_copied += one.images_copied;
@@ -238,7 +241,7 @@ pub fn import(conflict: Conflict, legacy_file: Option<PathBuf>) -> Result<Report
 ///
 /// 与自动检测同走一份解析：顶层键是 `clips`，每条 id 是「毫秒-随机数」字符串；
 /// 解成 `ClipItem` 拿不到条数（就算字段齐全也是 0）。
-pub fn preview_file(file: &Path) -> Option<legacy_json::Preview> {
+fn preview_file(file: &Path) -> Option<legacy_json::Preview> {
     if !file.is_file() {
         return None;
     }
@@ -257,7 +260,11 @@ pub fn preview_file(file: &Path) -> Option<legacy_json::Preview> {
 /// 导入指定的一份 `data.json`（提示窗里手选的那份，也包括自动找到的那份）。
 ///
 /// 图片从同一个文件旁边的 `images/` 找；导入成功后原文件改名 `.bak-时间戳` 留底。
-pub fn import_file(conflict: Conflict, file: &Path) -> Result<Report, String> {
+fn import_file(
+    conflict: Conflict,
+    file: &Path,
+    backup_stamp: impl FnOnce() -> String,
+) -> Result<Report, String> {
     let data = read_old_data_file(file);
     if data.clips.is_empty() {
         return Err("这个 data.json 里没有卡片".to_string());
@@ -271,7 +278,7 @@ pub fn import_file(conflict: Conflict, file: &Path) -> Result<Report, String> {
     })
     .ok_or("数据库不可用")??;
     // 留底：改名不删，随时能退回去。用户自选的文件就落在它自己那个目录里。
-    let stamp = clip_win::timefmt::day_and_time(clip_store::db::now_ms());
+    let stamp = backup_stamp();
     let safe_stamp = stamp.replace([' ', ':', '/', '\\'], "-");
     let name = file
         .file_name()
@@ -287,14 +294,14 @@ pub fn import_file(conflict: Conflict, file: &Path) -> Result<Report, String> {
 ///
 /// 单测里新目录是临时目录，所以自己开一个库；真实导入走 `import_into` 的共享连接。
 #[cfg(test)]
-pub fn import_from(old_root: &Path, new_root: &Path, conflict: Conflict) -> Result<Report, String> {
+fn import_from(old_root: &Path, new_root: &Path, conflict: Conflict) -> Result<Report, String> {
     let mut db = clip_store::db::Db::open_at(&new_root.join("clipline.sqlite3"))
         .map_err(|err| format!("打开目标库失败：{err}"))?;
     import_into(&mut db, old_root, new_root, conflict)
 }
 
 /// 用已经打开的库执行导入（真实路径与单测共用这段逻辑）。
-pub fn import_into(
+fn import_into(
     db: &mut clip_store::db::Db,
     old_root: &Path,
     new_root: &Path,

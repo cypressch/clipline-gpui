@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::*;
 
 use clip_core::model::Kind;
-use crate::migrate;
+use crate::migrate_view;
 use crate::shell::app_state;
 use crate::shell::i18n::{self, Lang};
 use crate::shell::settings::SettingsView;
@@ -442,7 +442,7 @@ impl SettingsView {
             i18n::t(lang, "legacy_import"),
             palette,
             cx.listener(|_this, _, _, cx| {
-                migrate::view::open(cx);
+                migrate_view::open(cx);
             }),
         );
         let controls = div()

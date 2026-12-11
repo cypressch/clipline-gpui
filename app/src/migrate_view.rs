@@ -13,7 +13,7 @@
 use crate::shell::theme::rs;
 use gpui_kit::*;
 
-use crate::migrate::{self, Conflict};
+use migrate::Conflict;
 use crate::shell::app_state;
 use crate::shell::theme::{self, Palette};
 
@@ -448,7 +448,9 @@ impl MigrationView {
     /// 执行导入并把结果写回界面。
     fn run_import(&mut self, cx: &mut Context<Self>) {
         let file = self.picked.as_ref().map(|picked| picked.path.clone());
-        match migrate::import(self.conflict, file) {
+        match migrate::import(self.conflict, file, || {
+            clip_win::timefmt::day_and_time(clip_store::db::now_ms())
+        }) {
             Ok(report) => {
                 // 导入后立刻重载内存列表并广播设置，绳子窗口 300ms 内自动刷新。
                 clip_store::history::reload_from_disk();

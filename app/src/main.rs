@@ -12,7 +12,7 @@
 
 mod shell;
 mod line;
-mod migrate;
+mod migrate_view;
 mod notify;
 mod preview;
 mod motion;
@@ -197,7 +197,7 @@ fn run_app() {
         // P-05：首次发现旧版数据时弹迁移提示；关掉启动检测或选过「不再提示」就不弹。
         // 放在窗口对齐之后：对齐会把绳子窗口重新提到 topmost，提示窗必须最后打开才能在上面。
         if settings.detect_legacy && migrate::has_pending() && !migrate::prompt_skipped() {
-            migrate::view::open(cx);
+            migrate_view::open(cx);
         }
     });
 }
