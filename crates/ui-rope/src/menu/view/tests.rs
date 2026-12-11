@@ -11,6 +11,13 @@ fn peer(name: &str, status: &str, enabled: bool, last_sync: i64) -> Peer {
 }
 
 #[test]
+fn version_unsupported_requires_explicit_negative_capability() {
+    assert_eq!(super::version_reason(None), None);
+    assert_eq!(super::version_reason(Some(true)), None);
+    assert_eq!(super::version_reason(Some(false)), Some("rope.menu.sync.version_unsupported"));
+}
+
+#[test]
 fn disconnected_device_remains_in_menu_but_cannot_send() {
     let mut peers = [
         peer("disconnected", "online", false, 1),

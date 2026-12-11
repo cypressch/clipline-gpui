@@ -69,11 +69,23 @@ fn sort_sync_targets(peers: &mut [Peer]) {
     });
 }
 
+fn unsupported_peer_reason(_peer: &Peer) -> Option<&'static str> {
+    // 未来只接经认证的 supports_manual_card_receive（含旧包）。
+    // 当前能力未知，不能从拒新包或断线推出不支持。
+    version_reason(None)
+}
+
+fn version_reason(supports_manual_card_receive: Option<bool>) -> Option<&'static str> {
+    (supports_manual_card_receive == Some(false)).then_some("rope.menu.sync.version_unsupported")
+}
+
 fn sync_choices(peers: &[Peer], lan_available: bool) -> Vec<usize> {
     peers
         .iter()
         .enumerate()
-        .filter_map(|(i, peer)| (peer.enabled && lan_available).then_some(i))
+        .filter_map(|(i, peer)| {
+            (peer.enabled && lan_available && unsupported_peer_reason(peer).is_none()).then_some(i)
+        })
         .chain(peers.len()..peers.len() + 2 + usize::from(peers.is_empty() && lan_available))
         .collect()
 }
@@ -231,6 +243,9 @@ impl LineView {
         }
         let n = self.sync_targets.len();
         if let Some(peer) = self.sync_targets.get(index) {
+            if unsupported_peer_reason(peer).is_some() {
+                return;
+            }
             if peer.enabled && Self::lan_menu_available(cx) {
                 self.send_to_peer(id, index, peer.clone(), cx);
             } else {
@@ -801,6 +816,14 @@ impl LineView {
                 .overflow_y_scroll()
                 .track_scroll(&self.sync_scroll);
             for (index, peer) in peers.iter().enumerate() {
+                let icon = crate::hooks::settings::device_icon(palette, &peer.name, 20.);
+                if let Some(reason) = unsupported_peer_reason(peer) {
+                    device_rows = device_rows.child(
+                        row(index, icon, peer.name.clone(), div().text_size(fs(10.)).child(t(lang, reason)))
+                            .text_color(rgb(0x766D68)).opacity(0.6),
+                    );
+                    continue;
+                }
                 let presence = if lan_available {
                     peer.presence()
                 } else {
@@ -847,7 +870,7 @@ impl LineView {
                         )
                 };
                 device_rows = device_rows.child(with_progress(
-                    row(index, crate::hooks::settings::device_icon(palette, &peer.name, 20.), peer.name.clone(), detail),
+                    row(index, icon, peer.name.clone(), detail),
                     transfer.and_then(|(_, progress)| progress),
                     rgb(0xA06918),
                 ));
