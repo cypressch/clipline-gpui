@@ -208,7 +208,10 @@ fn run_app() {
             settings::open(cx);
         }
         // 托盘图标：左键显示/隐藏绳子，右键菜单可开设置或退出。
-        tray::install("ClipLine");
+        tray::install(ui_kit::i18n::t(
+            ui_kit::i18n::resolve(&settings.lang),
+            "settings.about.product_name",
+        ));
         notify::startup();
         storage::start_sync_workers(&settings);
         // P-05：首次发现旧版数据时弹迁移提示；关掉启动检测或选过「不再提示」就不弹。

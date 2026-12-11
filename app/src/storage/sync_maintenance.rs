@@ -91,7 +91,7 @@ pub(crate) fn clean_file_cards(
 pub fn wipe_history() -> Result<(usize, u64), String> {
     let _sync = ::sync::sync_dav::RUN
         .try_lock()
-        .map_err(|_| "同步正在进行，请稍后清空历史")?;
+        .map_err(|_| ui_kit::i18n::t(ui_kit::i18n::Lang::Zh, "settings.data.wipe_sync_busy"))?;
     maintenance::wipe_history(::sync::sync_worker::refresh_dav_badge)
 }
 
@@ -99,7 +99,7 @@ pub fn wipe_history() -> Result<(usize, u64), String> {
 pub fn reset() -> Result<(), String> {
     let _sync = ::sync::sync_dav::RUN
         .try_lock()
-        .map_err(|_| "同步正在进行，请稍后重置")?;
+        .map_err(|_| ui_kit::i18n::t(ui_kit::i18n::Lang::Zh, "settings.data.reset_sync_busy"))?;
     maintenance::reset(::sync::sync_worker::refresh_dav_badge)
 }
 

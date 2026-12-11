@@ -782,5 +782,7 @@
   "count.items": "{count} items",
   "count.pill.generic": "{count} items",
   "count.folders": "{count} folders",
-  "count.files": "{count} files"
+  "count.files": "{count} files",
+  "settings.data.wipe_sync_busy": "同步正在进行，请稍后清空历史",
+  "settings.data.reset_sync_busy": "同步正在进行，请稍后重置"
 }
