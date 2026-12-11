@@ -41,7 +41,7 @@ Windows 剪贴板历史工具。复制的文字、链接、颜色、图片、文
 | 分发 | 依赖系统 WebView2（Win11 自带，Win10 有的机器要另装） | 单个 exe，无外部运行时 |
 | 维护成本 | 前后端两套语言、两套构建 | 一套 Rust + 一套构建流程 |
 
-**换掉的理由**：剪贴板工具是常驻进程，一天要开关几十次，用户对「按下快捷键到看见东西」的那几百毫秒非常敏感。WebView 的内核常驻与初始化开销跟这个场景正面冲突。而窗口层那堆活（透明置顶、不进任务栏、不抢焦点、全局热键、OLE 拖拽）本来就是 Win32 的事，用 Tauri 也一样要桥接，不如一步到位。
+**换掉的理由**：剪贴板工具常驻后台，快捷键唤起时的延迟直接影响交互。WebView 带来内核常驻与初始化开销。透明置顶、不进任务栏、不抢焦点、全局热键和 OLE 拖拽仍依赖 Win32，Tauri 也需要桥接。
 
 **付出的代价**：拿视觉自由度换性能。GPUI 的 `Style` 没有变换字段，卡片倾角、风摆、3D 翻页这类招牌效果只能靠整卡位移 + 绳子曲率 + 阴影滞后近似；没有渐变，木夹、皮革要拆成两三层实色圆角块；没有 z-index，压盖关系全靠绘制顺序排。这些降级逐条记在 [`docs/FEASIBILITY.md`](docs/FEASIBILITY.md) 的豁免清单里。
 
@@ -208,5 +208,6 @@ scripts\release.bat                :: 构建 release，输出到 dist\
 - `dist/`、`target/`、设计稿目录里的临时截图、`scripts/ps1/` 都不入库。
 - 构建产物是纯缓存：空间紧张时 `cargo clean` 直接清空 target，下次构建重新编译（依赖源码仍在 `CARGO_HOME`，不用联网）。要更小的调试构建，可在根 `Cargo.toml` 把 `[profile.dev] debug` 改成 `false`。
 - 架构与分层规范见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)，改代码前先读；技术验证结论见 [`docs/SPIKE.md`](docs/SPIKE.md)。
+- 工作区已拆为 10 个库和 1 个二进制包。现行目录与依赖见[架构说明](docs/ARCHITECTURE.md)，阶段结果与验收限制见[模块拆分实施记录](docs/MODULE_SPLIT.md)。
 - 文档分工：可行性论证在 [`docs/FEASIBILITY.md`](docs/FEASIBILITY.md)；每个功能怎么落地 / 踩过什么坑在 [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md)（索引，正文按日期拆在 [`docs/implementation/`](docs/implementation/)，编号 16.x 不变）；还没做与未验在 [`docs/BACKLOG.md`](docs/BACKLOG.md)。
 - 方案与设计说明统一放 `docs/`（设计相关的在 [`docs/design/`](docs/design/README.md)）；[`design/`](design/clipline-rope/) 只放 `.html` / `.css` 设计稿本体，**不放 md**。
