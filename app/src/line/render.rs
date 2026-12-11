@@ -7,8 +7,8 @@ use super::wind::slot_of;
 use super::scale::{cs, font as card_font};
 use super::*;
 use clip_store::item_file_invalid as item_invalid;
-use crate::shell::theme;
-use crate::shell::theme::with_alpha;
+use ui_kit::theme;
+use ui_kit::theme::with_alpha;
 use gpui_kit::component::Sizable;
 use gpui_kit::prelude::FluentBuilder;
 
@@ -103,7 +103,7 @@ impl Render for LineView {
             && self.note_target.is_none() && !self.cat_manager && self.cat_pick.is_none());
         // 胶囊/设置按钮的透明度由设置页控制（60–100%）。
         let dock_alpha = ((app_state::read(cx).settings.dock_opacity.clamp(60, 100) as u32) * 255 / 100) as u32;
-        let dock_bg = crate::shell::theme::with_alpha(self.palette.card, dock_alpha as u8);
+        let dock_bg = ui_kit::theme::with_alpha(self.palette.card, dock_alpha as u8);
         // 同一视图的动效合用一次帧请求；完成状态在本帧绘制前收尾。
         if self.scroll_animating {
             self.advance_scroll();
@@ -115,7 +115,7 @@ impl Render for LineView {
             | self.settle_menu_anim()
             | self.settle_editor_anim();
         if animating {
-            self.frames.request(window, cx);
+            self.frames.request(window, cx, crate::motion::window_hz);
         }
         // 启动后清一次焦点：搜索框默认不聚焦，空格才用来预览。
         if !self.blurred_once {
@@ -132,7 +132,7 @@ impl Render for LineView {
         // 夹子款式：设置页切了即时生效（全局状态一变绳子窗口就重绘）。
         let clip_style = crate::line::clip::ClipStyle::from_key(&app_state::read(cx).settings.clip_style);
         // 界面语言（设置页可切换，切换后订阅会触发重绘）。
-        let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
+        let lang = ui_kit::i18n::resolve(&app_state::read(cx).settings.lang);
         // 先应用类型、分类、收藏与搜索，再按同一份结果分段。
         let filtered = self.items.iter().filter(|item| self.card_passes_filters(item));
         let midnight = clip_win::clock::local_midnight_ms();
@@ -535,7 +535,7 @@ impl Render for LineView {
         if transition.is_some_and(|t| t >= transition_limit) { self.top_transition = None; }
         if flash.is_some_and(|(_, t, _)| t >= if prefs.reduced_motion { 0.42 } else { 0.52 }) { self.top_flash = None; }
         if self.top_flash.is_some() || self.top_transition.is_some() {
-            self.frames.request(window, cx);
+            self.frames.request(window, cx, crate::motion::window_hz);
         }
         // 动画结束后把位移对齐到当前页，避免筛选变化后残留越界。
         if !self.scroll_animating {
@@ -775,7 +775,7 @@ impl Render for LineView {
             let show_actions = !self.multi && self.hovered == Some(item.id) && !drag_target;
             let number = index + 1 - usize::from(stack);
             let binding = quick.as_ref().and_then(|(keys, registered)| {
-                (number <= 9 && registered[number - 1]).then(|| format!("{} · {}", keys[number - 1], crate::shell::i18n::t(lang, "quick_paste")))
+                (number <= 9 && registered[number - 1]).then(|| format!("{} · {}", keys[number - 1], ui_kit::i18n::t(lang, "quick_paste")))
             });
             let (corner_push, pin_right, moving) = self.card_slides.entry(item.id).or_default().update(
                 show_actions,
@@ -1043,7 +1043,7 @@ impl Render for LineView {
                             .items_center()
                             .text_sm()
                             .text_color(palette.ink_soft)
-                            .child(crate::shell::i18n::t(lang, "image_missing"))
+                            .child(ui_kit::i18n::t(lang, "image_missing"))
                             .into_any_element()
                     } else {
                         // 图片卡：缩略图铺满整张卡片，来源/收藏/编号浮在图片之上。
@@ -1111,21 +1111,21 @@ impl Render for LineView {
                                 .and_then(|path| path.file_name())
                                 .map(|name| name.to_string_lossy().to_string())
                                 .unwrap_or_else(|| {
-                                    crate::shell::i18n::t(lang, "file").to_string()
+                                    ui_kit::i18n::t(lang, "file").to_string()
                                 });
                             // 元信息：替代原来那个「+N 个文件」，不再与吊牌重复报数。
                             let total = item.files.len();
                             let dirs = item.dir_count();
                             let meta = if item.pending_files > 0 {
-                                format!("{} · {}", crate::shell::i18n::t(lang, "sync_files_pending"), item.pending_files)
+                                format!("{} · {}", ui_kit::i18n::t(lang, "sync_files_pending"), item.pending_files)
                             } else if total == 0 {
                                 String::new()
                             } else if dirs == total {
-                                crate::shell::i18n::count_label(lang, total, "folder")
+                                ui_kit::i18n::count_label(lang, total, "folder")
                             } else if dirs == 0 {
-                                crate::shell::i18n::count_label(lang, total, "file")
+                                ui_kit::i18n::count_label(lang, total, "file")
                             } else {
-                                crate::shell::i18n::count_label(lang, total, "items")
+                                ui_kit::i18n::count_label(lang, total, "items")
                             };
                             // 稿：图标 44×54 水平居中 · top 46；文件名 11.5px 单行 148 宽；
                             // 图标↔文件名 8px；文件名↔元信息 4px；元信息 10px。
@@ -1171,7 +1171,7 @@ impl Render for LineView {
                                         .whitespace_nowrap()
                                         .text_ellipsis()
                                         .child(if missing {
-                                            crate::shell::i18n::t(lang, "missing").to_string()
+                                            ui_kit::i18n::t(lang, "missing").to_string()
                                         } else {
                                             meta
                                         }),
@@ -1374,7 +1374,7 @@ impl Render for LineView {
                     None
                 },
                 self.copied.get(&item.id).map(|at| at.elapsed().as_secs_f32()),
-                crate::shell::i18n::t(lang, "copied"),
+                ui_kit::i18n::t(lang, "copied"),
                 palette.accent,
                 self.selected.contains(&item.id),
                 self.hovered == Some(item.id),
@@ -1393,8 +1393,8 @@ impl Render for LineView {
                 note_mark_for_card,
                 dav_badge,
                 item.sync_conflict.then_some(match lang {
-                    crate::shell::i18n::Lang::Zh => "同步冲突",
-                    crate::shell::i18n::Lang::En => "Conflict",
+                    ui_kit::i18n::Lang::Zh => "同步冲突",
+                    ui_kit::i18n::Lang::En => "Conflict",
                 }),
             );
             // 让悬停监听与纸卡点击分属两个元素，按四角按钮时不会丢掉悬停。
@@ -1493,7 +1493,7 @@ impl Render for LineView {
         }
         layer = layer.child(self.multi_toolbar(window, width, px(push), lang, palette, cx));
         if moving || sliding_controls {
-            self.frames.request(window, cx);
+            self.frames.request(window, cx, crate::motion::window_hz);
         }
         // 消失边界的阴影：卡片滑到舞台边不是被硬切，而是「滑进影子里」。
         //
@@ -1512,7 +1512,7 @@ impl Render for LineView {
             .map(|start| edge_shade(start.elapsed().as_secs_f32()))
             .unwrap_or(0.0);
         if shade > 0.0 {
-            self.frames.request(window, cx);
+            self.frames.request(window, cx, crate::motion::window_hz);
         }
         let shade_left = linear_gradient(
             90.,
@@ -1568,11 +1568,11 @@ impl Render for LineView {
                     .map(rgb)
                     .unwrap_or(palette.accent);
                 let text = if selected_date == Range::Today {
-                    crate::shell::i18n::t(lang, "board_today").to_string()
+                    ui_kit::i18n::t(lang, "board_today").to_string()
                 } else {
                     format!(
                         "{} {} · {}",
-                        crate::shell::i18n::t(lang, "board_range"),
+                        ui_kit::i18n::t(lang, "board_range"),
                         selected_date.label(lang),
                         selected_date.date_span(midnight)
                     )
@@ -1631,7 +1631,7 @@ impl Render for LineView {
                             .text_size(fs(11.5))
                             .text_color(rgb(0xFFFFFF))
                             .cursor_pointer()
-                            .child(crate::shell::i18n::t(lang, "back_today"))
+                            .child(ui_kit::i18n::t(lang, "back_today"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.swallow_blank = true;
                                 this.select_date(Range::Today);
@@ -1769,13 +1769,13 @@ impl Render for LineView {
                     div()
                         .text_size(fs(12.5))
                         .text_color(palette.ink)
-                        .child(crate::shell::i18n::t(lang, "empty_today_title")),
+                        .child(ui_kit::i18n::t(lang, "empty_today_title")),
                 )
                 .child(
                     div()
                         .text_size(fs(11.))
                         .text_color(rgb(0x6B6763))
-                        .child(crate::shell::i18n::t(lang, "empty_today_hint")),
+                        .child(ui_kit::i18n::t(lang, "empty_today_hint")),
                 );
             if recent_count > 0 {
                 paper = paper.child(
@@ -1796,7 +1796,7 @@ impl Render for LineView {
                                 .cursor_pointer()
                                 .child(format!(
                                     "{} →",
-                                    crate::shell::i18n::t(lang, "look_recent")
+                                    ui_kit::i18n::t(lang, "look_recent")
                                 ))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.swallow_blank = true;
@@ -1973,7 +1973,7 @@ impl Render for LineView {
                             div()
                                 .text_size(fs(11.))
                                 .text_color(palette.ink_soft)
-                                .child(crate::shell::i18n::t(lang, "items_unit")),
+                                .child(ui_kit::i18n::t(lang, "items_unit")),
                         ),
                 )
                 .child(bundle)
@@ -1986,13 +1986,13 @@ impl Render for LineView {
                         .text_size(fs(10.5))
                         .text_color(if selected { palette.accent } else { palette.ink_soft })
                         .child(if selected {
-                            crate::shell::i18n::t(lang, "opened_tap_close").to_string()
+                            ui_kit::i18n::t(lang, "opened_tap_close").to_string()
                         } else {
                             format!(
                                 "{} {} {}",
-                                crate::shell::i18n::t(lang, "tap_to_open"),
+                                ui_kit::i18n::t(lang, "tap_to_open"),
                                 count,
-                                crate::shell::i18n::t(lang, "items_unit")
+                                ui_kit::i18n::t(lang, "items_unit")
                             )
                         }),
                 )
@@ -2015,14 +2015,14 @@ impl Render for LineView {
                         .bg(with_alpha(palette.accent, 41))
                         .text_size(fs(9.5))
                         .text_color(palette.accent)
-                        .child(crate::shell::i18n::t(lang, "opened_tag")),
+                        .child(ui_kit::i18n::t(lang, "opened_tag")),
                 );
             }
             layer = layer.child(card);
         }
         // 切换/绳结这些动效还在跑：逐帧预约（跑完自己停，静止零重绘）。
         if switching.is_some() || knot_animating || !self.copied.is_empty() {
-            self.frames.request(window, cx);
+            self.frames.request(window, cx, crate::motion::window_hz);
         }
         // 复制飞回：一个小色块从卡片飞向鼠标位置，再淡出。
         if let Some(fly) = self.fly {
@@ -2047,7 +2047,7 @@ impl Render for LineView {
                         .rounded_br(rs(6.))
                         .opacity(1.0 - progress),
                 );
-                self.frames.request(window, cx);
+                self.frames.request(window, cx, crate::motion::window_hz);
             }
         }
         // 没有内容时给一句提示，避免空窗口看起来像坏了。
@@ -2059,18 +2059,18 @@ impl Render for LineView {
                     .top(px(90.))
                     .text_size(fs(11.))
                     .text_color(palette.ink_soft)
-                    .child(crate::shell::i18n::t(lang, "empty_hint")),
+                    .child(ui_kit::i18n::t(lang, "empty_hint")),
             );
         }
         // 底部胶囊栏：类型筛选 + 只看收藏。
         let mut bar_buttons = div().flex().items_center().gap_1().min_w(px(0.));
         for (value, label) in [
-            (None, crate::shell::i18n::t(lang, "all")),
-            (Some(clip_core::model::Kind::Text), crate::shell::i18n::t(lang, "text")),
-            (Some(clip_core::model::Kind::Link), crate::shell::i18n::t(lang, "link")),
-            (Some(clip_core::model::Kind::Color), crate::shell::i18n::t(lang, "color")),
-            (Some(clip_core::model::Kind::Image), crate::shell::i18n::t(lang, "image")),
-            (Some(clip_core::model::Kind::File), crate::shell::i18n::t(lang, "file")),
+            (None, ui_kit::i18n::t(lang, "all")),
+            (Some(clip_core::model::Kind::Text), ui_kit::i18n::t(lang, "text")),
+            (Some(clip_core::model::Kind::Link), ui_kit::i18n::t(lang, "link")),
+            (Some(clip_core::model::Kind::Color), ui_kit::i18n::t(lang, "color")),
+            (Some(clip_core::model::Kind::Image), ui_kit::i18n::t(lang, "image")),
+            (Some(clip_core::model::Kind::File), ui_kit::i18n::t(lang, "file")),
         ] {
             let selected = filter == value;
             bar_buttons = bar_buttons.child(
@@ -2353,7 +2353,7 @@ impl Render for LineView {
                         s.bg(rgb(0xFBE9E6)).text_color(palette.accent)
                     }
                 })
-                .child(crate::shell::i18n::t(lang, "by_date"))
+                .child(ui_kit::i18n::t(lang, "by_date"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.date_fold = !this.date_fold;
                     if this.date_fold {
@@ -2415,7 +2415,7 @@ impl Render for LineView {
                     .text_color(palette.accent)
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(0xF3F0EE)))
-                    .child(crate::shell::i18n::t(lang, "tidy"))
+                    .child(ui_kit::i18n::t(lang, "tidy"))
                     .on_click(cx.listener(|this, _, _, cx| {
                     let invalid_ids: Vec<u64> = this
                         .items
@@ -2454,15 +2454,15 @@ impl Render for LineView {
         // 显示当前筛选与日期段的总数，不受分页影响。
         let count = self.rows_total;
         let count_text = match lang {
-            crate::shell::i18n::Lang::Zh => format!("共 {count} 条"),
-            crate::shell::i18n::Lang::En => format!("{count} items"),
+            ui_kit::i18n::Lang::Zh => format!("共 {count} 条"),
+            ui_kit::i18n::Lang::En => format!("{count} items"),
         };
         bar_buttons = bar_buttons
             .child(div().flex_1())
             .children((!needle.is_empty()).then(|| div().px(px(6.)).rounded(rs(5.)).bg(palette.card)
                 .text_xs().text_color(palette.ink).child(match lang {
-                    crate::shell::i18n::Lang::Zh => format!("⌕ 本页 {page_hit_count} 处"),
-                    crate::shell::i18n::Lang::En => format!("⌕ {page_hit_count} on page"),
+                    ui_kit::i18n::Lang::Zh => format!("⌕ 本页 {page_hit_count} 处"),
+                    ui_kit::i18n::Lang::En => format!("⌕ {page_hit_count} on page"),
                 })))
             .child(div().text_xs().text_color(palette.ink_soft).child(count_text));
         layer = layer.child(
@@ -2513,7 +2513,7 @@ impl Render for LineView {
                 .shadow_lg()
                 .text_color(palette.ink_soft)
                 .hover(|s| {
-                    s.bg(crate::shell::theme::with_alpha(palette.accent, 30))
+                    s.bg(ui_kit::theme::with_alpha(palette.accent, 30))
                         .text_color(palette.accent)
                         .shadow_lg()
                 })
@@ -2546,8 +2546,8 @@ impl Render for LineView {
                 self.undo_toast = None;
             } else {
                 let text = match lang {
-                    crate::shell::i18n::Lang::Zh => format!("已清理 {removed} 张失效卡片"),
-                    crate::shell::i18n::Lang::En => format!("Removed {removed} invalid cards"),
+                    ui_kit::i18n::Lang::Zh => format!("已清理 {removed} 张失效卡片"),
+                    ui_kit::i18n::Lang::En => format!("Removed {removed} invalid cards"),
                 };
                 let restore = snapshot.clone();
                 layer = layer.child(
@@ -2576,7 +2576,7 @@ impl Render for LineView {
                                 .rounded(rs(10.))
                                 .shadow_md()
                                 .child(div().text_sm().text_color(palette.ink).child(text))
-                                .child(Button::new("toast-undo").label(crate::shell::i18n::t(lang, "undo")).on_click(
+                                .child(Button::new("toast-undo").label(ui_kit::i18n::t(lang, "undo")).on_click(
                                     cx.listener(move |this, _, _, cx| {
                                         clip_win::replace_items(restore.clone());
                                         crate::notify::notice(crate::notify::Class::Result, "nt_undo", "");
@@ -2623,7 +2623,7 @@ impl Render for LineView {
         if let Some((text, start)) = self.cat_toast.clone() {
             let t = start.elapsed().as_secs_f32();
             if t < 0.12 || (0.9..1.2).contains(&t) {
-                self.frames.request(window, cx);
+                self.frames.request(window, cx, crate::motion::window_hz);
             }
             let alpha = (t / 0.12).clamp(0.0, 1.0) * (1.0 - ((t - 0.9) / 0.3).clamp(0.0, 1.0));
             layer = layer.child(
@@ -2688,27 +2688,27 @@ impl Render for LineView {
                         .map(|category| category.name.clone())
                 });
                 if self.drag_anim.is_some_and(|t| t.elapsed().as_secs_f32() < super::category::DRAG_ANIM_S) {
-                    self.frames.request(window, cx);
+                    self.frames.request(window, cx, crate::motion::window_hz);
                 } else {
                     self.drag_anim = None;
                 }
                 let (hint, fg, bg) = match (&target_name, lang) {
-                    (Some(name), crate::shell::i18n::Lang::Zh) => (
+                    (Some(name), ui_kit::i18n::Lang::Zh) => (
                         format!("松手归入「{name}」"),
                         rgb(0xFFFFFF),
                         with_alpha(palette.accent, 240),
                     ),
-                    (Some(name), crate::shell::i18n::Lang::En) => (
+                    (Some(name), ui_kit::i18n::Lang::En) => (
                         format!("Drop to \"{name}\""),
                         rgb(0xFFFFFF),
                         with_alpha(palette.accent, 240),
                     ),
-                    (None, crate::shell::i18n::Lang::Zh) => (
+                    (None, ui_kit::i18n::Lang::Zh) => (
                         "拖到分类胶囊上".to_string(),
                         palette.ink,
                         with_alpha(palette.card, 240),
                     ),
-                    (None, crate::shell::i18n::Lang::En) => (
+                    (None, ui_kit::i18n::Lang::En) => (
                         "Drag onto a category".to_string(),
                         palette.ink,
                         with_alpha(palette.card, 240),

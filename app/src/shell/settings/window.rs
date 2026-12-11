@@ -2,14 +2,14 @@
 //!
 //! 页面正文在 pages/ 下；这里只负责「窗口」和页面切换。
 
-use crate::shell::theme::rs;
+use ui_kit::theme::rs;
 use gpui_kit::{prelude::FluentBuilder, *};
 
-use crate::shell::app_state;
-use crate::shell::i18n::{self, Lang};
-use crate::shell::theme;
+use ui_kit::app_state;
+use ui_kit::i18n::{self, Lang};
+use ui_kit::theme;
 
-use super::widgets::{ActionTone, paper_action, set_current_palette};
+use ui_kit::widgets::{ActionTone, paper_action, set_current_palette};
 use super::{Page, SettingsView, TrafficDot};
 
 impl Render for SettingsView {
@@ -18,7 +18,7 @@ impl Render for SettingsView {
         let t = (self.opened.elapsed().as_secs_f32() / 0.28).min(1.0);
         let enter = 1.0 - (1.0 - t).powi(3);
         if t < 1.0 {
-            self.frames.request(window, cx);
+            self.frames.request(window, cx, crate::motion::window_hz);
         }
         let maximized = self.restore_frame.is_some();
         let corner = rs(if maximized { 0. } else { 14. });

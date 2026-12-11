@@ -5,8 +5,8 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::SettingsView;
-use super::widgets::{ActionTone, paper_action};
-use crate::shell::{app_state, i18n::Lang, theme::{self, Palette, rs}};
+use ui_kit::widgets::{ActionTone, paper_action};
+use ui_kit::{app_state, i18n::Lang, theme::{self, Palette, rs}};
 
 impl SettingsView {
     pub(super) fn font_options(&self, lang: Lang, palette: Palette, cx: &mut Context<Self>) -> Div {

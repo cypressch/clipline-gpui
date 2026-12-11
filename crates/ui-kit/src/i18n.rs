@@ -2,7 +2,9 @@
 //!
 //! 语言设置：auto（跟随系统）/ zh / en。文案按 key 查表，漏掉的 key 原样返回便于排查。
 
-use windows::Win32::Globalization::GetUserDefaultUILanguage;
+use std::sync::OnceLock;
+
+static SYSTEM_LANG: OnceLock<Lang> = OnceLock::new();
 
 /// 界面语言。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,20 +20,13 @@ pub fn resolve(setting: &str) -> Lang {
     match setting {
         "zh" => Lang::Zh,
         "en" => Lang::En,
-        _ => {
-            if system_is_chinese() {
-                Lang::Zh
-            } else {
-                Lang::En
-            }
-        }
+        _ => SYSTEM_LANG.get().copied().unwrap_or(Lang::Zh),
     }
 }
 
-/// 系统 UI 语言是否中文（主语言 ID 为 0x04）。
-fn system_is_chinese() -> bool {
-    let id = unsafe { GetUserDefaultUILanguage() };
-    (id & 0x3FF) == 0x04
+/// 安装系统界面语言，跟随系统的设置使用首次传入的结果。
+pub fn set_system_lang(lang: Lang) {
+    let _ = SYSTEM_LANG.set(lang);
 }
 
 /// 取文案。

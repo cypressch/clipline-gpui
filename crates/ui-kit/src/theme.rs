@@ -11,7 +11,7 @@ use gpui_kit::{App, Pixels, Rgba, component::Theme, px};
 static RADIUS_SCALE: AtomicU8 = AtomicU8::new(100);
 
 /// 用设计稿的实际半径缩放；胶囊传半高而不是 999px，否则渲染时总会钳成满圆。
-pub(crate) fn rs(base: f32) -> Pixels {
+pub fn rs(base: f32) -> Pixels {
     px(base * f32::from(RADIUS_SCALE.load(Ordering::Relaxed)) / 100.)
 }
 

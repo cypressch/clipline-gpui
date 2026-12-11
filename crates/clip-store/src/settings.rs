@@ -7,8 +7,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::sync::{OnceLock, atomic};
 
-/// 默认动画帧率。
-pub const DEFAULT_FPS: u16 = 60;
+pub use clip_core::cadence::DEFAULT_FPS;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

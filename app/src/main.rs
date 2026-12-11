@@ -21,7 +21,8 @@ mod storage;
 use gpui_kit::*;
 
 // 入口里按原来的模块名引用各层，避免把业务代码改成深层路径（模块搬家但名字不变）。
-use crate::shell::{app_state, settings, theme};
+use crate::shell::settings;
+use ui_kit::theme;
 use clip_win::{
     esc_hook, global_click, hotkey, single_instance, tray, win_frame,
 };
@@ -93,6 +94,10 @@ fn main() {
 
 /// 真正的主逻辑：DPI、单实例、创建窗口与全局钩子。
 fn run_app() {
+    use ui_kit::i18n::{self, Lang};
+
+    let system_lang = if clip_win::locale::system_is_chinese() { Lang::Zh } else { Lang::En };
+    i18n::set_system_lang(system_lang);
     storage::register_hooks();
     clip_win::register_hooks(clip_win::Hooks {
         notice: |class, label, detail| notify::notice(class.into(), label, detail),
@@ -150,7 +155,7 @@ fn run_app() {
         }
         let theme = theme::ThemeId::from_key(&settings.theme);
         // 安装跨窗口全局状态，供设置窗口读写。
-        app_state::install(cx, settings.clone());
+        crate::shell::install_settings(cx, settings.clone());
         shell::update::install(cx);
         notify::install(cx, &settings);
         // 先启动剪贴板监听并加载已有数据，再创建窗口，保证首帧就能读到已有卡片。

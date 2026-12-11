@@ -4,8 +4,8 @@
 
 use gpui_kit::*;
 
-use crate::shell::i18n::Lang;
-use crate::shell::theme::{self, Palette};
+use ui_kit::i18n::Lang;
+use ui_kit::theme::{self, Palette};
 
 use super::{CAP_H, Tone, round};
 

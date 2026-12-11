@@ -5,7 +5,7 @@
 //! 2. 保留规则改完不立刻删，要再点一次「立即清理」并二次确认；
 //! 3. 清空与重置都是两级上膛（点→确认→再确认），重置不留备份、不可回退。
 
-use crate::shell::theme::rs;
+use ui_kit::theme::rs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -13,14 +13,14 @@ use gpui_kit::*;
 
 use clip_core::model::Kind;
 use crate::migrate_view;
-use crate::shell::app_state;
-use crate::shell::i18n::{self, Lang};
+use ui_kit::app_state;
+use ui_kit::i18n::{self, Lang};
 use crate::shell::settings::SettingsView;
-use crate::shell::settings::widgets::{
+use ui_kit::widgets::{
     button, button_danger, button_danger_armed, button_ghost, row_desc, segmented, settings_row,
     switch,
 };
-use crate::shell::theme::{self, Palette};
+use ui_kit::theme::{self, Palette};
 use clip_store::maintenance;
 use clip_store::maintenance::Scan;
 use clip_store::maintenance::Stats;
@@ -736,7 +736,7 @@ impl SettingsView {
                         match crate::storage::sync_maintenance::reset() {
                             Ok(()) => {
                                 let defaults = clip_store::settings::Settings::default();
-                                app_state::install(cx, defaults);
+                                crate::shell::install_settings(cx, defaults);
                                 this.data.action_note =
                                     Some(i18n::t(lang, "reset_done").to_string());
                                 this.data.scan = None;

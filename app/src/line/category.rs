@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::input::Input;
 use gpui_kit::*;
 
-use crate::shell::app_state;
-use crate::shell::theme::{with_alpha, Palette};
+use ui_kit::app_state;
+use ui_kit::theme::{with_alpha, Palette};
 use clip_core::model::Category;
 
 use super::{fs, rs, LineView};
@@ -943,8 +943,8 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
             }
             self.category_counts = clip_store::history::category_counts();
         }
-        let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
-        let text = if lang == crate::shell::i18n::Lang::Zh {
+        let lang = ui_kit::i18n::resolve(&app_state::read(cx).settings.lang);
+        let text = if lang == ui_kit::i18n::Lang::Zh {
             format!("已归到「{name}」")
         } else {
             format!("Filed to \"{name}\"")
@@ -1045,7 +1045,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
     /// 渲染分类管理面板（遮罩 + 卡片；下半截是新建/编辑区）。
     pub(crate) fn render_cat_manager(
         &mut self,
-        lang: crate::shell::i18n::Lang,
+        lang: ui_kit::i18n::Lang,
         palette: Palette,
         width: Pixels,
         height: Pixels,
@@ -1116,14 +1116,14 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                     .py_4()
                     .text_size(fs(11.))
                     .text_color(palette.ink_soft)
-                    .child(crate::shell::i18n::t(lang, "category_empty")),
+                    .child(ui_kit::i18n::t(lang, "category_empty")),
             );
         }
 
         let editing_label = if self.cat_editing.is_some() {
-            crate::shell::i18n::t(lang, "category_edit")
+            ui_kit::i18n::t(lang, "category_edit")
         } else {
-            crate::shell::i18n::t(lang, "category_new")
+            ui_kit::i18n::t(lang, "category_new")
         };
         let status = self.cat_status.clone().unwrap_or_default();
         let can_save = !self.cat_name.read(cx).value().trim().is_empty();
@@ -1181,7 +1181,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
                         div()
                             .text_size(fs(13.))
                             .text_color(palette.ink)
-                            .child(crate::shell::i18n::t(lang, "category_manage")),
+                            .child(ui_kit::i18n::t(lang, "category_manage")),
                     )
                     .child(
                         div()

@@ -7,6 +7,7 @@ license.workspace = true
 description = "ClipLine 的 Rust + GPUI 重构实现"
 
 [dependencies]
+ui-kit = { path = "../crates/ui-kit" }
 migrate = { path = "../crates/migrate" }
 clip-win = { path = "../crates/clip-win" }
 sync = { path = "../crates/sync" }

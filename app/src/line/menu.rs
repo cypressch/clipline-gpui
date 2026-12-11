@@ -5,8 +5,8 @@
 
 use super::clip;
 use super::*;
-use crate::shell::i18n::{Lang, t};
-use crate::shell::theme::with_alpha;
+use ui_kit::i18n::{Lang, t};
+use ui_kit::theme::with_alpha;
 use gpui_kit::prelude::FluentBuilder;
 
 /// 菜单主层宽度：最长行 + 24；176 是稿里的下限，这里文案已定，直接用 196。
@@ -538,7 +538,7 @@ impl LineView {
         let Some(menu) = self.menu else {
             return;
         };
-        let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
+        let lang = ui_kit::i18n::resolve(&app_state::read(cx).settings.lang);
         let rows = if menu.id == super::top::STACK_ID {
             stack_rows(lang)
         } else if self.selected.contains(&menu.id) {
@@ -910,7 +910,7 @@ impl LineView {
             };
             if fade < 1. {
                 at.x = (at.x - px(4. * (1. - fade))).max(px(8.));
-                self.frames.request(window, cx);
+                self.frames.request(window, cx, crate::motion::window_hz);
             }
             self.menu.as_mut().unwrap().sync_bounds = Some(Bounds {
                 origin: at,
@@ -1192,7 +1192,7 @@ mod tests {
         rows_for, sort_sync_targets, sync_choices, sync_device_height, sync_position,
     };
     use clip_core::model::{ClipItem, Kind};
-    use crate::shell::i18n::{Lang, t};
+    use ui_kit::i18n::{Lang, t};
     use gpui_kit::{point, px, size};
 
     fn peer(name: &str, status: &str, enabled: bool, last_sync: i64) -> Peer {
@@ -1343,7 +1343,7 @@ mod tests {
     /// 回形针线身跟着主题走：粉主题提亮后是 #E780A3，石墨改用 peg_top 且墨线更深。
     #[test]
     fn clip_colors_follow_theme() {
-        let pink = crate::shell::theme::ThemeId::Pink.palette();
+        let pink = ui_kit::theme::ThemeId::Pink.palette();
         let (wire, ink) = clip_colors(pink);
         assert_eq!(
             (
@@ -1360,7 +1360,7 @@ mod tests {
             ),
             (0x2E, 0x2A)
         );
-        let graphite = crate::shell::theme::ThemeId::Graphite.palette();
+        let graphite = ui_kit::theme::ThemeId::Graphite.palette();
         let (wire, ink) = clip_colors(graphite);
         // 石墨：线身取 peg_top(#5C616A) 提亮到 #797D85，墨线压深到 #1C1E22。
         assert_eq!(

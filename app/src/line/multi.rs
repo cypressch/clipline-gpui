@@ -1,8 +1,6 @@
 use super::*;
-use crate::shell::{
-    i18n::{Lang, t},
-    settings::{self, SyncTab},
-};
+use crate::shell::settings::{self, SyncTab};
+use ui_kit::i18n::{Lang, t};
 use clip_store::settings::SyncSettings;
 use ::sync::sync_activity;
 use ::sync::sync_activity::Transport;
@@ -136,7 +134,7 @@ impl Render for LanHint {
             .rounded(rs(8.))
             .bg(p.card)
             .border_1()
-            .border_color(crate::shell::theme::with_alpha(p.ink, 40))
+            .border_color(ui_kit::theme::with_alpha(p.ink, 40))
             .shadow_sm()
             .px(px(10.))
             .py(px(6.))
@@ -471,7 +469,7 @@ impl LineView {
                 BadgeTone::Idle => rgb(0x989391),
                 BadgeTone::Busy => {
                     let alpha = if breathe {
-                        self.frames.request(window, cx);
+                        self.frames.request(window, cx, crate::motion::window_hz);
                         let seconds = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .unwrap_or_default();
@@ -480,7 +478,7 @@ impl LineView {
                     } else {
                         255.
                     };
-                    crate::shell::theme::with_alpha(rgb(0xC08A2E), alpha as u8)
+                    ui_kit::theme::with_alpha(rgb(0xC08A2E), alpha as u8)
                 }
             };
             let button = div()
@@ -538,7 +536,7 @@ impl LineView {
                             .rounded(rs(5.))
                             .border_1()
                             .border_color(rgb(0xFFFFFF))
-                            .bg(crate::shell::theme::with_alpha(p.accent, 55))
+                            .bg(ui_kit::theme::with_alpha(p.accent, 55))
                             .text_color(p.ink)
                             .font_family("Segoe MDL2 Assets")
                             .text_size(px(10.))

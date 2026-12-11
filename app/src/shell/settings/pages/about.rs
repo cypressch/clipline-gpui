@@ -1,13 +1,13 @@
 //! 关于页：纸卡版本签、麻绳频率签与更新操作。
 
-use crate::shell::theme::rs;
-use super::super::widgets::{ActionTone, button, button_ghost, paper_action, segmented};
+use ui_kit::theme::rs;
+use ui_kit::widgets::{ActionTone, button, button_ghost, paper_action, segmented};
 use clip_win::shell_open;
 use clip_win::update::self as net;
 use clip_store::settings::Frequency;
-use crate::shell::i18n::Lang;
-use crate::shell::theme;
-use crate::shell::theme::Palette;
+use ui_kit::i18n::Lang;
+use ui_kit::theme;
+use ui_kit::theme::Palette;
 use crate::shell::update;
 use crate::shell::update::State;
 use clip_core::version;

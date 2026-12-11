@@ -1,9 +1,9 @@
 use gpui_kit::*;
 
-use crate::shell::app_state;
-use crate::shell::i18n::{self, Lang};
+use ui_kit::app_state;
+use ui_kit::i18n::{self, Lang};
 use crate::shell::settings::SettingsView;
-use crate::shell::settings::widgets::{button, row, row_desc, row_desc_with_hint, segmented, switch};
+use ui_kit::widgets::{button, row, row_desc, row_desc_with_hint, segmented, switch};
 use clip_store::repack;
 use clip_store::settings::Settings;
 
@@ -26,7 +26,7 @@ impl SettingsView {
         );
         // 来源信息开关：关掉 = 不采集（连图标都不抽）+ 卡片不画徽标，历史卡片保留原样。
         let show_source = settings.show_source;
-        let palette = crate::shell::settings::widgets::current_palette();
+        let palette = ui_kit::widgets::current_palette();
         let source_switch = switch("show-source", show_source, palette, move |_, _window, cx| {
             let updated = app_state::update(cx, move |settings| settings.show_source = !show_source);
             if let Err(err) = clip_store::settings::save_settings(&updated) {
@@ -54,7 +54,7 @@ impl SettingsView {
                         if let Err(err) = clip_store::settings::save_settings(&updated) { eprintln!("保存复制跳转失败：{err}"); }
                     }).into_any_element()
                 } else {
-                    super::super::widgets::switch_track("copy-jump", settings.copy_jump, palette, false).into_any_element()
+                    ui_kit::widgets::switch_track("copy-jump", settings.copy_jump, palette, false).into_any_element()
                 }, !settings.copy_to_front))
             .child(self.image_compress_row(settings, lang))
             .child(self.repack_row(lang))
@@ -92,7 +92,7 @@ impl SettingsView {
 
     /// 存量重压：按钮 + 进度。跑起来后每 250ms 刷新一次到结束。
     fn repack_row(&self, lang: Lang) -> impl IntoElement {
-        let palette = crate::shell::settings::widgets::current_palette();
+        let palette = ui_kit::widgets::current_palette();
         let progress = repack::progress();
         if progress.running {
             let control = button("repack-cancel", i18n::t(lang, "repack_cancel"), palette, |_, _, _| {

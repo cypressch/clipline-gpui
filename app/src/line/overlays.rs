@@ -8,7 +8,7 @@ impl LineView {
     /// 渲染编辑 / 预览浮层；没有打开时返回空列表。
     pub(super) fn render_overlays(
         &mut self,
-        lang: crate::shell::i18n::Lang,
+        lang: ui_kit::i18n::Lang,
         palette: Palette,
         width: Pixels,
         height: Pixels,
@@ -59,14 +59,14 @@ impl LineView {
                     && !item.files.is_empty()
                     && item.dir_count() == item.files.len();
                 let type_label = match item.kind {
-                    clip_core::model::Kind::Text => crate::shell::i18n::t(lang, "text"),
-                    clip_core::model::Kind::Link => crate::shell::i18n::t(lang, "link"),
-                    clip_core::model::Kind::Color => crate::shell::i18n::t(lang, "color"),
-                    clip_core::model::Kind::Image => crate::shell::i18n::t(lang, "image"),
+                    clip_core::model::Kind::Text => ui_kit::i18n::t(lang, "text"),
+                    clip_core::model::Kind::Link => ui_kit::i18n::t(lang, "link"),
+                    clip_core::model::Kind::Color => ui_kit::i18n::t(lang, "color"),
+                    clip_core::model::Kind::Image => ui_kit::i18n::t(lang, "image"),
                     // 多选图片在库里是文件卡（带首张缩略图），标题按用户看到的东西说。
-                    clip_core::model::Kind::File if multi_images => crate::shell::i18n::t(lang, "image"),
-                    clip_core::model::Kind::File if all_dirs => crate::shell::i18n::t(lang, "folder"),
-                    clip_core::model::Kind::File => crate::shell::i18n::t(lang, "file"),
+                    clip_core::model::Kind::File if multi_images => ui_kit::i18n::t(lang, "image"),
+                    clip_core::model::Kind::File if all_dirs => ui_kit::i18n::t(lang, "folder"),
+                    clip_core::model::Kind::File => ui_kit::i18n::t(lang, "file"),
                 };
                 let content: AnyElement = match item.kind {
                     clip_core::model::Kind::Text => div()
@@ -208,7 +208,7 @@ impl LineView {
                                     .flex()
                                     .items_center()
                                     // 胶囊底：浅强调色，暖白卡面上也能看出边界。
-                                    .bg(crate::shell::theme::with_alpha(palette.accent, 30))
+                                    .bg(ui_kit::theme::with_alpha(palette.accent, 30))
                                     .rounded(rs(10.))
                                     .text_xs()
                                     .text_color(palette.accent)
@@ -236,7 +236,7 @@ impl LineView {
                                     .rounded(rs(10.))
                                     .text_size(fs(11.))
                                     .text_color(palette.accent)
-                                    .child(crate::shell::i18n::count_pill(lang, item.files.len(), unit))
+                                    .child(ui_kit::i18n::count_pill(lang, item.files.len(), unit))
                             }))
                             // 分类标识：实底色 + 反色 6px 点 + 名字（截 8 字）。没分类就不画。
                             .children(preview_cat.clone().map(|(name, color)| {
@@ -489,7 +489,7 @@ impl LineView {
                                             .text_color(palette.ink_soft)
                                             .hover(|s| s.bg(rgb(0xF3F0EE)))
                                             .cursor_pointer()
-                                            .child(crate::shell::i18n::t(lang, "open_first"))
+                                            .child(ui_kit::i18n::t(lang, "open_first"))
                                             .on_mouse_down(
                                                 MouseButton::Left,
                                                 cx.listener(|this, _event, _window, _cx| {
@@ -522,7 +522,7 @@ impl LineView {
                                             .text_color(palette.ink_soft)
                                             .hover(|s| s.bg(rgb(0xF3F0EE)))
                                             .cursor_pointer()
-                                            .child(crate::shell::i18n::t(lang, "copy_first"))
+                                            .child(ui_kit::i18n::t(lang, "copy_first"))
                                             .on_mouse_down(
                                                 MouseButton::Left,
                                                 cx.listener(|this, _event, _window, _cx| {
@@ -562,8 +562,8 @@ impl LineView {
                                             .cursor_pointer()
                                             .child(format!(
                                                 "{}（{}）",
-                                                crate::shell::i18n::t(lang, "copy_all"),
-                                                crate::shell::i18n::count_pill(lang, count, unit)
+                                                ui_kit::i18n::t(lang, "copy_all"),
+                                                ui_kit::i18n::count_pill(lang, count, unit)
                                             ))
                                             .on_mouse_down(
                                                 MouseButton::Left,
@@ -599,7 +599,7 @@ impl LineView {
                                     .text_xs()
                                     .text_color(rgb(0xFFFFFF))
                                     .cursor_pointer()
-                                    .child(crate::shell::i18n::t(lang, "copy"))
+                                    .child(ui_kit::i18n::t(lang, "copy"))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|this, _event, _window, _cx| {
@@ -688,7 +688,7 @@ impl LineView {
     /// 左上角留空、不放任何装饰件。横格间距取 Textarea 的**实测行高**，不靠拍数。
     fn render_editor(
         &mut self,
-        lang: crate::shell::i18n::Lang,
+        lang: ui_kit::i18n::Lang,
         palette: Palette,
         width: Pixels,
         height: Pixels,
@@ -746,29 +746,29 @@ impl LineView {
         let step = line_height.as_f32().max(1.0);
 
         let type_label = match item.kind {
-            clip_core::model::Kind::Text => crate::shell::i18n::t(lang, "text"),
-            clip_core::model::Kind::Link => crate::shell::i18n::t(lang, "link"),
-            clip_core::model::Kind::Color => crate::shell::i18n::t(lang, "color"),
-            clip_core::model::Kind::Image => crate::shell::i18n::t(lang, "image"),
-            clip_core::model::Kind::File => crate::shell::i18n::t(lang, "file"),
+            clip_core::model::Kind::Text => ui_kit::i18n::t(lang, "text"),
+            clip_core::model::Kind::Link => ui_kit::i18n::t(lang, "link"),
+            clip_core::model::Kind::Color => ui_kit::i18n::t(lang, "color"),
+            clip_core::model::Kind::Image => ui_kit::i18n::t(lang, "image"),
+            clip_core::model::Kind::File => ui_kit::i18n::t(lang, "file"),
         };
         // 字数：超限时变红并带「超出 N」；默认灰。
         let count_text = if over == 0 {
-            format!("{count} {}", crate::shell::i18n::t(lang, "chars"))
+            format!("{count} {}", ui_kit::i18n::t(lang, "chars"))
         } else {
             format!(
                 "{count} {} · {} {over}",
-                crate::shell::i18n::t(lang, "chars"),
-                crate::shell::i18n::t(lang, "over_by")
+                ui_kit::i18n::t(lang, "chars"),
+                ui_kit::i18n::t(lang, "over_by")
             )
         };
         let count_color = if over == 0 { rgb(0xA79E99) } else { rgb(0xC0352B) };
 
         // 左下角状态：有 Esc 二次确认提示优先，其次「未保存」。
         let status: Option<&'static str> = if self.editor_esc_warn.is_some() {
-            Some(crate::shell::i18n::t(lang, "discard_hint"))
+            Some(ui_kit::i18n::t(lang, "discard_hint"))
         } else if dirty {
-            Some(crate::shell::i18n::t(lang, "unsaved"))
+            Some(ui_kit::i18n::t(lang, "unsaved"))
         } else {
             None
         };
@@ -790,7 +790,7 @@ impl LineView {
                 BoxShadow::new(
                     px(0.),
                     px(0.),
-                    Hsla::from(crate::shell::theme::with_alpha(palette.accent, 51)),
+                    Hsla::from(ui_kit::theme::with_alpha(palette.accent, 51)),
                 )
                 .blur_radius(px(0.))
                 .spread_radius(px(2.)),
@@ -823,7 +823,7 @@ impl LineView {
                     .px(px(8.))
                     .flex()
                     .items_center()
-                    .bg(crate::shell::theme::with_alpha(palette.accent, 30))
+                    .bg(ui_kit::theme::with_alpha(palette.accent, 30))
                     .rounded(rs(10.))
                     .text_size(fs(11.))
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
@@ -903,7 +903,7 @@ impl LineView {
                     .top(px(-4.))
                     .bottom(px(0.))
                     .w(px(1.))
-                    .bg(crate::shell::theme::with_alpha(palette.accent, 66)),
+                    .bg(ui_kit::theme::with_alpha(palette.accent, 66)),
             )
             .child(
                 div()
@@ -981,7 +981,7 @@ impl LineView {
             .text_color(rgb(0x6F666B))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(0xF4F1EF)))
-            .child(crate::shell::i18n::t(lang, "cancel"))
+            .child(ui_kit::i18n::t(lang, "cancel"))
             .on_click(cx.listener(|this, _, _, cx| this.close_editor(cx)));
         // 保存：三态——已保存（600ms）→ 有改动可点 → 无改动/超限置灰。
         let saved_flash = self.editor_saved.is_some();
@@ -996,23 +996,23 @@ impl LineView {
             .text_size(fs(13.));
         if saved_flash {
             save = save
-                .bg(crate::shell::theme::with_alpha(palette.accent, 31))
+                .bg(ui_kit::theme::with_alpha(palette.accent, 31))
                 .text_color(palette.accent)
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .child(crate::shell::i18n::t(lang, "saved_ok"));
+                .child(ui_kit::i18n::t(lang, "saved_ok"));
         } else if save_enabled {
             save = save
                 .bg(palette.accent)
                 .text_color(rgb(0xFFFFFF))
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .cursor_pointer()
-                .child(crate::shell::i18n::t(lang, "save"))
+                .child(ui_kit::i18n::t(lang, "save"))
                 .on_click(cx.listener(|this, _, _, cx| this.save_edit(cx)));
         } else {
             save = save
                 .bg(rgb(0xF4F1EF))
                 .text_color(rgb(0xA79E99))
-                .child(crate::shell::i18n::t(lang, "save"));
+                .child(ui_kit::i18n::t(lang, "save"));
         }
         foot = foot
             .child(div().flex_1())
@@ -1192,7 +1192,7 @@ fn preview_grid(
 /// 不带大小：库里没有 size 列，逐行 stat 会卡。
 fn preview_rows(
     item: &clip_core::model::ClipItem,
-    lang: crate::shell::i18n::Lang,
+    lang: ui_kit::i18n::Lang,
     palette: Palette,
 ) -> AnyElement {
     let mut list = div().flex().flex_col().w_full();
@@ -1204,7 +1204,7 @@ fn preview_rows(
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| path.display().to_string());
         let kind_label = if is_dir {
-            crate::shell::i18n::t(lang, "dir_label").to_string()
+            ui_kit::i18n::t(lang, "dir_label").to_string()
         } else {
             fileicon::ext_label(path)
         };

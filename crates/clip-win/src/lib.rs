@@ -21,6 +21,7 @@ pub use hooks::{Hooks, NotifyClass, PanEvent, register_hooks};
 pub mod global_click;
 pub mod hotkey;
 pub mod hotkey_capture;
+pub mod locale;
 pub mod log_file;
 pub mod shell_open;
 pub mod single_instance;

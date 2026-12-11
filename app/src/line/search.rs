@@ -27,7 +27,7 @@ pub(super) fn marked(text: String, needle: &str, active: Option<usize>, color: R
 pub(super) fn marked_spans(text: String, spans: impl IntoIterator<Item = (Range<usize>, bool)>, color: Rgba) -> StyledText {
     StyledText::new(text).with_highlights(spans.into_iter().map(|(span, current)| {
         (span, HighlightStyle {
-            background_color: Some(crate::shell::theme::with_alpha(color, if current { 148 } else { 87 }).into()),
+            background_color: Some(ui_kit::theme::with_alpha(color, if current { 148 } else { 87 }).into()),
             ..Default::default()
         })
     }))

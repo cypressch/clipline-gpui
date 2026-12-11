@@ -2,13 +2,13 @@
 //!
 //! 这里只放「跨页复用」的小控件；单页专用的东西留在各自页面文件里。
 
-use crate::shell::theme::rs;
+use crate::theme::rs;
 use gpui_kit::{prelude::FluentBuilder, *};
 
-use crate::shell::theme::{self, Palette};
+use crate::theme::{self, Palette};
 
 /// 绳扣开关：统一外观，各设置项保留自己的点击回调。
-pub(crate) fn switch(
+pub fn switch(
     id: &str,
     on: bool,
     palette: Palette,
@@ -17,20 +17,20 @@ pub(crate) fn switch(
     switch_track(id, on, palette, true).on_click(on_click)
 }
 
-pub(crate) fn row(label: &str, control: impl IntoElement) -> impl IntoElement {
+pub fn row(label: &str, control: impl IntoElement) -> impl IntoElement {
     settings_row(div().text_sm().child(label.to_string()), control)
 }
 
 thread_local! {
-    static CURRENT_PALETTE: std::cell::RefCell<Option<crate::shell::theme::Palette>> =
+    static CURRENT_PALETTE: std::cell::RefCell<Option<crate::theme::Palette>> =
         const { std::cell::RefCell::new(None) };
 }
 
-pub(crate) fn set_current_palette(palette: crate::shell::theme::Palette) {
+pub fn set_current_palette(palette: crate::theme::Palette) {
     CURRENT_PALETTE.with(|cell| *cell.borrow_mut() = Some(palette));
 }
 
-pub(crate) fn current_palette() -> crate::shell::theme::Palette {
+pub fn current_palette() -> crate::theme::Palette {
     CURRENT_PALETTE.with(|cell| cell.borrow().expect("palette not set"))
 }
 
@@ -39,7 +39,7 @@ pub(crate) fn current_palette() -> crate::shell::theme::Palette {
 ///
 /// `hint` 显示在标题后面（10.5px 灰字），`dimmed` 时整行降到 50% 不透明度，
 /// 配合调用方把点击回调摘掉，才不会出现「点了没反应」的死控件。
-pub(crate) fn row_desc_with_hint(
+pub fn row_desc_with_hint(
     label: &str,
     hint: Option<&str>,
     desc: impl Into<String>,
@@ -73,7 +73,7 @@ pub(crate) fn row_desc_with_hint(
     .opacity(if dimmed { 0.5 } else { 1.0 })
 }
 
-pub(crate) fn row_desc(
+pub fn row_desc(
     label: &str,
     desc: impl Into<String>,
     control: impl IntoElement,
@@ -82,7 +82,7 @@ pub(crate) fn row_desc(
 }
 
 /// 说明可换行；控件按实际内容占宽，余量不够就另起一行靠右，不把文字挤出框。
-pub(super) fn settings_row(text: Div, control: impl IntoElement) -> Div {
+pub fn settings_row(text: Div, control: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_wrap()
@@ -108,7 +108,7 @@ pub(super) fn settings_row(text: Div, control: impl IntoElement) -> Div {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum ActionTone {
+pub enum ActionTone {
     Paper,
     Primary,
     Warning,
@@ -116,7 +116,7 @@ pub(crate) enum ActionTone {
     Armed,
 }
 
-pub(crate) fn action_peg(palette: Palette, dyed: bool) -> Div {
+pub fn action_peg(palette: Palette, dyed: bool) -> Div {
     let color = if dyed {
         palette.accent
     } else {
@@ -141,7 +141,7 @@ pub(crate) fn action_peg(palette: Palette, dyed: bool) -> Div {
 }
 
 /// 操作札的木夹在纸面左侧，和顶部带绳的单选纸签区分开。
-pub(crate) fn paper_action(
+pub fn paper_action(
     id: impl Into<ElementId>,
     palette: Palette,
     tone: ActionTone,
@@ -191,7 +191,7 @@ pub(crate) fn paper_action(
 }
 
 /// 强调动作使用染色操作札。
-pub(crate) fn button(
+pub fn button(
     id: &str,
     label: &str,
     palette: Palette,
@@ -208,7 +208,7 @@ pub(crate) fn button(
 }
 
 /// 次要动作使用中性纸面。
-pub(crate) fn button_ghost(
+pub fn button_ghost(
     id: &str,
     label: &str,
     palette: Palette,
@@ -220,7 +220,7 @@ pub(crate) fn button_ghost(
 }
 
 /// 危险动作初次点击：强调边，不填色。
-pub(crate) fn button_danger(
+pub fn button_danger(
     id: &str,
     label: &str,
     palette: Palette,
@@ -237,7 +237,7 @@ pub(crate) fn button_danger(
 }
 
 /// 危险动作已确认到最后一级，再点击才执行。
-pub(crate) fn button_danger_armed(
+pub fn button_danger_armed(
     id: &str,
     label: &str,
     palette: Palette,
@@ -249,7 +249,7 @@ pub(crate) fn button_danger_armed(
 }
 
 /// 木夹纸签单选组。`key` 区分页面内不同组；绳线跟着纸签换行。
-pub(crate) fn segmented<T: Clone + PartialEq + 'static>(
+pub fn segmented<T: Clone + PartialEq + 'static>(
     key: &str,
     options: impl IntoIterator<Item = (T, String)>,
     current: T,
@@ -359,12 +359,12 @@ fn slider_reaches_both_ends_inside_the_hit_area() {
 }
 
 /// 绳子风格滑杆：端点按木夹中心计算，松手或离开热区就结束拖动。
-pub(crate) fn rope_slider(
+pub fn rope_slider(
     id: &'static str,
     value: u8,
     min: u8,
     max: u8,
-    palette: crate::shell::theme::Palette,
+    palette: crate::theme::Palette,
     on_change: std::rc::Rc<dyn Fn(u8, &mut Window, &mut App)>,
 ) -> impl IntoElement {
     rope_slider_labeled(
@@ -377,7 +377,7 @@ pub(crate) fn rope_slider(
     )
 }
 
-pub(super) fn rope_slider_labeled(
+pub fn rope_slider_labeled(
     id: &'static str,
     value: u16,
     range: std::ops::RangeInclusive<u16>,
@@ -489,7 +489,7 @@ pub(super) fn rope_slider_labeled(
 }
 
 /// 48×26 热区内画两端带绳结的细绳。木夹左关右开，夹面用 O / I 辅助辨认。
-pub(super) fn switch_track(id: &str, on: bool, p: Palette, enabled: bool) -> Stateful<Div> {
+pub fn switch_track(id: &str, on: bool, p: Palette, enabled: bool) -> Stateful<Div> {
     let mark = if on {
         div().w(px(2.)).h(px(7.)).rounded(rs(1.)).bg(p.ink)
     } else {

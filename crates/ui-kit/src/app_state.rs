@@ -5,7 +5,7 @@
 use gpui_kit::{App, Global};
 
 use clip_store::settings::Settings;
-use crate::shell::theme::ThemeId;
+use crate::theme::ThemeId;
 
 /// 全局状态：设置窗口写，绳子窗口读。
 pub struct AppState {
@@ -19,9 +19,8 @@ impl Global for AppState {}
 
 /// 用启动时读到的设置安装全局状态。
 pub fn install(cx: &mut App, mut settings: Settings) {
-    settings.animation_fps = clip_win::motion::normalize(settings.animation_fps);
-    clip_win::motion::configure(settings.animation_fps);
-    crate::line::set_font_scale(settings.font_scale);
+    settings.animation_fps = crate::motion::normalize(settings.animation_fps);
+    crate::motion::configure(settings.animation_fps);
     settings.radius_scale = settings.radius_scale.clamp(50, 200);
     super::theme::set_radius_scale(cx, settings.radius_scale);
     clip_core::scale::set(settings.card_scale);

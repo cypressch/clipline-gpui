@@ -10,14 +10,13 @@
 mod fonts;
 mod pages;
 mod resize;
-mod widgets;
 mod window;
 
 use gpui_kit::*;
 
-use crate::shell::app_state;
+use ui_kit::app_state;
 use clip_win::autostart;
-use crate::shell::i18n::{self, Lang};
+use ui_kit::i18n::{self, Lang};
 
 pub(crate) use pages::sync::{SyncTab, device_glyph, device_icon};
 
@@ -78,7 +77,7 @@ pub struct SettingsView {
     /// 全局设置订阅：切语言 / 主题时本窗口重绘。
     _sub: Option<Subscription>,
     /// 打开动效进度（0→1）。
-    frames: crate::motion::FrameClock,
+    frames: ui_kit::motion::FrameClock,
     opened: std::time::Instant,
     key_motion: Option<std::time::Instant>,
     /// 是否已经启动过打开动效。
@@ -260,7 +259,7 @@ impl SettingsView {
         match clip_store::settings::save_settings(&settings) {
             Ok(()) => {
                 clip_win::hotkey::configure_quick(&settings);
-                app_state::install(cx, settings);
+                crate::shell::install_settings(cx, settings);
                 self.status = None;
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
@@ -304,7 +303,7 @@ impl SettingsView {
         let notify_changed = app_state::read(cx).settings.notify_enabled != snapshot.notify_enabled;
         clip_win::hotkey::configure_quick(&snapshot);
         let notify_enabled = snapshot.notify_enabled;
-        app_state::install(cx, snapshot);
+        crate::shell::install_settings(cx, snapshot);
         if notify_changed {
             crate::notify::set_enabled(notify_enabled, cx);
         }

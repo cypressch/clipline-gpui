@@ -10,12 +10,12 @@
 //! 新目录已有数据时额外提供「覆盖 / 跳过 / 合并」三选一，默认合并（最不容易丢数据）。
 //! 旧目录只读，导入只往新目录写。
 
-use crate::shell::theme::rs;
+use ui_kit::theme::rs;
 use gpui_kit::*;
 
 use migrate::Conflict;
-use crate::shell::app_state;
-use crate::shell::theme::{self, Palette};
+use ui_kit::app_state;
+use ui_kit::theme::{self, Palette};
 
 /// 迁移提示窗口的根视图。
 pub struct MigrationView {
@@ -458,7 +458,7 @@ impl MigrationView {
                 if let Some(warning) = warning {
                     eprintln!("导入后读取设置警告：{warning}");
                 }
-                app_state::install(cx, settings);
+                crate::shell::install_settings(cx, settings);
                 migrate::mark_skipped();
                 self.status = Some(format!(
                     "导入完成：卡片 {} 条，跳过 {} 条，图片 {} 张{}。",

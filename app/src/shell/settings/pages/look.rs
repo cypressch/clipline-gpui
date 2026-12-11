@@ -1,12 +1,12 @@
-use crate::shell::theme::rs;
+use ui_kit::theme::rs;
 use gpui_kit::*;
 
 use crate::line::clip::{mix, peg_element, ClipStyle};
-use crate::shell::app_state;
-use crate::shell::i18n::{self, Lang};
+use ui_kit::app_state;
+use ui_kit::i18n::{self, Lang};
 use crate::shell::settings::SettingsView;
-use crate::shell::settings::widgets::{ActionTone, paper_action, rope_slider, row, row_desc, row_desc_with_hint, segmented, switch_track};
-use crate::shell::theme::{self, Palette, ThemeId};
+use ui_kit::widgets::{ActionTone, paper_action, rope_slider, row, row_desc, row_desc_with_hint, segmented, switch_track};
+use ui_kit::theme::{self, Palette, ThemeId};
 use clip_store::settings::Settings;
 
 impl SettingsView {
@@ -437,6 +437,7 @@ impl SettingsView {
             palette,
             std::rc::Rc::new(|value, _window, cx| {
                 let updated = app_state::update(cx, |s| s.font_scale = value);
+                crate::line::set_font_scale(updated.font_scale);
                 let _ = clip_store::settings::save_settings(&updated);
             }),
         );

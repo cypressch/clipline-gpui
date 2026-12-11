@@ -9,14 +9,12 @@ use gpui_kit::{
 };
 use zeroize::Zeroizing;
 
-use super::super::{
-    SettingsView,
-    widgets::{ActionTone, paper_action, rope_slider_labeled, switch_track},
-};
-use crate::shell::app_state;
-use crate::shell::i18n::Lang;
-use crate::shell::theme;
-use crate::shell::theme::Palette;
+use super::super::SettingsView;
+use ui_kit::widgets::{ActionTone, paper_action, rope_slider_labeled, switch_track};
+use ui_kit::app_state;
+use ui_kit::i18n::Lang;
+use ui_kit::theme;
+use ui_kit::theme::Palette;
 use clip_store::settings::SyncChunkSize;
 use clip_store::settings::SyncSettings;
 use ::sync::db::sync::incoming::ConflictChoice;

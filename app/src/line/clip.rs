@@ -10,7 +10,7 @@
 //! - GPUI 没有渐变：稿里的 linear-gradient 一律用 2–3 层叠放的实色圆角 div 近似。
 
 use super::*;
-use crate::shell::theme::Palette;
+use ui_kit::theme::Palette;
 
 /// 夹子外框（宽）：五款共用，所以卡片/绳子/风动都不用改。
 const PEG_W: f32 = 17.0;
@@ -654,7 +654,7 @@ mod tests {
     use super::{
         clip_colors, leather_colors, luminance, mix, paperclip_path, ClipStyle, PAPER,
     };
-    use crate::shell::theme::ThemeId;
+    use ui_kit::theme::ThemeId;
     use gpui_kit::{point, px};
 
     /// 五款从键名回来还是自己，未知值（老 settings.json 没这个键）回落木夹。

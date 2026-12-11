@@ -2,7 +2,7 @@
 
 use gpui_kit::*;
 
-use crate::shell::theme::Palette;
+use ui_kit::theme::Palette;
 use crate::line::clip::{peg_at, ClipStyle};
 use crate::line::{fs, rs};
 use super::scale::cs;

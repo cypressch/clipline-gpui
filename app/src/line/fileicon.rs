@@ -432,7 +432,7 @@ pub(crate) fn card_icon(path: &std::path::Path, is_dir: bool) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(crate::shell::theme::with_alpha(rgb(family.color()), 31))
+                .bg(ui_kit::theme::with_alpha(rgb(family.color()), 31))
                 .rounded(px(3.))
                 .child(
                     div()

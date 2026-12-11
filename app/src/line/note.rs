@@ -6,7 +6,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::shell::theme::{with_alpha, Palette};
+use ui_kit::theme::{with_alpha, Palette};
 
 use super::category::NoteStyle;
 use super::{fs, rs, LineView};
@@ -350,7 +350,7 @@ impl LineView {
     /// 备注输入条（没打开、也不在关闭动画里时返回 None）。
     pub(super) fn render_note(
         &mut self,
-        lang: crate::shell::i18n::Lang,
+        lang: ui_kit::i18n::Lang,
         palette: Palette,
         width: Pixels,
         height: Pixels,
@@ -459,7 +459,7 @@ impl LineView {
                     .text_size(fs(10.))
                     .text_color(if saved { accent } else { palette.ink_soft })
                     .child(if saved {
-                        crate::shell::i18n::t(lang, "note_saved").to_string()
+                        ui_kit::i18n::t(lang, "note_saved").to_string()
                     } else {
                         format!("{value_len}")
                     }),
@@ -513,7 +513,7 @@ impl LineView {
 mod tests {
     // 不能 use super::*（会把 gpui_kit 的 test 宏带进来，顶掉内建 #[test]）。
     use super::strip_fill;
-    use crate::shell::theme::Palette;
+    use ui_kit::theme::Palette;
 
     /// 便签条底色必须不透明：旧的 accent@7% 会让卡片正文透上来，糊成一片。
     #[test]

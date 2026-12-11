@@ -39,14 +39,14 @@ use jolt::Jolt;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use crate::shell::app_state;
+use ui_kit::app_state;
 use crate::shell::settings;
-use crate::shell::theme::{Palette, ThemeId};
+use ui_kit::theme::{Palette, ThemeId};
 use clip_win::timefmt;
 
 /// 绳子与卡片的主视图。
 pub struct LineView {
-    frames: crate::motion::FrameClock,
+    frames: ui_kit::motion::FrameClock,
     sync_badges: multi::SyncBadges,
     /// 当前主题调色板。
     palette: Palette,
@@ -297,7 +297,7 @@ impl LineView {
         cx.observe_global::<crate::shell::update::Badge>(|_, cx| cx.notify()).detach();
         let sub = cx.observe_global::<app_state::AppState>(|this, cx| {
             let state = app_state::read(cx);
-            this.palette = crate::shell::theme::palette_with_accent(state.theme, &state.settings.accent);
+            this.palette = ui_kit::theme::palette_with_accent(state.theme, &state.settings.accent);
             this.refresh_sync_badges(cx);
             cx.notify();
         });
@@ -306,9 +306,9 @@ impl LineView {
         let front_id = items.iter().find(|item| item.topped_at.is_none()).map(|item| item.id);
         // 搜索框：输入即过滤。
         // 搜索框占位文案跟随语言设置。
-        let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
+        let lang = ui_kit::i18n::resolve(&app_state::read(cx).settings.lang);
         let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::shell::i18n::t(lang, "search"))
+            InputState::new(window, cx).placeholder(ui_kit::i18n::t(lang, "search"))
         });
         // 双击编辑用的多行输入框。
         let editor = cx.new(|cx| TextareaState::new(window, cx));
@@ -367,7 +367,7 @@ impl LineView {
         category_counts.retain(|id, _| categories.iter().any(|cat| cat.id == *id));
         // 分类名输入框（管理面板里新建/改名共用）。
         let cat_name = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::shell::i18n::t(lang, "category_name_hint"))
+            InputState::new(window, cx).placeholder(ui_kit::i18n::t(lang, "category_name_hint"))
         });
         let dye_input = cx.new(|cx| InputState::new(window, cx).placeholder("#C0553B"));
         let dye_sub = cx.subscribe_in(&dye_input, window, |this, _, event, window, cx| {
@@ -381,7 +381,7 @@ impl LineView {
         });
         // 备注输入框：单行（Enter 保存、Esc 关、改动即回显）。
         let note_editor = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::shell::i18n::t(lang, "note_placeholder"))
+            InputState::new(window, cx).placeholder(ui_kit::i18n::t(lang, "note_placeholder"))
         });
         let note_sub = cx.subscribe_in(&note_editor, window, |this, _state, event, _window, cx| {
             match event {
@@ -549,7 +549,7 @@ impl LineView {
         Self {
             frames: Default::default(),
             sync_badges: multi::SyncBadges::current(cx),
-            palette: crate::shell::theme::palette_with_accent(
+            palette: ui_kit::theme::palette_with_accent(
                 theme,
                 &app_state::read(cx).settings.accent,
             ),
@@ -943,7 +943,7 @@ impl LineView {
 
     /// 执行一条菜单动作；执行完统一收起菜单（删除除外，卡片已经没了）。
     fn run_menu_action(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
-        let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
+        let lang = ui_kit::i18n::resolve(&app_state::read(cx).settings.lang);
         let Some(id) = self.menu.map(|menu| menu.id) else {
             return;
         };
@@ -992,7 +992,7 @@ impl LineView {
                     entry.note = None;
                 }
                 self.refresh_search(cx);
-                self.cat_toast = Some((crate::shell::i18n::t(lang, "note_deleted").to_string(), Instant::now()));
+                self.cat_toast = Some((ui_kit::i18n::t(lang, "note_deleted").to_string(), Instant::now()));
                 cx.spawn(async move |this, cx| {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(1200))
@@ -1383,7 +1383,7 @@ fn rope_element(rope_color: Rgba) -> impl IntoElement {
 
 /// 晾衣绳文字整体缩放（百分比）。
 static TEXT_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
-use crate::shell::theme::rs;
+use ui_kit::theme::rs;
 
 /// 按当前字号百分比缩放一个像素值。
 pub(crate) fn fs(value: f32) -> gpui_kit::Pixels {

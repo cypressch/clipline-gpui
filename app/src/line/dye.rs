@@ -1,8 +1,8 @@
 //! 染色样卡：连续 HSV 取色，或输入不透明的 CSS 色值。
 use super::*;
 use super::category::{color_of, hsv_rgb};
-use crate::shell::i18n::{Lang, t};
-use crate::theme::with_alpha;
+use ui_kit::i18n::{Lang, t};
+use ui_kit::theme::with_alpha;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum DyeArea { Hue, Mix }

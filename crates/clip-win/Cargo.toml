@@ -17,5 +17,5 @@ sha2.workspace = true
 tempfile.workspace = true
 ureq.workspace = true
 url.workspace = true
-windows.workspace = true
+windows = { workspace = true, features = ["Win32_Globalization"] }
 windows-core.workspace = true

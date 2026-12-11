@@ -1,12 +1,12 @@
-use crate::shell::theme::rs;
+use ui_kit::theme::rs;
 use gpui_kit::*;
 
-use crate::shell::app_state;
+use ui_kit::app_state;
 use clip_win::autostart;
-use crate::shell::i18n::{self, Lang};
+use ui_kit::i18n::{self, Lang};
 use crate::shell::settings::SettingsView;
-use crate::shell::settings::widgets::{rope_slider, row_desc, segmented, switch};
-use crate::shell::theme::Palette;
+use ui_kit::widgets::{rope_slider, row_desc, segmented, switch};
+use ui_kit::theme::Palette;
 use clip_store::settings::Settings;
 
 impl SettingsView {

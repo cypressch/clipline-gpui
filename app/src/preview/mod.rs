@@ -20,9 +20,9 @@ use clip_win::PanEvent;
 
 use crate::line::peekimg;
 use crate::line::fs;
-use crate::shell::theme::rs;
-use crate::shell::app_state;
-use crate::shell::theme::Palette;
+use ui_kit::theme::rs;
+use ui_kit::app_state;
+use ui_kit::theme::Palette;
 
 /// 当前开着的预览窗口句柄（0 = 没开）。给 Esc 链与「点外面收绳子」的豁免用。
 static PREVIEW_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -225,7 +225,7 @@ pub fn hint_opacity(elapsed: f32) -> f32 {
 
 /// 预览卡视图。
 pub struct PreviewCard {
-    frames: crate::motion::FrameClock,
+    frames: ui_kit::motion::FrameClock,
     /// 图片文件。
     path: PathBuf,
     /// 名字（含扩展名）。
@@ -407,13 +407,13 @@ impl PreviewCard {
     }
 
     /// 面板里「缩放」这一行显示的文字；适应那一档额外注明，免得和像素尺寸打架。
-    fn zoom_label(&self, lang: crate::shell::i18n::Lang) -> String {
+    fn zoom_label(&self, lang: ui_kit::i18n::Lang) -> String {
         let percent = self.real_percent().round() as i32;
         if (self.zoom - 1.0).abs() < f32::EPSILON {
             format!(
                 "{}%（{}）",
                 percent,
-                crate::shell::i18n::t(lang, "fit_window")
+                ui_kit::i18n::t(lang, "fit_window")
             )
         } else {
             format!("{percent}%")
@@ -440,7 +440,7 @@ impl PreviewCard {
         // 缩放会被测试与实机核对，所以留一行日志（每次一格，量很小）。
         println!(
             "PREVIEW 缩放（{source}）→ {}（{}%）",
-            self.zoom_label(crate::shell::i18n::resolve(&app_state::read(cx).settings.lang)),
+            self.zoom_label(ui_kit::i18n::resolve(&app_state::read(cx).settings.lang)),
             self.real_percent().round() as i32
         );
         cx.notify();
@@ -467,11 +467,11 @@ impl PreviewCard {
     /// 左上角信息面板：名称在最上面，其余六行跟在后面；「缩放」行带 − / + 两个按钮。
     fn info_panel(
         &mut self,
-        lang: crate::shell::i18n::Lang,
+        lang: ui_kit::i18n::Lang,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let label = |key: &'static str| crate::shell::i18n::t(lang, key).to_string();
+        let label = |key: &'static str| ui_kit::i18n::t(lang, key).to_string();
         let source = self.source.clone().unwrap_or_else(|| "—".to_string());
         let size = if self.image_size.0 > 0 {
             format!(
@@ -773,11 +773,11 @@ impl PreviewCard {
 
 impl Render for PreviewCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = crate::shell::theme::palette_with_accent(
-            crate::shell::theme::ThemeId::from_key(&app_state::read(cx).settings.theme),
+        let palette = ui_kit::theme::palette_with_accent(
+            ui_kit::theme::ThemeId::from_key(&app_state::read(cx).settings.theme),
             &app_state::read(cx).settings.accent,
         );
-        let lang = crate::shell::i18n::resolve(&app_state::read(cx).settings.lang);
+        let lang = ui_kit::i18n::resolve(&app_state::read(cx).settings.lang);
         let (card_w, card_h) = self.window_size();
         let (image_w, image_h) = self.image_size();
         let (target_w, target_h) = self.decode_target();
@@ -843,7 +843,7 @@ impl Render for PreviewCard {
                         .bg(rgb(0xF3F0EE))
                         .text_size(fs(13.))
                         .text_color(palette.ink_soft)
-                        .child(crate::shell::i18n::t(lang, "cannot_preview"))
+                        .child(ui_kit::i18n::t(lang, "cannot_preview"))
                         .into_any_element(),
                     None => div()
                         .w(px(image_w))
@@ -925,10 +925,10 @@ impl Render for PreviewCard {
                     .text_color(rgba(PANEL_LABEL_INK))
                     .opacity(hint)
                     .occlude()
-                    .child(crate::shell::i18n::t(lang, "preview_hint")),
+                    .child(ui_kit::i18n::t(lang, "preview_hint")),
             );
             // 淡出结束后回到静态零重绘。
-            self.frames.request(window, cx);
+            self.frames.request(window, cx, crate::motion::window_hz);
         }
         // 大图才露的「用系统看图器打开」：应用内最多 3M 像素，要看 1:1 就走外壳。
         if self.large {
@@ -956,7 +956,7 @@ impl Render for PreviewCard {
                     .hover(|style| style.bg(rgb(0xFFFFFF)).text_color(palette.accent))
                     .occlude()
                     .child(div().text_size(fs(11.)).text_color(palette.accent).child("⧉"))
-                    .child(crate::shell::i18n::t(lang, "open_in_viewer"))
+                    .child(ui_kit::i18n::t(lang, "open_in_viewer"))
                     .on_click(cx.listener(move |_this, _event, _window, _cx| {
                         // 看图器立刻抢前台，用户下一步就是点它：这几下不算「点绳子外面」。
                         clip_win::global_click::keep_open_for(1500);

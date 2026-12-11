@@ -52,12 +52,12 @@ pub(super) enum Range {
 
 impl Range {
     /// 范围文案 key（牌子与时间札共用）。
-    pub(super) fn label(self, lang: crate::shell::i18n::Lang) -> &'static str {
+    pub(super) fn label(self, lang: ui_kit::i18n::Lang) -> &'static str {
         match self {
-            Range::Today => crate::shell::i18n::t(lang, "today"),
-            Range::Recent => crate::shell::i18n::t(lang, "within3"),
-            Range::Week => crate::shell::i18n::t(lang, "within_week"),
-            Range::Older => crate::shell::i18n::t(lang, "older"),
+            Range::Today => ui_kit::i18n::t(lang, "today"),
+            Range::Recent => ui_kit::i18n::t(lang, "within3"),
+            Range::Week => ui_kit::i18n::t(lang, "within_week"),
+            Range::Older => ui_kit::i18n::t(lang, "older"),
         }
     }
 

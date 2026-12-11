@@ -1,7 +1,7 @@
 //! 检查状态归 UI 线程，网络请求、磁盘复制和校验走后台。
 
 use clip_win::update as net;
-use crate::shell::app_state;
+use ui_kit::app_state;
 use gpui_kit::{App, Global};
 use std::{
     sync::{
@@ -87,7 +87,7 @@ fn save(cx: &mut App, change: impl FnOnce(&mut clip_store::settings::Settings)) 
     change(&mut settings);
     match clip_store::settings::save_settings(&settings) {
         Ok(()) => {
-            app_state::install(cx, settings);
+            crate::shell::install_settings(cx, settings);
             true
         }
         Err(err) => {

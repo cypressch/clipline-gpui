@@ -1,15 +1,15 @@
 //! 通知偏好与音效设置；目录扫描不在界面线程执行。
-use crate::shell::theme::rs;
+use ui_kit::theme::rs;
 use crate::notify;
 use crate::notify::sound;
 use crate::notify::sound::Cue;
-use crate::shell::app_state;
-use crate::shell::i18n;
-use crate::shell::i18n::Lang;
+use ui_kit::app_state;
+use ui_kit::i18n;
+use ui_kit::i18n::Lang;
 use crate::shell::settings::SettingsView;
-use crate::shell::settings::widgets::*;
-use crate::shell::theme;
-use crate::shell::theme::Palette;
+use ui_kit::widgets::*;
+use ui_kit::theme;
+use ui_kit::theme::Palette;
 use clip_store::settings::Settings;
 use component::{
     button::{Button, ButtonCustomVariant, ButtonVariants},
@@ -38,7 +38,7 @@ fn save(cx: &mut App, change: impl FnOnce(&mut Settings)) {
             if enabled != next.notify_enabled {
                 notify::set_enabled(next.notify_enabled, cx);
             }
-            app_state::install(cx, next);
+            crate::shell::install_settings(cx, next);
         }
         Err(err) => notify::notice(notify::Class::Error, "nt_settings_error", err),
     }
@@ -157,7 +157,7 @@ impl SettingsView {
                     .when(!current && key != "screen", |cell| cell.border_dashed())
                     .text_size(px(9.5))
                     .bg(if current {
-                        crate::shell::theme::with_alpha(p.accent, 45)
+                        ui_kit::theme::with_alpha(p.accent, 45)
                     } else {
                         p.card
                     })

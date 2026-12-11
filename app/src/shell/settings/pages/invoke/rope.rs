@@ -2,7 +2,7 @@
 
 use gpui_kit::*;
 
-use crate::shell::theme::{self, Palette};
+use ui_kit::theme::{self, Palette};
 
 use super::CAP_TOP;
 

@@ -1,14 +1,8 @@
 //! 纸票与工作区定位；只在入场/退场时请求动画帧。
-use crate::shell::theme::rs;
 use super::Class;
+use crate::line::{fileicon, peekimg};
 use clip_win::win_frame;
-use crate::{
-    line::{fileicon, peekimg},
-    shell::{
-        i18n::{self, Lang},
-        theme::Palette,
-    },
-};
+use ui_kit::{i18n::{self, Lang}, theme::{Palette, rs}};
 use clip_core::model::{ClipItem, Kind};
 use gpui_kit::*;
 use std::{
@@ -252,7 +246,7 @@ impl WorkArea {
 }
 
 pub(super) struct Ticket {
-    frames: crate::motion::FrameClock,
+    frames: ui_kit::motion::FrameClock,
     pub class: Class,
     pub updated: Instant,
     pub closing: bool,
@@ -512,13 +506,13 @@ impl Render for Ticket {
         } else if let Some(start) = self.exit {
             let t = (start.elapsed().as_secs_f32() / 0.140).min(1.);
             if t < 1. {
-                self.frames.request(window, cx);
+                self.frames.request(window, cx, crate::motion::window_hz);
             }
             (-6. * t, 1. - t)
         } else if let Some(start) = self.opened {
             let t = (start.elapsed().as_secs_f32() / 0.120).min(1.);
             if t < 1. {
-                self.frames.request(window, cx);
+                self.frames.request(window, cx, crate::motion::window_hz);
             }
             (-8. * (1. - t).powi(3), 1. - (1. - t).powi(3))
         } else {

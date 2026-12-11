@@ -1,6 +1,6 @@
 //! 置顶区交互与封套，不把封套当成剪贴板记录。
 use super::*;
-use crate::shell::{
+use ui_kit::{
     i18n::{Lang, t},
     theme::Palette,
 };
@@ -186,7 +186,7 @@ pub(super) fn capsule(
         .rounded(rs(12.))
         .bg(palette.card)
         .shadow_sm()
-        .when(pulse > 0., |d| d.shadow(vec![BoxShadow::new(px(0.), px(0.), crate::shell::theme::with_alpha(rgb(AMBER), (pulse * 175.) as u8).into())
+        .when(pulse > 0., |d| d.shadow(vec![BoxShadow::new(px(0.), px(0.), ui_kit::theme::with_alpha(rgb(AMBER), (pulse * 175.) as u8).into())
             .spread_radius(px(2.))]))
         .cursor_pointer()
         .hover(|s| s.bg(rgb(0xFDF3E3)).text_color(rgb(0x8A6118)))
