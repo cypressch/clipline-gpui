@@ -164,7 +164,7 @@ impl LineView {
                     .and_then(|cid| self.categories.iter().find(|cat| cat.id == cid))
                     .map(|cat| {
                         let name: String = cat.name.chars().take(8).collect();
-                        (name, crate::line::category::color_of(cat.color))
+                        (name, crate::category::color_of(cat.color))
                     });
                 let preview_note = item
                     .note
@@ -1139,9 +1139,9 @@ fn preview_grid(
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let cell = open_path.clone();
                         let target = match this.items.iter().find(|item| item.id == card_id) {
-                            Some(item) => crate::preview::Target::of_cell(item, cell),
+                            Some(item) => crate::hooks::preview::Target::of_cell(item, cell),
                             // 卡片已经被删：只剩文件路径也照样能看。
-                            None => crate::preview::Target {
+                            None => crate::hooks::preview::Target {
                                 path: cell,
                                 name: String::new(),
                                 source: None,
@@ -1149,7 +1149,7 @@ fn preview_grid(
                                 paste_count: 0,
                             },
                         };
-                        crate::preview::open(target, cx);
+                        crate::hooks::preview::open(target, cx);
                     }))
                     .child(
                         div()

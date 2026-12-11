@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use gpui_kit::*;
 
-use crate::line::menu;
+use crate::menu;
 use ui_kit::app_state;
 use ui_kit::i18n::{t, Lang};
 use ui_kit::theme::{with_alpha, Palette};
@@ -296,7 +296,7 @@ impl LineView {
         }
         for category in categories {
             let id = category.id;
-            let dot = rgb(crate::line::category::color_of(category.color));
+            let dot = rgb(crate::category::color_of(category.color));
             let selected = current == Some(id);
             let item_id = pick.item;
             list = list.child(
@@ -449,7 +449,7 @@ impl LineView {
         // 入场动效必须自己约帧：面板只在「打开」那一帧画一次的话，opacity 还停在 ≈0，
         // 看着就是一块脏灰 —— 实测抓到过这个（面板一直是 #191919、文字几乎看不见）。
         if t_open < 0.12 {
-            self.frames.request(window, cx, crate::motion::window_hz);
+            self.frames.request(window, cx, crate::hooks::window_hz);
         }
         // 点外面关：同上，挂在全窗容器上（面板自己 occlude，根层收不到点外事件）。
         let wrap = div()

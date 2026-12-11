@@ -10,5 +10,5 @@ pub mod update;
 pub(crate) fn install_settings(cx: &mut gpui_kit::App, settings: clip_store::settings::Settings) {
     let font_scale = settings.font_scale;
     ui_kit::app_state::install(cx, settings);
-    crate::line::set_font_scale(font_scale);
+    ui_rope::set_font_scale(font_scale);
 }

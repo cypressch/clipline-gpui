@@ -1,0 +1,19 @@
+[package]
+name = "ui-rope"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/mod.rs"
+
+[dependencies]
+clip-core = { path = "../clip-core" }
+clip-store = { path = "../clip-store" }
+clip-win = { path = "../clip-win" }
+gpui-kit.workspace = true
+image.workspace = true
+svgtypes.workspace = true
+sync = { path = "../sync" }
+ui-kit = { path = "../ui-kit" }

@@ -103,7 +103,7 @@ impl SettingsView {
                 .rounded(rs(10. * percent as f32 / 100.)).bg(palette.card)
                 .border_1().border_color(palette.rope).p(px(14.))
                 .child(div().absolute().top(px(-12.)).left(relative(0.5)).ml(px(-8.5))
-                    .child(crate::line::clip::peg_element(palette, crate::line::clip::ClipStyle::from_key(&settings.clip_style))))
+                    .child(ui_rope::clip::peg_element(palette, ui_rope::clip::ClipStyle::from_key(&settings.clip_style))))
                 .child(div().mt(px(16.)).text_color(palette.ink)
                     .text_size(px((13. * percent as f32 * settings.font_scale as f32 / 10000.).clamp(10.5, 20.)))
                     .child(if matches!(lang, Lang::Zh) { "纸卡大小预览" } else { "Card size preview" })));

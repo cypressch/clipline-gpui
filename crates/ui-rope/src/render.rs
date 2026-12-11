@@ -115,7 +115,7 @@ impl Render for LineView {
             | self.settle_menu_anim()
             | self.settle_editor_anim();
         if animating {
-            self.frames.request(window, cx, crate::motion::window_hz);
+            self.frames.request(window, cx, crate::hooks::window_hz);
         }
         // 启动后清一次焦点：搜索框默认不聚焦，空格才用来预览。
         if !self.blurred_once {
@@ -130,7 +130,7 @@ impl Render for LineView {
         let width = window.viewport_size().width;
         let palette = self.palette;
         // 夹子款式：设置页切了即时生效（全局状态一变绳子窗口就重绘）。
-        let clip_style = crate::line::clip::ClipStyle::from_key(&app_state::read(cx).settings.clip_style);
+        let clip_style = crate::clip::ClipStyle::from_key(&app_state::read(cx).settings.clip_style);
         // 界面语言（设置页可切换，切换后订阅会触发重绘）。
         let lang = ui_kit::i18n::resolve(&app_state::read(cx).settings.lang);
         // 先应用类型、分类、收藏与搜索，再按同一份结果分段。
@@ -353,8 +353,8 @@ impl Render for LineView {
                     let Some((id, _, at, _, moved)) = this.cat_drag_card else {
                         return;
                     };
-                    if crate::line::category::right_up_action(moved)
-                        == crate::line::category::RightUp::FinishDrag
+                    if crate::category::right_up_action(moved)
+                        == crate::category::RightUp::FinishDrag
                     {
                         this.finish_cat_drag(cx);
                     } else {
@@ -535,7 +535,7 @@ impl Render for LineView {
         if transition.is_some_and(|t| t >= transition_limit) { self.top_transition = None; }
         if flash.is_some_and(|(_, t, _)| t >= if prefs.reduced_motion { 0.42 } else { 0.52 }) { self.top_flash = None; }
         if self.top_flash.is_some() || self.top_transition.is_some() {
-            self.frames.request(window, cx, crate::motion::window_hz);
+            self.frames.request(window, cx, crate::hooks::window_hz);
         }
         // 动画结束后把位移对齐到当前页，避免筛选变化后残留越界。
         if !self.scroll_animating {
@@ -657,7 +657,7 @@ impl Render for LineView {
             // 拖拽中的卡：比悬停再抬一点 + 强调色环 + 光环扩散（行外那圈在拖拽层画）。
             let drag_target = drag_id == Some(item.id);
             if drag_target {
-                y = y - px(crate::line::category::DRAG_LIFT);
+                y = y - px(crate::category::DRAG_LIFT);
             }
             if let Some((drop_id, progress)) = drop_in {
                 if drop_id == item.id {
@@ -746,7 +746,7 @@ impl Render for LineView {
                 cx.spawn(async move |this, cx| {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(
-                            crate::line::category::RIGHT_HOLD_MS as u64,
+                            crate::category::RIGHT_HOLD_MS as u64,
                         ))
                         .await;
                     let _ = this.update(cx, |view, cx| {
@@ -1204,10 +1204,10 @@ impl Render for LineView {
             });
             card_centers.insert(item.id, point(center, y + cs(75.)));
             // 分类标记与备注常驻展示。
-            let note_style = crate::line::category::NoteStyle::from_key(
+            let note_style = crate::category::NoteStyle::from_key(
                 &app_state::read(cx).settings.note_card_style,
             );
-            let card_style = crate::line::category::CardStyle::from_key(
+            let card_style = crate::category::CardStyle::from_key(
                 &app_state::read(cx).settings.category_card_style,
             );
             let category_mark = item
@@ -1215,7 +1215,7 @@ impl Render for LineView {
                 .and_then(|cid| self.categories.iter().find(|cat| cat.id == cid))
                 // 只有纸内的牛皮标签与左上预览按钮共用一处。
                 .filter(|_| !label_in_card || !show_actions)
-                .map(|cat| (card_style, crate::line::category::card_mark(card_style, cat, palette, webdav_available)));
+                .map(|cat| (card_style, crate::category::card_mark(card_style, cat, palette, webdav_available)));
             let note_id = item.id;
             let note_hovered = self.note_hovered == Some(note_id) && window.is_window_hovered();
             let note_count = item.note.as_deref().map_or(0, |note| search::ranges(note, &needle).len());
@@ -1224,7 +1224,7 @@ impl Render for LineView {
                 .note
                 .as_deref()
                 .filter(|body| !body.trim().is_empty())
-                .map(|body| crate::line::note::card_note(note_style, body, palette, &needle, note_hovered, note_index))
+                .map(|body| crate::note::card_note(note_style, body, palette, &needle, note_hovered, note_index))
                 .map(|mark| {
                     // 点便签或票根直接打开备注弹窗。
                     mark.id(ElementId::Name(format!("note-mark-{note_id}").into()))
@@ -1257,7 +1257,7 @@ impl Render for LineView {
                         .into_any_element()
                 });
             // 便签盖在正文上，票根先画以便卡片压住它的上缘。
-            let (note_mark_for_card, note_mark_behind) = if note_style == crate::line::category::NoteStyle::Strip {
+            let (note_mark_for_card, note_mark_behind) = if note_style == crate::category::NoteStyle::Strip {
                 (note_mark, None)
             } else {
                 (None, note_mark)
@@ -1493,7 +1493,7 @@ impl Render for LineView {
         }
         layer = layer.child(self.multi_toolbar(window, width, px(push), lang, palette, cx));
         if moving || sliding_controls {
-            self.frames.request(window, cx, crate::motion::window_hz);
+            self.frames.request(window, cx, crate::hooks::window_hz);
         }
         // 消失边界的阴影：卡片滑到舞台边不是被硬切，而是「滑进影子里」。
         //
@@ -1512,7 +1512,7 @@ impl Render for LineView {
             .map(|start| edge_shade(start.elapsed().as_secs_f32()))
             .unwrap_or(0.0);
         if shade > 0.0 {
-            self.frames.request(window, cx, crate::motion::window_hz);
+            self.frames.request(window, cx, crate::hooks::window_hz);
         }
         let shade_left = linear_gradient(
             90.,
@@ -2022,7 +2022,7 @@ impl Render for LineView {
         }
         // 切换/绳结这些动效还在跑：逐帧预约（跑完自己停，静止零重绘）。
         if switching.is_some() || knot_animating || !self.copied.is_empty() {
-            self.frames.request(window, cx, crate::motion::window_hz);
+            self.frames.request(window, cx, crate::hooks::window_hz);
         }
         // 复制飞回：一个小色块从卡片飞向鼠标位置，再淡出。
         if let Some(fly) = self.fly {
@@ -2047,7 +2047,7 @@ impl Render for LineView {
                         .rounded_br(rs(6.))
                         .opacity(1.0 - progress),
                 );
-                self.frames.request(window, cx, crate::motion::window_hz);
+                self.frames.request(window, cx, crate::hooks::window_hz);
             }
         }
         // 没有内容时给一句提示，避免空窗口看起来像坏了。
@@ -2188,7 +2188,7 @@ impl Render for LineView {
                 }
                 pills = pills.child(
                     pill_box
-                        .child(crate::line::category::pill(
+                        .child(crate::category::pill(
                             format!("cat-pill-{id}"),
                             &category,
                             count,
@@ -2283,7 +2283,7 @@ impl Render for LineView {
         if !self.categories.is_empty() {
             bar_buttons = bar_buttons.child(div().w(px(1.)).h(px(16.)).bg(with_alpha(palette.ink_soft, 60)));
         }
-        bar_buttons = bar_buttons.child(crate::line::category::add_pill(
+        bar_buttons = bar_buttons.child(crate::category::add_pill(
             palette,
             cx.listener(|this, _, window, cx| this.open_cat_manager(window, cx)),
         ));
@@ -2426,9 +2426,9 @@ impl Render for LineView {
                     if !invalid_ids.is_empty() {
                         let before = this.items.clone();
                         let removed = invalid_ids.len();
-                        crate::notify::count(crate::notify::Class::Warning, "nt_invalid", removed);
+                        crate::hooks::notify::count(crate::hooks::notify::Class::Warning, "nt_invalid", removed);
                         clip_win::remove_items(&invalid_ids);
-                        crate::notify::count(crate::notify::Class::Result, "nt_organized", removed);
+                        crate::hooks::notify::count(crate::hooks::notify::Class::Result, "nt_organized", removed);
                         this.items.retain(|item| !invalid_ids.contains(&item.id));
                         // 选中的失效卡片一并从选择集里清掉。
                         this.selected.retain(|id| !invalid_ids.contains(id));
@@ -2521,7 +2521,7 @@ impl Render for LineView {
                 .text_size(fs(12.))
                 // 按钮保持绝对定位，红点以按钮自身为坐标原点。
                 .child("⚙")
-                .children(cx.global::<crate::shell::update::Badge>().0.then(|| {
+                .children(cx.global::<crate::UpdateBadge>().0.then(|| {
                     div()
                         .absolute()
                         .top(px(3.))
@@ -2579,7 +2579,7 @@ impl Render for LineView {
                                 .child(Button::new("toast-undo").label(ui_kit::i18n::t(lang, "undo")).on_click(
                                     cx.listener(move |this, _, _, cx| {
                                         clip_win::replace_items(restore.clone());
-                                        crate::notify::notice(crate::notify::Class::Result, "nt_undo", "");
+                                        crate::hooks::notify::notice(crate::hooks::notify::Class::Result, "nt_undo", "");
                                         this.items = restore.clone();
                                         this.undo_toast = None;
                                         this.selected.clear();
@@ -2623,7 +2623,7 @@ impl Render for LineView {
         if let Some((text, start)) = self.cat_toast.clone() {
             let t = start.elapsed().as_secs_f32();
             if t < 0.12 || (0.9..1.2).contains(&t) {
-                self.frames.request(window, cx, crate::motion::window_hz);
+                self.frames.request(window, cx, crate::hooks::window_hz);
             }
             let alpha = (t / 0.12).clamp(0.0, 1.0) * (1.0 - ((t - 0.9) / 0.3).clamp(0.0, 1.0));
             layer = layer.child(
@@ -2657,7 +2657,7 @@ impl Render for LineView {
                 if let (Some(start), Some(bounds)) =
                     (self.drag_anim, self.card_bounds.get(&drag_card))
                 {
-                    let t = (start.elapsed().as_secs_f32() / crate::line::category::DRAG_ANIM_S)
+                    let t = (start.elapsed().as_secs_f32() / crate::category::DRAG_ANIM_S)
                         .clamp(0.0, 1.0);
                     let grow = 2.0 + 12.0 * t;
                     let alpha = ((1.0 - t) * 150.0) as u8;
@@ -2688,7 +2688,7 @@ impl Render for LineView {
                         .map(|category| category.name.clone())
                 });
                 if self.drag_anim.is_some_and(|t| t.elapsed().as_secs_f32() < super::category::DRAG_ANIM_S) {
-                    self.frames.request(window, cx, crate::motion::window_hz);
+                    self.frames.request(window, cx, crate::hooks::window_hz);
                 } else {
                     self.drag_anim = None;
                 }

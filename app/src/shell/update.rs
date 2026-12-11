@@ -31,8 +31,7 @@ pub struct Updates {
 }
 impl Global for Updates {}
 
-pub struct Badge(pub bool);
-impl Global for Badge {}
+pub(crate) use ui_rope::UpdateBadge as Badge;
 
 fn badge(cx: &mut App, unseen: bool) {
     if cx.global::<Badge>().0 != unseen {

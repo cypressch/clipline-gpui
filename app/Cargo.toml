@@ -7,6 +7,7 @@ license.workspace = true
 description = "ClipLine 的 Rust + GPUI 重构实现"
 
 [dependencies]
+ui-rope = { path = "../crates/ui-rope" }
 ui-kit = { path = "../crates/ui-kit" }
 migrate = { path = "../crates/migrate" }
 clip-win = { path = "../crates/clip-win" }
@@ -15,7 +16,6 @@ clip-store = { path = "../crates/clip-store" }
 clip-core = { path = "../crates/clip-core" }
 serde.workspace = true
 serde_json.workspace = true
-svgtypes.workspace = true
 sha2.workspace = true
 getrandom.workspace = true
 zeroize.workspace = true

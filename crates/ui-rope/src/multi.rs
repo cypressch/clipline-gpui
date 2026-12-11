@@ -1,5 +1,5 @@
 use super::*;
-use crate::shell::settings::{self, SyncTab};
+use crate::hooks::settings::{self, SyncTab};
 use ui_kit::i18n::{Lang, t};
 use clip_store::settings::SyncSettings;
 use ::sync::sync_activity;
@@ -257,7 +257,7 @@ impl LineView {
                 .map(|item| item.id),
         );
         if ids.is_empty() {
-            crate::notify::notice(crate::notify::Class::Result, "merge_need_select", "");
+            crate::hooks::notify::notice(crate::hooks::notify::Class::Result, "merge_need_select", "");
             return;
         }
         match action {
@@ -271,7 +271,7 @@ impl LineView {
             }
             Action::Delete => {
                 clip_win::remove_items(&ids);
-                crate::notify::count(crate::notify::Class::Result, "nt_deleted", ids.len());
+                crate::hooks::notify::count(crate::hooks::notify::Class::Result, "nt_deleted", ids.len());
                 self.items.retain(|item| !self.selected.contains(&item.id));
                 self.selected.clear();
                 self.selection_anchor = None;
@@ -469,7 +469,7 @@ impl LineView {
                 BadgeTone::Idle => rgb(0x989391),
                 BadgeTone::Busy => {
                     let alpha = if breathe {
-                        self.frames.request(window, cx, crate::motion::window_hz);
+                        self.frames.request(window, cx, crate::hooks::window_hz);
                         let seconds = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .unwrap_or_default();

@@ -8,18 +8,20 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::*;
 
-pub(crate) mod cards;
-pub(crate) mod category;
+mod cards;
+mod hooks;
+pub use hooks::{Hooks, NotifyClass, PreviewTarget, SyncTab, UpdateBadge, register_hooks};
+pub mod category;
 mod catpick;
 mod dye;
-pub(crate) mod clip;
-pub(crate) mod fileicon;
+pub mod clip;
+pub mod fileicon;
 mod fold;
 mod jolt;
 mod menu;
-pub(crate) mod note;
+mod note;
 mod overlays;
-pub(crate) mod peekimg;
+pub mod peekimg;
 mod render;
 mod top;
 mod multi;
@@ -40,7 +42,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use ui_kit::app_state;
-use crate::shell::settings;
+use crate::hooks::settings;
 use ui_kit::theme::{Palette, ThemeId};
 use clip_win::timefmt;
 
@@ -294,7 +296,7 @@ impl LineView {
     /// 按主题创建视图。
     pub fn new(theme: ThemeId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // 订阅全局设置：主题变化时刷新调色板。
-        cx.observe_global::<crate::shell::update::Badge>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<crate::UpdateBadge>(|_, cx| cx.notify()).detach();
         let sub = cx.observe_global::<app_state::AppState>(|this, cx| {
             let state = app_state::read(cx);
             this.palette = ui_kit::theme::palette_with_accent(state.theme, &state.settings.accent);
@@ -403,7 +405,7 @@ impl LineView {
                 // 托盘菜单的「设置」不能在托盘线程开 GPUI 窗口，交给界面线程处理。
                 if clip_win::tray::take_action() == Some(clip_win::tray::TrayAction::OpenSettings) {
                     let _ = this.update(cx, |_view, cx| {
-                        crate::shell::settings::open(cx);
+                        crate::hooks::settings::open(cx);
                     });
                 }
                 // Esc：按图层从最上层关闭（预览弹窗 → 编辑浮层 → 多选 → 收起绳子）。
@@ -417,9 +419,9 @@ impl LineView {
                         } else if view.cat_pick.is_some() {
                             // 再下一层是「添加到分类」弹窗。
                             view.close_cat_pick(cx);
-                        } else if crate::preview::is_open() {
+                        } else if crate::hooks::preview::is_open() {
                             // 无边框预览卡是独立窗口，比菜单/纸卡都上：先关它。
-                            crate::preview::close();
+                            crate::hooks::preview::close();
                         } else if view.menu.is_some() {
                             if !view.close_sync_menu(cx) {
                                 view.close_menu(cx);
@@ -625,7 +627,7 @@ impl LineView {
             cat_pick: None,
             cat_pick_bounds: None,
             cat_editing: None,
-            cat_color: crate::line::category::DEFAULT_CATEGORY_COLOR,
+            cat_color: crate::category::DEFAULT_CATEGORY_COLOR,
             cat_name,
             cat_scroll: ScrollHandle::new(),
             dye_input,
@@ -742,7 +744,7 @@ impl LineView {
     /// A·「拨一下绳」：筛选变化后整排抖一次（类型胶囊 / 分类胶囊 / 再点一次取消）。
     ///
     /// 空列表没有可动的对象，直接不播；风动也写横移，起手前必须先把它归零。
-    pub(super) fn start_row_jolt(&mut self, cx: &mut Context<Self>) {
+    fn start_row_jolt(&mut self, cx: &mut Context<Self>) {
         if self.visible_card_count() == 0 {
             return;
         }
@@ -753,21 +755,21 @@ impl LineView {
     }
 
     /// B·「捏一下」：稿纸里保存成功后，只让被改的那张卡抖一下。
-    pub(super) fn start_single_jolt(&mut self, id: u64, cx: &mut Context<Self>) {
+    fn start_single_jolt(&mut self, id: u64, cx: &mut Context<Self>) {
         let reduced = app_state::read(cx).settings.reduced_motion;
         self.jolt.begin_single(id, reduced);
         cx.notify();
     }
 
     /// 反馈动效收尾：返回是否还需要继续画帧（false 时已清零，渲染层不再预约下一帧）。
-    pub(super) fn settle_jolt(&mut self) -> bool {
+    fn settle_jolt(&mut self) -> bool {
         self.jolt.settle()
     }
 
     /// 一条卡片是否通过当前的类型筛选 / 搜索 / 分类筛选（不含日期折叠）。
     ///
     /// 渲染与「空列表不播动效」的判断共用这一个口径，避免两处筛选条件写歪。
-    pub(super) fn card_passes_filters(&self, item: &clip_core::model::ClipItem) -> bool {
+    fn card_passes_filters(&self, item: &clip_core::model::ClipItem) -> bool {
         matches_filter(item, self.filter, self.favorites_only)
             && self.query_matches(item)
             && self
@@ -816,8 +818,8 @@ impl LineView {
         // 图片卡：新窗口，纸卡预览不参与（多图网格点格子也走同一条路）。
         if let Some(item) = self.items.iter().find(|item| item.id == id) {
             if item.kind == clip_core::model::Kind::Image {
-                if let Some(target) = crate::preview::Target::of_item(item) {
-                    crate::preview::open(target, cx);
+                if let Some(target) = crate::hooks::preview::Target::of_item(item) {
+                    crate::hooks::preview::open(target, cx);
                     return;
                 }
             }
@@ -1073,7 +1075,7 @@ impl LineView {
         match result {
             Ok(()) => {
                 // 自写剪贴板会被监听器去重，在成功回写后主动发一次通知。
-                crate::notify::copied(item, None);
+                crate::hooks::notify::copied(item, None);
                 // 粘贴次数：卡片被复制回剪贴板就算一次。
                 self.record_card_copy(&[item.id], cx);
                 let at = Instant::now();
@@ -1183,7 +1185,7 @@ impl LineView {
         }
         // 落库 + 摘要回填都交给 clipboard（内存里不留全文）。
         let Some(updated) = clip_win::update_text(id, &text) else {
-            crate::notify::notice(crate::notify::Class::Error, "save_failed", "");
+            crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "save_failed", "");
             return;
         };
         if let Some(card) = self.items.iter_mut().find(|card| card.id == id) {
@@ -1259,7 +1261,7 @@ impl LineView {
 const EDIT_LIMIT: usize = 20_000;
 
 /// 开合动画的缓动（三次 ease-out）：120ms 这种时长用它跟贝塞尔视觉上分不出来。
-pub(super) fn ease_out(p: f32) -> f32 {
+fn ease_out(p: f32) -> f32 {
     let p = p.clamp(0.0, 1.0);
     1.0 - (1.0 - p).powi(3)
 }
@@ -1303,7 +1305,7 @@ impl LineView {
     ///
     /// 命中集（库里全文扫出来的）到了就按 id 判；还没到就先在摘要与文件名上
     /// 即时过滤一次，别让输入看起来没反应。
-    pub(super) fn query_matches(&self, item: &clip_core::model::ClipItem) -> bool {
+    fn query_matches(&self, item: &clip_core::model::ClipItem) -> bool {
         if self.query.trim().is_empty() {
             return true;
         }
@@ -1386,13 +1388,13 @@ static TEXT_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::
 use ui_kit::theme::rs;
 
 /// 按当前字号百分比缩放一个像素值。
-pub(crate) fn fs(value: f32) -> gpui_kit::Pixels {
+pub fn fs(value: f32) -> gpui_kit::Pixels {
     let scale = TEXT_SCALE.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
     gpui_kit::px(value * scale)
 }
 
 /// 在应用设置时同步字号（钳制到设置允许范围）。
-pub(crate) fn set_font_scale(font_scale: u8) {
+pub fn set_font_scale(font_scale: u8) {
     TEXT_SCALE.store(font_scale.clamp(90, 130) as u32, std::sync::atomic::Ordering::Relaxed);
 }
 

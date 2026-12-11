@@ -3,8 +3,8 @@
 use gpui_kit::*;
 
 use ui_kit::theme::Palette;
-use crate::line::clip::{peg_at, ClipStyle};
-use crate::line::{fs, rs};
+use crate::clip::{peg_at, ClipStyle};
+use crate::{fs, rs};
 use super::scale::cs;
 
 // ── 复制成功的提示（卡片正中的「绳子 + 夹子 + 纸片」）──

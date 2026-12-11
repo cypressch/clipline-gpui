@@ -40,7 +40,7 @@ impl LineView {
         all: bool,
         cx: &mut Context<Self>,
     ) {
-        use crate::notify::{self, Class};
+        use crate::hooks::notify::{self, Class};
         match clip_win::set_topped_many(ids, topped) {
             Some(0) => return,
             Some(n) => {

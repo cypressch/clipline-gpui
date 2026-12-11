@@ -18,8 +18,8 @@ use std::time::Instant;
 use gpui_kit::*;
 use clip_win::PanEvent;
 
-use crate::line::peekimg;
-use crate::line::fs;
+use ui_rope::{PreviewTarget, peekimg};
+use ui_rope::fs;
 use ui_kit::theme::rs;
 use ui_kit::app_state;
 use ui_kit::theme::Palette;
@@ -136,49 +136,6 @@ const HINT_HOLD: f32 = 2.0;
 /// 提示淡出时长。
 const HINT_FADE: f32 = 0.3;
 
-/// 打开预览要的信息：图片路径 + 卡片上那几项元数据。
-pub struct Target {
-    /// 要显示的图片文件（落盘路径或原始文件路径）。
-    pub path: PathBuf,
-    /// 卡片正文里的名字（`item.text`，例如 `xxx.jpg`）；空时回退成文件名。
-    pub name: String,
-    /// 来源应用名。
-    pub source: Option<String>,
-    /// 最近复制时间（Unix 毫秒）。
-    pub ts: i64,
-    /// 粘贴次数。
-    pub paste_count: u64,
-}
-
-impl Target {
-    /// 图片卡（`Kind::Image`）：路径取落盘原图，名字取 `item.text`。
-    pub fn of_item(item: &clip_core::model::ClipItem) -> Option<Self> {
-        let path = item.image_path.clone()?;
-        Some(Self {
-            path,
-            name: item.text.clone(),
-            source: item.source.clone(),
-            ts: item.ts,
-            paste_count: item.paste_count,
-        })
-    }
-
-    /// 多图网格里的某一格：路径是原始文件，名字取文件自己的。
-    pub fn of_cell(item: &clip_core::model::ClipItem, path: PathBuf) -> Self {
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_default();
-        Self {
-            path,
-            name,
-            source: item.source.clone(),
-            ts: item.ts,
-            paste_count: item.paste_count,
-        }
-    }
-}
-
 /// 卡尺寸：图片等比塞进工作区的 78%，**再保证不小于最小卡**。
 ///
 /// 这是全项目唯一允许把「比屏幕小的图」放大的地方：120×80 的截图卡如果不放大，
@@ -267,7 +224,7 @@ pub struct PreviewCard {
 impl PreviewCard {
     /// 按目标信息建视图：只读文件头拿尺寸，不解像素。
     fn new(
-        target: Target,
+        target: PreviewTarget,
         (width, height): (u32, u32),
         base: (f32, f32),
         window: &mut Window,
@@ -984,7 +941,7 @@ impl Render for PreviewCard {
 }
 
 /// 打开无边框预览卡（同一时刻只留一扇：已开着就先关掉）。
-pub fn open(target: Target, cx: &mut App) {
+pub fn open(target: PreviewTarget, cx: &mut App) {
     close();
     // 只读文件头算初始尺寸，窗口一出来就是对的（不在左上角先闪一下再跳）。
     let (width, height) = image::image_dimensions(&target.path).unwrap_or((0, 0));

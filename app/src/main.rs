@@ -11,7 +11,6 @@
 #![windows_subsystem = "windows"]
 
 mod shell;
-mod line;
 mod migrate_view;
 mod notify;
 mod preview;
@@ -66,7 +65,7 @@ fn line_window_options(app: &mut App) -> WindowOptions {
 fn open_transparent_window(options: WindowOptions, theme: theme::ThemeId, cx: &mut App) -> WindowHandle<base::Root> {
     cx.open_window(options, |window, cx| {
         // 先创建内容视图。
-        let view = cx.new(|cx| line::LineView::new(theme, window, cx));
+        let view = cx.new(|cx| ui_rope::LineView::new(theme, window, cx));
         // 再用 base::Root 包一层；实例样式优先于插件默认样式，因此透明生效。
         cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
     })
@@ -99,6 +98,20 @@ fn run_app() {
     let system_lang = if clip_win::locale::system_is_chinese() { Lang::Zh } else { Lang::En };
     i18n::set_system_lang(system_lang);
     storage::register_hooks();
+    ui_rope::register_hooks(ui_rope::Hooks {
+        open_settings: settings::open,
+        open_sync: settings::open_sync,
+        open_sync_pairing: settings::open_sync_pairing,
+        device_glyph: settings::device_glyph,
+        device_icon: settings::device_icon,
+        preview_is_open: preview::is_open,
+        preview_close: preview::close,
+        preview_open: preview::open,
+        notice: |class, label, detail| notify::notice(class.into(), label, detail),
+        count: |class, label, count| notify::count(class.into(), label, count),
+        copied: notify::copied,
+        window_hz: motion::window_hz,
+    });
     clip_win::register_hooks(clip_win::Hooks {
         notice: |class, label, detail| notify::notice(class.into(), label, detail),
         count: |class, label, count| notify::count(class.into(), label, count),

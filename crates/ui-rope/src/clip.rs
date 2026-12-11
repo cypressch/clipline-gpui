@@ -34,7 +34,7 @@ const BRASS_DARK: u32 = 0x8A6C3E;
 
 /// 卡片夹款式：`settings.clip_style` 的五种取值。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum ClipStyle {
+pub enum ClipStyle {
     /// 01 木夹（默认）。
     Wood,
     /// 02 金属长尾夹。
@@ -49,7 +49,7 @@ pub(crate) enum ClipStyle {
 
 impl ClipStyle {
     /// 设置页里的展示顺序（默认值在最前）。
-    pub(crate) const ALL: [ClipStyle; 5] = [
+    pub const ALL: [ClipStyle; 5] = [
         ClipStyle::Wood,
         ClipStyle::Binder,
         ClipStyle::Plastic,
@@ -58,7 +58,7 @@ impl ClipStyle {
     ];
 
     /// 从 settings.json 的字符串解析；未知值（含旧文件没这个键）回落木夹。
-    pub(crate) fn from_key(key: &str) -> Self {
+    pub fn from_key(key: &str) -> Self {
         match key {
             "binder" => ClipStyle::Binder,
             "plastic" => ClipStyle::Plastic,
@@ -69,7 +69,7 @@ impl ClipStyle {
     }
 
     /// 写回 settings.json 的键名。
-    pub(crate) fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             ClipStyle::Wood => "wood",
             ClipStyle::Binder => "binder",
@@ -86,7 +86,7 @@ pub(super) fn luminance(color: Rgba) -> f32 {
 }
 
 /// 两个颜色线性混合：`t`=0 取 `a`，`t`=1 取 `b`（透明度按比例混）。
-pub(crate) fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     let t = t.clamp(0.0, 1.0);
     Rgba {
         r: a.r + (b.r - a.r) * t,
@@ -341,7 +341,7 @@ pub(super) fn peg_placed(palette: Palette, style: ClipStyle, left: f32, keep: f3
 ///
 /// 拆出来是因为预览卡的夹子要挂在遮罩层上：卡片有 22px 内边距，
 /// 挂在卡内会被挤到卡顶里面，看起来就是「少了个夹子」。
-pub(crate) fn peg_element(palette: Palette, style: ClipStyle) -> AnyElement {
+pub fn peg_element(palette: Palette, style: ClipStyle) -> AnyElement {
     let body = match style {
         ClipStyle::Wood => wood(palette),
         ClipStyle::Binder => binder(palette),

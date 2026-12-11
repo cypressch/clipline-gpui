@@ -133,7 +133,7 @@ impl CardStyle {
 
 /// 备注常驻展示：纸底便签 / 卡下票根。
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NoteStyle {
+pub enum NoteStyle {
     /// 纸底一条 22 高便签（默认）。
     Strip,
     /// 卡下票根：塞在纸下沿，上缘被纸压住。
@@ -142,14 +142,14 @@ pub(crate) enum NoteStyle {
 
 impl NoteStyle {
     /// 已下线的款式（含 `ticket`）沿用旧配置读取，但显示为纸底便签。
-    pub(crate) fn from_key(key: &str) -> Self {
+    pub fn from_key(key: &str) -> Self {
         match key {
             "stub" => Self::Stub,
             _ => Self::Strip,
         }
     }
 
-    pub(crate) fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Self::Strip => "strip",
             Self::Stub => "stub",
@@ -765,7 +765,7 @@ impl LineView {    /// 重新读分类与计数（增删改之后调用；量小
     /// 管理面板：按住一行开始拖。按下这一刻还不算拖（位移 >6px 才算），
     /// 所以「点一下选中」和「拖动排序」共用同一块区域。
     pub(crate) fn cat_row_drag_start(&mut self, id: i64, y: f32, window: &Window, cx: &mut Context<Self>) {
-        let period = crate::motion::window_interval(window);
+        let period = crate::hooks::window_interval(window);
         let Some(from) = self.categories.iter().position(|cat| cat.id == id) else {
             return;
         };

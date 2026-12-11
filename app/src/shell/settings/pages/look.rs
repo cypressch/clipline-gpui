@@ -1,7 +1,7 @@
 use ui_kit::theme::rs;
 use gpui_kit::*;
 
-use crate::line::clip::{mix, peg_element, ClipStyle};
+use ui_rope::clip::{mix, peg_element, ClipStyle};
 use ui_kit::app_state;
 use ui_kit::i18n::{self, Lang};
 use crate::shell::settings::SettingsView;
@@ -437,7 +437,7 @@ impl SettingsView {
             palette,
             std::rc::Rc::new(|value, _window, cx| {
                 let updated = app_state::update(cx, |s| s.font_scale = value);
-                crate::line::set_font_scale(updated.font_scale);
+                ui_rope::set_font_scale(updated.font_scale);
                 let _ = clip_store::settings::save_settings(&updated);
             }),
         );
@@ -571,7 +571,7 @@ impl SettingsView {
                 ("strip".into(), i18n::t(lang, "note_style_strip").to_string()),
                 ("stub".into(), i18n::t(lang, "note_style_stub").to_string()),
             ],
-            crate::line::category::NoteStyle::from_key(&settings.note_card_style)
+            ui_rope::category::NoteStyle::from_key(&settings.note_card_style)
                 .key()
                 .into(),
             |value, _window, cx| {

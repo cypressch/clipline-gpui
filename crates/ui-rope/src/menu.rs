@@ -486,7 +486,7 @@ impl LineView {
     }
 
     fn run_sync_choice(&mut self, id: u64, index: usize, cx: &mut Context<Self>) {
-        use crate::shell::settings::{self, SyncTab};
+        use crate::hooks::settings::{self, SyncTab};
         let n = self.sync_targets.len();
         if let Some(peer) = self.sync_targets.get(index) {
             if peer.enabled && Self::lan_menu_available(cx) {
@@ -910,7 +910,7 @@ impl LineView {
             };
             if fade < 1. {
                 at.x = (at.x - px(4. * (1. - fade))).max(px(8.));
-                self.frames.request(window, cx, crate::motion::window_hz);
+                self.frames.request(window, cx, crate::hooks::window_hz);
             }
             self.menu.as_mut().unwrap().sync_bounds = Some(Bounds {
                 origin: at,
@@ -1091,7 +1091,7 @@ impl LineView {
                 };
                 device_rows = device_rows.child(row(
                     index,
-                    crate::shell::settings::device_icon(palette, &peer.name, 20.),
+                    crate::hooks::settings::device_icon(palette, &peer.name, 20.),
                     peer.name.clone(),
                     detail,
                 ));

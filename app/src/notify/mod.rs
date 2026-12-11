@@ -35,6 +35,16 @@ impl From<clip_win::NotifyClass> for Class {
     }
 }
 
+impl From<ui_rope::NotifyClass> for Class {
+    fn from(class: ui_rope::NotifyClass) -> Self {
+        match class {
+            ui_rope::NotifyClass::Result => Self::Result,
+            ui_rope::NotifyClass::Warning => Self::Warning,
+            ui_rope::NotifyClass::Error => Self::Error,
+        }
+    }
+}
+
 struct Event {
     class: Class,
     label: &'static str,

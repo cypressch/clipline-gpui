@@ -108,11 +108,7 @@ impl SyncPage {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SyncTab {
-    Lan,
-    Dav,
-}
+pub(crate) use ui_rope::SyncTab;
 
 #[derive(Clone, Copy)]
 enum Action {

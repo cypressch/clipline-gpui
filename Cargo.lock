@@ -1056,10 +1056,10 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "svgtypes",
  "sync",
  "tempfile",
  "ui-kit",
+ "ui-rope",
  "url",
  "windows 0.62.2",
  "zeroize",
@@ -7661,6 +7661,20 @@ dependencies = [
  "gpui-kit",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ui-rope"
+version = "0.2.0"
+dependencies = [
+ "clip-core",
+ "clip-store",
+ "clip-win",
+ "gpui-kit",
+ "image",
+ "svgtypes",
+ "sync",
+ "ui-kit",
 ]
 
 [[package]]

@@ -41,7 +41,7 @@ const DIR_INK: u32 = 0x8A6136;
 
 /// 十个族：8 类格式 + 文件夹 + 未知。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Family {
+pub enum Family {
     /// 图片。
     Image,
     /// 文档。
@@ -89,7 +89,7 @@ impl Family {
     }
 
     /// 一次判定：目录优先，其次看扩展名。
-    pub(crate) fn of_path(path: &std::path::Path, is_dir: bool) -> Self {
+    pub fn of_path(path: &std::path::Path, is_dir: bool) -> Self {
         if is_dir {
             return Family::Dir;
         }
@@ -450,7 +450,7 @@ pub(crate) fn card_icon(path: &std::path::Path, is_dir: bool) -> AnyElement {
 ///
 /// 稿的 `.fi.sm`：ear 6px、glyph 8×8 @ (6,6)、`fmt` 隐藏。8px 下画细节会糊，
 /// 所以列表版只保留「一眼能分族」的色块 + 折角。
-pub(crate) fn row_icon(family: Family) -> AnyElement {
+pub fn row_icon(family: Family) -> AnyElement {
     if family == Family::Dir {
         return dir_glyph(ROW_ICON_W, ROW_ICON_H, true);
     }
