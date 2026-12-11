@@ -1,20 +1,11 @@
-//! Windows 当前用户绑定的同步秘密文件；仅接受固定名称，不把远端路径用于读写。
+//! 同步秘密文件；仅接受固定名称，不把远端路径用于读写。
 #![allow(dead_code)]
 
 use std::{
     io::{self, Read, Write},
     path::Path,
 };
-use windows::{
-    Win32::{
-        Foundation::{HLOCAL, LocalFree},
-        Security::Cryptography::{
-            CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
-        },
-    },
-    core::PCWSTR,
-};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 const MAX_SECRET: usize = 16 * 1024;
 const MAX_PROTECTED: usize = 64 * 1024;
@@ -39,16 +30,12 @@ impl Slot {
     }
 }
 
-struct Blob(CRYPT_INTEGER_BLOB);
-impl Drop for Blob {
-    fn drop(&mut self) {
-        if !self.0.pbData.is_null() {
-            unsafe {
-                std::slice::from_raw_parts_mut(self.0.pbData, self.0.cbData as usize).zeroize();
-                let _ = LocalFree(Some(HLOCAL(self.0.pbData.cast())));
-            }
-        }
-    }
+type SecretTransform = fn(&[u8], bool) -> io::Result<Zeroizing<Vec<u8>>>;
+static SECRET_TRANSFORM: std::sync::OnceLock<SecretTransform> = std::sync::OnceLock::new();
+
+/// 注册平台凭据加解密，供同步秘密文件读写使用。
+pub fn register_secret_transform(transform: SecretTransform) {
+    let _ = SECRET_TRANSFORM.set(transform);
 }
 
 fn transform(input: &[u8], protect: bool) -> io::Result<Zeroizing<Vec<u8>>> {
@@ -59,46 +46,31 @@ fn transform(input: &[u8], protect: bool) -> io::Result<Zeroizing<Vec<u8>>> {
             "Invalid sync secret size",
         ));
     }
-    let input = CRYPT_INTEGER_BLOB {
-        cbData: input.len() as u32,
-        pbData: input.as_ptr().cast_mut(),
-    };
-    let mut output = Blob(CRYPT_INTEGER_BLOB::default());
-    unsafe {
-        if protect {
-            CryptProtectData(
-                &input,
-                PCWSTR::null(),
-                None,
-                None,
-                None,
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut output.0,
-            )
-        } else {
-            CryptUnprotectData(
-                &input,
-                None,
-                None,
-                None,
-                None,
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut output.0,
-            )
-        }
-        .map_err(io::Error::other)?;
-        let size = output.0.cbData as usize;
-        let max = if protect { MAX_PROTECTED } else { MAX_SECRET };
-        if output.0.pbData.is_null() || !(1..=max).contains(&size) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Invalid DPAPI output size",
-            ));
-        }
-        Ok(Zeroizing::new(
-            std::slice::from_raw_parts(output.0.pbData, size).to_vec(),
-        ))
+    #[cfg(test)]
+    let backend = SECRET_TRANSFORM.get_or_init(|| fixture_transform);
+    #[cfg(not(test))]
+    let backend = SECRET_TRANSFORM.get().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::Unsupported, "Sync secret protection unavailable")
+    })?;
+    backend(input, protect)
+}
+
+// 测试只用合成数据验证存盘流程，平台加解密单独在 app 测试。
+#[cfg(test)]
+fn fixture_transform(input: &[u8], protect: bool) -> io::Result<Zeroizing<Vec<u8>>> {
+    use sha2::{Digest as _, Sha256};
+    if protect {
+        let mut wire = Zeroizing::new(Sha256::digest(input).to_vec());
+        wire.extend(input.iter().map(|byte| !byte));
+        return Ok(wire);
     }
+    if let Some((checksum, data)) = input.split_at_checked(32) {
+        let plain = Zeroizing::new(data.iter().map(|byte| !byte).collect::<Vec<_>>());
+        if !plain.is_empty() && checksum == &Sha256::digest(&*plain)[..] {
+            return Ok(plain);
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid test fixture"))
 }
 
 fn stage(path: &Path, contents: &[u8]) -> io::Result<tempfile::NamedTempFile> {
@@ -140,7 +112,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reloads_windows_protected_secret_and_refuses_corruption() {
+    fn reloads_protected_secret_and_refuses_corruption() {
         let root = tempfile::tempdir().unwrap();
         let data = b"synthetic credential fixture";
         save(root.path(), Slot::Credentials, data).unwrap();

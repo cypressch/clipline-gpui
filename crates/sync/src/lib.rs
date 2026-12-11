@@ -14,6 +14,8 @@ mod sync_secret;
 pub mod sync_settings;
 pub mod sync_worker;
 
+pub use sync_secret::register_secret_transform;
+
 /// 同步测试用显式恢复回调，不启动后台 worker。
 #[cfg(test)]
 fn open_sync_test_db(path: &std::path::Path) -> Result<clip_store::db::Db, impl std::fmt::Debug> {

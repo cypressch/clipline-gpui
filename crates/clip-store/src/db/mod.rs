@@ -10,6 +10,7 @@ pub mod asset;
 pub mod category;
 pub mod item;
 pub mod journal;
+pub mod sync_records;
 pub mod source_app;
 pub mod stats;
 

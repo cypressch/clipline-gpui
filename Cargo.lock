@@ -7114,7 +7114,6 @@ dependencies = [
  "tempfile",
  "ureq",
  "url",
- "windows 0.62.2",
  "x25519-dalek",
  "zeroize",
 ]

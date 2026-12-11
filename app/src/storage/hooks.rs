@@ -4,6 +4,7 @@ use clip_store::hooks::Hooks;
 
 /// 在首次打开数据库前接入平台、同步和剪贴板。
 pub(super) fn register() {
+    ::sync::register_secret_transform(super::sync_dpapi::transform);
     clip_store::hooks::register(Hooks {
         reload_from_disk: Some(crate::clipboard::reload_from_disk),
         remove_items: Some(crate::clipboard::remove_items),

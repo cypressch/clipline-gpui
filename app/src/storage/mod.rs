@@ -1,6 +1,7 @@
 //! 应用端同步接线与平台适配。
 
 mod hooks;
+mod sync_dpapi;
 pub(crate) mod sync_maintenance;
 pub mod timefmt;
 
