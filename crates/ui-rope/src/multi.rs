@@ -174,7 +174,9 @@ impl Render for LanHint {
                         div()
                             .flex_none()
                             .text_color(p.ink_soft)
-                            .child(format!("{status} · {time}")),
+                            .child(t(*lang, "rope.dock.peer_status_time")
+                                .replace("{status}", status)
+                                .replace("{time}", &time)),
                     ),
             );
         }

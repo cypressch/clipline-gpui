@@ -554,11 +554,9 @@ impl LineView {
                                             .text_xs()
                                             .text_color(rgb(0xFFFFFF))
                                             .cursor_pointer()
-                                            .child(format!(
-                                                "{}（{}）",
-                                                ui_kit::i18n::t(lang, "copy_all"),
-                                                ui_kit::i18n::count_pill(lang, count, unit)
-                                            ))
+                                            .child(ui_kit::i18n::t(lang, "rope.card.preview_copy_all_count")
+                                                .replace("{label}", ui_kit::i18n::t(lang, "copy_all"))
+                                                .replace("{count}", &ui_kit::i18n::count_pill(lang, count, unit)))
                                             .on_mouse_down(
                                                 MouseButton::Left,
                                                 cx.listener(|this, _event, _window, _cx| {

@@ -729,5 +729,9 @@
   "rope.dock.page_hit_count_on_page": "⌕ {page_hit_count} on page",
   "rope.dock.removed_removed_invalid_cards": "Removed {removed} invalid cards",
   "rope.dock.drop_to_name": "Drop to \"{name}\"",
-  "rope.dock.drag_onto_a_category": "Drag onto a category"
+  "rope.dock.drag_onto_a_category": "Drag onto a category",
+  "rope.menu.webdav": "WebDAV",
+  "rope.category.page_number": "{page} / {pages}",
+  "rope.card.preview_copy_all_count": "{label}（{count}）",
+  "rope.dock.peer_status_time": "{status} · {time}"
 }

@@ -404,7 +404,9 @@ impl LineView {
                                     .text_size(fs(11.))
                                     .text_color(palette.ink_soft)
                                     // 页码用文字锚定「还有多少」：11 个分类时一眼看出 2 页。
-                                    .child(format!("{} / {}", page + 1, pages)),
+                                    .child(t(lang, "rope.category.page_number")
+                                        .replace("{page}", &(page + 1).to_string())
+                                        .replace("{pages}", &pages.to_string())),
                             ),
                     )
                     .child(next),

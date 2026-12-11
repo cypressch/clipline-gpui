@@ -729,5 +729,9 @@
   "rope.dock.page_hit_count_on_page": "⌕ 本页 {page_hit_count} 处",
   "rope.dock.removed_removed_invalid_cards": "已清理 {removed} 张失效卡片",
   "rope.dock.drop_to_name": "松手归入「{name}」",
-  "rope.dock.drag_onto_a_category": "拖到分类胶囊上"
+  "rope.dock.drag_onto_a_category": "拖到分类胶囊上",
+  "rope.menu.webdav": "WebDAV",
+  "rope.category.page_number": "{page} / {pages}",
+  "rope.card.preview_copy_all_count": "{label}（{count}）",
+  "rope.dock.peer_status_time": "{status} · {time}"
 }

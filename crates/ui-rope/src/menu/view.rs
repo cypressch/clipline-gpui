@@ -811,7 +811,7 @@ impl LineView {
             let dav = row(
                 n,
                 div().child("☁"),
-                "WebDAV".into(),
+                t(lang, "rope.menu.webdav").into(),
                 sync_pill(label, color),
             );
             let dav = if tall {
