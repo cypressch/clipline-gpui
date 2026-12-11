@@ -242,3 +242,63 @@
 2. 连点两次 → 队列合并，云端仍只加一份。
 
 实装结果：`manual_request_waits_for_auto_and_reuses_its_confirmation` 已覆盖「自动轮次进行中投递 → 等锁 → 已在进度内直接复用确认、不连接不重发」，`already_uploaded` 与单槽合并各有用例；**仍未做的是用 DAV 测试桩端到端断言云端对象只写一份**。`check` 0 告警，真实坚果云与真实双机**未验**。
+
+## 11｜S19 手动卡片接收能力字段兼容方案（待拍）
+
+### 11.1 现状与证据
+
+现状以 `b5dfb52` 和工作区为准。已发布旧端以仓内 `v0.2.0` 标签核对。以下为源码核对结果，未用发布二进制联机。
+
+| 位置 | 实际行为 |
+|---|---|
+| `crates/sync/src/sync_lan.rs:29`、`crates/sync/src/sync_lan.rs:35`、`crates/sync/src/sync_lan.rs:277` | `Hello` 含设备 ID `device`（16 字节）、临时公钥 `ephemeral`（32 字节）、随机数 `nonce`（32 字节）。双方先交换 32 字节承诺，再按定长顺序交换这三个字段和 32 字节长期公钥，随后校验承诺、派生会话密钥并交换证明。认证转录首字节固定为 `1`，线上 `Hello` 没有独立的版本或能力字段。定长读取没有跳过未知字段的机制，直接加字节会破坏字段边界或后续帧解析。 |
+| `crates/sync/src/sync_lan_service/pairing.rs:143`、`crates/sync/src/sync_lan_service/pairing.rs:158` | 配对资料是另一个加密 JSON 包，字段为 `name`、`stream`、`port`、`verifier`。`deny_unknown_fields` 使未知键报 `InvalidData`。 |
+| `crates/clip-store/src/db/sync.sql:2`、`crates/sync/src/db/sync/peers.rs:3`、`crates/sync/src/sync_lan_service/peers.rs:6` | `sync_device` 可存设备标识、名称、地址、端口、公钥、范围、方向、启用状态及时间戳等既有信息。表和 `Peer` 均无专用能力字段，状态和时间戳只记录在线与同步情况。 |
+| `crates/sync/src/sync_lan_service/service.rs:239`、`crates/sync/src/sync_lan_service/service.rs:334`、`crates/sync/src/sync_lan_service/transfer.rs:84` | 传输和心跳都交换身份，再核对已固定的公钥。传输还校验同步口令派生的 verifier。现有心跳 `CLH1` 使用加密的四字节 `Ping` 和 `Pong`，监听器遇到未注册标记即结束该连接。 |
+| `crates/sync/src/sync_lan_service/transfer.rs:44`、`crates/sync/src/sync_lan_service/transfer.rs:133`、`crates/sync/src/db/sync/incoming.rs:99` | `transfer_connection` 在发送正文前发 `[3]`，只接受精确的 `[3]` 应答。等待应答时的 `UnexpectedEof`、`ConnectionReset`、`ConnectionAborted` 转为 `Unsupported`。外层 `send_cards` 据此重读卡片，经 `into_legacy` 清去 `content_hash`、`rev`、`source`、`paste_count`，另开连接以 `[2]` 发送。超时、非预期回包和正文解析失败不走这条回退分支。 |
+| `crates/sync/src/db/sync/incoming.rs:83`、`crates/sync/src/sync_lan_service/transfer.rs:293`、`crates/sync/src/sync_lan_service/transfer.rs:302` | `SentCard` 使用 `deny_unknown_fields`，未知键使正文反序列化失败。`[1]` 是接收数据库事务成功后的回执，只确认这一批，发端按整帧精确比较。 |
+| `v0.2.0:app/src/storage/sync_lan.rs:277`、`v0.2.0:app/src/storage/sync_lan_service.rs:244`、`v0.2.0:app/src/storage/sync_lan_service.rs:955`、`v0.2.0:app/src/storage/db/sync/incoming.rs:1009` | `v0.2.0` 已接受 `[2]` 和 `[3]`，也认识现有四个可选卡片字段。该版本的定长握手无法跳过追加字节，`Profile` 与 `SentCard` 都拒绝未知键。验证 `[3]` 被拒后回退 `[2]` 需要模拟只认 `[2]` 的接收端。 |
+| `crates/ui-rope/src/menu/view.rs:72`、`crates/ui-rope/src/menu/view.rs:87`、`crates/ui-rope/src/menu/view.rs:246`、`crates/ui-rope/src/menu/view.rs:820` | `unsupported_peer_reason` 固定传入 `None`。现有灰行、原因文案和键鼠拦截只对 `Some(false)` 生效。 |
+
+### 11.2 A｜握手后交换经认证的能力位（工作量 3）
+
+新增独立的可选心跳标记，暂定 `CLH2`。新标记沿用既有 `Hello`、证明验证和固定公钥校验。新端在校验通过后交换带 `supports_manual_card_receive` 位的加密心跳消息。只有消息校验和整轮交互通过才更新能力。该位表示当前版本能否接收至少一种既有手动卡片包，包含仅支持 `[2]` 的情形。认证后的显式否定表示 `[2]` 和 `[3]` 均不可用。明文标记只用于分派。能力声明由对应接收路径的实际支持情况生成。若存在声明否定的版本，服务端在手动操作分派处同时拒绝 `[2]` 和 `[3]`，自动同步仍可用。
+
+- **改动点。** `crates/sync/src/sync_lan_service/service.rs` 增加可选握手分支、收发校验和回退。`crates/sync/src/sync_lan_service/transfer.rs` 在存在否定版本时复用同一接收能力判据。`crates/sync/src/sync_lan_service/peers.rs` 按已认证设备及当前探测代次保留内存态，并随现有 `Peer` 快照发布。`crates/ui-rope/src/menu/view.rs` 将新鲜证据接入 `unsupported_peer_reason`，`crates/ui-rope/src/menu/view/tests.rs` 覆盖三态和输入。一次探测失效、证据过期、停用、移除或身份变化即回到 `None`。重启后重新探测，不加数据库列。
+- **版本。** 新心跳分支使用独立标记隔离格式。既有 `CLH1`、`CLT1`、`Hello`、认证转录版本和卡片包均保持现状。将新字节直接拼入旧定长握手需要另立协议格式并双栈兼容，不属于此路线。
+- **灰度与回退。** 先在白名单测试设备上只采集能力，再启用灰行。新分支连不上或校验失败时，同一探测周期另开连接走 `CLH1`，能力留空。每个探测周期最多尝试一次新分支，沿用既有在线判定和退避，不为菜单增设轮询。关闭新分支及界面开关后恢复原路径，清除能力快照。手动发送仍保留 `[3]` 到 `[2]` 的兼容回退。
+- **验收。** 沙箱覆盖真假及缺失能力、错误身份、无效帧、旧端回退、证据失效和灰行键鼠行为。双机覆盖双向收发、配对与重连、心跳时延、升级后识别及降级后灰行解除。双机还需确认显式否定时两种手动包确实均无接收路径。
+
+### 11.3 B｜使用现有应答推断（工作量 2）
+
+`[3]` 只证明对端接受扩展子操作。收到正文后的 `[1]` 才能为已验证身份记录一次手动接收成功，且结论只适用于此次收发使用的包。现有回执严格按整帧匹配，附加能力字节会被旧发端拒绝。等待 `[3]` 时断开只能触发当前回退，旧端遇到不识别的操作与网络中断可能产生相同结果。即使旧包尝试也失败，仍无法得出版本不支持。
+
+- **改动点。** `crates/sync/src/sync_lan_service/transfer.rs` 在已认证的手动成功回执处记录扩展包或旧包的成功证据。`crates/sync/src/sync_lan_service/peers.rs` 只维护短期诊断证据。若需进入活动快照，则在 `crates/sync/src/sync_activity.rs` 暴露该证据。界面继续无版本灰行。
+- **灰度与回退。** 先在测试设备上启用证据采集，关闭后清空内存证据。保留原回执、版本、传输和重试逻辑。新增回执字段属于协议扩展，需另行协商，超出此路线。
+- **验收。** 沙箱覆盖 `[3]` 成功但未收到 `[1]`、旧包成功、超时、断线和异常回执。双机核对不同版本的首次发送、旧包回退和断网后的实际送达情况。所有失败样本均维持能力未知。
+
+### 11.4 C｜只记日志与活动（工作量 1）
+
+现有发送仍先尝试扩展包，再按现行判据回退。诊断区分扩展包送达、回退后送达和未确认送达。现有错误分类只保留诊断含义。
+
+- **改动点。** `crates/sync/src/sync_lan_service/transfer.rs` 留下手动发送尝试、回退和接收结果，`crates/sync/src/sync_lan_service/service.rs` 关联队列请求结果，`crates/sync/src/sync_activity.rs` 记录有界的手动活动。活动只记包类型、阶段和结果，不记卡片正文或密钥。
+- **灰度与回退。** 测试环境先打开记录并限制重复失败日志。关闭记录即可恢复现状。协议、版本、设备表和菜单保持现状。
+- **验收。** 沙箱核对扩展成功、回退成功和失败三类记录，断言自动轮次、重试和成功回执行为不变。双机对照发送端日志、活动记录和接收端实际入库，确认回退只提交一次。
+
+### 11.5 兼容矩阵
+
+组合从左到右表示手动卡片发送方向。新端指实现对应路线的版本。旧端以 `v0.2.0` 为基线，仅支持 `[2]` 的行为单列为沙箱模拟场景。
+
+| 路线 | 新↔新 | 新↔旧 | 旧↔新 |
+|---|---|---|---|
+| A | 新握手分支交换双向能力。支持则沿用现有发送。经认证的显式否定使发送侧对应行灰显。 | 新端新分支失败后回到 `CLH1`，能力未知，菜单可正常发送。`v0.2.0` 走 `[3]`，仅认 `[2]` 的接收端沿用旧包回退。 | 旧端走 `CLH1` 和既有手动操作。具备接收能力的新端保留 `[2]`、`[3]` 处理。旧端界面保持原样。 |
+| B | 发送成功后记录本次包型的正向证据，失败仍为未知。菜单无版本灰行。 | `v0.2.0` 按原方式确认，发端记录正向证据。仅认 `[2]` 时以旧包确认作为证据。 | 新端仍回精确的 `[3]` 和 `[1]`，旧端发送及界面行为保持原样。 |
+| C | 新端记录扩展成功、回退成功或失败。菜单保持原样。 | 旧端按原方式收卡，新发端记录实际结果。仅认 `[2]` 时记录回退结果。 | 旧端日志和菜单保持原样，新接收端记录实际接收结果并原样应答。 |
+
+### 11.6 建议与待拍点
+
+**建议先选 C，明确保留版本灰行占位。** 已核对的旧版本 `v0.2.0` 能收两种手动包。B 能记录正向证据，不能可靠判定否定。A 有能力识别真实的否定，但需增加线上分支并完成双机互通验收。存在已确认完全无法收卡的版本且需要发送前提示时，再选择 A。
+
+启用灰行的最小链路是认证后的能力位 → `Peer` 中随探测失效的三态 → `unsupported_peer_reason`。现有原因文案、绘制、键盘跳过和点击拦截可复用。旧端缺位、扩展操作被拒或证据过期都维持未知。队列上限、正文格式、旧包回退和 WebDAV 均沿用现有行为。
+
+待拍项包括是否接受 C 作为当前范围。若选择 A，另行确定支持的最旧版本、允许宣告否定的条件，以及新握手分支和灰行的启用顺序。三条路线均未实现，兼容矩阵中的双机结果待实测。
