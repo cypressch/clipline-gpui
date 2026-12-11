@@ -1,10 +1,17 @@
-use super::*;
 use std::collections::HashSet;
-use windows::Win32::Foundation::GlobalFree;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use clip_core::model::{ClipItem, Kind};
+use clip_store::history::{full_text, store};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
 
+use super::cache::record_copy;
+use super::write::{copy_image, write_paths, write_text};
+
 static SUMMON_TARGET: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
-pub fn remember_target() {
+pub(crate) fn remember_target() {
     SUMMON_TARGET.store(paste_target(), std::sync::atomic::Ordering::Relaxed);
 }
 pub fn summon_target() -> isize {
@@ -15,7 +22,7 @@ fn foreground() -> isize {
     unsafe { GetForegroundWindow().0 as isize }
 }
 
-pub fn paste_target() -> isize {
+pub(crate) fn paste_target() -> isize {
     let target = foreground();
     let hwnd = HWND(target as _);
     if target == 0 {
@@ -70,102 +77,6 @@ fn inject(target: isize) -> bool {
         key(VK_LCONTROL, up),
     ]);
     unsafe { SendInput(&input, std::mem::size_of::<INPUT>() as i32) as usize == input.len() }
-}
-
-struct ClipboardGuard;
-impl Drop for ClipboardGuard {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseClipboard();
-        }
-    }
-}
-struct Block(HGLOBAL);
-impl Drop for Block {
-    fn drop(&mut self) {
-        if !self.0.is_invalid() {
-            unsafe {
-                let _ = GlobalFree(Some(self.0));
-            }
-        }
-    }
-}
-impl Block {
-    fn new(bytes: &[u8]) -> Result<Self, String> {
-        unsafe {
-            let block = Self(GlobalAlloc(GMEM_MOVEABLE, bytes.len()).map_err(|e| e.to_string())?);
-            let ptr = GlobalLock(block.0).cast::<u8>();
-            if ptr.is_null() {
-                return Err("锁定剪贴板内存失败".into());
-            }
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
-            let _ = GlobalUnlock(block.0);
-            Ok(block)
-        }
-    }
-}
-
-pub(super) fn write_formats(formats: &[(u32, &[u8])], signature: String) -> Result<(), String> {
-    let mut blocks = formats
-        .iter()
-        .map(|(_, bytes)| Block::new(bytes))
-        .collect::<Result<Vec<_>, _>>()?;
-    let raw = crate::hotkey::line_hwnd();
-    unsafe {
-        OpenClipboard((raw != 0).then_some(HWND(raw as _))).map_err(|e| e.to_string())?;
-        let _guard = ClipboardGuard;
-        EmptyClipboard().map_err(|e| e.to_string())?;
-        for ((format, _), block) in formats.iter().zip(&mut blocks) {
-            SetClipboardData(*format, Some(HANDLE(block.0.0))).map_err(|e| e.to_string())?;
-            block.0 = HGLOBAL::default();
-        }
-        mark_suppressed(signature);
-    }
-    Ok(())
-}
-
-fn text_bytes(text: &str) -> Vec<u8> {
-    text.encode_utf16()
-        .chain([0])
-        .flat_map(u16::to_le_bytes)
-        .collect()
-}
-
-pub(super) fn write_text(text: &str) -> Result<(), String> {
-    write_formats(
-        &[(CF_UNICODETEXT.0 as u32, &text_bytes(text))],
-        format!("txt:{text}"),
-    )
-}
-
-pub(super) fn write_paths(paths: &[PathBuf], text: Option<&str>) -> Result<(), String> {
-    if paths.is_empty() {
-        return Err("文件列表为空".into());
-    }
-    // DROPFILES: 20 字节头，pFiles=20，fWide=1。
-    let mut drop = vec![0; 20];
-    drop[0] = 20;
-    drop[16] = 1;
-    for path in paths {
-        drop.extend(
-            path.as_os_str()
-                .encode_wide()
-                .chain([0])
-                .flat_map(u16::to_le_bytes),
-        );
-    }
-    drop.extend([0, 0]);
-    let text = text.map(text_bytes);
-    let mut formats = vec![(CF_HDROP.0 as u32, drop.as_slice())];
-    if let Some(text) = &text {
-        formats.push((CF_UNICODETEXT.0 as u32, text.as_slice()));
-    }
-    let signature = paths
-        .iter()
-        .map(|p| p.to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("|");
-    write_formats(&formats, format!("file:{signature}"))
 }
 
 struct Payload {
@@ -311,7 +222,9 @@ fn apply_selection(ids: &[u64], paste: bool, target: isize) {
                 crate::hooks::notify::count(crate::hooks::notify::Class::Copy, label, used.len());
             }
         }
-        Err(err) => crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "save_failed", err),
+        Err(err) => {
+            crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "save_failed", err)
+        }
     }
 }
 
