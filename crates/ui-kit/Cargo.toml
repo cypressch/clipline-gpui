@@ -10,3 +10,7 @@ clip-core = { path = "../clip-core" }
 clip-store = { path = "../clip-store" }
 gpui-kit.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+serde_json.workspace = true

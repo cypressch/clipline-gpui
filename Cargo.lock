@@ -7660,6 +7660,7 @@ dependencies = [
  "clip-store",
  "gpui-kit",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
