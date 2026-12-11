@@ -673,6 +673,8 @@
   "rope.menu.cloud_queued": "Queued",
   "rope.menu.sending": "Sending",
   "rope.menu.uploaded": "Uploaded",
+  "rope.menu.sync.sent": "Sent ✓",
+  "rope.menu.sync.uploaded": "Uploaded ✓",
   "rope.menu.unconfirmed_retry": "Unconfirmed · Retry",
   "rope.menu.send": "Send",
   "rope.menu.cloud": "Cloud",

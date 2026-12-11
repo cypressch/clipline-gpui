@@ -30,7 +30,7 @@ pub static TRANSFER: Mutex<()> = Mutex::new(());
 
 pub(super) enum Transfer {
     Sync { pull_only: bool },
-    Cards(Vec<SentCard>, bool),
+    Cards { cards: Vec<SentCard>, ids: Vec<u64>, extended: bool },
 }
 
 pub fn transfer(uid: &str, pull_only: bool) -> io::Result<()> {
@@ -45,11 +45,11 @@ pub(super) fn send_cards(uid: &str, ids: &[u64]) -> io::Result<()> {
     let cards = db::with(|db| db.cards_to_send(ids))
         .ok_or_else(invalid)?
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Card selection no longer available"))?;
-    match connect_transfer(uid, Transfer::Cards(cards, true)) {
+    match connect_transfer(uid, Transfer::Cards { cards, ids: ids.to_vec(), extended: true }) {
         Err(error) if error.kind() == io::ErrorKind::Unsupported => {
             let legacy = db::with(|db| db.cards_to_send(ids)).ok_or_else(invalid)?.map_err(|_| invalid())?
                 .into_iter().map(SentCard::into_legacy).collect();
-            connect_transfer(uid, Transfer::Cards(legacy, false))
+            connect_transfer(uid, Transfer::Cards { cards: legacy, ids: ids.to_vec(), extended: false })
         }
         result => result,
     }
@@ -128,7 +128,8 @@ pub(super) fn transfer_connection(
         isolated: None,
     };
     match (role, mode) {
-        (Role::Client, Transfer::Cards(cards, extended)) => {
+        (Role::Client, Transfer::Cards { cards, ids, extended }) => {
+            activity.manual_lan(&uid, ids);
             if extended {
                 // 旧接收端严格校验字段；先确认子操作，再发正文，避免失败后重复发送。
                 channel.send(&[3])?;
@@ -282,7 +283,13 @@ impl Lane<'_> {
         if body.len() > CARD_WIRE_LIMIT {
             return Err(invalid());
         }
-        channel.send(&body)?;
+        if let Some(activity) = self.activity {
+            channel.out.send_observed(&mut *channel.wire, &body, |sent, total| {
+                activity.manual_bytes(sent, total);
+            })?;
+        } else {
+            channel.send(&body)?;
+        }
         if channel.receive()?.as_slice() != [1] {
             return Err(invalid());
         }

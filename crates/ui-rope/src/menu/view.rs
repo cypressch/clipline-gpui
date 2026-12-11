@@ -6,26 +6,46 @@ use crate::actions::ease_out;
 use ui_kit::i18n::{Lang, t};
 use ui_kit::theme::with_alpha;
 use gpui_kit::prelude::FluentBuilder;
+use std::time::Duration;
 
 const SUB_W: f32 = 228.0;
 const SUB_ROW_H: f32 = 34.0;
 const SUB_ROW_TALL: f32 = 44.0;
 const SUB_VISIBLE: usize = 8;
+const SUB_PROGRESS_H: f32 = 3.0;
+const SENT_HOLD: Duration = Duration::from_millis(1200);
 
 use ::sync::{
-    sync_activity::{self, ManualDav, Progress, Transport},
+    sync_activity::{self, ManualDav, Transport},
     sync_lan_service::{Peer, Presence},
 };
 
 #[derive(PartialEq, Eq)]
 pub(crate) struct SyncMenuActivity {
     dav: Option<ManualDav>,
-    progress: Option<Progress>,
+    dav_chunks: Option<(u64, u64)>,
     queued: Vec<bool>,
+    lan: Option<(usize, Option<(u64, u64)>)>,
+    sent: Vec<usize>,
 }
 
 fn sync_device_height(count: usize) -> f32 {
     count.clamp(1, SUB_VISIBLE) as f32 * SUB_ROW_H
+}
+
+fn progress_fraction(progress: (u64, u64)) -> f32 {
+    let (done, total) = progress;
+    (done as f32 / total.max(1) as f32).clamp(0., 1.)
+}
+
+fn with_progress(row: Stateful<Div>, progress: Option<(u64, u64)>, color: Rgba) -> Stateful<Div> {
+    row.when_some(progress, |row, progress| {
+        row.h(px(SUB_ROW_TALL)).pb(px(SUB_ROW_TALL - SUB_ROW_H)).child(
+            div().absolute().left(px(12.)).right(px(10.)).bottom(px(5.))
+                .h(px(SUB_PROGRESS_H)).rounded_full().bg(rgb(0xEFE6DB))
+                .child(div().h_full().w(relative(progress_fraction(progress))).rounded_full().bg(color)),
+        )
+    })
 }
 
 fn cycle_sync_choice(choices: &[usize], current: usize, delta: isize) -> usize {
@@ -134,6 +154,8 @@ impl LineView {
             );
         sort_sync_targets(&mut self.sync_targets);
         self.sync_scroll = ScrollHandle::new();
+        self.sync_receipts.clear();
+        self.sync_sent_since = None;
         self.sync_menu_dav_registered = ::sync::sync_worker::registered_for_push();
         let choices = sync_choices(&self.sync_targets, Self::lan_menu_available(cx));
         if let Some(menu) = self.menu.as_mut() {
@@ -146,17 +168,35 @@ impl LineView {
     }
 
     pub(crate) fn refresh_sync_menu(&mut self, cx: &mut Context<Self>) {
-        let Some(menu) = self.menu.filter(|menu| menu.sync_choice.is_some()) else {
+        let Some(menu) = self.menu.filter(|menu| menu.sync_choice.is_some() && menu.closing.is_none()) else {
             return;
         };
         let snapshot = sync_activity::snapshot();
         let ids = self.send_ids(menu.id);
+        let mut sent: Vec<_> = self.sync_receipts.iter()
+            .filter_map(|(&row, receipt)| receipt.get().is_some().then_some(row))
+            .collect();
+        sent.sort_unstable();
+        if !sent.is_empty() && self.sync_sent_since.get_or_insert_with(Instant::now).elapsed() >= SENT_HOLD {
+            self.close_menu(cx);
+            return;
+        }
+        let lan = snapshot.manual_lan.as_ref().filter(|manual| manual.ids == ids)
+            .and_then(|manual| self.sync_targets.iter().position(|peer| peer.uid == manual.uid)
+                .map(|index| (index, manual.bytes)));
+        let dav = snapshot.manual_dav
+            .filter(|(id, _)| *id == menu.id)
+            .map(|(_, state)| state);
+        let dav_chunks = if self.sync_menu_dav_registered && dav == Some(ManualDav::Sending) {
+            snapshot.active_for(Transport::Dav).and_then(|progress| progress.chunks)
+        } else {
+            None
+        };
         let next = SyncMenuActivity {
-            dav: snapshot
-                .manual_dav
-                .filter(|(id, _)| *id == menu.id)
-                .map(|(_, state)| state),
-            progress: snapshot.active_for(Transport::Dav),
+            lan,
+            sent,
+            dav,
+            dav_chunks,
             queued: self
                 .sync_targets
                 .iter()
@@ -186,10 +226,13 @@ impl LineView {
 
     fn run_sync_choice(&mut self, id: u64, index: usize, cx: &mut Context<Self>) {
         use crate::hooks::settings::{self, SyncTab};
+        if self.sync_receipts.get(&index).is_some_and(|receipt| receipt.get().is_some()) {
+            return;
+        }
         let n = self.sync_targets.len();
         if let Some(peer) = self.sync_targets.get(index) {
             if peer.enabled && Self::lan_menu_available(cx) {
-                self.send_to_peer(id, peer.clone(), cx);
+                self.send_to_peer(id, index, peer.clone(), cx);
             } else {
                 // 已断开或局域网通道关着：点了去设置页接上，不留点不动的灰行。
                 self.close_menu(cx);
@@ -198,8 +241,10 @@ impl LineView {
         } else {
             if index == n && self.sync_menu_dav_registered {
                 if app_state::read(cx).settings.sync.webdav_available {
-                    ::sync::sync_worker::queue_card(id);
-                    cx.notify();
+                    if let Some(receipt) = ::sync::sync_worker::queue_card(id) {
+                        self.sync_receipts.insert(index, receipt);
+                        self.refresh_sync_menu(cx);
+                    }
                 }
                 return;
             }
@@ -219,13 +264,14 @@ impl LineView {
         }
     }
 
-    fn send_to_peer(&mut self, id: u64, peer: Peer, cx: &mut Context<Self>) {
+    fn send_to_peer(&mut self, id: u64, index: usize, peer: Peer, cx: &mut Context<Self>) {
         let ids = self.send_ids(id);
         if ids.is_empty() || (self.selected.contains(&id) && ids.len() != self.selected.len()) {
             return;
         }
-        if ::sync::sync_lan_service::queue_cards(&peer.uid, ids) {
-            cx.notify();
+        if let Some(receipt) = ::sync::sync_lan_service::queue_cards(&peer.uid, ids) {
+            self.sync_receipts.insert(index, receipt);
+            self.refresh_sync_menu(cx);
         }
     }
 
@@ -579,20 +625,27 @@ impl LineView {
             let activity = self.sync_menu_activity.as_ref();
             let registered = self.sync_menu_dav_registered;
             let dav_status = activity.and_then(|state| state.dav);
-            let tall = dav_status == Some(ManualDav::Sending);
+            let dav_progress = activity.and_then(|state| state.dav_chunks);
+            let lan = activity.and_then(|state| state.lan);
+            let device_height = sync_device_height(n) + if n <= SUB_VISIBLE && lan.is_some_and(|(_, progress)| progress.is_some()) {
+                SUB_ROW_TALL - SUB_ROW_H
+            } else {
+                0.
+            };
+            let sent = |index| activity.is_some_and(|state| state.sent.contains(&index));
             let h = (12.
                 + 31.
                 + 6.
                 + 44.
                 + DIVIDER_H
                 + 2. * SUB_ROW_H
-                + sync_device_height(n)
+                + device_height
                 + if n == 0 && lan_available {
                     SUB_ROW_H
                 } else {
                     0.
                 }
-                + if tall { SUB_ROW_TALL - SUB_ROW_H } else { 0. })
+                + if dav_progress.is_some() { SUB_ROW_TALL - SUB_ROW_H } else { 0. })
             .min((height.as_f32() - 16.).max(1.));
             let anchor = rows
                 .iter()
@@ -743,7 +796,7 @@ impl LineView {
             }
             let mut device_rows = div()
                 .id("sync-device-list")
-                .h(px(sync_device_height(n)))
+                .h(px(device_height))
                 .flex_shrink_0()
                 .overflow_y_scroll()
                 .track_scroll(&self.sync_scroll);
@@ -758,7 +811,12 @@ impl LineView {
                     Presence::Reconnecting | Presence::Checking => rgb(0xC08A2E),
                     Presence::Offline => rgb(0xC9C3BE),
                 };
-                let detail = if activity.and_then(|state| state.queued.get(index)) == Some(&true) {
+                let transfer = lan.filter(|(target, _)| *target == index);
+                let detail = if transfer.is_some() {
+                    sync_pill(t(lang, "rope.menu.sending"), rgb(0xA06918))
+                } else if sent(index) {
+                    sync_pill(t(lang, "rope.menu.sync.sent"), rgb(0x4A7C59))
+                } else if activity.and_then(|state| state.queued.get(index)) == Some(&true) {
                     sync_pill(ui_kit::i18n::t(lang, "rope.menu.queued"), rgb(0xA06918))
                 } else if !peer.enabled {
                     sync_pill(t(lang, "settings.sync.disconnected"), rgb(0xC9C3BE))
@@ -788,11 +846,10 @@ impl LineView {
                                 }),
                         )
                 };
-                device_rows = device_rows.child(row(
-                    index,
-                    crate::hooks::settings::device_icon(palette, &peer.name, 20.),
-                    peer.name.clone(),
-                    detail,
+                device_rows = device_rows.child(with_progress(
+                    row(index, crate::hooks::settings::device_icon(palette, &peer.name, 20.), peer.name.clone(), detail),
+                    transfer.and_then(|(_, progress)| progress),
+                    rgb(0xA06918),
                 ));
             }
             if n > 0 {
@@ -808,38 +865,12 @@ impl LineView {
                 None if registered => (ui_kit::i18n::t(lang, "rope.menu.send"), rgb(0x4A7C59)),
                 None => (t(lang, "settings.sync.not_registered"), rgb(0x766D68)),
             };
-            let dav = row(
-                n,
-                div().child("☁"),
-                t(lang, "rope.menu.webdav").into(),
-                sync_pill(label, color),
+            let label = if sent(n) { t(lang, "rope.menu.sync.uploaded") } else { label };
+            let dav = with_progress(
+                row(n, div().child("☁"), t(lang, "rope.menu.webdav").into(), sync_pill(label, color)),
+                dav_progress,
+                color,
             );
-            let dav = if tall {
-                let fraction = activity
-                    .and_then(|state| state.progress)
-                    .and_then(|p| p.chunks)
-                    .map_or(0., |(done, total)| done as f32 / total.max(1) as f32)
-                    .clamp(0., 1.);
-                dav.h(px(SUB_ROW_TALL)).child(
-                    div()
-                        .absolute()
-                        .left(px(12.))
-                        .right(px(10.))
-                        .bottom(px(5.))
-                        .h(px(3.))
-                        .rounded_full()
-                        .bg(rgb(0xEFE6DB))
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(fraction))
-                                .rounded_full()
-                                .bg(color),
-                        ),
-                )
-            } else {
-                dav
-            };
             panel = panel
                 .child(title(ui_kit::i18n::t(lang, "rope.menu.cloud"), String::new()))
                 .child(dav)
@@ -883,112 +914,4 @@ fn sync_position(pos: Point<Pixels>, row_y: f32, h: f32, viewport: Size<Pixels>)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Peer, SUB_W, clip::clip_colors, cycle_sync_choice, sort_sync_targets, sync_choices, sync_device_height, sync_position};
-    use gpui_kit::{point, px, size};
-
-    fn peer(name: &str, status: &str, enabled: bool, last_sync: i64) -> Peer {
-        let mut peer = Peer::default();
-        peer.name = name.into();
-        peer.status = status.into();
-        peer.enabled = enabled;
-        peer.last_sync = Some(last_sync);
-        peer
-    }
-
-    #[test]
-    fn disconnected_device_remains_in_menu_but_cannot_send() {
-        let mut peers = [
-            peer("disconnected", "online", false, 1),
-            peer("active", "online", true, 0),
-        ];
-        sort_sync_targets(&mut peers);
-        assert_eq!(peers[1].name, "disconnected");
-        assert_eq!(sync_choices(&peers, true), [0, 2, 3]);
-    }
-
-    #[test]
-    fn sync_menu_sorts_presence_then_most_recently_synced() {
-        let mut peers = [
-            peer("offline", "offline", true, 9),
-            peer("old", "online", true, 1),
-            peer("reconnecting", "reconnecting", true, 9),
-            peer("recent", "online", true, 2),
-        ];
-        sort_sync_targets(&mut peers);
-        assert_eq!(
-            peers.map(|p| p.name),
-            ["recent", "old", "reconnecting", "offline"]
-        );
-    }
-
-    #[test]
-    fn keyboard_wraps_past_disabled_rows_but_can_select_offline() {
-        let peers = [
-            peer("disabled", "offline", false, 1),
-            peer("offline", "offline", true, 0),
-        ];
-        let choices = sync_choices(&peers, true);
-        assert_eq!(cycle_sync_choice(&choices, 3, 1), 1);
-        assert_eq!(cycle_sync_choice(&choices, 1, -1), 3);
-    }
-
-    #[test]
-    fn empty_devices_reserve_a_row_and_offer_pairing_when_enabled() {
-        assert_eq!(sync_device_height(0), 34.);
-        assert_eq!(sync_device_height(21), 8. * 34.);
-        assert_eq!(sync_choices(&[], true), [0, 1, 2]);
-        assert_eq!(sync_choices(&[], false), [0, 1]);
-    }
-
-    #[test]
-    fn sync_panel_uses_its_own_width_when_flipping_left() {
-        let panel = sync_position(
-            point(px(540.), px(20.)),
-            34.,
-            200.,
-            size(px(920.), px(440.)),
-        );
-        assert_eq!(panel.x, px(540. - SUB_W - 4.));
-    }
-
-    #[test]
-    fn sync_panel_clamps_both_axes_in_a_small_window() {
-        let panel = sync_position(point(px(4.), px(86.)), 34., 84., size(px(200.), px(100.)));
-        assert_eq!(panel, point(px(8.), px(8.)));
-    }
-
-    /// 回形针线身跟着主题走：粉主题提亮后是 #E780A3，石墨改用 peg_top 且墨线更深。
-    #[test]
-    fn clip_colors_follow_theme() {
-        let pink = ui_kit::theme::ThemeId::Pink.palette();
-        let (wire, ink) = clip_colors(pink);
-        assert_eq!(
-            (
-                (wire.r * 255.0).round() as u32,
-                (wire.g * 255.0).round() as u32,
-                (wire.b * 255.0).round() as u32
-            ),
-            (0xE7, 0x80, 0xA3)
-        );
-        assert_eq!(
-            (
-                (ink.r * 255.0).round() as u32,
-                (ink.g * 255.0).round() as u32
-            ),
-            (0x2E, 0x2A)
-        );
-        let graphite = ui_kit::theme::ThemeId::Graphite.palette();
-        let (wire, ink) = clip_colors(graphite);
-        // 石墨：线身取 peg_top(#5C616A) 提亮到 #797D85，墨线压深到 #1C1E22。
-        assert_eq!(
-            (
-                (wire.r * 255.0).round() as u32,
-                (wire.g * 255.0).round() as u32,
-                (wire.b * 255.0).round() as u32
-            ),
-            (0x79, 0x7D, 0x85)
-        );
-        assert_eq!((ink.r * 255.0).round() as u32, 0x1C);
-    }
-}
+mod tests;

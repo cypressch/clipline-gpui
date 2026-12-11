@@ -15,7 +15,7 @@ use clip_store::settings::SyncChunkSize;
 use clip_store::db;
 use super::sync_activity::Failure;
 use super::sync_activity::ManualDav;
-use super::sync_activity::Round;
+use super::sync_activity::{Round, SendReceipt};
 use super::sync_activity::Transport;
 use super::sync_activity::is_paused;
 use super::sync_activity::set_dav_badge;
@@ -39,6 +39,7 @@ struct ManualRequest {
     namespace: String,
     retries: usize,
     ready: Instant,
+    receipt: SendReceipt,
 }
 
 fn already_uploaded(through: Option<i64>, after: i64) -> bool {
@@ -54,6 +55,7 @@ fn enqueue(slot: &mut Option<ManualRequest>, id: u64, namespace: String) -> bool
         namespace,
         retries: 0,
         ready: Instant::now(),
+        receipt: SendReceipt::default(),
     });
     true
 }
@@ -66,16 +68,10 @@ pub fn registered_for_push() -> bool {
     })
 }
 
-pub fn queue_card(id: u64) -> bool {
-    let Ok(cfg) = load_config(&clip_store::paths::data_dir()) else {
-        return false;
-    };
-    let Ok(mut worker) = WORKER.lock() else {
-        return false;
-    };
-    let Some(worker) = worker.as_mut().filter(|worker| worker.config.0) else {
-        return false;
-    };
+pub fn queue_card(id: u64) -> Option<SendReceipt> {
+    let cfg = load_config(&clip_store::paths::data_dir()).ok()?;
+    let mut worker = WORKER.lock().ok()?;
+    let worker = worker.as_mut().filter(|worker| worker.config.0)?;
     if enqueue(&mut worker.manual, id, cfg.namespace) {
         set_manual_dav(id, ManualDav::Queued);
         worker.thread.unpark();
@@ -83,7 +79,8 @@ pub fn queue_card(id: u64) -> bool {
     worker
         .manual
         .as_ref()
-        .is_some_and(|request| request.id == id)
+        .filter(|request| request.id == id)
+        .map(|request| request.receipt.clone())
 }
 static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
 const INTERVAL: Duration = Duration::from_secs(60);
@@ -402,6 +399,7 @@ fn finish_manual(request: &ManualRequest, result: Result<bool, &'static str>) {
         return;
     };
     if result == Ok(true) {
+        let _ = request.receipt.set(Instant::now());
         set_manual_dav(request.id, ManualDav::Uploaded);
     } else if result == Err(PAUSED) {
         set_manual_dav(request.id, ManualDav::Queued);

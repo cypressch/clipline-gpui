@@ -3,6 +3,7 @@ use super::pairing::{PAIR_INBOX, PAIR_TAG, address};
 use super::peers::{Peer, Presence, peers, presence_at, publish_peers};
 use super::transfer::{TRANSFER, Transfer, paused, send_cards, transfer, transfer_connection};
 use crate::db::sync::SyncDbExt as _;
+use crate::sync_activity::SendReceipt;
 use crate::sync_lan::{self, Role};
 use clip_store::db;
 use std::{
@@ -20,7 +21,14 @@ pub(super) static HEARTBEAT: Mutex<Option<(bool, thread::Thread)>> = Mutex::new(
 pub(super) static LISTENER: Mutex<Option<(u16, thread::Thread)>> = Mutex::new(None);
 
 static AUTO_SYNC: Mutex<Option<(bool, thread::Thread)>> = Mutex::new(None);
-static CARD_QUEUE: Mutex<Vec<(String, Vec<u64>)>> = Mutex::new(Vec::new());
+#[derive(Clone)]
+struct QueuedCards {
+    uid: String,
+    ids: Vec<u64>,
+    receipt: SendReceipt,
+}
+
+static CARD_QUEUE: Mutex<Vec<QueuedCards>> = Mutex::new(Vec::new());
 
 pub fn wake(enabled: bool, port: u16, auto: bool) {
     update_listener(enabled, port);
@@ -89,19 +97,23 @@ pub(super) fn sync_paired(
     }
 }
 
-pub fn queue_cards(uid: &str, ids: Vec<u64>) -> bool {
-    let worker = AUTO_SYNC.lock().unwrap().as_ref().map(|(_, worker)| worker.clone());
-    let Some(worker) = worker else { return false };
+pub fn queue_cards(uid: &str, ids: Vec<u64>) -> Option<SendReceipt> {
+    let worker = AUTO_SYNC.lock().unwrap().as_ref().map(|(_, worker)| worker.clone())?;
     let mut queue = CARD_QUEUE.lock().unwrap();
-    if queue.iter().any(|(target, cards)| target == uid && *cards == ids) { return true; }
-    if queue.len() >= 16 { return false; }
-    queue.push((uid.to_owned(), ids));
+    if let Some(pending) = queue.iter().find(|entry| entry.uid == uid && entry.ids == ids) {
+        return Some(pending.receipt.clone());
+    }
+    if queue.len() >= 16 {
+        return None;
+    }
+    let receipt = SendReceipt::default();
+    queue.push(QueuedCards { uid: uid.to_owned(), ids, receipt: receipt.clone() });
     worker.unpark();
-    true
+    Some(receipt)
 }
 
 pub fn cards_queued(uid: &str, ids: &[u64]) -> bool {
-    CARD_QUEUE.lock().unwrap().iter().any(|(target, cards)| target == uid && cards == ids)
+    CARD_QUEUE.lock().unwrap().iter().any(|entry| entry.uid == uid && entry.ids == ids)
 }
 
 fn send_queued_cards() {
@@ -109,17 +121,22 @@ fn send_queued_cards() {
     let pending = CARD_QUEUE.lock().unwrap().clone();
     if pending.is_empty() { return; }
     let Some(peers) = peers() else { return };
-    for (uid, ids) in pending {
+    for QueuedCards { uid, ids, receipt } in pending {
         let peer = peers.iter().find(|peer| peer.uid == uid && peer.enabled);
-        let finished = match peer {
-            Some(peer) if peer.presence() == Presence::Online => match send_cards(&uid, &ids) {
-                Ok(()) => true,
-                Err(err) => err.kind() == io::ErrorKind::InvalidInput,
-            },
-            Some(_) => false,
-            None => true,
+        let result = match peer {
+            Some(peer) if peer.presence() == Presence::Online => send_cards(&uid, &ids),
+            Some(_) => continue,
+            None => Err(invalid()),
         };
-        if finished { CARD_QUEUE.lock().unwrap().retain(|entry| entry != &(uid.clone(), ids.clone())); }
+        if result.is_ok() || result.as_ref().is_err_and(|err| err.kind() == io::ErrorKind::InvalidInput)
+            || peer.is_none()
+        {
+            let mut queue = CARD_QUEUE.lock().unwrap();
+            if result.is_ok() {
+                let _ = receipt.set(Instant::now());
+            }
+            queue.retain(|entry| entry.uid != uid || entry.ids != ids);
+        }
     }
 }
 

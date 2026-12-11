@@ -79,6 +79,15 @@ pub enum ManualDav {
     Failed,
 }
 
+pub type SendReceipt = std::sync::Arc<std::sync::OnceLock<std::time::Instant>>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManualLan {
+    pub uid: String,
+    pub ids: Vec<u64>,
+    pub bytes: Option<(u64, u64)>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub active: [Option<Progress>; 2],
@@ -87,6 +96,8 @@ pub struct Snapshot {
     pub received_revision: u64,
     pub dav_badge: Option<DavBadge>,
     pub manual_dav: Option<(u64, ManualDav)>,
+    // 只有主动发送卡片的 LAN 轮次有目标和选中卡片，普通同步不占菜单进度。
+    pub manual_lan: Option<ManualLan>,
     pub lan_peers: Option<std::sync::Arc<[super::sync_lan_service::Peer]>>,
 }
 
@@ -97,6 +108,7 @@ static ACTIVITY: Mutex<Snapshot> = Mutex::new(Snapshot {
     received_revision: 0,
     dav_badge: None,
     manual_dav: None,
+    manual_lan: None,
     lan_peers: None,
 });
 
@@ -160,6 +172,9 @@ impl Snapshot {
         let Some(progress) = self.active[transport.slot()].take() else {
             return;
         };
+        if transport == Transport::Lan {
+            self.manual_lan = None;
+        }
         // 空轮次只记录首次成功或失败后的恢复，避免例行轮询挤掉历史。
         if outcome == Outcome::Complete
             && progress.sent == 0
@@ -195,6 +210,20 @@ impl Round {
             chunks: None,
         });
         Self(transport, AtomicBool::new(false))
+    }
+
+    pub fn manual_lan(&self, uid: &str, ids: Vec<u64>) {
+        ACTIVITY.lock().unwrap().manual_lan = Some(ManualLan {
+            uid: uid.to_owned(),
+            ids,
+            bytes: None,
+        });
+    }
+
+    pub fn manual_bytes(&self, sent: u64, total: u64) {
+        if let Some(manual) = &mut ACTIVITY.lock().unwrap().manual_lan {
+            manual.bytes = Some((sent, total));
+        }
     }
 
     // 只在开始新一批前检查，不打断已开始的提交和确认。

@@ -132,6 +132,8 @@ pub struct LineView {
     sync_targets: Vec<::sync::sync_lan_service::Peer>,
     sync_scroll: ScrollHandle,
     sync_menu_activity: Option<menu::SyncMenuActivity>,
+    sync_receipts: HashMap<usize, ::sync::sync_activity::SendReceipt>,
+    sync_sent_since: Option<Instant>,
     sync_menu_dav_registered: bool,
     /// 正在编辑的卡片 id（双击文字卡进入）。
     editing: Option<u64>,
@@ -602,6 +604,8 @@ impl LineView {
             sync_targets: Vec::new(),
             sync_scroll: ScrollHandle::new(),
             sync_menu_activity: None,
+            sync_receipts: HashMap::new(),
+            sync_sent_since: None,
             sync_menu_dav_registered: false,
             editing: None,
             editor,

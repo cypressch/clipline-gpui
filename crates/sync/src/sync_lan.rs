@@ -367,7 +367,16 @@ impl FrameCodec {
         (codec(out), codec(input))
     }
 
-    pub fn send(&mut self, mut wire: impl Write, bytes: &[u8]) -> std::io::Result<()> {
+    pub fn send(&mut self, wire: impl Write, bytes: &[u8]) -> io::Result<()> {
+        self.send_observed(wire, bytes, |_, _| {})
+    }
+
+    pub(super) fn send_observed(
+        &mut self,
+        mut wire: impl Write,
+        bytes: &[u8],
+        mut progress: impl FnMut(u64, u64),
+    ) -> io::Result<()> {
         if bytes.len() > MAX_FRAME - FRAME_OVERHEAD {
             return Err(invalid_frame());
         }
@@ -390,7 +399,25 @@ impl FrameCodec {
             .map_err(|_| invalid_frame())?;
         wire.write_all(&header)?;
         wire.write_all(&nonce)?;
-        wire.write_all(&sealed)?;
+        // 同一个加密帧，按实际已写字节更新进度，不改帧与分块格式。
+        let total = sealed.len() as u64;
+        progress(0, total);
+        let mut written = 0;
+        let mut reported = 0;
+        while written < sealed.len() {
+            match wire.write(&sealed[written..]) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => {
+                    written += n;
+                    if written == sealed.len() || written - reported >= 64 * 1024 {
+                        progress(written as u64, total);
+                        reported = written;
+                    }
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err),
+            }
+        }
         self.sequence = next;
         Ok(())
     }
@@ -528,6 +555,31 @@ mod tests {
             matches!(pending.authenticate(&mut client, "654320"), Err(err) if err.kind() == io::ErrorKind::PermissionDenied)
         );
         server.join().unwrap();
+    }
+
+    #[test]
+    fn observed_frame_reports_short_writes_and_still_decodes() {
+        struct ShortWriter(Vec<u8>);
+        impl Write for ShortWriter {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.write(&bytes[..bytes.len().min(32 * 1024)])
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let keys = Zeroizing::new([4; 64]);
+        let (mut tx, _) = FrameCodec::pair(&keys, Role::Client);
+        let (_, mut rx) = FrameCodec::pair(&keys, Role::Server);
+        let mut wire = ShortWriter(Vec::new());
+        let plaintext = vec![9; 160 * 1024];
+        let mut progress = Vec::new();
+        tx.send_observed(&mut wire, &plaintext, |done, total| progress.push((done, total)))
+            .unwrap();
+        let total = (plaintext.len() + 16) as u64;
+        assert_eq!(progress, [(0, total), (65536, total), (131072, total), (total, total)]);
+        assert_eq!(&*rx.receive(&wire.0[..]).unwrap(), &plaintext);
     }
 
     #[test]

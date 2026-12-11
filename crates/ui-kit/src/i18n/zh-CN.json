@@ -673,6 +673,8 @@
   "rope.menu.cloud_queued": "排队中",
   "rope.menu.sending": "正在传",
   "rope.menu.uploaded": "已上传",
+  "rope.menu.sync.sent": "已发送 ✓",
+  "rope.menu.sync.uploaded": "已上传 ✓",
   "rope.menu.unconfirmed_retry": "未确认 · 重试",
   "rope.menu.send": "发送",
   "rope.menu.cloud": "云端",
