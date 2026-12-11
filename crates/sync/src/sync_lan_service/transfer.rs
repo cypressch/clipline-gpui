@@ -1,0 +1,705 @@
+use super::{IO_TIMEOUT, LAN_SALT, database, hex, invalid, prepare};
+use super::pairing::address;
+use super::peers::publish_peers;
+use super::service::LISTENER;
+use crate::db::sync::SyncDbExt as _;
+use crate::db::sync::incoming::IncomingDbExt as _;
+use crate::sync_crypto::Keys;
+use crate::sync_lan::{self, FrameCodec, Role};
+use clip_store::db;
+use std::{io::{self, Read, Write}, net::TcpStream, sync::Mutex};
+use zeroize::Zeroizing;
+
+use clip_store::settings::SyncChunkSize;
+use crate::db::sync::incoming::CARD_SEND_BYTES;
+use crate::db::sync::incoming::SentCard;
+use crate::db::sync::incoming::file_objects;
+use crate::db::sync::incoming::image_object;
+use crate::sync_activity::Phase;
+use crate::sync_activity::Round;
+use crate::sync_activity::Transport;
+use crate::sync_activity::is_paused;
+use crate::sync_batch::Batch;
+use crate::sync_batch::wire_limit;
+use crate::sync_files::FileObject;
+use crate::sync_object::ImageObject;
+use crate::sync_object::ObjectStore;
+use std::{collections::BTreeSet, path::Path};
+
+pub static TRANSFER: Mutex<()> = Mutex::new(());
+
+pub(super) enum Transfer {
+    Sync { pull_only: bool },
+    Cards(Vec<SentCard>, bool),
+}
+
+pub fn transfer(uid: &str, pull_only: bool) -> io::Result<()> {
+    connect_transfer(uid, Transfer::Sync { pull_only })
+}
+
+pub fn paused() -> bool {
+    is_paused(Transport::Lan)
+}
+
+pub(super) fn send_cards(uid: &str, ids: &[u64]) -> io::Result<()> {
+    let cards = db::with(|db| db.cards_to_send(ids))
+        .ok_or_else(invalid)?
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Card selection no longer available"))?;
+    match connect_transfer(uid, Transfer::Cards(cards, true)) {
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+            let legacy = db::with(|db| db.cards_to_send(ids)).ok_or_else(invalid)?.map_err(|_| invalid())?
+                .into_iter().map(SentCard::into_legacy).collect();
+            connect_transfer(uid, Transfer::Cards(legacy, false))
+        }
+        result => result,
+    }
+}
+
+fn connect_transfer(uid: &str, mode: Transfer) -> io::Result<()> {
+    let _guard = TRANSFER
+        .try_lock()
+        .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "LAN transfer busy"))?;
+    check_paused(is_paused(Transport::Lan))?;
+    if LISTENER.lock().unwrap().is_none() {
+        return Err(invalid());
+    }
+    let (_, _, _, addr, _) = database(|db| db.lan_trust(uid))?;
+    let addr = address(&addr, 0).ok_or_else(invalid)?;
+    let mut wire = TcpStream::connect_timeout(&addr.into(), IO_TIMEOUT)?;
+    prepare(&wire)?;
+    wire.write_all(b"CLT1")?;
+    transfer_connection(&mut wire, Role::Client, Some(uid), mode)
+}
+
+fn check_paused(paused: bool) -> io::Result<()> {
+    if paused {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "LAN sync paused",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn transfer_connection(
+    wire: &mut TcpStream,
+    role: Role,
+    expected: Option<&str>,
+    mode: Transfer,
+) -> io::Result<()> {
+    check_paused(is_paused(Transport::Lan))?;
+    let activity = Round::begin(Transport::Lan);
+    let root = clip_store::paths::data_dir();
+    let identity = sync_lan::load_identity(&root)?;
+    let session = sync_lan::exchange_pairing(wire, role, &identity)?;
+    let (uid, key) = session.identity();
+    let uid = hex(&uid);
+    if expected.is_some_and(|want| want != uid) {
+        return Err(invalid());
+    }
+    let (target, pinned, remote, _, _) = database(|db| db.lan_trust(&uid))?;
+    if pinned != hex(&key) {
+        return Err(invalid());
+    }
+    check_paused(activity.stop_requested())?;
+    let (out, input) = session.into_verified_session();
+    let password = crate::sync_secret::load(&root, crate::sync_secret::Slot::LanPassphrase)?;
+    let keys = Keys::derive(
+        std::str::from_utf8(&password).map_err(io::Error::other)?,
+        LAN_SALT,
+    )
+    .map_err(|_| invalid())?;
+    drop(password);
+    database(crate::db::sync::prepare_sync_journal)?;
+    let local = database(|db| db.local_sync_stream())?;
+    let mut channel = Channel { wire, out, input };
+    let verifier = keys.verifier();
+    channel.send(&verifier)?;
+    if channel.receive()?.as_slice() != verifier {
+        return Err(invalid());
+    }
+    let round = Lane {
+        root: &root,
+        keys: &keys,
+        target,
+        uid: &uid,
+        activity: Some(&activity),
+        #[cfg(test)]
+        isolated: None,
+    };
+    match (role, mode) {
+        (Role::Client, Transfer::Cards(cards, extended)) => {
+            if extended {
+                // 旧接收端严格校验字段；先确认子操作，再发正文，避免失败后重复发送。
+                channel.send(&[3])?;
+                match channel.receive() {
+                    Ok(reply) if reply.as_slice() == [3] => {}
+                    Err(error) if matches!(error.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted) => {
+                        return Err(io::Error::new(io::ErrorKind::Unsupported, "Legacy LAN card receiver"));
+                    }
+                    Ok(_) => return Err(invalid()),
+                    Err(error) => return Err(error),
+                }
+            } else {
+                channel.send(&[2])?;
+            }
+            round.send_cards(&mut channel, &cards)?;
+        }
+        (Role::Client, Transfer::Sync { pull_only }) => {
+            channel.send(&[u8::from(!pull_only)])?;
+            if !pull_only {
+                round.push(&mut channel, &local)?;
+            }
+            round.pull(&mut channel, &remote)?;
+        }
+        (Role::Server, _) => match channel.receive()?.as_slice() {
+            [2] => round.receive_cards(&mut channel)?,
+            [3] => {
+                channel.send(&[3])?;
+                round.receive_cards(&mut channel)?;
+            }
+            [1] => {
+                round.pull(&mut channel, &remote)?;
+                round.push(&mut channel, &local)?;
+            }
+            [0] => round.push(&mut channel, &local)?,
+            _ => return Err(invalid()),
+        },
+    }
+    database(|db| db.finish_lan_round(target))?;
+    publish_peers();
+    activity.complete();
+    Ok(())
+}
+
+const SIZE: SyncChunkSize = SyncChunkSize::Mb8;
+const PIECE: usize = 256 * 1024;
+const CARD_WIRE_LIMIT: usize = 3 * CARD_SEND_BYTES;
+// 一次显式操作逐批确认，最多处理 32 批，避免单条连接无限占用监听器。
+const ROUNDS: usize = 32;
+
+struct Channel<'a> {
+    wire: &'a mut TcpStream,
+    out: FrameCodec,
+    input: FrameCodec,
+}
+impl Channel<'_> {
+    fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.out.send(&mut *self.wire, bytes)
+    }
+    fn receive(&mut self) -> io::Result<Zeroizing<Vec<u8>>> {
+        self.input.receive(&mut *self.wire)
+    }
+    fn send_bytes(&mut self, mut source: impl Read, mut len: u64) -> io::Result<()> {
+        let mut buf = Zeroizing::new(vec![0; PIECE]);
+        while len > 0 {
+            let n = len.min(PIECE as u64) as usize;
+            source.read_exact(&mut buf[..n])?;
+            self.send(&buf[..n])?;
+            len -= n as u64;
+        }
+        Ok(())
+    }
+}
+struct Pieces<'a, 'b> {
+    channel: &'a mut Channel<'b>,
+    remaining: u64,
+    buf: Zeroizing<Vec<u8>>,
+    pos: usize,
+}
+impl Read for Pieces<'_, '_> {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        if output.is_empty() {
+            return Ok(0);
+        }
+        if self.pos == self.buf.len() {
+            if self.remaining == 0 {
+                return Ok(0);
+            }
+            self.buf = self.channel.receive()?;
+            if self.buf.len() != self.remaining.min(PIECE as u64) as usize {
+                return Err(invalid());
+            }
+            self.remaining -= self.buf.len() as u64;
+            self.pos = 0;
+        }
+        let n = output.len().min(self.buf.len() - self.pos);
+        output[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+fn objects(batch: &Batch) -> io::Result<(BTreeSet<ImageObject>, BTreeSet<FileObject>)> {
+    let mut images = BTreeSet::new();
+    let mut files = BTreeSet::new();
+    for change in batch.changes() {
+        images.extend(image_object(change).map_err(|_| invalid())?);
+        files.extend(file_objects(change).map_err(|_| invalid())?);
+    }
+    Ok((images, files))
+}
+
+struct Lane<'a> {
+    root: &'a Path,
+    keys: &'a Keys,
+    target: i64,
+    uid: &'a str,
+    activity: Option<&'a Round>,
+    #[cfg(test)]
+    isolated: Option<&'a Mutex<db::Db>>,
+}
+impl Lane<'_> {
+    fn db<T, E>(&self, f: impl FnOnce(&mut db::Db) -> Result<T, E>) -> io::Result<T> {
+        #[cfg(test)]
+        if let Some(db) = self.isolated {
+            return f(&mut db.lock().unwrap()).map_err(|_| invalid());
+        }
+        db::with(f).ok_or_else(invalid)?.map_err(|_| invalid())
+    }
+    fn live(&self) -> io::Result<()> {
+        #[cfg(test)]
+        let isolated = self.isolated.is_some();
+        #[cfg(not(test))]
+        let isolated = false;
+        if (!isolated && LISTENER.lock().unwrap().is_none())
+            || self.db(|db| db.lan_trust(self.uid))?.0 != self.target
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+    fn begin_batch(&self) -> io::Result<()> {
+        check_paused(self.activity.is_some_and(Round::stop_requested))?;
+        self.live()
+    }
+
+    pub(super) fn send_cards(&self, channel: &mut Channel, cards: &[SentCard]) -> io::Result<()> {
+        self.begin_batch()?;
+        if let Some(activity) = self.activity {
+            activity.phase(Phase::Push);
+        }
+        let body = Zeroizing::new(serde_json::to_vec(cards).map_err(io::Error::other)?);
+        if body.len() > CARD_WIRE_LIMIT {
+            return Err(invalid());
+        }
+        channel.send(&body)?;
+        if channel.receive()?.as_slice() != [1] {
+            return Err(invalid());
+        }
+        if let Some(activity) = self.activity {
+            activity.committed(Phase::Push);
+        }
+        Ok(())
+    }
+
+    fn receive_cards(&self, channel: &mut Channel) -> io::Result<()> {
+        self.begin_batch()?;
+        if let Some(activity) = self.activity {
+            activity.phase(Phase::Pull);
+        }
+        let body = channel.receive()?;
+        if body.len() > CARD_WIRE_LIMIT {
+            return Err(invalid());
+        }
+        let cards = serde_json::from_slice(&body).map_err(io::Error::other)?;
+        self.live()?;
+        let inserted = self.db(|db| db.receive_sent_cards(self.uid, cards))?;
+        if let Some(activity) = self.activity {
+            activity.committed(Phase::Pull);
+            if inserted > 0 {
+                clip_store::hooks::reload_from_disk();
+            }
+        }
+        channel.send(&[1])
+    }
+
+    fn push(&self, channel: &mut Channel, device: &str) -> io::Result<()> {
+        if let Some(activity) = self.activity {
+            activity.phase(Phase::Push);
+        }
+        let mut sent = self.db(|db| db.lan_trust(self.uid))?.4;
+        for _ in 0..ROUNDS {
+            self.begin_batch()?;
+            let cursor = channel.receive()?;
+            check_paused(self.activity.is_some_and(Round::stop_requested))?;
+            let after = i64::from_be_bytes(cursor.as_slice().try_into().map_err(|_| invalid())?);
+            if after < sent || (after > sent && !self.db(|db| db.valid_lan_cursor(after))?) {
+                return Err(invalid());
+            }
+            let batch = self.db(|db| Batch::read_outgoing(db, after, SIZE))?;
+            let Some(batch) = batch else {
+                channel.send(&0u32.to_be_bytes())?;
+                return Ok(());
+            };
+            let batch = batch.supported_prefix().map_err(|_| invalid())?;
+            let (images, _) = objects(&batch)?;
+            let sealed = batch.seal(self.keys, device, SIZE).map_err(|_| invalid())?;
+            channel.send(&(sealed.len() as u32).to_be_bytes())?;
+            channel.send_bytes(sealed.as_slice(), sealed.len() as u64)?;
+            for image in images {
+                self.live()?;
+                match channel.receive()?.as_slice() {
+                    [0] => {}
+                    [1] if crate::sync_crypto::fits_object(image.bytes, SIZE) => {
+                        let file = image.open_source(self.root).map_err(|_| invalid())?;
+                        channel.send_bytes(file, image.bytes)?;
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
+            if channel.receive()?.as_slice() != batch.cursor().to_be_bytes() {
+                return Err(invalid());
+            }
+            self.live()?;
+            if !self.db(|db| db.confirm_sync_push(self.target, batch.cursor()))? {
+                return Err(invalid());
+            }
+            sent = batch.cursor();
+            if let Some(activity) = self.activity {
+                activity.committed(Phase::Push);
+            }
+        }
+        Ok(())
+    }
+    fn pull(&self, channel: &mut Channel, device: &str) -> io::Result<()> {
+        if let Some(activity) = self.activity {
+            activity.phase(Phase::Pull);
+        }
+        for _ in 0..ROUNDS {
+            self.begin_batch()?;
+            let after = self.db(|db| db.sync_pull_cursor(self.target, device))?;
+            channel.send(&after.to_be_bytes())?;
+            let size = channel.receive()?;
+            let len =
+                u32::from_be_bytes(size.as_slice().try_into().map_err(|_| invalid())?) as usize;
+            if len == 0 {
+                return Ok(());
+            }
+            if len > wire_limit(SIZE) {
+                return Err(invalid());
+            }
+            let mut bytes = Zeroizing::new(vec![0; len]);
+            Pieces {
+                channel,
+                remaining: len as u64,
+                buf: Zeroizing::default(),
+                pos: 0,
+            }
+            .read_exact(&mut bytes)?;
+            let batch =
+                Batch::open(self.keys, device, after, SIZE, &bytes).map_err(|_| invalid())?;
+            let end = batch.cursor();
+            let batch = batch.supported_prefix().map_err(|_| invalid())?;
+            if end != batch.cursor() {
+                return Err(invalid());
+            }
+            drop(bytes);
+            let (images, files) = objects(&batch)?;
+            for img in &images {
+                use std::io::Seek;
+                let path = self.root.join(img.relative_path());
+                img.reuse_local(self.root);
+                self.receive_object(channel, &path, img.bytes, &img.sha)?;
+                let mut file = std::fs::File::open(path)?;
+                img.verify_format(&mut file).map_err(|_| invalid())?;
+                file.rewind()?;
+                img.verify(file).map_err(|_| invalid())?;
+            }
+            // 旧发送端仍为每个文件等一个应答，0 表示接收端无需其字节。
+            for _ in files {
+                channel.send(&[0])?;
+            }
+            self.live()?;
+            let applied = self
+                .db(|db| db.apply_sync_batch_with_images(self.target, device, &batch, &images))?;
+            if let Some(activity) = self.activity {
+                activity.committed(Phase::Pull);
+            }
+            #[cfg(test)]
+            let isolated = self.isolated.is_some();
+            #[cfg(not(test))]
+            let isolated = false;
+            if !isolated && (applied.changed > 0 || applied.conflicts > 0) {
+                clip_store::hooks::reload_from_disk();
+            }
+            channel.send(&batch.cursor().to_be_bytes())?;
+        }
+        Ok(())
+    }
+    fn receive_object(
+        &self,
+        channel: &mut Channel,
+        path: &Path,
+        len: u64,
+        sha: &[u8; 32],
+    ) -> io::Result<()> {
+        self.live()?;
+        let missing = !path.is_file();
+        channel.send(&[u8::from(missing)])?;
+        if !missing {
+            return Ok(());
+        }
+        if !crate::sync_crypto::fits_object(len, SIZE) {
+            return Err(invalid());
+        }
+        let store = ObjectStore::new(self.root, self.keys, SIZE);
+        let reader = Pieces {
+            channel,
+            remaining: len,
+            buf: Zeroizing::default(),
+            pos: 0,
+        };
+        store.stage(reader, len, sha).map_err(|_| invalid())?;
+        std::fs::create_dir_all(path.parent().ok_or_else(invalid)?)?;
+        if !path.is_file() {
+            store.restore(path, len, sha).map_err(|_| invalid())?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{net::{Ipv4Addr, TcpListener}, thread};
+
+    #[test]
+    fn selected_card_transfer_does_not_advance_cursors_or_resend_unselected_cards() {
+        let temp = tempfile::tempdir().unwrap();
+        let a_root = temp.path().join("a");
+        let b_root = temp.path().join("b");
+        let mut a = crate::open_sync_test_db(&a_root.join("data.db")).unwrap();
+        let mut b = crate::open_sync_test_db(&b_root.join("data.db")).unwrap();
+        let a_stream = a.local_sync_stream().unwrap();
+        let b_stream = b.local_sync_stream().unwrap();
+        a.register_lan_peer("B", "B", "127.0.0.1:1", "b-key", &b_stream)
+            .unwrap();
+        b.register_lan_peer("A", "A", "127.0.0.1:1", "a-key", &a_stream)
+            .unwrap();
+        let source = rusqlite::Connection::open(a_root.join("data.db")).unwrap();
+        let full = "全文".repeat(200);
+        for (id, kind, text) in [
+            (1, 0, full.as_str()),
+            (2, 0, "不发送"),
+            (3, 4, "附件"),
+            (4, 2, "#010203"),
+        ] {
+            source.execute("INSERT INTO item(id,uid,kind,ts,updated_at,text) VALUES(?1, 'src-' || ?1, ?2, 1, 1, ?3)", rusqlite::params![id, kind, text]).unwrap();
+        }
+        a.start_sync_journal().unwrap();
+        b.start_sync_journal().unwrap();
+        assert!(a.cards_to_send(&[1, 3]).is_err());
+        assert!(a.cards_to_send(&[1, 999]).is_err());
+        let cards = a.cards_to_send(&[1, 4]).unwrap();
+        let target_a = a.lan_trust("B").unwrap().0;
+        let target_b = b.lan_trust("A").unwrap().0;
+        let a = Mutex::new(a);
+        let b = Mutex::new(b);
+        let keys = Keys::expand(&[25; 32]).unwrap();
+        let a_lane = Lane {
+            root: &a_root,
+            keys: &keys,
+            target: target_a,
+            uid: "B",
+            activity: None,
+            isolated: Some(&a),
+        };
+        let b_lane = Lane {
+            root: &b_root,
+            keys: &keys,
+            target: target_b,
+            uid: "A",
+            activity: None,
+            isolated: Some(&b),
+        };
+        let run = || {
+            thread::scope(|scope| {
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                let mut local = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+                let (mut remote, _) = listener.accept().unwrap();
+                prepare(&local).unwrap();
+                prepare(&remote).unwrap();
+                let session_keys = Zeroizing::new([137; 64]);
+                let (out, input) = FrameCodec::pair(&session_keys, Role::Server);
+                let lane = &b_lane;
+                let receiver = scope.spawn(move || {
+                    lane.receive_cards(&mut Channel {
+                        wire: &mut remote,
+                        out,
+                        input,
+                    })
+                });
+                let (out, input) = FrameCodec::pair(&session_keys, Role::Client);
+                a_lane
+                    .send_cards(
+                        &mut Channel {
+                            wire: &mut local,
+                            out,
+                            input,
+                        },
+                        &cards,
+                    )
+                    .unwrap();
+                receiver.join().unwrap().unwrap();
+            })
+        };
+        run();
+        let imported = rusqlite::Connection::open(b_root.join("data.db")).unwrap();
+        let id: i64 = imported
+            .query_row("SELECT id FROM item WHERE text = ?1", [&full], |r| r.get(0))
+            .unwrap();
+        b.lock()
+            .unwrap()
+            .update_text(id as u64, "接收后编辑")
+            .unwrap();
+        run();
+        let mut q = imported
+            .prepare("SELECT text FROM item WHERE deleted_at IS NULL ORDER BY id")
+            .unwrap();
+        let texts: Vec<String> = q
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(texts, ["接收后编辑", "#010203"]);
+        assert_eq!(a.lock().unwrap().lan_trust("B").unwrap().4, 0);
+        assert_eq!(
+            b.lock()
+                .unwrap()
+                .sync_pull_cursor(target_b, &a_stream)
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn tcp_round_trip_commits_and_resumes_with_isolated_databases() {
+        let temp = tempfile::tempdir().unwrap();
+        let a_root = temp.path().join("a");
+        let b_root = temp.path().join("b");
+        let open = |root: &Path| crate::open_sync_test_db(&root.join("data.db")).unwrap();
+        let mut a = open(&a_root);
+        let mut b = open(&b_root);
+        let a_stream = a.local_sync_stream().unwrap();
+        let b_stream = b.local_sync_stream().unwrap();
+        a.register_lan_peer("B", "B", "127.0.0.1:1", "b-key", &b_stream)
+            .unwrap();
+        b.register_lan_peer("A", "A", "127.0.0.1:1", "a-key", &a_stream)
+            .unwrap();
+        assert!(
+            b.register_lan_peer("A", "A", "127.0.0.1:1", "wrong-key", &a_stream)
+                .is_err()
+        );
+        let target_a = a.lan_trust("B").unwrap().0;
+        let target_b = b.lan_trust("A").unwrap().0;
+        use sha2::{Digest, Sha256};
+        let png = b"\x89PNG\r\n\x1a\nfixture";
+        let sha = format!("{:x}", Sha256::digest(png));
+        let image = ImageObject::new(&sha, png.len() as u64, "image/png").unwrap();
+        for (root, text) in [(&a_root, "first"), (&b_root, "other")] {
+            let source = root.join(format!("data/images/{}/{sha}.png", &sha[..2]));
+            std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+            std::fs::write(&source, png).unwrap();
+            let fixture = rusqlite::Connection::open(root.join("data.db")).unwrap();
+            fixture
+                .execute(
+                    "INSERT INTO item(uid,kind,ts,updated_at,text) VALUES(?1,0,1,1,?1)",
+                    [text],
+                )
+                .unwrap();
+            let picture = format!("{text}-picture");
+            let uid = format!("{text}-asset");
+            fixture.execute("INSERT INTO asset(uid,sha256,kind,rel_path,mime,width,bytes,ref_count,created_at,updated_at) VALUES(?1,?2,1,?3,'image/png',1,?4,1,1,1)", rusqlite::params![uid, sha, source.strip_prefix(root).unwrap().to_str().unwrap(), png.len() as i64]).unwrap();
+            fixture
+                .execute(
+                    "INSERT INTO item(uid,kind,ts,updated_at) VALUES(?1,3,1,1)",
+                    [&picture],
+                )
+                .unwrap();
+            fixture
+                .execute(
+                    "INSERT INTO item_image(item_uid,image_uid,updated_at) VALUES(?1,?2,1)",
+                    [&picture, &uid],
+                )
+                .unwrap();
+        }
+        a.start_sync_journal().unwrap();
+        b.start_sync_journal().unwrap();
+        let a = Mutex::new(a);
+        let b = Mutex::new(b);
+        let keys = Keys::expand(&[25; 32]).unwrap();
+        let a_lane = Lane {
+            root: &a_root,
+            keys: &keys,
+            target: target_a,
+            uid: "B",
+            activity: None,
+            isolated: Some(&a),
+        };
+        let b_lane = Lane {
+            root: &b_root,
+            keys: &keys,
+            target: target_b,
+            uid: "A",
+            activity: None,
+            isolated: Some(&b),
+        };
+        let run = || {
+            thread::scope(|scope| {
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                let mut local = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+                let (mut remote, _) = listener.accept().unwrap();
+                prepare(&local).unwrap();
+                prepare(&remote).unwrap();
+                let session_keys = Zeroizing::new([137; 64]);
+                let (out, input) = FrameCodec::pair(&session_keys, Role::Server);
+                let a_stream = &a_stream;
+                let b_stream = &b_stream;
+                let b_lane = &b_lane;
+                let join = scope.spawn(move || {
+                    let mut channel = Channel {
+                        wire: &mut remote,
+                        out,
+                        input,
+                    };
+                    b_lane.pull(&mut channel, a_stream)?;
+                    b_lane.push(&mut channel, b_stream)
+                });
+                let (out, input) = FrameCodec::pair(&session_keys, Role::Client);
+                let mut channel = Channel {
+                    wire: &mut local,
+                    out,
+                    input,
+                };
+                a_lane.push(&mut channel, a_stream).unwrap();
+                a_lane.pull(&mut channel, b_stream).unwrap();
+                join.join().unwrap().unwrap();
+            })
+        };
+        run();
+        assert_eq!(b.lock().unwrap().count_items(), 3);
+        assert_eq!(a.lock().unwrap().count_items(), 3);
+        for (root, original) in [(&a_root, "first-picture"), (&b_root, "other-picture")] {
+            let conn = rusqlite::Connection::open(root.join("data.db")).unwrap();
+            let picture = conn
+                .prepare("SELECT item_uid FROM item_image")
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            assert_eq!(picture, [original]);
+            assert_eq!(
+                std::fs::read(root.join(image.relative_path())).unwrap(),
+                png
+            );
+        }
+        assert!(a.lock().unwrap().lan_trust("B").unwrap().4 > 0);
+        run();
+        assert_eq!(b.lock().unwrap().count_items(), 3);
+        assert_eq!(a.lock().unwrap().count_items(), 3);
+        assert_eq!(a.lock().unwrap().pending_sync_conflicts().unwrap(), 0);
+        b.lock().unwrap().set_lan_peer_enabled("A", false).unwrap();
+        assert!(b_lane.live().is_err());
+    }
+}
