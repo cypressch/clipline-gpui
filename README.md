@@ -208,6 +208,7 @@ scripts\release.bat                :: 构建 release，输出到 dist\
 - `dist/`、`target/`、设计稿目录里的临时截图、`scripts/ps1/` 都不入库。
 - 构建产物是纯缓存：空间紧张时 `cargo clean` 直接清空 target，下次构建重新编译（依赖源码仍在 `CARGO_HOME`，不用联网）。要更小的调试构建，可在根 `Cargo.toml` 把 `[profile.dev] debug` 改成 `false`。
 - 架构与分层规范见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)，改代码前先读；技术验证结论见 [`docs/SPIKE.md`](docs/SPIKE.md)。
+- 发布说明与模块拆分的强制约定见 [`docs/RULES.md`](docs/RULES.md)，每条都带可执行检查命令；发版与新增依赖前先过一遗。
 - 工作区已拆为 10 个库和 1 个二进制包。现行目录与依赖见[架构说明](docs/ARCHITECTURE.md)，阶段结果与验收限制见[模块拆分实施记录](docs/MODULE_SPLIT.md)。
 - 文档分工：可行性论证在 [`docs/FEASIBILITY.md`](docs/FEASIBILITY.md)；每个功能怎么落地 / 踩过什么坑在 [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md)（索引，正文按日期拆在 [`docs/implementation/`](docs/implementation/)，编号 16.x 不变）；还没做与未验在 [`docs/BACKLOG.md`](docs/BACKLOG.md)。
 - 方案与设计说明统一放 `docs/`（设计相关的在 [`docs/design/`](docs/design/README.md)）；[`design/`](design/clipline-rope/) 只放 `.html` / `.css` 设计稿本体，**不放 md**。
