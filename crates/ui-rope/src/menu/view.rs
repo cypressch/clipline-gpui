@@ -631,7 +631,7 @@ impl LineView {
                 .occlude()
                 .text_size(fs(13.))
                 .text_color(rgb(0x2E2A2C));
-            let words = |zh, en| if lang == Lang::Zh { zh } else { en };
+
             let title = |text, count: String| {
                 div()
                     .h(px(22.))
@@ -646,10 +646,10 @@ impl LineView {
             };
             if let Some(item) = self.items.iter().find(|item| item.id == menu.id) {
                 let (kind, excerpt) = match item.kind {
-                    clip_core::model::Kind::Image => (words("图片", "Image"), words("图片", "Image")),
-                    clip_core::model::Kind::File => (words("文件", "File"), item.text.as_str()),
-                    clip_core::model::Kind::Link => (words("链接", "Link"), item.text.as_str()),
-                    _ => (words("文本", "Text"), item.text.as_str()),
+                    clip_core::model::Kind::Image => (ui_kit::i18n::t(lang, "rope.menu.image"), ui_kit::i18n::t(lang, "rope.menu.image")),
+                    clip_core::model::Kind::File => (ui_kit::i18n::t(lang, "rope.menu.file"), item.text.as_str()),
+                    clip_core::model::Kind::Link => (ui_kit::i18n::t(lang, "rope.menu.link"), item.text.as_str()),
+                    _ => (ui_kit::i18n::t(lang, "rope.menu.text"), item.text.as_str()),
                 };
                 let multi = self.selected.contains(&menu.id) && self.selected.len() > 1;
                 let count = if multi {
@@ -658,9 +658,9 @@ impl LineView {
                     item.text.lines().count().max(1)
                 };
                 let unit = if multi {
-                    words(" 张", " cards")
+                    ui_kit::i18n::t(lang, "rope.menu.cards")
                 } else {
-                    words(" 行", " lines")
+                    ui_kit::i18n::t(lang, "rope.menu.lines")
                 };
                 panel = panel.child(
                     div()
@@ -676,7 +676,7 @@ impl LineView {
                         .text_size(fs(11.))
                         .child(sync_pill(
                             if multi {
-                                words("多选", "Selection")
+                                ui_kit::i18n::t(lang, "rope.menu.selection")
                             } else {
                                 kind
                             },
@@ -720,8 +720,8 @@ impl LineView {
                     .when(focused, |el| el.child(div().text_size(fs(10.)).child("↵")))
             };
             panel = panel.child(title(
-                words("本机设备", "Local devices"),
-                format!("{n}{}", words(" 台", "")),
+                ui_kit::i18n::t(lang, "rope.menu.local_devices"),
+                format!("{n}{}", ui_kit::i18n::t(lang, "rope.menu.device_count_suffix")),
             ));
             if n == 0 {
                 panel = panel.child(
@@ -736,7 +736,7 @@ impl LineView {
                     panel = panel.child(row(
                         n + 2,
                         div().child("+"),
-                        words("打开配对窗口", "Open pairing window").into(),
+                        ui_kit::i18n::t(lang, "rope.menu.open_pairing_window").into(),
                         div(),
                     ));
                 }
@@ -759,7 +759,7 @@ impl LineView {
                     Presence::Offline => rgb(0xC9C3BE),
                 };
                 let detail = if activity.and_then(|state| state.queued.get(index)) == Some(&true) {
-                    sync_pill(words("已排队", "Queued"), rgb(0xA06918))
+                    sync_pill(ui_kit::i18n::t(lang, "rope.menu.queued"), rgb(0xA06918))
                 } else if !peer.enabled {
                     sync_pill(t(lang, "sync_row_disconnected"), rgb(0xC9C3BE))
                 } else if matches!(presence, Presence::Reconnecting | Presence::Checking) {
@@ -799,13 +799,13 @@ impl LineView {
                 panel = panel.child(device_rows);
             }
             let (label, color) = match dav_status.filter(|_| registered) {
-                Some(ManualDav::Queued) => (words("排队中", "Queued"), rgb(0xA06918)),
-                Some(ManualDav::Sending) => (words("正在传", "Sending"), rgb(0xA06918)),
-                Some(ManualDav::Uploaded) => (words("已上传", "Uploaded"), rgb(0x4A7C59)),
+                Some(ManualDav::Queued) => (ui_kit::i18n::t(lang, "rope.menu.cloud_queued"), rgb(0xA06918)),
+                Some(ManualDav::Sending) => (ui_kit::i18n::t(lang, "rope.menu.sending"), rgb(0xA06918)),
+                Some(ManualDav::Uploaded) => (ui_kit::i18n::t(lang, "rope.menu.uploaded"), rgb(0x4A7C59)),
                 Some(ManualDav::Failed) => {
-                    (words("未确认 · 重试", "Unconfirmed · Retry"), rgb(0xAA4747))
+                    (ui_kit::i18n::t(lang, "rope.menu.unconfirmed_retry"), rgb(0xAA4747))
                 }
-                None if registered => (words("发送", "Send"), rgb(0x4A7C59)),
+                None if registered => (ui_kit::i18n::t(lang, "rope.menu.send"), rgb(0x4A7C59)),
                 None => (t(lang, "sync_dav_unregistered"), rgb(0x766D68)),
             };
             let dav = row(
@@ -841,7 +841,7 @@ impl LineView {
                 dav
             };
             panel = panel
-                .child(title(words("云端", "Cloud"), String::new()))
+                .child(title(ui_kit::i18n::t(lang, "rope.menu.cloud"), String::new()))
                 .child(dav)
                 .child(div().mx(px(12.)).my(px(5.)).h(px(1.)).bg(rgb(0xE3DDD8)))
                 .child(row(

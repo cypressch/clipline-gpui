@@ -98,7 +98,7 @@ impl Range {
             Range::Today => String::new(),
             Range::Recent => format!("{} → {}", month_day(today - 3), month_day(today - 1)),
             Range::Week => format!("{} → {}", month_day(today - 7), month_day(today - 4)),
-            Range::Older => format!("{} 之前", month_day(today - 8)),
+            Range::Older => ui_kit::i18n::t(ui_kit::i18n::Lang::Zh, "rope.dock.older_than_date").replace("{date}", &month_day(today - 8)),
         }
     }
 }

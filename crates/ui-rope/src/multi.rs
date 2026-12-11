@@ -118,7 +118,7 @@ fn count_text(count: usize) -> String {
     }
 }
 
-fn words(lang: Lang, zh: &'static str, en: &'static str) -> &'static str {
+fn failure_reason_for_language(lang: Lang, zh: &'static str, en: &'static str) -> &'static str {
     match lang {
         Lang::Zh => zh,
         Lang::En => en,
@@ -140,21 +140,18 @@ impl Render for LanHint {
             .py(px(6.))
             .text_color(p.ink)
             .text_size(px(11.))
-            .child(match lang {
-                Lang::Zh => format!("局域网 · {} 台已配对", peers.len()),
-                Lang::En => format!("LAN · {} paired", peers.len()),
-            });
+            .child(ui_kit::i18n::t(*lang, "rope.dock.lan_0_paired").replace("{0}", &peers.len().to_string()));
         for peer in peers.iter().take(5) {
             let online = peer.presence() == Presence::Online;
             let status = if online {
-                words(*lang, "在线", "Online")
+                ui_kit::i18n::t(*lang, "rope.dock.online")
             } else {
-                words(*lang, "离线", "Offline")
+                ui_kit::i18n::t(*lang, "rope.dock.offline")
             };
             let time = peer
                 .last_sync
                 .map(timefmt::day_and_time)
-                .unwrap_or_else(|| words(*lang, "未同步", "Never synced").into());
+                .unwrap_or_else(|| ui_kit::i18n::t(*lang, "rope.dock.never_synced").into());
             tip = tip.child(
                 div()
                     .h(px(30.))
@@ -182,16 +179,9 @@ impl Render for LanHint {
             );
         }
         if let Some(extra) = overflow_count(peers.len(), 5) {
-            tip = tip.child(match lang {
-                Lang::Zh => format!("还有 {extra} 台"),
-                Lang::En => format!("{extra} more"),
-            });
+            tip = tip.child(ui_kit::i18n::t(*lang, "rope.dock.extra_more").replace("{extra}", &extra.to_string()));
         }
-        tip.child(div().pt(px(5.)).text_color(p.ink_soft).child(words(
-            *lang,
-            "点一下打开局域网同步",
-            "Click to open LAN sync",
-        )))
+        tip.child(div().pt(px(5.)).text_color(p.ink_soft).child(ui_kit::i18n::t(*lang, "rope.dock.click_to_open_lan_sync")))
     }
 }
 
@@ -531,7 +521,7 @@ impl LineView {
                             .child(settings::device_glyph(&peer.name)),
                     );
                 }
-                button = button.child(words(lang, "局域网", "LAN")).child(avatars);
+                button = button.child(ui_kit::i18n::t(lang, "rope.dock.lan")).child(avatars);
                 if let Some(extra) = overflow_count(peers.len(), 3) {
                     button = button.child(format!("+{}", count_text(extra)));
                 }
@@ -549,20 +539,17 @@ impl LineView {
         if let Some((tone, chunks, failure)) = self.sync_badges.dav {
             let (mut button, dot) = badge(SyncTab::Dav, "☁", tone);
             if wide {
-                button = button.child(words(lang, "云端", "Cloud"));
+                button = button.child(ui_kit::i18n::t(lang, "rope.dock.cloud"));
             }
             let hint = if let Some((done, total)) = chunks {
-                match lang {
-                    Lang::Zh => format!("第 {done}/{total} 块"),
-                    Lang::En => format!("Chunk {done}/{total}"),
-                }
+                ui_kit::i18n::t(lang, "rope.dock.chunk_done_total").replace("{done}", &done.to_string()).replace("{total}", &total.to_string())
             } else if let Some(failure) = failure {
-                words(lang, failure.reason.0, failure.reason.1).into()
+                failure_reason_for_language(lang, failure.reason.0, failure.reason.1).into()
             } else {
                 match tone {
-                    BadgeTone::Busy => words(lang, "同步中或待重试", "Syncing or retry pending"),
-                    BadgeTone::Online => words(lang, "云端已连接", "Cloud connected"),
-                    BadgeTone::Idle => words(lang, "云端已暂停", "Cloud paused"),
+                    BadgeTone::Busy => ui_kit::i18n::t(lang, "rope.dock.syncing_or_retry_pending"),
+                    BadgeTone::Online => ui_kit::i18n::t(lang, "rope.dock.cloud_connected"),
+                    BadgeTone::Idle => ui_kit::i18n::t(lang, "rope.dock.cloud_paused"),
                 }
                 .into()
             };

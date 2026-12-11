@@ -151,11 +151,9 @@ impl LineView {
             }
             self.category_counts = clip_store::history::category_counts();
         }
-        let text = match (name, lang) {
-            (Some(name), Lang::Zh) => format!("已归到「{name}」"),
-            (Some(name), Lang::En) => format!("Filed to \"{name}\""),
-            (None, Lang::Zh) => t(lang, "category_cleared").to_string(),
-            (None, Lang::En) => t(lang, "category_cleared").to_string(),
+        let text = match name {
+            Some(name) => ui_kit::i18n::t(lang, "rope.category.filed_to_name").replace("{name}", &name.to_string()),
+            None => t(lang, "category_cleared").to_string(),
         };
         self.cat_toast = Some((text, Instant::now()));
         self.cat_pick = None;

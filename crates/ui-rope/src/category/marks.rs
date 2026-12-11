@@ -207,6 +207,7 @@ pub(crate) fn manager_row(
 
 /// 管理面板底部那两个按钮：保存 / 取消（胶囊按钮，保存按可用与否三态）。
 pub(crate) fn manager_buttons(
+    lang: ui_kit::i18n::Lang,
     save_enabled: bool,
     palette: Palette,
     on_save: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -225,10 +226,10 @@ pub(crate) fn manager_buttons(
         save.bg(rgb(0xD05E85))
             .text_color(rgb(0xFFFFFF))
             .cursor_pointer()
-            .child("保存")
+            .child(ui_kit::i18n::t(lang, "rope.category.save"))
             .on_click(on_save)
     } else {
-        save.bg(rgb(0xF4F1EF)).text_color(rgb(0xA79E99)).child("保存")
+        save.bg(rgb(0xF4F1EF)).text_color(rgb(0xA79E99)).child(ui_kit::i18n::t(lang, "rope.category.save"))
     };
     div()
         .flex()
@@ -248,7 +249,7 @@ pub(crate) fn manager_buttons(
                 .bg(rgb(0xFFFFFF))
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(0xF4F1EF)))
-                .child("取消")
+                .child(ui_kit::i18n::t(lang, "rope.category.cancel"))
                 .on_click(on_cancel),
         )
 }

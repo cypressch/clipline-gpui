@@ -299,6 +299,7 @@ impl LineView {
             bar_buttons = bar_buttons.child(div().w(px(1.)).h(px(16.)).bg(with_alpha(palette.ink_soft, 60)));
         }
         bar_buttons = bar_buttons.child(crate::category::add_pill(
+            lang,
             palette,
             cx.listener(|this, _, window, cx| this.open_cat_manager(window, cx)),
         ));
@@ -468,17 +469,11 @@ impl LineView {
         }
         // 显示当前筛选与日期段的总数，不受分页影响。
         let count = self.rows_total;
-        let count_text = match lang {
-            ui_kit::i18n::Lang::Zh => format!("共 {count} 条"),
-            ui_kit::i18n::Lang::En => format!("{count} items"),
-        };
+        let count_text = ui_kit::i18n::t(lang, "rope.dock.count_items").replace("{count}", &count.to_string());
         bar_buttons = bar_buttons
             .child(div().flex_1())
             .children((!needle.is_empty()).then(|| div().px(px(6.)).rounded(rs(5.)).bg(palette.card)
-                .text_xs().text_color(palette.ink).child(match lang {
-                    ui_kit::i18n::Lang::Zh => format!("⌕ 本页 {page_hit_count} 处"),
-                    ui_kit::i18n::Lang::En => format!("⌕ {page_hit_count} on page"),
-                })))
+                .text_xs().text_color(palette.ink).child(ui_kit::i18n::t(lang, "rope.dock.page_hit_count_on_page").replace("{page_hit_count}", &page_hit_count.to_string()))))
             .child(div().text_xs().text_color(palette.ink_soft).child(count_text));
         layer = layer.child(
             div()
@@ -560,10 +555,7 @@ impl LineView {
             if started.elapsed().as_secs_f32() >= 5.0 {
                 self.undo_toast = None;
             } else {
-                let text = match lang {
-                    ui_kit::i18n::Lang::Zh => format!("已清理 {removed} 张失效卡片"),
-                    ui_kit::i18n::Lang::En => format!("Removed {removed} invalid cards"),
-                };
+                let text = ui_kit::i18n::t(lang, "rope.dock.removed_removed_invalid_cards").replace("{removed}", &removed.to_string());
                 let restore = snapshot.clone();
                 layer = layer.child(
                     div()
@@ -707,24 +699,14 @@ impl LineView {
                 } else {
                     self.drag_anim = None;
                 }
-                let (hint, fg, bg) = match (&target_name, lang) {
-                    (Some(name), ui_kit::i18n::Lang::Zh) => (
-                        format!("松手归入「{name}」"),
+                let (hint, fg, bg) = match &target_name {
+                    Some(name) => (
+                        ui_kit::i18n::t(lang, "rope.dock.drop_to_name").replace("{name}", &name.to_string()),
                         rgb(0xFFFFFF),
                         with_alpha(palette.accent, 240),
                     ),
-                    (Some(name), ui_kit::i18n::Lang::En) => (
-                        format!("Drop to \"{name}\""),
-                        rgb(0xFFFFFF),
-                        with_alpha(palette.accent, 240),
-                    ),
-                    (None, ui_kit::i18n::Lang::Zh) => (
-                        "拖到分类胶囊上".to_string(),
-                        palette.ink,
-                        with_alpha(palette.card, 240),
-                    ),
-                    (None, ui_kit::i18n::Lang::En) => (
-                        "Drag onto a category".to_string(),
+                    None => (
+                        ui_kit::i18n::t(lang, "rope.dock.drag_onto_a_category").to_string(),
                         palette.ink,
                         with_alpha(palette.card, 240),
                     ),

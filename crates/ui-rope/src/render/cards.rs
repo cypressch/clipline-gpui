@@ -861,10 +861,7 @@ impl LineView {
                 category_mark,
                 note_mark_for_card,
                 dav_badge,
-                item.sync_conflict.then_some(match lang {
-                    ui_kit::i18n::Lang::Zh => "同步冲突",
-                    ui_kit::i18n::Lang::En => "Conflict",
-                }),
+                item.sync_conflict.then_some(ui_kit::i18n::t(lang, "rope.card.conflict")),
             );
             // 让悬停监听与纸卡点击分属两个元素，按四角按钮时不会丢掉悬停。
             cards_surface = cards_surface.child(

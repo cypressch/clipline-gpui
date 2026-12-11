@@ -348,11 +348,7 @@ impl LineView {
             self.category_counts = clip_store::history::category_counts();
         }
         let lang = ui_kit::i18n::resolve(&app_state::read(cx).settings.lang);
-        let text = if lang == ui_kit::i18n::Lang::Zh {
-            format!("已归到「{name}」")
-        } else {
-            format!("Filed to \"{name}\"")
-        };
+        let text = ui_kit::i18n::t(lang, "rope.category.filed_to_name").replace("{name}", &name.to_string());
         let started = Instant::now();
         self.cat_toast = Some((text, started));
         cx.spawn(async move |this, cx| {

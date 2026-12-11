@@ -187,7 +187,7 @@ impl LineView {
                 let name = self.cat_name.read(cx).value().trim().to_string();
                 let color = color_of(self.cat_color);
                 let shown = if name.is_empty() {
-                    "分类名".to_string()
+                    ui_kit::i18n::t(lang, "rope.category.name").to_string()
                 } else {
                     name.clone()
                 };
@@ -367,6 +367,7 @@ impl LineView {
                     .child(status),
             )
             .child(manager_buttons(
+                lang,
                 can_save,
                 palette,
                 cx.listener(|this, _, window, cx| this.cat_save(window, cx)),

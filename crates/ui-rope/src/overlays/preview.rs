@@ -279,7 +279,7 @@ impl LineView {
                                     .text_size(fs(11.))
                                     .text_color(palette.ink_soft)
                                     .child(div().text_size(fs(10.)).text_color(palette.accent).child("❝"))
-                                    .child("备注")
+                                    .child(ui_kit::i18n::t(lang, "rope.card.preview_note"))
                             }))
                             // 来源：图标 + 「名字 · 时间」。以前只画了文字，右上角看着像缺一块。
                             // 图标跟卡片左下角那枚同一个取法（source_icon 是内存里的图路径），
@@ -435,7 +435,7 @@ impl LineView {
                                     .text_color(palette.ink_soft)
                                     .hover(|s| s.bg(rgb(0xF3F0EE)))
                                     .cursor_pointer()
-                                    .child(if item.pinned { "★ 收藏" } else { "☆ 收藏" })
+                                    .child(if item.pinned { ui_kit::i18n::t(lang, "rope.card.preview_favorite_on") } else { ui_kit::i18n::t(lang, "rope.card.preview_favorite_off") })
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|this, _event, _window, _cx| {

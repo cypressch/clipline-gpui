@@ -52,6 +52,7 @@ pub(crate) fn pill(
 
 /// 「＋ 分类」虚线胶囊：打开分类管理。
 pub(crate) fn add_pill(
+    lang: ui_kit::i18n::Lang,
     palette: Palette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -72,6 +73,6 @@ pub(crate) fn add_pill(
         .cursor_pointer()
         .hover(move |style| style.bg(with_alpha(accent, 26)))
         .child(div().text_size(fs(10.)).child("＋"))
-        .child("分类")
+        .child(ui_kit::i18n::t(lang, "rope.category.category"))
         .on_click(on_click)
 }
