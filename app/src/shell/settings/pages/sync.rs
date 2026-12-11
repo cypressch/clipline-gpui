@@ -1,7 +1,7 @@
 //! 数据同步：按设计稿分节，未接通的能力不显示为可用。
 
-use crate::storage::db::sync::incoming::ConflictDbExt as _;
-use crate::storage::db::sync::SyncDbExt as _;
+use ::sync::db::sync::incoming::ConflictDbExt as _;
+use ::sync::db::sync::SyncDbExt as _;
 use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
     prelude::FluentBuilder,
@@ -20,20 +20,20 @@ use crate::shell::theme::Palette;
 use crate::storage;
 use clip_store::settings::SyncChunkSize;
 use clip_store::settings::SyncSettings;
-use crate::storage::db::sync::incoming::ConflictChoice;
-use crate::storage::sync_activity;
-use crate::storage::sync_activity::Outcome;
-use crate::storage::sync_activity::Phase;
-use crate::storage::sync_activity::Progress;
-use crate::storage::sync_activity::Transport;
-use crate::storage::sync_lan_service::self as lan;
-use crate::storage::sync_lan_service::PairFailure;
-use crate::storage::sync_lan_service::PairJob;
-use crate::storage::sync_lan_service::PairState;
-use crate::storage::sync_worker;
-use crate::storage::sync_worker::ProbeResult;
-use crate::storage::sync_worker::RoundStatus;
-use crate::storage::sync_worker::Transfer;
+use ::sync::db::sync::incoming::ConflictChoice;
+use ::sync::sync_activity;
+use ::sync::sync_activity::Outcome;
+use ::sync::sync_activity::Phase;
+use ::sync::sync_activity::Progress;
+use ::sync::sync_activity::Transport;
+use ::sync::sync_lan_service::self as lan;
+use ::sync::sync_lan_service::PairFailure;
+use ::sync::sync_lan_service::PairJob;
+use ::sync::sync_lan_service::PairState;
+use ::sync::sync_worker;
+use ::sync::sync_worker::ProbeResult;
+use ::sync::sync_worker::RoundStatus;
+use ::sync::sync_worker::Transfer;
 
 #[derive(Default)]
 pub(crate) struct SyncPage {
@@ -58,7 +58,7 @@ pub(crate) struct SyncPage {
     activity: Option<sync_activity::Snapshot>,
     acknowledged: bool,
     conflicts: Option<u64>,
-    review: Option<Result<Option<crate::storage::db::sync::ConflictPreview>, ()>>,
+    review: Option<Result<Option<::sync::db::sync::ConflictPreview>, ()>>,
     review_loading: bool,
     review_choice: Option<ConflictChoice>,
     review_notice: Option<bool>,

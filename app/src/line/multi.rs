@@ -4,10 +4,10 @@ use crate::shell::{
     settings::{self, SyncTab},
 };
 use clip_store::settings::SyncSettings;
-use crate::storage::sync_activity;
-use crate::storage::sync_activity::Transport;
-use crate::storage::sync_lan_service::Peer;
-use crate::storage::sync_lan_service::Presence;
+use ::sync::sync_activity;
+use ::sync::sync_activity::Transport;
+use ::sync::sync_lan_service::Peer;
+use ::sync::sync_lan_service::Presence;
 use crate::storage::timefmt;
 use std::{sync::Arc, time::Duration};
 

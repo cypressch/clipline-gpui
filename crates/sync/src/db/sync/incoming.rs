@@ -3,10 +3,10 @@
 
 use super::Change;
 use super::SyncDbExt as _;
-use crate::storage::sync_batch::Batch;
-use crate::storage::sync_batch::valid_device;
-use crate::storage::sync_files::FileObject;
-use crate::storage::sync_object::ImageObject;
+use crate::sync_batch::Batch;
+use crate::sync_batch::valid_device;
+use crate::sync_files::FileObject;
+use crate::sync_object::ImageObject;
 use base64::Engine as _;
 use clip_core::model::{Kind, content_hash, preview};
 use clip_store::db::Db;
@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 #[derive(Debug)]
-pub(crate) enum Error {
+pub enum Error {
     Db(rusqlite::Error),
     Payload(serde_json::Error),
     Invalid,
@@ -52,7 +52,7 @@ pub(crate) struct Applied {
 }
 
 /// 应用端同步操作，复用存储库的写连接。
-pub(in crate::storage) trait IncomingDbExt {
+pub(crate) trait IncomingDbExt {
     fn sync_pull_cursor(&self, target: i64, sender: &str) -> Result<i64, Error>;
     fn apply_sync_batch(
         &mut self,
@@ -72,7 +72,7 @@ pub(in crate::storage) trait IncomingDbExt {
 }
 
 /// 应用界面用同一写连接提交冲突裁决。
-pub(crate) trait ConflictDbExt {
+pub trait ConflictDbExt {
     fn resolve_sync_conflict(&mut self, id: i64, choice: ConflictChoice) -> Result<(), Error>;
 }
 
@@ -557,7 +557,7 @@ fn decode(change: &Change) -> Result<(Payload, Option<Resolution>), Error> {
     let parse = |raw: &str| {
         if change.entity == "setting" {
             if change.op != "put"
-                || crate::storage::sync_settings::parse(&change.uid, raw).is_none()
+                || crate::sync_settings::parse(&change.uid, raw).is_none()
             {
                 return Err(Error::Invalid);
             }
@@ -616,7 +616,7 @@ fn close_pair(
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum ConflictChoice {
+pub enum ConflictChoice {
     Local,
     Remote,
     Both,
@@ -1265,12 +1265,12 @@ fn apply(
     Ok(())
 }
 
-pub(in crate::storage) const CARD_SEND_LIMIT: usize = 100;
-pub(in crate::storage) const CARD_SEND_BYTES: usize = 1_000_000;
+pub(crate) const CARD_SEND_LIMIT: usize = 100;
+pub(crate) const CARD_SEND_BYTES: usize = 1_000_000;
 
 #[derive(serde::Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(in crate::storage) struct SentCard {
+pub(crate) struct SentCard {
     uid: String,
     kind: i64,
     text: String,
@@ -1285,7 +1285,7 @@ pub(in crate::storage) struct SentCard {
 }
 
 impl SentCard {
-    pub(in crate::storage) fn into_legacy(mut self) -> Self {
+    pub(crate) fn into_legacy(mut self) -> Self {
         self.content_hash = None;
         self.rev = None;
         self.source = None;
@@ -1436,11 +1436,11 @@ struct Top {
     topped_at: i64,
 }
 
-pub(in crate::storage) fn validate_payload(change: &Change) -> Result<(), Error> {
+pub(crate) fn validate_payload(change: &Change) -> Result<(), Error> {
     decode(change).map(drop)
 }
 
-pub(in crate::storage) fn file_objects(change: &Change) -> Result<Vec<FileObject>, Error> {
+pub(crate) fn file_objects(change: &Change) -> Result<Vec<FileObject>, Error> {
     if change.entity != "item" || change.op != "put" {
         return Ok(Vec::new());
     }
@@ -1492,7 +1492,7 @@ struct Image {
     thumb_uid: Option<String>,
 }
 
-pub(in crate::storage) fn image_object(change: &Change) -> Result<Option<ImageObject>, Error> {
+pub(crate) fn image_object(change: &Change) -> Result<Option<ImageObject>, Error> {
     if change.entity != "asset" || change.op != "put" {
         return Ok(None);
     }
@@ -1580,7 +1580,7 @@ impl Payload {
                                 || files.len() > 256
                                 || !files.iter().all(FileObject::valid)
                                 || files.iter().map(|f| f.bytes).sum::<u64>()
-                                    > crate::storage::sync_crypto::object_limit(
+                                    > crate::sync_crypto::object_limit(
                                         clip_store::settings::SyncChunkSize::Mb50,
                                     )
                         })
@@ -1952,14 +1952,14 @@ fn require_item(tx: &Transaction<'_>, uid: &str) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::sync_crypto::Keys;
-    use crate::storage::sync_dav::Error as DavError;
-    use crate::storage::sync_dav::LogError;
-    use crate::storage::sync_dav::walk_logs;
+    use crate::sync_crypto::Keys;
+    use crate::sync_dav::Error as DavError;
+    use crate::sync_dav::LogError;
+    use crate::sync_dav::walk_logs;
     use clip_store::settings::SyncChunkSize;
 
     fn direct_card_db() -> Db {
-        let mut db = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut db = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let hash = content_hash(Kind::Text, "original") as i64;
         db.connection().execute("INSERT INTO item(uid,kind,text,content_hash,ts,updated_at) VALUES('card',0,'original',?1,1,1)", [hash]).unwrap();
         db.start_sync_journal().unwrap();
@@ -2127,9 +2127,9 @@ mod tests {
     #[test]
     fn independent_text_cards_keep_local_ids_and_share_later_edits() {
         let dir = tempfile::tempdir().unwrap();
-        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
+        let mut a = crate::open_sync_test_db(&dir.path().join("a.db")).unwrap();
         let b_path = dir.path().join("b.db");
-        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
+        let mut b = crate::open_sync_test_db(&b_path).unwrap();
         let a_id = sender(&a);
         let b_id = sender(&b);
         let at_a = add_peer(&a, &b_id);
@@ -2162,7 +2162,7 @@ mod tests {
             0
         );
         drop(b);
-        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
+        let mut b = crate::open_sync_test_db(&b_path).unwrap();
         let after_a = first_a.changes().last().unwrap().seq;
         let after_b = first_b.changes().last().unwrap().seq;
         let edit_a = receive(&a, &a_id, after_a);
@@ -2241,8 +2241,8 @@ mod tests {
     fn notes_scope_keeps_local_metadata_out_of_text_batches_and_resumes_new_edits() {
         let dir = tempfile::tempdir().unwrap();
         let a_path = dir.path().join("a.db");
-        let mut a = crate::storage::open_sync_test_db(&a_path).unwrap();
-        let mut b = crate::storage::open_sync_test_db(&dir.path().join("b.db")).unwrap();
+        let mut a = crate::open_sync_test_db(&a_path).unwrap();
+        let mut b = crate::open_sync_test_db(&dir.path().join("b.db")).unwrap();
         let a_id = sender(&a);
         let b_target = add_peer(&b, &a_id);
         a.start_sync_journal().unwrap();
@@ -2256,7 +2256,7 @@ mod tests {
         a.set_notes_scope(false).unwrap();
         b.set_notes_scope(false).unwrap();
         drop(a);
-        let mut a = crate::storage::open_sync_test_db(&a_path).unwrap();
+        let mut a = crate::open_sync_test_db(&a_path).unwrap();
         a.connection().execute_batch("INSERT INTO category(id, uid, name, created_at, updated_at) VALUES(2, 'private-cat', 'Private', 2, 2);
             UPDATE category SET name = 'Private rename' WHERE id = 1;
             UPDATE item SET category_id = 2 WHERE uid = 'card';") .unwrap();
@@ -2333,7 +2333,7 @@ mod tests {
     fn notes_scope_does_not_publish_private_metadata_in_first_snapshot() {
         let dir = tempfile::tempdir().unwrap();
         for reopen_before_seed in [false, true] {
-            let mut db = crate::storage::open_sync_test_db(
+            let mut db = crate::open_sync_test_db(
                 &dir.path().join(format!("{reopen_before_seed}.db")),
             )
             .unwrap();
@@ -2358,9 +2358,9 @@ mod tests {
     fn settings_sync_merges_independent_fields_and_resolves_same_field_conflict() {
         use clip_store::settings::Settings;
         let dir = tempfile::tempdir().unwrap();
-        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
+        let mut a = crate::open_sync_test_db(&dir.path().join("a.db")).unwrap();
         let b_path = dir.path().join("b.db");
-        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
+        let mut b = crate::open_sync_test_db(&b_path).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let a_target = add_peer(&a, &b_id);
         let b_target = add_peer(&b, &a_id);
@@ -2411,7 +2411,7 @@ mod tests {
             1
         );
         drop(b);
-        let b = crate::storage::open_sync_test_db(&b_path).unwrap();
+        let b = crate::open_sync_test_db(&b_path).unwrap();
         for (db, mut local, hotkey) in [(&a, left, "Ctrl+F8"), (&b, right, "Ctrl+F9")] {
             db.overlay_sync_settings(&mut local).unwrap();
             assert_eq!((local.theme.as_str(), local.radius_scale), ("silver", 120));
@@ -2424,9 +2424,9 @@ mod tests {
     fn disabled_settings_do_not_publish_or_apply_and_restart_from_new_edits() {
         use clip_store::settings::Settings;
         let dir = tempfile::tempdir().unwrap();
-        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
+        let mut a = crate::open_sync_test_db(&dir.path().join("a.db")).unwrap();
         let b_path = dir.path().join("b.db");
-        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
+        let mut b = crate::open_sync_test_db(&b_path).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let a_target = add_peer(&a, &b_id);
         let b_target = add_peer(&b, &a_id);
@@ -2468,7 +2468,7 @@ mod tests {
         private.sync.sync_allowed_settings = true;
         b.journal_settings(&defaults, &private, true).unwrap();
         drop(b);
-        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
+        let mut b = crate::open_sync_test_db(&b_path).unwrap();
         b.overlay_sync_settings(&mut private).unwrap();
         assert_eq!(private.theme, "graphite");
         let mut edit = private.clone();
@@ -2484,8 +2484,8 @@ mod tests {
     #[test]
     fn concurrent_paste_counts_converge_without_a_card_conflict() {
         let dir = tempfile::tempdir().unwrap();
-        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
-        let mut b = crate::storage::open_sync_test_db(&dir.path().join("b.db")).unwrap();
+        let mut a = crate::open_sync_test_db(&dir.path().join("a.db")).unwrap();
+        let mut b = crate::open_sync_test_db(&dir.path().join("b.db")).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let a_target = add_peer(&a, &b_id);
         let b_target = add_peer(&b, &a_id);
@@ -2554,9 +2554,9 @@ mod tests {
     #[test]
     fn two_databases_apply_snapshot_increment_conflict_and_forwarded_duplicate() {
         let dir = tempfile::tempdir().unwrap();
-        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
+        let mut a = crate::open_sync_test_db(&dir.path().join("a.db")).unwrap();
         let b_path = dir.path().join("b.db");
-        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
+        let mut b = crate::open_sync_test_db(&b_path).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let a_target = add_peer(&a, &b_id);
         let b_target = add_peer(&b, &a_id);
@@ -2624,7 +2624,7 @@ mod tests {
             Applied::default()
         );
         drop(b);
-        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
+        let mut b = crate::open_sync_test_db(&b_path).unwrap();
         let after = b.sync_pull_cursor(b_target, &a_id).unwrap();
         assert_eq!(after, first.cursor());
         assert!(matches!(
@@ -2701,8 +2701,8 @@ mod tests {
 
     #[test]
     fn conflict_review_reads_bounded_remote_text_without_resolving() {
-        let mut a = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
-        let mut b = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut a = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut b = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let a_id = sender(&a);
         a.start_sync_journal().unwrap();
         b.start_sync_journal().unwrap();
@@ -2736,8 +2736,8 @@ mod tests {
     }
 
     fn conflicting_text() -> (Db, Db, String, String, i64, i64, Batch) {
-        let mut a = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
-        let mut b = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut a = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut b = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
         a.start_sync_journal().unwrap();
@@ -2782,9 +2782,9 @@ mod tests {
     fn card_deletion_and_edit_can_converge_to_either_version() {
         for choice in [ConflictChoice::Local, ConflictChoice::Remote] {
             let mut a =
-                crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+                crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
             let mut b =
-                crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+                crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
             let (a_id, b_id) = (sender(&a), sender(&b));
             let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
             a.start_sync_journal().unwrap();
@@ -2912,7 +2912,7 @@ mod tests {
             b.connection()
                 .execute("VACUUM INTO ?1", [path.to_str().unwrap()])
                 .unwrap();
-            let legacy = crate::storage::open_sync_test_db(&path).unwrap();
+            let legacy = crate::open_sync_test_db(&path).unwrap();
             legacy.connection().execute(
                 "INSERT INTO sync_conflict(entity, uid, local_rev, remote_rev, local_json, remote_json, created_at)
                  VALUES ('item', 'card', ?1, ?2, json_object('change_id', ?3), ?4, 1)",
@@ -2921,7 +2921,7 @@ mod tests {
             legacy.connection().execute("UPDATE sync_cursor SET pull_seq = ?1, remote_change_id = ?2 WHERE device_row = ?3",
                 params![from_a.cursor(), remote.change_id, in_b]).unwrap();
             drop(legacy);
-            let mut legacy = crate::storage::open_sync_test_db(&path).unwrap();
+            let mut legacy = crate::open_sync_test_db(&path).unwrap();
             assert_eq!(legacy.pending_sync_conflicts().unwrap(), 0);
             assert_eq!(text(&legacy), expected);
             assert_eq!(
@@ -3080,15 +3080,15 @@ mod tests {
     fn pins_scope_omits_private_snapshot_and_resumes_only_new_changes() {
         let dir = tempfile::tempdir().unwrap();
         let a_path = dir.path().join("a.db");
-        let mut a = crate::storage::open_sync_test_db(&a_path).unwrap();
-        let mut b = crate::storage::open_sync_test_db(&dir.path().join("b.db")).unwrap();
+        let mut a = crate::open_sync_test_db(&a_path).unwrap();
+        let mut b = crate::open_sync_test_db(&dir.path().join("b.db")).unwrap();
         let a_id = sender(&a);
         let target = add_peer(&b, &a_id);
         a.set_pins_scope(false).unwrap();
         a.connection().execute_batch("INSERT INTO item(id, uid, kind, text, ts, updated_at, pinned) VALUES(1, 'card', 0, 'base', 1, 1, 1);
             INSERT INTO item_top(item_uid, topped_at, updated_at) VALUES('card', 1, 1);").unwrap();
         drop(a);
-        a = crate::storage::open_sync_test_db(&a_path).unwrap();
+        a = crate::open_sync_test_db(&a_path).unwrap();
         a.set_pins_scope(true).unwrap();
         a.start_sync_journal().unwrap();
         b.start_sync_journal().unwrap();
@@ -3151,9 +3151,9 @@ mod tests {
     fn conflicting_pin_and_unpin_can_converge_to_either_version() {
         for choice in [ConflictChoice::Local, ConflictChoice::Remote] {
             let mut a =
-                crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+                crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
             let mut b =
-                crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+                crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
             let (a_id, b_id) = (sender(&a), sender(&b));
             let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
             a.start_sync_journal().unwrap();
@@ -3197,8 +3197,8 @@ mod tests {
     }
 
     fn conflicting_notes(delete_remote: bool) -> (Db, Db, String, i64) {
-        let mut a = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
-        let mut b = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut a = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut b = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
         a.start_sync_journal().unwrap();
@@ -3279,8 +3279,8 @@ mod tests {
 
     #[test]
     fn webdav_pull_watermarks_are_scoped_to_the_root_and_sender() {
-        let mut a = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
-        let mut b = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut a = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut b = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let a_id = sender(&a);
         a.start_sync_journal().unwrap();
         a.connection().execute("INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'first', 1, 1)", []).unwrap();
@@ -3319,8 +3319,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a_path = dir.path().join("a.db");
         let b_path = dir.path().join("b.db");
-        let mut a = crate::storage::open_sync_test_db(&a_path).unwrap();
-        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
+        let mut a = crate::open_sync_test_db(&a_path).unwrap();
+        let mut b = crate::open_sync_test_db(&b_path).unwrap();
         let a_id = sender(&a);
         let target = add_peer(&b, &a_id);
         b.start_sync_journal().unwrap();
@@ -3336,7 +3336,7 @@ mod tests {
         assert!(Batch::read(&a, 0, SyncChunkSize::Mb8).unwrap().is_none());
         a.set_attachment_scope(false).unwrap();
         drop(a);
-        let a = crate::storage::open_sync_test_db(&a_path).unwrap();
+        let a = crate::open_sync_test_db(&a_path).unwrap();
         a.connection()
             .execute_batch(
                 "INSERT INTO item(uid, kind, ts, updated_at) VALUES('file', 4, 1, 1);
@@ -3410,8 +3410,8 @@ mod tests {
         use clip_store::db::asset::NewAsset;
         use clip_store::settings::SyncSettings;
         let dir = tempfile::tempdir().unwrap();
-        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a/a.db")).unwrap();
-        let mut b = crate::storage::open_sync_test_db(&dir.path().join("b/b.db")).unwrap();
+        let mut a = crate::open_sync_test_db(&dir.path().join("a/a.db")).unwrap();
+        let mut b = crate::open_sync_test_db(&dir.path().join("b/b.db")).unwrap();
         let a_id = sender(&a);
         let target = add_peer(&b, &a_id);
         let pixels = image::RgbaImage::from_fn(2, 1, |x, _| image::Rgba([5, 7, 9, x as u8 * 255]));
@@ -3504,9 +3504,9 @@ mod tests {
     fn independent_picture_seeds_share_later_card_and_image_changes() {
         use sha2::{Digest, Sha256};
         let dir = tempfile::tempdir().unwrap();
-        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
+        let mut a = crate::open_sync_test_db(&dir.path().join("a.db")).unwrap();
         let b_path = dir.path().join("b.db");
-        let mut b = crate::storage::open_sync_test_db(&b_path).unwrap();
+        let mut b = crate::open_sync_test_db(&b_path).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
         let original =
@@ -3549,7 +3549,7 @@ mod tests {
         let image_only = receive(&a, &a_id, prefix.cursor());
         b.apply_sync_batch_with_images(in_b, &a_id, &image_only, &objects)
             .unwrap();
-        b = crate::storage::open_sync_test_db(&b_path).unwrap();
+        b = crate::open_sync_test_db(&b_path).unwrap();
         for (db, uid, asset) in [(&a, "a-card", "a-pic"), (&b, "b-card", "b-pic")] {
             assert_eq!(db.count_items(), 1);
             let card = &db.load_items()[0];
@@ -3590,7 +3590,7 @@ mod tests {
     fn reopening_merges_only_unambiguous_untouched_picture_imports() {
         use sha2::{Digest, Sha256};
         let dir = tempfile::tempdir().unwrap();
-        let mut a = crate::storage::open_sync_test_db(&dir.path().join("source.db")).unwrap();
+        let mut a = crate::open_sync_test_db(&dir.path().join("source.db")).unwrap();
         let a_id = sender(&a);
         let object =
             ImageObject::new(&format!("{:x}", Sha256::digest(b"same")), 4, "image/png").unwrap();
@@ -3620,7 +3620,7 @@ mod tests {
             ("edited", 1, true),
         ] {
             let path = dir.path().join(format!("{case}.db"));
-            let mut b = crate::storage::open_sync_test_db(&path).unwrap();
+            let mut b = crate::open_sync_test_db(&path).unwrap();
             let in_b = add_peer(&b, &a_id);
             b.start_sync_journal().unwrap();
             b.apply_sync_batch_with_images(in_b, &a_id, &batch, &BTreeSet::from([object.clone()]))
@@ -3633,7 +3633,7 @@ mod tests {
             }
             assert_eq!(b.count_items(), local_count + 1);
             drop(b);
-            let b = crate::storage::open_sync_test_db(&path).unwrap();
+            let b = crate::open_sync_test_db(&path).unwrap();
             let merged = local_count == 1 && !edited;
             assert_eq!(b.count_items(), local_count + usize::from(!merged));
             assert_eq!(b.sync_pull_cursor(in_b, &a_id).unwrap(), batch.cursor());
@@ -3660,8 +3660,8 @@ mod tests {
     #[test]
     fn image_snapshot_and_increment_require_verified_bytes_before_committing() {
         use sha2::{Digest, Sha256};
-        let mut a = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
-        let mut b = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut a = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut b = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let a_id = sender(&a);
         let target = add_peer(&b, &a_id);
         let first =
@@ -3681,7 +3681,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let keys = Keys::expand(&[77; 32]).unwrap();
         let store =
-            crate::storage::sync_object::ObjectStore::new(dir.path(), &keys, SyncChunkSize::Mb8);
+            crate::sync_object::ObjectStore::new(dir.path(), &keys, SyncChunkSize::Mb8);
         let path = dir.path().join(first.relative_path());
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         store.stage(&b"first"[..], first.bytes, &first.sha).unwrap();
@@ -3710,7 +3710,7 @@ mod tests {
         assert_eq!(b.sync_pull_cursor(target, &a_id).unwrap(), batch.cursor());
         assert!(matches!(
             next.verify(&b"first"[..]),
-            Err(crate::storage::sync_crypto::Error::Authentication)
+            Err(crate::sync_crypto::Error::Authentication)
         ));
         store.stage(&b"second"[..], next.bytes, &next.sha).unwrap();
         let path = dir.path().join(next.relative_path());
@@ -3730,8 +3730,8 @@ mod tests {
         use sha2::{Digest, Sha256};
         let a_dir = tempfile::tempdir().unwrap();
         let b_dir = tempfile::tempdir().unwrap();
-        let mut a = crate::storage::open_sync_test_db(&a_dir.path().join("a.db")).unwrap();
-        let mut b = crate::storage::open_sync_test_db(&b_dir.path().join("b.db")).unwrap();
+        let mut a = crate::open_sync_test_db(&a_dir.path().join("a.db")).unwrap();
+        let mut b = crate::open_sync_test_db(&b_dir.path().join("b.db")).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
         let png = |width| {
@@ -3845,8 +3845,8 @@ mod tests {
     fn image_reference_resolution_rejects_bad_bytes_and_converges() {
         use sha2::{Digest, Sha256};
         let dir = tempfile::tempdir().unwrap();
-        let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
-        let mut b = crate::storage::open_sync_test_db(&dir.path().join("b.db")).unwrap();
+        let mut a = crate::open_sync_test_db(&dir.path().join("a.db")).unwrap();
+        let mut b = crate::open_sync_test_db(&dir.path().join("b.db")).unwrap();
         let (a_id, b_id) = (sender(&a), sender(&b));
         let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
         let mut objects = BTreeSet::new();
@@ -3952,8 +3952,8 @@ mod tests {
             (ConflictChoice::Local, true),
         ] {
             let dir = tempfile::tempdir().unwrap();
-            let mut a = crate::storage::open_sync_test_db(&dir.path().join("a.db")).unwrap();
-            let mut b = crate::storage::open_sync_test_db(&dir.path().join("b.db")).unwrap();
+            let mut a = crate::open_sync_test_db(&dir.path().join("a.db")).unwrap();
+            let mut b = crate::open_sync_test_db(&dir.path().join("b.db")).unwrap();
             let (a_id, b_id) = (sender(&a), sender(&b));
             let (in_a, in_b) = (add_peer(&a, &b_id), add_peer(&b, &a_id));
             let mut objects = BTreeSet::new();
@@ -4062,8 +4062,8 @@ mod tests {
 
     #[test]
     fn legacy_file_changes_are_skipped_without_rewriting_either_cursor() {
-        let mut a = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
-        let mut b = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut a = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut b = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let a_id = sender(&a);
         let target = add_peer(&b, &a_id);
         a.start_sync_journal().unwrap();
@@ -4084,20 +4084,20 @@ mod tests {
         let size = SyncChunkSize::Mb8;
         let legacy_wire = legacy.seal(&keys, &a_id, size).unwrap();
         let outgoing_wire = outgoing.seal(&keys, &a_id, size).unwrap();
-        let confirmed = crate::storage::sync_dav::publish_log_checked(
+        let confirmed = crate::sync_dav::publish_log_checked(
             &keys,
             &a_id,
             &outgoing,
             &outgoing_wire,
             |previous| {
                 a.matches_sync_history(previous.changes())
-                    .map_err(crate::storage::sync_dav::LogError::Database)
+                    .map_err(crate::sync_dav::LogError::Database)
             },
             |method, _| match method {
-                crate::storage::sync_dav::Method::CreateFile => {
-                    Err(crate::storage::sync_dav::Error::Http(412))
+                crate::sync_dav::Method::CreateFile => {
+                    Err(crate::sync_dav::Error::Http(412))
                 }
-                crate::storage::sync_dav::Method::Get => Ok(legacy_wire.clone()),
+                crate::sync_dav::Method::Get => Ok(legacy_wire.clone()),
                 _ => unreachable!(),
             },
         )
@@ -4127,8 +4127,8 @@ mod tests {
 
     #[test]
     fn failed_batch_rolls_back_writes_and_cursor_and_keeps_journaling() {
-        let mut a = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
-        let mut b = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut a = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let mut b = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let a_id = sender(&a);
         let target = add_peer(&b, &a_id);
         a.start_sync_journal().unwrap();

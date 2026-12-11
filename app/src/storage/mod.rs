@@ -1,27 +1,14 @@
 //! 应用端同步接线与平台适配。
 
-pub(crate) mod db;
 mod hooks;
-pub(crate) mod sync_activity;
-mod sync_batch;
-mod sync_cache;
-mod sync_crypto;
-mod sync_dav;
-mod sync_files;
-mod sync_lan;
-pub(crate) mod sync_lan_service;
 pub(crate) mod sync_maintenance;
-mod sync_object;
-mod sync_secret;
-mod sync_settings;
-pub(crate) mod sync_worker;
 pub mod timefmt;
 
 use clip_store::{
     db as store_db,
     settings::{Settings, SyncChunkSize, read_settings_file, write_settings_file},
 };
-use db::sync::SyncDbExt as _;
+use sync::{db::sync::SyncDbExt as _, sync_cache, sync_lan_service, sync_settings, sync_worker};
 
 /// 启动时才应用对端设置，避免在编辑设置或注册热键中途换值。
 pub fn load_startup_settings() -> (Settings, Option<String>) {
@@ -97,10 +84,4 @@ pub fn start_sync_workers(settings: &Settings) {
 /// 主程序初始化存储回调。
 pub(crate) fn register_hooks() {
     hooks::register();
-}
-
-/// 同步测试用显式恢复回调，不启动后台 worker。
-#[cfg(test)]
-fn open_sync_test_db(path: &std::path::Path) -> Result<store_db::Db, impl std::fmt::Debug> {
-    store_db::Db::open_with_recovery(path, Some(db::sync::recover))
 }

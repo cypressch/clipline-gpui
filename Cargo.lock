@@ -1025,35 +1025,26 @@ dependencies = [
 name = "clipline-gpui"
 version = "0.2.0"
 dependencies = [
- "argon2",
  "async-channel",
- "base64 0.22.1",
- "chacha20poly1305",
- "chrono",
  "clip-core",
  "clip-store",
  "getrandom 0.4.3",
  "gpui-kit",
- "hkdf",
- "hmac",
  "image",
  "raw-window-handle",
  "rodio",
- "roxmltree 0.21.2",
- "rusqlite",
  "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "spake2",
  "svgtypes",
+ "sync",
  "tempfile",
  "ureq",
  "url",
  "webp",
  "windows 0.62.2",
  "windows-core 0.62.2",
- "x25519-dalek",
  "zeroize",
 ]
 
@@ -7098,6 +7089,34 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "sync"
+version = "0.2.0"
+dependencies = [
+ "argon2",
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "chrono",
+ "clip-core",
+ "clip-store",
+ "getrandom 0.4.3",
+ "hkdf",
+ "hmac",
+ "image",
+ "roxmltree 0.21.2",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "spake2",
+ "tempfile",
+ "ureq",
+ "url",
+ "windows 0.62.2",
+ "x25519-dalek",
+ "zeroize",
 ]
 
 [[package]]

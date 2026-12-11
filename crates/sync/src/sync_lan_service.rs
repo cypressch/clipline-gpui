@@ -1,6 +1,6 @@
 //! LAN 配对与加密收发。发现结果只作为地址提示，不建立信任。
-use crate::storage::db::sync::incoming::IncomingDbExt as _;
-use crate::storage::db::sync::SyncDbExt as _;
+use crate::db::sync::incoming::IncomingDbExt as _;
+use crate::db::sync::SyncDbExt as _;
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream, UdpSocket},
@@ -30,7 +30,7 @@ const QUERY: &[u8] = b"CLIPLINE1\0find";
 const RESPONSE: &[u8] = b"CLIPLINE1\0here\0";
 static LISTENER: Mutex<Option<(u16, thread::Thread)>> = Mutex::new(None);
 static PAIR_INBOX: Mutex<Option<mpsc::SyncSender<TcpStream>>> = Mutex::new(None);
-pub(super) static TRANSFER: Mutex<()> = Mutex::new(());
+pub static TRANSFER: Mutex<()> = Mutex::new(());
 static AUTO_SYNC: Mutex<Option<(bool, thread::Thread)>> = Mutex::new(None);
 static CARD_QUEUE: Mutex<Vec<(String, Vec<u64>)>> = Mutex::new(Vec::new());
 static PAIR_RETRIES: Mutex<PairRetries> = Mutex::new(PairRetries(Vec::new()));
@@ -66,7 +66,7 @@ impl PairRetries {
 const LAN_SALT: &[u8; 32] = b"ClipLine LAN passphrase v1......";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Peer {
+pub struct Peer {
     pub uid: String,
     pub name: String,
     pub addr: String,
@@ -79,7 +79,7 @@ pub(crate) struct Peer {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Presence {
+pub enum Presence {
     Checking,
     Online,
     Reconnecting,
@@ -122,19 +122,19 @@ fn presence_at(last_ping: Option<i64>, started: i64, now: i64) -> Presence {
     }
 }
 
-pub(crate) fn peers() -> Option<Vec<Peer>> {
+pub fn peers() -> Option<Vec<Peer>> {
     db::with(|db| db.lan_peers())?.ok()
 }
 
-pub(crate) fn disconnect(uid: &str) -> bool {
+pub fn disconnect(uid: &str) -> bool {
     update_peer(|db| db.set_lan_peer_enabled(uid, false))
 }
 
-pub(crate) fn reconnect(uid: &str) -> bool {
+pub fn reconnect(uid: &str) -> bool {
     update_peer(|db| db.set_lan_peer_enabled(uid, true))
 }
 
-pub(crate) fn remove(uid: &str) -> bool {
+pub fn remove(uid: &str) -> bool {
     // 等现有批次结束后再删游标，防止正在完成的批次把游标写回来。
     let _guard = TRANSFER.lock().unwrap();
     update_peer(|db| db.remove_lan_peer(uid))
@@ -160,7 +160,7 @@ fn wake_probe() {
 }
 
 #[derive(Clone)]
-pub(crate) enum PairState {
+pub enum PairState {
     Waiting,
     Searching(Vec<SocketAddrV4>),
     ManualOnly,
@@ -174,7 +174,7 @@ pub(crate) enum PairState {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum PairFailure {
+pub enum PairFailure {
     Listen,
     Network,
     Passphrase,
@@ -194,7 +194,7 @@ enum Command {
     Cancel,
 }
 
-pub(crate) struct PairJob {
+pub struct PairJob {
     state: State,
     commands: mpsc::Sender<Command>,
     pub deadline: Instant,
@@ -228,9 +228,9 @@ impl Drop for PairJob {
     }
 }
 
-pub(crate) use sync_lan::valid_pairing_code;
+pub use sync_lan::valid_pairing_code;
 
-pub(crate) fn address(text: &str, port: u16) -> Option<SocketAddrV4> {
+pub fn address(text: &str, port: u16) -> Option<SocketAddrV4> {
     let addr = text.trim().parse::<SocketAddrV4>().ok().or_else(|| {
         text.trim()
             .parse::<Ipv4Addr>()
@@ -283,7 +283,7 @@ fn prepare(wire: &TcpStream) -> io::Result<()> {
     wire.set_nodelay(true)
 }
 
-pub(super) fn wake(enabled: bool, port: u16, auto: bool) {
+pub fn wake(enabled: bool, port: u16, auto: bool) {
     update_listener(enabled, port);
     let enabled = enabled && port != 0;
     {
@@ -350,7 +350,7 @@ fn sync_paired(
     }
 }
 
-pub(crate) fn queue_cards(uid: &str, ids: Vec<u64>) -> bool {
+pub fn queue_cards(uid: &str, ids: Vec<u64>) -> bool {
     let worker = AUTO_SYNC.lock().unwrap().as_ref().map(|(_, worker)| worker.clone());
     let Some(worker) = worker else { return false };
     let mut queue = CARD_QUEUE.lock().unwrap();
@@ -361,7 +361,7 @@ pub(crate) fn queue_cards(uid: &str, ids: Vec<u64>) -> bool {
     true
 }
 
-pub(crate) fn cards_queued(uid: &str, ids: &[u64]) -> bool {
+pub fn cards_queued(uid: &str, ids: &[u64]) -> bool {
     CARD_QUEUE.lock().unwrap().iter().any(|(target, cards)| target == uid && cards == ids)
 }
 
@@ -597,7 +597,7 @@ fn listen(port: u16) {
     }
 }
 
-pub(crate) fn start(
+pub fn start(
     name: String,
     port: u16,
     discovery: bool,
@@ -824,11 +824,11 @@ enum Transfer {
     Cards(Vec<SentCard>, bool),
 }
 
-pub(crate) fn transfer(uid: &str, pull_only: bool) -> io::Result<()> {
+pub fn transfer(uid: &str, pull_only: bool) -> io::Result<()> {
     connect_transfer(uid, Transfer::Sync { pull_only })
 }
 
-pub(crate) fn paused() -> bool {
+pub fn paused() -> bool {
     is_paused(Transport::Lan)
 }
 
@@ -912,7 +912,7 @@ fn transfer_connection(
     )
     .map_err(|_| invalid())?;
     drop(password);
-    database(crate::storage::db::sync::prepare_sync_journal)?;
+    database(crate::db::sync::prepare_sync_journal)?;
     let local = database(|db| db.local_sync_stream())?;
     let mut channel = Channel { wire, out, input };
     let verifier = keys.verifier();
@@ -975,10 +975,10 @@ fn transfer_connection(
 }
 
 use clip_store::settings::SyncChunkSize;
-use crate::storage::db::sync::incoming::CARD_SEND_BYTES;
-use crate::storage::db::sync::incoming::SentCard;
-use crate::storage::db::sync::incoming::file_objects;
-use crate::storage::db::sync::incoming::image_object;
+use crate::db::sync::incoming::CARD_SEND_BYTES;
+use crate::db::sync::incoming::SentCard;
+use crate::db::sync::incoming::file_objects;
+use crate::db::sync::incoming::image_object;
 use super::sync_activity::Phase;
 use super::sync_activity::Round;
 use super::sync_activity::Transport;
@@ -1348,7 +1348,7 @@ mod tests {
     #[test]
     fn disconnected_peer_stays_listed_but_is_not_a_sync_target() {
         let root = tempfile::tempdir().unwrap();
-        let mut db = crate::storage::open_sync_test_db(&root.path().join("test.db")).unwrap();
+        let mut db = crate::open_sync_test_db(&root.path().join("test.db")).unwrap();
         db.register_lan_peer("B", "Laptop", "127.0.0.1:1", "b-key", "stream-b").unwrap();
         assert!(db.set_lan_peer_enabled("B", false).unwrap());
         let peers = db.lan_peers().unwrap();
@@ -1364,7 +1364,7 @@ mod tests {
     #[test]
     fn removing_peer_only_removes_its_record_and_cursor() {
         let root = tempfile::tempdir().unwrap();
-        let mut db = crate::storage::open_sync_test_db(&root.path().join("test.db")).unwrap();
+        let mut db = crate::open_sync_test_db(&root.path().join("test.db")).unwrap();
         for peer in ["B", "C"] {
             db.register_lan_peer(peer, peer, "127.0.0.1:1", "key", peer).unwrap();
         }
@@ -1394,8 +1394,8 @@ mod tests {
         };
         let (a_uid, a_key) = identity(a_root.path());
         let (b_uid, b_key) = identity(b_root.path());
-        let mut a = crate::storage::open_sync_test_db(&a_root.path().join("a.db")).unwrap();
-        let mut b = crate::storage::open_sync_test_db(&b_root.path().join("b.db")).unwrap();
+        let mut a = crate::open_sync_test_db(&a_root.path().join("a.db")).unwrap();
+        let mut b = crate::open_sync_test_db(&b_root.path().join("b.db")).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         a.register_lan_peer(&b_uid, "B", &addr.to_string(), &b_key, "stream-b").unwrap();
@@ -1594,8 +1594,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let a_root = temp.path().join("a");
         let b_root = temp.path().join("b");
-        let mut a = crate::storage::open_sync_test_db(&a_root.join("data.db")).unwrap();
-        let mut b = crate::storage::open_sync_test_db(&b_root.join("data.db")).unwrap();
+        let mut a = crate::open_sync_test_db(&a_root.join("data.db")).unwrap();
+        let mut b = crate::open_sync_test_db(&b_root.join("data.db")).unwrap();
         let a_stream = a.local_sync_stream().unwrap();
         let b_stream = b.local_sync_stream().unwrap();
         a.register_lan_peer("B", "B", "127.0.0.1:1", "b-key", &b_stream)
@@ -1703,7 +1703,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let a_root = temp.path().join("a");
         let b_root = temp.path().join("b");
-        let open = |root: &Path| crate::storage::open_sync_test_db(&root.join("data.db")).unwrap();
+        let open = |root: &Path| crate::open_sync_test_db(&root.join("data.db")).unwrap();
         let mut a = open(&a_root);
         let mut b = open(&b_root);
         let a_stream = a.local_sync_stream().unwrap();

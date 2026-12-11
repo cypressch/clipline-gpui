@@ -1,11 +1,11 @@
 //! WebDAV 请求边界：仅 HTTPS、固定目录、有界响应和限流冷却。
 #![allow(dead_code)]
 
-use crate::storage::db::sync::incoming::IncomingDbExt as _;
-use crate::storage::db::sync::SyncDbExt as _;
+use crate::db::sync::incoming::IncomingDbExt as _;
+use crate::db::sync::SyncDbExt as _;
 use clip_store::settings::SyncChunkSize;
 use clip_store::db;
-use crate::storage::db::sync::incoming::image_object;
+use crate::db::sync::incoming::image_object;
 use super::sync_batch;
 use super::sync_batch::Batch;
 use super::sync_crypto;
@@ -90,13 +90,13 @@ fn retry_after(value: Option<&str>, now: SystemTime) -> Duration {
 pub struct Endpoint(Url);
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum ProbeResult {
+pub enum ProbeResult {
     FolderReachable,
     NoKeyFile,
     KeyVerified,
 }
 
-pub(super) static RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub static RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Endpoint {
     pub fn parse(raw: &str) -> Result<Self, Error> {
@@ -207,7 +207,7 @@ impl Endpoint {
     ) -> Result<SyncRound, LogError> {
         use super::{sync_activity::Phase, sync_worker::Transfer};
         let root = self.namespace(keys, credentials.0);
-        db::with(crate::storage::db::sync::prepare_sync_journal)
+        db::with(crate::db::sync::prepare_sync_journal)
             .ok_or(LogError::DbUnavailable)?
             .map_err(|err| LogError::Database(err).at("准备本机日志", "Prepare local journal"))?;
         let pushed = if direction == "pull" || operation == Transfer::Pull {
@@ -1297,7 +1297,7 @@ pub(super) enum LogError {
     Stage(&'static str, &'static str, Box<LogError>),
     DbUnavailable,
     Database(rusqlite::Error),
-    Apply(crate::storage::db::sync::incoming::Error),
+    Apply(crate::db::sync::incoming::Error),
     Diverged,
 }
 
@@ -2054,7 +2054,7 @@ mod tests {
 
     #[test]
     fn pull_stops_at_committed_batch_on_failure_and_resumes_from_it() {
-        let db = crate::storage::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+        let db = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
         let mut db = db;
         db.start_sync_journal().unwrap();
         use clip_core::model::{ClipItem, Kind};

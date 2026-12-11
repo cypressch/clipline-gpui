@@ -13,7 +13,7 @@ pub(super) fn register() {
         backup_stamp: Some(super::timefmt::day_and_time),
         save_settings: Some(super::save_sync_settings),
         settings_saved: Some(super::start_sync_workers),
-        recover: Some(super::db::sync::recover),
+        recover: Some(::sync::db::sync::recover),
     });
 }
 

@@ -1,6 +1,6 @@
 //! 本地密文回收。文件快照和同步图片可能是唯一副本，不按年龄删除。
 
-use crate::storage::db::sync::SyncDbExt as _;
+use crate::db::sync::SyncDbExt as _;
 use std::{
     collections::BTreeMap,
     fs::{self, File, Metadata},
@@ -21,7 +21,7 @@ const RETENTION: Duration = Duration::from_secs(7 * 24 * 3600);
 const SETTLE: Duration = Duration::from_secs(3);
 static WORKER: Mutex<Option<(thread::Thread, SyncChunkSize, Instant)>> = Mutex::new(None);
 
-pub(super) fn wake(size: SyncChunkSize) {
+pub fn wake(size: SyncChunkSize) {
     let Ok(mut worker) = WORKER.lock() else {
         return;
     };
@@ -222,13 +222,13 @@ fn log_discard(path: &Path) {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct FileCache {
+pub struct FileCache {
     snapshots: BTreeMap<PathBuf, u64>,
     objects: BTreeMap<PathBuf, u64>,
 }
 
 impl FileCache {
-    pub(super) fn scan(
+    pub fn scan(
         root: &Path,
         mut sources: impl FnMut(SyncChunkSize, &str) -> Vec<(String, i64)>,
     ) -> Self {
@@ -302,7 +302,7 @@ impl FileCache {
         plan
     }
 
-    pub(super) fn counts(&self) -> (usize, usize, u64) {
+    pub fn counts(&self) -> (usize, usize, u64) {
         (
             self.snapshots.len(),
             self.objects.len(),
@@ -310,7 +310,7 @@ impl FileCache {
         )
     }
 
-    pub(super) fn remove(self) -> (u64, bool) {
+    pub fn remove(self) -> (u64, bool) {
         let mut freed = 0;
         let mut incomplete = false;
         for (path, bytes) in self.objects {

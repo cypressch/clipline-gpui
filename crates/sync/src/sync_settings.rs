@@ -7,12 +7,12 @@ macro_rules! fields {
     ($($variant:ident($ty:ty) => $key:literal, $field:ident, $valid:expr;)+) => {
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
         #[serde(tag = "field", content = "value", deny_unknown_fields)]
-        pub(super) enum Setting {
+        pub enum Setting {
             $(#[serde(rename = $key)] $variant($ty),)+
         }
 
         impl Setting {
-            pub(super) fn snapshot(settings: &Settings) -> [Self; fields!(@count $($variant)+)] {
+            pub fn snapshot(settings: &Settings) -> [Self; fields!(@count $($variant)+)] {
                 [$(Self::$variant(settings.$field.clone()),)+]
             }
 

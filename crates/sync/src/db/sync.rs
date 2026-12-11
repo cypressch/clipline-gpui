@@ -3,11 +3,11 @@
 use rusqlite::{Connection, OptionalExtension, Result};
 use serde::{Deserialize, Serialize};
 
-pub(crate) mod incoming;
+pub mod incoming;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Change {
+pub struct Change {
     pub seq: i64,
     pub change_id: String,
     pub origin_device: String,
@@ -21,7 +21,7 @@ pub(crate) struct Change {
     pub payload: String,
 }
 
-pub(crate) enum JournalRow {
+pub enum JournalRow {
     Change(Change),
     OverLimit,
 }
@@ -40,7 +40,7 @@ use clip_store::db::journal::snapshot;
 use clip_store::db::journal::{ENTITIES, head_filter};
 use clip_store::db::now_ms;
 
-pub(crate) struct ConflictPreview {
+pub struct ConflictPreview {
     pub id: i64,
     pub entity: String,
     pub local_rev: i64,
@@ -64,7 +64,7 @@ fn notes_scope_enabled(conn: &Connection) -> Result<bool> {
 }
 
 /// 应用端同步操作，复用存储库的写连接。
-pub(crate) trait SyncDbExt {
+pub trait SyncDbExt {
     fn set_attachment_scope(&self, enabled: bool) -> Result<()>;
     fn set_notes_scope(&self, enabled: bool) -> Result<()>;
     fn set_pins_scope(&self, enabled: bool) -> Result<()>;
@@ -93,7 +93,7 @@ pub(crate) trait SyncDbExt {
         exclude_files: bool,
     ) -> Result<Option<JournalRow>>;
     fn matches_sync_history(&self, changes: &[Change]) -> Result<bool>;
-    fn lan_peers(&self) -> Result<Vec<crate::storage::sync_lan_service::Peer>>;
+    fn lan_peers(&self) -> Result<Vec<crate::sync_lan_service::Peer>>;
     fn register_lan_peer(
         &mut self,
         uid: &str,
@@ -124,7 +124,7 @@ pub(crate) trait SyncDbExt {
         save_credentials: impl FnOnce() -> std::io::Result<()>,
     ) -> Result<()>;
     fn last_dav_round(&self, target: i64) -> Result<Option<String>>;
-    fn dav_badge(&self, target: i64) -> Result<Option<crate::storage::sync_activity::DavBadge>>;
+    fn dav_badge(&self, target: i64) -> Result<Option<crate::sync_activity::DavBadge>>;
     fn dav_cache_sources(&self, wire_bytes: usize, id: &str) -> Result<Vec<(String, i64)>>;
     fn plan_dav_object(
         &mut self,
@@ -275,7 +275,7 @@ impl SyncDbExt for Db {
         after: &clip_store::settings::Settings,
         seed: bool,
     ) -> Result<()> {
-        use crate::storage::sync_settings::Setting;
+        use crate::sync_settings::Setting;
         if !before.sync.sync_allowed_settings || !after.sync.sync_allowed_settings {
             return Ok(());
         }
@@ -323,7 +323,7 @@ impl SyncDbExt for Db {
     }
 
     fn overlay_sync_settings(&self, settings: &mut clip_store::settings::Settings) -> Result<()> {
-        use crate::storage::sync_settings::{Setting, parse};
+        use crate::sync_settings::{Setting, parse};
         let mut head = self.connection().prepare_cached(
             "SELECT COALESCE(CASE WHEN payload ->> '$.other_parent' IS NOT NULL THEN payload ->> '$.value' END, payload)
              FROM sync_change WHERE entity = 'setting' AND uid = ?1
@@ -453,10 +453,10 @@ impl SyncDbExt for Db {
         Ok(true)
     }
 
-    fn lan_peers(&self) -> Result<Vec<crate::storage::sync_lan_service::Peer>> {
+    fn lan_peers(&self) -> Result<Vec<crate::sync_lan_service::Peer>> {
         let mut q = self.connection().prepare("SELECT device_uid, name, COALESCE(addr, ''), enabled, last_ping, last_seen, last_sync, status, updated_at FROM sync_device WHERE kind = 'lan' ORDER BY name, id")?;
         q.query_map([], |r| {
-            Ok(crate::storage::sync_lan_service::Peer {
+            Ok(crate::sync_lan_service::Peer {
                 uid: r.get(0)?,
                 name: r.get(1)?,
                 addr: r.get(2)?,
@@ -607,7 +607,7 @@ impl SyncDbExt for Db {
         ).optional()
     }
 
-    fn dav_badge(&self, target: i64) -> Result<Option<crate::storage::sync_activity::DavBadge>> {
+    fn dav_badge(&self, target: i64) -> Result<Option<crate::sync_activity::DavBadge>> {
         self.connection().query_row(
             "SELECT COALESCE(d.last_sync, CASE WHEN t.state = 'done' THEN t.updated_at END), t.state
              FROM sync_device d JOIN sync_task t ON t.device_row = d.id
@@ -615,7 +615,7 @@ impl SyncDbExt for Db {
             [target], |row| {
                 let last_sync: Option<i64> = row.get(0)?;
                 let state: String = row.get(1)?;
-                Ok(last_sync.map(|last_sync| crate::storage::sync_activity::DavBadge { last_sync, retry: state != "done" }))
+                Ok(last_sync.map(|last_sync| crate::sync_activity::DavBadge { last_sync, retry: state != "done" }))
             },
         ).optional().map(Option::flatten)
     }
@@ -640,9 +640,9 @@ impl SyncDbExt for Db {
         bytes: u64,
         size: clip_store::settings::SyncChunkSize,
     ) -> Result<()> {
-        use crate::storage::sync_crypto::OVERHEAD;
-        use crate::storage::sync_crypto::chunk_count;
-        use crate::storage::sync_crypto::chunk_payload;
+        use crate::sync_crypto::OVERHEAD;
+        use crate::sync_crypto::chunk_count;
+        use crate::sync_crypto::chunk_payload;
         let count = chunk_count(bytes, size) as i64;
         let capacity = chunk_payload(size);
         let limit = size.wire_bytes() as i64;
@@ -771,7 +771,7 @@ impl SyncDbExt for Db {
     }
 
     fn dav_pull_target(&self, root: &str, sender: &str) -> Result<i64> {
-        if !crate::storage::sync_batch::valid_device(sender) {
+        if !crate::sync_batch::valid_device(sender) {
             return Err(rusqlite::Error::InvalidQuery);
         }
         let peer = format!("{root}:{sender}");
@@ -868,7 +868,7 @@ mod tests {
     use std::path::Path;
 
     fn memory() -> Db {
-        let db = crate::storage::open_sync_test_db(Path::new(":memory:")).unwrap();
+        let db = crate::open_sync_test_db(Path::new(":memory:")).unwrap();
         db.connection()
             .execute("INSERT INTO meta VALUES('sync_journal_active', '1', 0)", [])
             .unwrap();
@@ -882,7 +882,7 @@ mod tests {
         let path = dir.path().join("db.sqlite3");
         let size = SyncChunkSize::Kib(8);
         {
-            let mut db = crate::storage::open_sync_test_db(&path).unwrap();
+            let mut db = crate::open_sync_test_db(&path).unwrap();
             db.begin_dav_round(1, "both").unwrap();
             db.plan_dav_object(1, "id", "hash", 20_000, size).unwrap();
             let pending: i64 = db
@@ -901,7 +901,7 @@ mod tests {
             db.dav_chunk_state(1, "hash", 8192, 2, "uploading", None)
                 .unwrap();
         }
-        let mut db = crate::storage::open_sync_test_db(&path).unwrap();
+        let mut db = crate::open_sync_test_db(&path).unwrap();
         db.plan_dav_object(1, "id", "hash", 20_000, size).unwrap();
         db.plan_dav_object(2, "id", "hash", 20_000, size).unwrap();
         let states: String = db.connection().query_row("SELECT group_concat(state, ',') FROM (SELECT state FROM sync_chunk WHERE device_row=1 ORDER BY idx)", [], |r| r.get(0)).unwrap();
@@ -945,7 +945,7 @@ mod tests {
                 INSERT INTO sync_chunk VALUES('hash', 0, 52, 'todo', NULL);").unwrap();
         }
         for _ in 0..2 {
-            let db = crate::storage::open_sync_test_db(&path).unwrap();
+            let db = crate::open_sync_test_db(&path).unwrap();
             let bytes: i64 = db.connection().query_row("SELECT bytes FROM sync_chunk WHERE device_row=0 AND chunk_bytes=0 AND sha256='hash'", [], |r| r.get(0)).unwrap();
             assert_eq!(bytes, 52);
         }
@@ -954,7 +954,7 @@ mod tests {
     #[test]
     fn dav_card_badge_tracks_confirmed_version_and_selected_root() {
         let root = tempfile::tempdir().unwrap();
-        let mut db = crate::storage::open_sync_test_db(&root.path().join("test.db")).unwrap();
+        let mut db = crate::open_sync_test_db(&root.path().join("test.db")).unwrap();
         db.start_sync_journal().unwrap();
         let mut card = clip_core::model::ClipItem::fresh(
             1,
@@ -991,7 +991,7 @@ mod tests {
 
     #[test]
     fn journal_is_opt_in() {
-        let db = crate::storage::open_sync_test_db(Path::new(":memory:")).unwrap();
+        let db = crate::open_sync_test_db(Path::new(":memory:")).unwrap();
         db.connection()
             .execute("INSERT INTO item_top VALUES('card', 1, 1, 1, NULL)", [])
             .unwrap();
@@ -1004,7 +1004,7 @@ mod tests {
 
     #[test]
     fn first_enable_indexes_existing_records_once_and_captures_followup() {
-        let mut db = crate::storage::open_sync_test_db(Path::new(":memory:")).unwrap();
+        let mut db = crate::open_sync_test_db(Path::new(":memory:")).unwrap();
         db.connection()
             .execute_batch(
                 "INSERT INTO item_top VALUES('card', 1, 1, 1, NULL), ('deleted', 1, 1, 1, 9);
@@ -1039,7 +1039,7 @@ mod tests {
 
     #[test]
     fn snapshots_preserve_versions_and_exclude_local_paths() {
-        let mut db = crate::storage::open_sync_test_db(Path::new(":memory:")).unwrap();
+        let mut db = crate::open_sync_test_db(Path::new(":memory:")).unwrap();
         db.connection().execute_batch(
             "INSERT INTO category(id, uid, name, created_at, updated_at) VALUES(7, 'cat-uid', '分类', 1, 1);
              INSERT INTO item(id, uid, kind, text, ts, updated_at, category_id) VALUES
@@ -1087,12 +1087,12 @@ mod tests {
 
     #[test]
     fn encrypted_log_retry_confirms_only_the_previous_batch_after_restart() {
-        use crate::storage::sync_batch::Batch;
-        use crate::storage::sync_crypto::Keys;
-        use crate::storage::sync_dav::Error;
-        use crate::storage::sync_dav::LogError;
-        use crate::storage::sync_dav::Method;
-        use crate::storage::sync_dav::publish_log_with;
+        use crate::sync_batch::Batch;
+        use crate::sync_crypto::Keys;
+        use crate::sync_dav::Error;
+        use crate::sync_dav::LogError;
+        use crate::sync_dav::Method;
+        use crate::sync_dav::publish_log_with;
         use clip_store::settings::SyncChunkSize::Mb8;
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("sender.sqlite");
@@ -1100,7 +1100,7 @@ mod tests {
         let mut saved = None;
         let device = "test-sender";
         {
-            let mut db = crate::storage::open_sync_test_db(&path).unwrap();
+            let mut db = crate::open_sync_test_db(&path).unwrap();
             db.connection().execute_batch(
                 "INSERT INTO sync_device(id, kind, device_uid, name, enabled, created_at, updated_at)
                      VALUES(1, 'webdav', 'dav', 'test', 1, 0, 0);
@@ -1120,7 +1120,7 @@ mod tests {
                 });
             assert!(matches!(result, Err(LogError::Dav(Error::Transport))));
         }
-        let db = crate::storage::open_sync_test_db(&path).unwrap();
+        let db = crate::open_sync_test_db(&path).unwrap();
         db.connection()
             .execute(
                 "UPDATE item_note SET body = 'after restart' WHERE item_uid = 'card'",
@@ -1170,8 +1170,8 @@ mod tests {
 
     #[test]
     fn oversized_change_does_not_hide_the_ready_prefix_or_advance_past_it() {
-        use crate::storage::sync_batch::Batch;
-        use crate::storage::sync_batch::Error;
+        use crate::sync_batch::Batch;
+        use crate::sync_batch::Error;
         use clip_store::settings::SyncChunkSize::Mb8;
         let db = memory();
         db.connection().execute_batch(
@@ -1192,7 +1192,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("test.sqlite");
         {
-            let mut db = crate::storage::open_sync_test_db(&path).unwrap();
+            let mut db = crate::open_sync_test_db(&path).unwrap();
             db.start_sync_journal().unwrap();
             db.connection().execute_batch(
                 "INSERT INTO sync_device(id, kind, device_uid, name, enabled, created_at, updated_at)
@@ -1201,7 +1201,7 @@ mod tests {
             ).unwrap();
             assert!(db.confirm_sync_push(1, 2).unwrap());
         }
-        let db = crate::storage::open_sync_test_db(&path).unwrap();
+        let db = crate::open_sync_test_db(&path).unwrap();
         assert!(!db.confirm_sync_push(1, 1).unwrap());
         assert!(!db.confirm_sync_push(1, 999).unwrap());
         let seq: i64 = db
@@ -1221,7 +1221,7 @@ mod tests {
         let path = root.path().join("test.sqlite");
         let task;
         {
-            let mut db = crate::storage::open_sync_test_db(&path).unwrap();
+            let mut db = crate::open_sync_test_db(&path).unwrap();
             db.select_dav_root("first", || Ok(())).unwrap();
             let (target, _, _, direction) = db.dav_sync_state("first").unwrap();
             task = db.begin_dav_round(target, &direction).unwrap();
@@ -1231,7 +1231,7 @@ mod tests {
                 .unwrap();
             assert!(db.confirm_sync_push(target, 1).unwrap());
         }
-        let mut db = crate::storage::open_sync_test_db(&path).unwrap();
+        let mut db = crate::open_sync_test_db(&path).unwrap();
         let (target, after, _, direction) = db.dav_sync_state("first").unwrap();
         assert_eq!(after, 1);
         assert_eq!(db.begin_dav_round(target, &direction).unwrap(), task);
@@ -1259,7 +1259,7 @@ mod tests {
     fn dav_badge_remembers_success_after_retry_and_reopen_but_not_for_another_root() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("badge.sqlite");
-        let mut db = crate::storage::open_sync_test_db(&path).unwrap();
+        let mut db = crate::open_sync_test_db(&path).unwrap();
         db.select_dav_root("first", || Ok(())).unwrap();
         let (target, _, _, direction) = db.dav_sync_state("first").unwrap();
         let task = db.begin_dav_round(target, &direction).unwrap();
@@ -1279,7 +1279,7 @@ mod tests {
         db.begin_dav_round(target, &direction).unwrap();
         db.finish_dav_round(task, true).unwrap();
         drop(db);
-        let mut db = crate::storage::open_sync_test_db(&path).unwrap();
+        let mut db = crate::open_sync_test_db(&path).unwrap();
         let retried = db.dav_badge(target).unwrap().unwrap();
         assert!(retried.retry);
         assert_eq!(retried.last_sync, success.last_sync);
@@ -1425,7 +1425,7 @@ mod tests {
 }
 
 /// 在写连接的安装事务内恢复未走完的同步操作。
-pub(in crate::storage) fn recover(
+pub fn recover(
     tx: &rusqlite::Transaction<'_>,
     root: &std::path::Path,
 ) -> rusqlite::Result<()> {
@@ -1434,7 +1434,7 @@ pub(in crate::storage) fn recover(
 }
 
 /// 按本机设置启用同步日志并写入初始快照。
-pub(in crate::storage) fn prepare_sync_journal(db: &mut Db) -> rusqlite::Result<()> {
+pub(crate) fn prepare_sync_journal(db: &mut Db) -> rusqlite::Result<()> {
     let (settings, warning) = clip_store::settings::read_settings_file();
     if warning.is_some() {
         // 无法确认范围时不启用或重建同步日志。

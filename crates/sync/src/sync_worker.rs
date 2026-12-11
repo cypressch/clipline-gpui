@@ -1,6 +1,6 @@
 //! WebDAV 后台轮询：只连接已登记的目录，实际断点由同步游标和密文块保存。
 
-use crate::storage::db::sync::SyncDbExt as _;
+use crate::db::sync::SyncDbExt as _;
 use std::{
     path::Path,
     sync::Mutex,
@@ -58,7 +58,7 @@ fn enqueue(slot: &mut Option<ManualRequest>, id: u64, namespace: String) -> bool
     true
 }
 
-pub(crate) fn registered_for_push() -> bool {
+pub fn registered_for_push() -> bool {
     load_config(&clip_store::paths::data_dir()).ok().is_some_and(|cfg| {
         db::with(|db| db.dav_sync_state(&cfg.namespace))
             .and_then(Result::ok)
@@ -66,7 +66,7 @@ pub(crate) fn registered_for_push() -> bool {
     })
 }
 
-pub(crate) fn queue_card(id: u64) -> bool {
+pub fn queue_card(id: u64) -> bool {
     let Ok(cfg) = load_config(&clip_store::paths::data_dir()) else {
         return false;
     };
@@ -108,7 +108,7 @@ fn secret<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Zeroizing<String>, D
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Transfer {
+pub enum Transfer {
     Both,
     Push,
     Pull,
@@ -128,14 +128,14 @@ fn validate(endpoint: &str, account: &str, app_password: &str) -> Result<Endpoin
     Endpoint::parse(endpoint).map_err(|_| "WebDAV 需要有效的 HTTPS 地址")
 }
 
-pub(crate) use super::sync_dav::ProbeResult;
+pub use super::sync_dav::ProbeResult;
 
 /// 输入框草稿，不参与同步，也不替换已登记的凭据。
-pub(crate) const DRAFT_FIELDS: usize = 6;
-pub(crate) type SyncDraft = [Zeroizing<String>; DRAFT_FIELDS];
+pub const DRAFT_FIELDS: usize = 6;
+pub type SyncDraft = [Zeroizing<String>; DRAFT_FIELDS];
 type DavDraft = [Zeroizing<String>; 3];
 
-pub(crate) fn save_form_draft(fields: [&str; DRAFT_FIELDS]) -> Result<(), &'static str> {
+pub fn save_form_draft(fields: [&str; DRAFT_FIELDS]) -> Result<(), &'static str> {
     save_form_at(&clip_store::paths::data_dir(), fields)
 }
 
@@ -144,7 +144,7 @@ fn save_form_at(root: &Path, fields: [&str; DRAFT_FIELDS]) -> Result<(), &'stati
     sync_secret::save(root, Slot::SyncDraft, &encoded).map_err(|_| "无法保存同步草稿")
 }
 
-pub(crate) fn form_draft(device_name: &str) -> Result<SyncDraft, &'static str> {
+pub fn form_draft(device_name: &str) -> Result<SyncDraft, &'static str> {
     form_at(&clip_store::paths::data_dir(), device_name)
 }
 
@@ -193,7 +193,7 @@ fn load_draft(root: &Path) -> Option<DavDraft> {
     }
 }
 
-pub(crate) fn test_connection(
+pub fn test_connection(
     endpoint: &str,
     account: &str,
     app_password: &str,
@@ -228,7 +228,7 @@ fn test_at(
 const DAV_COOLDOWN: &str = "WebDAV 服务限流或暂不可用，请稍后重试";
 
 /// 显式配置入口；调用方在后台执行，并单独保存总开关。失败不启用未知目录。
-pub(crate) fn configure(
+pub fn configure(
     endpoint: &str,
     account: &str,
     app_password: &str,
@@ -286,7 +286,7 @@ pub(crate) fn configure(
     Ok(())
 }
 
-pub(super) fn wake(available: bool, enabled: bool, size: SyncChunkSize) {
+pub fn wake(available: bool, enabled: bool, size: SyncChunkSize) {
     let config = (available, enabled, size);
     let Ok(mut worker) = WORKER.lock() else {
         return;
@@ -329,7 +329,7 @@ fn worker_config() -> Option<(bool, bool, SyncChunkSize)> {
 }
 
 // 调用者持有 RUN，目录登记与清空不能在读取途中改变目标。
-pub(super) fn refresh_dav_badge(root: &Path) {
+pub fn refresh_dav_badge(root: &Path) {
     let badge = load_config(root).ok().and_then(|config| {
         db::with(|db| {
             db.dav_sync_state(&config.namespace)
@@ -418,17 +418,17 @@ fn finish_manual(request: &ManualRequest, result: Result<bool, &'static str>) {
     worker.manual = None;
 }
 
-pub(crate) fn transfer(operation: Transfer, size: SyncChunkSize) -> Result<bool, &'static str> {
+pub fn transfer(operation: Transfer, size: SyncChunkSize) -> Result<bool, &'static str> {
     run_round(&clip_store::paths::data_dir(), operation, Some(size))
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum RoundStatus {
+pub enum RoundStatus {
     Complete,
     Incomplete,
 }
 
-pub(crate) fn configured_target() -> Option<(String, Option<RoundStatus>)> {
+pub fn configured_target() -> Option<(String, Option<RoundStatus>)> {
     let config = load_config(&clip_store::paths::data_dir()).ok()?;
     // 地址也用于「打开云端」，只允许原有的 HTTPS 端点约束。
     Endpoint::parse(&config.endpoint).ok()?;
@@ -461,7 +461,7 @@ mod tests {
         let mut pending = None;
         assert!(enqueue(&mut pending, 42, "folder".into()));
         assert!(run.try_lock().is_err());
-        let mut db = crate::storage::open_sync_test_db(Path::new(":memory:")).unwrap();
+        let mut db = crate::open_sync_test_db(Path::new(":memory:")).unwrap();
         db.select_dav_root("folder", || Ok(())).unwrap();
         let mut card = clip_core::model::ClipItem::fresh(
             42,
@@ -652,7 +652,7 @@ fn run_round_locked(
             if state.3 == "pull" {
                 return Err(rusqlite::Error::InvalidQuery);
             }
-            crate::storage::db::sync::prepare_sync_journal(db)?;
+            crate::db::sync::prepare_sync_journal(db)?;
             Some(db.dav_card_seq(request.id)?)
         } else {
             None
@@ -772,9 +772,9 @@ fn run_round_locked(
     result
 }
 
-pub(crate) const ATTACHMENT_REJECTED: &str = "WebDAV 拒绝附件分块（HTTP 413），已确认进度保留";
-pub(crate) const ATTACHMENT_FAILED: &str = "附件上传失败，已确认进度保留";
-pub(crate) const PUBLISH_FAILED: &str = "WebDAV 上传未确认，已确认进度保留";
+pub const ATTACHMENT_REJECTED: &str = "WebDAV 拒绝附件分块（HTTP 413），已确认进度保留";
+pub const ATTACHMENT_FAILED: &str = "附件上传失败，已确认进度保留";
+pub const PUBLISH_FAILED: &str = "WebDAV 上传未确认，已确认进度保留";
 
 fn upload_failure(error: &LogError) -> &'static str {
     match error {

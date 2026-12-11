@@ -16,7 +16,7 @@ const SUB_ROW_H: f32 = 34.0;
 const SUB_ROW_TALL: f32 = 44.0;
 const SUB_VISIBLE: usize = 8;
 
-use crate::storage::{
+use ::sync::{
     sync_activity::{self, ManualDav, Progress, Transport},
     sync_lan_service::{Peer, Presence},
 };
@@ -427,15 +427,15 @@ impl LineView {
     }
 
     pub(super) fn open_sync_menu(&mut self, cx: &mut Context<Self>) {
-        self.sync_targets = crate::storage::sync_activity::snapshot()
+        self.sync_targets = ::sync::sync_activity::snapshot()
             .lan_peers
             .map_or_else(
-                || crate::storage::sync_lan_service::peers().unwrap_or_default(),
+                || ::sync::sync_lan_service::peers().unwrap_or_default(),
                 |peers| peers.to_vec(),
             );
         sort_sync_targets(&mut self.sync_targets);
         self.sync_scroll = ScrollHandle::new();
-        self.sync_menu_dav_registered = crate::storage::sync_worker::registered_for_push();
+        self.sync_menu_dav_registered = ::sync::sync_worker::registered_for_push();
         let choices = sync_choices(&self.sync_targets, Self::lan_menu_available(cx));
         if let Some(menu) = self.menu.as_mut() {
             menu.sync_choice = choices.first().copied();
@@ -461,7 +461,7 @@ impl LineView {
             queued: self
                 .sync_targets
                 .iter()
-                .map(|peer| crate::storage::sync_lan_service::cards_queued(&peer.uid, &ids))
+                .map(|peer| ::sync::sync_lan_service::cards_queued(&peer.uid, &ids))
                 .collect(),
         };
         if self.sync_menu_activity.as_ref() != Some(&next) {
@@ -482,7 +482,7 @@ impl LineView {
     }
 
     fn lan_menu_available(cx: &App) -> bool {
-        app_state::read(cx).settings.sync.lan_enabled && !crate::storage::sync_lan_service::paused()
+        app_state::read(cx).settings.sync.lan_enabled && !::sync::sync_lan_service::paused()
     }
 
     fn run_sync_choice(&mut self, id: u64, index: usize, cx: &mut Context<Self>) {
@@ -499,7 +499,7 @@ impl LineView {
         } else {
             if index == n && self.sync_menu_dav_registered {
                 if app_state::read(cx).settings.sync.webdav_available {
-                    crate::storage::sync_worker::queue_card(id);
+                    ::sync::sync_worker::queue_card(id);
                     cx.notify();
                 }
                 return;
@@ -525,7 +525,7 @@ impl LineView {
         if ids.is_empty() || (self.selected.contains(&id) && ids.len() != self.selected.len()) {
             return;
         }
-        if crate::storage::sync_lan_service::queue_cards(&peer.uid, ids) {
+        if ::sync::sync_lan_service::queue_cards(&peer.uid, ids) {
             cx.notify();
         }
     }

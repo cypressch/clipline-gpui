@@ -11,7 +11,7 @@ use std::{
 const HISTORY: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Transport {
+pub enum Transport {
     Lan,
     Dav,
 }
@@ -26,14 +26,14 @@ impl Transport {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Phase {
+pub enum Phase {
     Connect,
     Push,
     Pull,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Progress {
+pub struct Progress {
     pub transport: Transport,
     pub phase: Phase,
     pub sent: usize,
@@ -43,7 +43,7 @@ pub(crate) struct Progress {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Entry {
+pub struct Entry {
     pub progress: Progress,
     pub finished_at: i64,
     pub outcome: Outcome,
@@ -52,27 +52,27 @@ pub(crate) struct Entry {
 
 /// 只保留静态说明和 HTTP 数字，不携带服务器响应或本机数据。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Failure {
+pub struct Failure {
     pub stage: (&'static str, &'static str),
     pub reason: (&'static str, &'static str),
     pub http: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Outcome {
+pub enum Outcome {
     Complete,
     Incomplete,
     Paused,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DavBadge {
+pub struct DavBadge {
     pub last_sync: i64,
     pub retry: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ManualDav {
+pub enum ManualDav {
     Queued,
     Sending,
     Uploaded,
@@ -80,7 +80,7 @@ pub(crate) enum ManualDav {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     pub active: [Option<Progress>; 2],
     pub paused: [bool; 2],
     pub recent: VecDeque<Entry>,
@@ -115,11 +115,11 @@ pub(super) fn set_manual_dav(id: u64, state: ManualDav) {
     ACTIVITY.lock().unwrap().manual_dav = Some((id, state));
 }
 
-pub(crate) fn snapshot() -> Snapshot {
+pub fn snapshot() -> Snapshot {
     ACTIVITY.lock().unwrap().clone()
 }
 
-pub(crate) fn set_paused(transport: Transport, paused: bool) {
+pub fn set_paused(transport: Transport, paused: bool) {
     ACTIVITY.lock().unwrap().paused[transport.slot()] = paused;
     if !paused {
         match transport {

@@ -187,7 +187,7 @@ pub(super) fn new_pairing_code() -> io::Result<Zeroizing<String>> {
     }
 }
 
-pub(crate) fn valid_pairing_code(code: &str) -> bool {
+pub fn valid_pairing_code(code: &str) -> bool {
     code.len() == 6 && code.bytes().all(|digit| digit.is_ascii_digit())
 }
 

@@ -1,6 +1,6 @@
 //! 同步期间需要协调的清理与重置操作。
 
-use super::db::sync::SyncDbExt as _;
+use ::sync::db::sync::SyncDbExt as _;
 use clip_store::db;
 use clip_store::maintenance;
 use clip_store::paths::data_dir;
@@ -9,7 +9,7 @@ use std::path::Path;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct FileCleanup {
     cards: Vec<(u64, String)>,
-    cache: super::sync_cache::FileCache,
+    cache: ::sync::sync_cache::FileCache,
 }
 
 impl FileCleanup {
@@ -31,7 +31,7 @@ fn scan_file_cleanup_at(root: &Path) -> Result<FileCleanup, FileCleanupError> {
         .and_then(Result::ok)
         .ok_or(FileCleanupError::Database)?;
     let mut failed = false;
-    let cache = super::sync_cache::FileCache::scan(root, |size, id| {
+    let cache = ::sync::sync_cache::FileCache::scan(root, |size, id| {
         match db::with(|db| db.dav_cache_sources(size.wire_bytes(), id)) {
             Some(Ok(rows)) => rows,
             _ => {
@@ -49,10 +49,10 @@ fn scan_file_cleanup_at(root: &Path) -> Result<FileCleanup, FileCleanupError> {
 fn with_sync_paused<T>(
     work: impl FnOnce() -> Result<T, FileCleanupError>,
 ) -> Result<T, FileCleanupError> {
-    let _dav = super::sync_dav::RUN
+    let _dav = ::sync::sync_dav::RUN
         .try_lock()
         .map_err(|_| FileCleanupError::Busy)?;
-    let _lan = super::sync_lan_service::TRANSFER
+    let _lan = ::sync::sync_lan_service::TRANSFER
         .try_lock()
         .map_err(|_| FileCleanupError::Busy)?;
     work()
@@ -89,18 +89,18 @@ pub(crate) fn clean_file_cards(
 
 /// 暂停 DAV 后清空历史，保留原错误提示。
 pub fn wipe_history() -> Result<(usize, u64), String> {
-    let _sync = super::sync_dav::RUN
+    let _sync = ::sync::sync_dav::RUN
         .try_lock()
         .map_err(|_| "同步正在进行，请稍后清空历史")?;
-    maintenance::wipe_history(super::sync_worker::refresh_dav_badge)
+    maintenance::wipe_history(::sync::sync_worker::refresh_dav_badge)
 }
 
 /// 暂停 DAV 后重置本地数据。
 pub fn reset() -> Result<(), String> {
-    let _sync = super::sync_dav::RUN
+    let _sync = ::sync::sync_dav::RUN
         .try_lock()
         .map_err(|_| "同步正在进行，请稍后重置")?;
-    maintenance::reset(super::sync_worker::refresh_dav_badge)
+    maintenance::reset(::sync::sync_worker::refresh_dav_badge)
 }
 
 /// 重启到新数据目录：拉起新进程后退出本进程。

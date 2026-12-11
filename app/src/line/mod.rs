@@ -129,7 +129,7 @@ pub struct LineView {
     menu: Option<CardMenu>,
     /// 右键菜单的命中范围，用来判断这次点击是不是点在菜单里。
     menu_bounds: Option<Bounds<Pixels>>,
-    sync_targets: Vec<crate::storage::sync_lan_service::Peer>,
+    sync_targets: Vec<::sync::sync_lan_service::Peer>,
     sync_scroll: ScrollHandle,
     sync_menu_activity: Option<menu::SyncMenuActivity>,
     sync_menu_dav_registered: bool,
