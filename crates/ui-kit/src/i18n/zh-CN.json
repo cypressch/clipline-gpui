@@ -777,5 +777,10 @@
   "overlay.preview.paste_count": "{count} 次",
   "overlay.preview.fit_zoom": "{percent}%（{fit}）",
   "overlay.preview.zoom": "{percent}%",
-  "overlay.preview.size_with_dimensions": "{size} · {width}×{height}"
+  "overlay.preview.size_with_dimensions": "{size} · {width}×{height}",
+  "count.images": "{count} 张",
+  "count.items": "{count} 个项目",
+  "count.pill.generic": "{count} 个",
+  "count.folders": "{count} 个文件夹",
+  "count.files": "{count} 个文件"
 }
