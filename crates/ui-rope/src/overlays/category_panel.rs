@@ -80,14 +80,14 @@ impl LineView {
                     .py_4()
                     .text_size(fs(11.))
                     .text_color(palette.ink_soft)
-                    .child(ui_kit::i18n::t(lang, "category_empty")),
+                    .child(ui_kit::i18n::t(lang, "rope.category.empty")),
             );
         }
 
         let editing_label = if self.cat_editing.is_some() {
-            ui_kit::i18n::t(lang, "category_edit")
+            ui_kit::i18n::t(lang, "rope.category.edit")
         } else {
-            ui_kit::i18n::t(lang, "category_new")
+            ui_kit::i18n::t(lang, "rope.category.new")
         };
         let status = self.cat_status.clone().unwrap_or_default();
         let can_save = !self.cat_name.read(cx).value().trim().is_empty();
@@ -145,7 +145,7 @@ impl LineView {
                         div()
                             .text_size(fs(13.))
                             .text_color(palette.ink)
-                            .child(ui_kit::i18n::t(lang, "category_manage")),
+                            .child(ui_kit::i18n::t(lang, "rope.category.manage")),
                     )
                     .child(
                         div()

@@ -332,7 +332,7 @@ impl Render for SettingsView {
             .on_click(cx.listener(|this, _, window, cx| {
                 let settings = &app_state::read(cx).settings;
                 if let Err(err) = clip_store::settings::save_settings(settings) {
-                    this.footer_error = Some(format!("{}：{err}", i18n::t(i18n::resolve(&settings.lang), "save_failed")));
+                    this.footer_error = Some(format!("{}：{err}", i18n::t(i18n::resolve(&settings.lang), "app.save_failed")));
                     cx.notify();
                     return;
                 }

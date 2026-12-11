@@ -48,14 +48,14 @@ impl Page {
     /// 页面的本地化名称。
     fn title(self, lang: Lang) -> &'static str {
         match self {
-            Page::General => i18n::t(lang, "general"),
-            Page::Invoke => i18n::t(lang, "invoke"),
-            Page::Clipboard => i18n::t(lang, "clipboard"),
-            Page::Notify => i18n::t(lang, "nt_page"),
-            Page::Look => i18n::t(lang, "look"),
-            Page::Data => i18n::t(lang, "data"),
+            Page::General => i18n::t(lang, "settings.general.title"),
+            Page::Invoke => i18n::t(lang, "settings.invoke.title"),
+            Page::Clipboard => i18n::t(lang, "settings.clipboard.title"),
+            Page::Notify => i18n::t(lang, "settings.notify.page"),
+            Page::Look => i18n::t(lang, "settings.look.title"),
+            Page::Data => i18n::t(lang, "settings.data.title"),
             Page::Sync => ui_kit::i18n::t(lang, "settings.window.data_sync"),
-            Page::About => i18n::t(lang, "about"),
+            Page::About => i18n::t(lang, "settings.about.title"),
         }
     }
 }
@@ -223,7 +223,7 @@ impl SettingsView {
                                 if clip_win::hotkey::validate_quick(&spec, slot, settings) {
                                     view.change_quick(cx, |settings| settings.quick_keys[slot] = spec);
                                 } else {
-                                    view.status = Some(i18n::t(i18n::resolve(&settings.lang), "quick_invalid").into());
+                                    view.status = Some(i18n::t(i18n::resolve(&settings.lang), "quick.invalid").into());
                                     view.status_ok = false;
                                 }
                             } else {
@@ -319,13 +319,13 @@ impl SettingsView {
                 let lang = i18n::resolve(&updated.lang);
                 match clip_store::settings::save_settings(&updated) {
                     Ok(()) => {
-                        self.status = Some(format!("{} {}", i18n::t(lang, "rebound"), spec));
+                        self.status = Some(format!("{} {}", i18n::t(lang, "app.rebound"), spec));
                         self.status_ok = true;
                         self.key_motion = Some(std::time::Instant::now());
                         self.rejected = None;
                     }
                     Err(err) => {
-                        self.status = Some(format!("{}：{err}", i18n::t(lang, "save_failed")));
+                        self.status = Some(format!("{}：{err}", i18n::t(lang, "app.save_failed")));
                         self.status_ok = false;
                     }
                 }
@@ -333,7 +333,7 @@ impl SettingsView {
             Err(err) => {
                 // 详细原因只进日志；界面给用户一句能看懂、能行动的话。
                 eprintln!("改键失败：{err}");
-                self.status = Some(i18n::t(lang, "invalid_hotkey").to_string());
+                self.status = Some(i18n::t(lang, "settings.invoke.invalid_hotkey").to_string());
                 self.status_ok = false;
                 // 先把被拒的组合键挂在绳上，2.4s 后回落旧值，只留红色提示。
                 self.rejected = Some(spec.to_string());

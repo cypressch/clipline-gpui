@@ -26,24 +26,24 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mut section = section_head(
-            i18n::t(lang, "data_overview"),
-            i18n::t(lang, "data_overview_desc"),
+            i18n::t(lang, "settings.data.overview.data_overview"),
+            i18n::t(lang, "settings.data.overview.data_overview_desc"),
             palette,
         );
         if self.data.updated {
-            section = section.child(note_line(i18n::t(lang, "data_just_now"), palette, true));
+            section = section.child(note_line(i18n::t(lang, "settings.data.overview.data_just_now"), palette, true));
         }
         let refresh = if self.data.counting {
             button_ghost(
                 "stats-refresh",
-                i18n::t(lang, "data_counting"),
+                i18n::t(lang, "settings.data.overview.data_counting"),
                 palette,
                 |_, _, _| {},
             )
         } else {
             button_ghost(
                 "stats-refresh",
-                i18n::t(lang, "data_refresh"),
+                i18n::t(lang, "settings.data.overview.data_refresh"),
                 palette,
                 cx.listener(|this, _, _, cx| this.start_stats(cx)),
             )
@@ -62,7 +62,7 @@ impl SettingsView {
                 div()
                     .text_size(px(12.))
                     .text_color(palette.ink_soft)
-                    .child(i18n::t(lang, "data_counting")),
+                    .child(i18n::t(lang, "settings.data.overview.data_counting")),
             ));
         };
         // 第一行：条目构成 + 类型分布。
@@ -197,13 +197,13 @@ fn breakdown_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
         .flex_col()
         .gap_1()
         .child(card_title(
-            i18n::t(lang, "comp_total"),
+            i18n::t(lang, "settings.data.overview.comp_total"),
             total.to_string(),
             palette,
         ))
         .child(tally_row(
             Tally {
-                label: i18n::t(lang, "comp_pinned").to_string(),
+                label: i18n::t(lang, "settings.data.overview.comp_pinned").to_string(),
                 count: stats.pinned,
                 muted: false,
             },
@@ -212,7 +212,7 @@ fn breakdown_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
         ))
         .child(tally_row(
             Tally {
-                label: i18n::t(lang, "comp_categorized").to_string(),
+                label: i18n::t(lang, "settings.data.overview.comp_categorized").to_string(),
                 count: stats.categorized,
                 muted: false,
             },
@@ -221,7 +221,7 @@ fn breakdown_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
         ))
         .child(tally_row(
             Tally {
-                label: i18n::t(lang, "comp_reclaimable").to_string(),
+                label: i18n::t(lang, "settings.data.overview.comp_reclaimable").to_string(),
                 count: stats.reclaimable,
                 muted: true,
             },
@@ -235,9 +235,9 @@ fn breakdown_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
                 .text_color(palette.ink_soft)
                 .child(format!(
                     "{} {} {}",
-                    i18n::t(lang, "comp_foot"),
+                    i18n::t(lang, "settings.data.overview.comp_foot"),
                     total,
-                    i18n::t(lang, "comp_foot_unit")
+                    i18n::t(lang, "settings.data.overview.comp_foot_unit")
                 )),
         )
 }
@@ -246,14 +246,20 @@ fn breakdown_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
 fn kind_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
     let total = stats.live;
     let mut block = div().flex().flex_col().gap_1().child(card_title(
-        i18n::t(lang, "dist_kind"),
+        i18n::t(lang, "settings.data.overview.dist_kind"),
         total.to_string(),
         palette,
     ));
     for (slot, kind) in Kind::all().iter().enumerate() {
         block = block.child(tally_row(
             Tally {
-                label: i18n::t(lang, maintenance::kind_key(*kind)).to_string(),
+                label: i18n::t(lang, match kind {
+                    clip_core::model::Kind::Text => "card.text",
+                    clip_core::model::Kind::Link => "rope.menu.link",
+                    clip_core::model::Kind::Color => "card.color",
+                    clip_core::model::Kind::Image => "rope.menu.image",
+                    clip_core::model::Kind::File => "rope.menu.file",
+                }).to_string(),
                 count: stats.kinds[slot],
                 muted: false,
             },
@@ -271,7 +277,7 @@ fn storage_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
         .flex_col()
         .gap_2()
         .child(card_title(
-            i18n::t(lang, "dist_storage"),
+            i18n::t(lang, "settings.data.overview.dist_storage"),
             maintenance::human_bytes(stats.storage_total()),
             palette,
         ))
@@ -280,7 +286,7 @@ fn storage_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
                 .flex()
                 .gap_3()
                 .child(stat_cell(
-                    i18n::t(lang, "storage_db"),
+                    i18n::t(lang, "settings.data.overview.storage_db"),
                     maintenance::human_bytes(stats.db_bytes),
                     Some(format!(
                         "+ {} WAL",
@@ -289,19 +295,19 @@ fn storage_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
                     palette,
                 ))
                 .child(stat_cell(
-                    i18n::t(lang, "storage_images"),
+                    i18n::t(lang, "settings.data.overview.storage_images"),
                     maintenance::human_bytes(stats.image_bytes),
                     None,
                     palette,
                 ))
                 .child(stat_cell(
-                    i18n::t(lang, "storage_thumbs"),
+                    i18n::t(lang, "settings.data.overview.storage_thumbs"),
                     maintenance::human_bytes(stats.thumb_bytes),
                     None,
                     palette,
                 ))
                 .child(stat_cell(
-                    i18n::t(lang, "storage_other"),
+                    i18n::t(lang, "settings.data.overview.storage_other"),
                     maintenance::human_bytes(stats.other_bytes),
                     None,
                     palette,
@@ -341,8 +347,8 @@ fn stat_cell(label: &str, value: String, sub: Option<String>, palette: Palette) 
 /// 应用来源分布块：前 8 + 「其它」；关掉来源采集时整块换一句话。
 fn source_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
     let mut block = div().flex().flex_col().gap_1().child(card_title(
-        i18n::t(lang, "dist_source"),
-        i18n::t(lang, "dist_source_top").to_string(),
+        i18n::t(lang, "settings.data.overview.dist_source"),
+        i18n::t(lang, "settings.data.overview.dist_source_top").to_string(),
         palette,
     ));
     if stats.sources.is_empty() && stats.sources_rest == 0 {
@@ -350,7 +356,7 @@ fn source_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
             div()
                 .text_size(px(11.5))
                 .text_color(palette.ink_soft)
-                .child(i18n::t(lang, "dist_source_off")),
+                .child(i18n::t(lang, "settings.data.overview.dist_source_off")),
         );
     }
     let total: usize = stats.sources.iter().map(|(_, n)| *n).sum::<usize>() + stats.sources_rest;
@@ -384,7 +390,7 @@ fn source_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
 fn category_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
     let total = stats.live;
     let mut block = div().flex().flex_col().gap_1().child(card_title(
-        i18n::t(lang, "dist_category"),
+        i18n::t(lang, "settings.data.overview.dist_category"),
         stats.categorized.to_string(),
         palette,
     ));
@@ -418,7 +424,7 @@ fn memory_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
         .flex_col()
         .gap_2()
         .child(card_title(
-            i18n::t(lang, "mem_board"),
+            i18n::t(lang, "settings.data.overview.mem_board"),
             maintenance::human_bytes(stats.mem_working_set),
             palette,
         ))
@@ -427,19 +433,19 @@ fn memory_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
                 .flex()
                 .gap_3()
                 .child(stat_cell(
-                    i18n::t(lang, "mem_workset"),
+                    i18n::t(lang, "settings.data.overview.mem_workset"),
                     maintenance::human_bytes(stats.mem_working_set),
                     None,
                     palette,
                 ))
                 .child(stat_cell(
-                    i18n::t(lang, "mem_private"),
+                    i18n::t(lang, "settings.data.overview.mem_private"),
                     maintenance::human_bytes(stats.mem_private),
                     None,
                     palette,
                 ))
                 .child(stat_cell(
-                    i18n::t(lang, "mem_cache"),
+                    i18n::t(lang, "settings.data.overview.mem_cache"),
                     maintenance::human_bytes(stats.cache_bytes as u64),
                     Some(format!(
                         "/ {}",
@@ -448,9 +454,9 @@ fn memory_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
                     palette,
                 ))
                 .child(stat_cell(
-                    i18n::t(lang, "mem_limit"),
+                    i18n::t(lang, "settings.data.overview.mem_limit"),
                     maintenance::human_bytes(maintenance::MEMORY_BUDGET),
-                    Some(i18n::t(lang, "mem_limit_unit").to_string()),
+                    Some(i18n::t(lang, "settings.data.overview.mem_limit_unit").to_string()),
                     palette,
                 )),
         );

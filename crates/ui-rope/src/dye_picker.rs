@@ -93,7 +93,7 @@ impl LineView {
             .child(div().absolute().top(px(5.)).left(px(9.)).w(px(244.)).flex().justify_between().items_center()
                 .child(div().flex().items_center().gap(px(6.))
                     .child(div().w(px(13.)).h(px(6.)).rounded(rs(3.)).bg(palette.peg_top))
-                    .child(div().text_size(fs(12.)).text_color(palette.ink).child(t(lang, "category_color_picker"))))
+                    .child(div().text_size(fs(12.)).text_color(palette.ink).child(t(lang, "rope.category.color_picker"))))
                 .child(div().id("dye-close").px(px(4.)).cursor_pointer().text_size(fs(12.)).text_color(palette.ink_soft)
                     .child("✕").on_click(cx.listener(|this, _, _, cx| this.close_dye(cx)))))
             .child(mix).child(hue)
@@ -108,10 +108,10 @@ impl LineView {
                         .text_size(fs(11.))))
                 .child(div().id("dye-apply").px(px(7.)).py(px(4.)).rounded(rs(10.)).text_size(fs(11.))
                     .text_color(palette.ink).bg(with_alpha(palette.accent, if valid.is_some() { 55 } else { 15 }))
-                    .cursor_pointer().child(t(lang, "category_color_apply"))
+                    .cursor_pointer().child(t(lang, "rope.category.color_apply"))
                     .on_click(cx.listener(|this, _, window, cx| this.apply_dye(window, cx)))))
             .child(div().absolute().bottom(px(4.)).left(px(12.)).text_size(fs(10.)).text_color(palette.ink_soft)
-                .child(if valid.is_some() || code.trim().is_empty() { "HEX · RGB · HSL" } else { t(lang, "category_color_invalid") }))
+                .child(if valid.is_some() || code.trim().is_empty() { "HEX · RGB · HSL" } else { t(lang, "rope.category.color_invalid") }))
             .into_any_element()
     }
 }

@@ -661,7 +661,7 @@ impl Render for Ticket {
                             .text_size(px(11.))
                             .invisible()
                             .group_hover("ticket-close", |s| s.visible())
-                            .child(i18n::t(lang, "nt_close")),
+                            .child(i18n::t(lang, "app.notify.close")),
                     )
                     .on_click(cx.listener(|state, _, _, cx| state.dismiss(cx))),
             );

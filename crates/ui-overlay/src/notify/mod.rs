@@ -110,7 +110,7 @@ pub fn install(cx: &mut App, settings: &Settings) {
 pub fn startup() {
     submit(Event {
         class: Class::Startup,
-        label: "nt_started",
+        label: "app.notify.started",
         detail: String::new(),
         count: None,
         cue: Some(sound::Cue::Startup),
@@ -149,7 +149,7 @@ pub fn copied(item: &ClipItem, image_size: Option<(u32, u32)>) {
                 .map(|m| size_label(m.len()));
             let dimensions = image_size.map(|(w, h)| format!("{w} × {h}"));
             (
-                "nt_copied",
+                "app.notify.copied",
                 dimensions
                     .into_iter()
                     .chain(size)
@@ -167,7 +167,7 @@ pub fn copied(item: &ClipItem, image_size: Option<(u32, u32)>) {
                 .filter_map(|(_, path)| path.metadata().ok().filter(|meta| meta.is_file()))
                 .fold(0u64, |sum, m| sum.saturating_add(m.len()));
             (
-                "nt_copied_files",
+                "app.notify.copied_files",
                 if bytes > 0 {
                     size_label(bytes)
                 } else {
@@ -184,7 +184,7 @@ pub fn copied(item: &ClipItem, image_size: Option<(u32, u32)>) {
                 .and_then(|u| u.path_segments()?.rfind(|s| !s.is_empty()))
                 .unwrap_or_default();
             (
-                "nt_copied",
+                "app.notify.copied",
                 snippet(
                     &[host, tail]
                         .into_iter()
@@ -195,7 +195,7 @@ pub fn copied(item: &ClipItem, image_size: Option<(u32, u32)>) {
                 None,
             )
         }
-        _ => ("nt_copied", snippet(&item.text), None),
+        _ => ("app.notify.copied", snippet(&item.text), None),
     };
     submit(Event {
         class: Class::Copy,

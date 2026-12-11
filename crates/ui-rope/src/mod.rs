@@ -309,7 +309,7 @@ impl LineView {
         // 搜索框占位文案跟随语言设置。
         let lang = ui_kit::i18n::resolve(&app_state::read(cx).settings.lang);
         let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(ui_kit::i18n::t(lang, "search"))
+            InputState::new(window, cx).placeholder(ui_kit::i18n::t(lang, "search.placeholder"))
         });
         // 双击编辑用的多行输入框。
         let editor = cx.new(|cx| TextareaState::new(window, cx));
@@ -368,7 +368,7 @@ impl LineView {
         category_counts.retain(|id, _| categories.iter().any(|cat| cat.id == *id));
         // 分类名输入框（管理面板里新建/改名共用）。
         let cat_name = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(ui_kit::i18n::t(lang, "category_name_hint"))
+            InputState::new(window, cx).placeholder(ui_kit::i18n::t(lang, "rope.category.name_hint"))
         });
         let dye_input = cx.new(|cx| InputState::new(window, cx).placeholder("#C0553B"));
         let dye_sub = cx.subscribe_in(&dye_input, window, |this, _, event, window, cx| {
@@ -382,7 +382,7 @@ impl LineView {
         });
         // 备注输入框：单行（Enter 保存、Esc 关、改动即回显）。
         let note_editor = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(ui_kit::i18n::t(lang, "note_placeholder"))
+            InputState::new(window, cx).placeholder(ui_kit::i18n::t(lang, "note.note_placeholder"))
         });
         let note_sub = cx.subscribe_in(&note_editor, window, |this, _state, event, _window, cx| {
             match event {

@@ -53,14 +53,14 @@ impl LineView {
                     && !item.files.is_empty()
                     && item.dir_count() == item.files.len();
                 let type_label = match item.kind {
-                    clip_core::model::Kind::Text => ui_kit::i18n::t(lang, "text"),
-                    clip_core::model::Kind::Link => ui_kit::i18n::t(lang, "link"),
-                    clip_core::model::Kind::Color => ui_kit::i18n::t(lang, "color"),
-                    clip_core::model::Kind::Image => ui_kit::i18n::t(lang, "image"),
+                    clip_core::model::Kind::Text => ui_kit::i18n::t(lang, "card.text"),
+                    clip_core::model::Kind::Link => ui_kit::i18n::t(lang, "rope.menu.link"),
+                    clip_core::model::Kind::Color => ui_kit::i18n::t(lang, "card.color"),
+                    clip_core::model::Kind::Image => ui_kit::i18n::t(lang, "rope.menu.image"),
                     // 多选图片在库里是文件卡（带首张缩略图），标题按用户看到的东西说。
-                    clip_core::model::Kind::File if multi_images => ui_kit::i18n::t(lang, "image"),
-                    clip_core::model::Kind::File if all_dirs => ui_kit::i18n::t(lang, "folder"),
-                    clip_core::model::Kind::File => ui_kit::i18n::t(lang, "file"),
+                    clip_core::model::Kind::File if multi_images => ui_kit::i18n::t(lang, "rope.menu.image"),
+                    clip_core::model::Kind::File if all_dirs => ui_kit::i18n::t(lang, "card.folder"),
+                    clip_core::model::Kind::File => ui_kit::i18n::t(lang, "rope.menu.file"),
                 };
                 let content: AnyElement = match item.kind {
                     clip_core::model::Kind::Text => div()
@@ -483,7 +483,7 @@ impl LineView {
                                             .text_color(palette.ink_soft)
                                             .hover(|s| s.bg(rgb(0xF3F0EE)))
                                             .cursor_pointer()
-                                            .child(ui_kit::i18n::t(lang, "open_first"))
+                                            .child(ui_kit::i18n::t(lang, "card.open_first"))
                                             .on_mouse_down(
                                                 MouseButton::Left,
                                                 cx.listener(|this, _event, _window, _cx| {
@@ -516,7 +516,7 @@ impl LineView {
                                             .text_color(palette.ink_soft)
                                             .hover(|s| s.bg(rgb(0xF3F0EE)))
                                             .cursor_pointer()
-                                            .child(ui_kit::i18n::t(lang, "copy_first"))
+                                            .child(ui_kit::i18n::t(lang, "card.copy_first"))
                                             .on_mouse_down(
                                                 MouseButton::Left,
                                                 cx.listener(|this, _event, _window, _cx| {
@@ -555,7 +555,7 @@ impl LineView {
                                             .text_color(rgb(0xFFFFFF))
                                             .cursor_pointer()
                                             .child(ui_kit::i18n::t(lang, "rope.card.preview_copy_all_count")
-                                                .replace("{label}", ui_kit::i18n::t(lang, "copy_all"))
+                                                .replace("{label}", ui_kit::i18n::t(lang, "card.copy_all"))
                                                 .replace("{count}", &ui_kit::i18n::count_pill(lang, count, unit)))
                                             .on_mouse_down(
                                                 MouseButton::Left,
@@ -591,7 +591,7 @@ impl LineView {
                                     .text_xs()
                                     .text_color(rgb(0xFFFFFF))
                                     .cursor_pointer()
-                                    .child(ui_kit::i18n::t(lang, "copy"))
+                                    .child(ui_kit::i18n::t(lang, "app.copy"))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|this, _event, _window, _cx| {
@@ -880,7 +880,7 @@ fn preview_rows(
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| path.display().to_string());
         let kind_label = if is_dir {
-            ui_kit::i18n::t(lang, "dir_label").to_string()
+            ui_kit::i18n::t(lang, "card.dir_label").to_string()
         } else {
             fileicon::ext_label(path)
         };

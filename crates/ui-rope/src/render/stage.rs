@@ -369,11 +369,11 @@ impl LineView {
                     .map(rgb)
                     .unwrap_or(palette.accent);
                 let text = if selected_date == Range::Today {
-                    ui_kit::i18n::t(lang, "board_today").to_string()
+                    ui_kit::i18n::t(lang, "dock.board_today").to_string()
                 } else {
                     format!(
                         "{} {} · {}",
-                        ui_kit::i18n::t(lang, "board_range"),
+                        ui_kit::i18n::t(lang, "dock.board_range"),
                         selected_date.label(lang),
                         selected_date.date_span(midnight)
                     )
@@ -432,7 +432,7 @@ impl LineView {
                             .text_size(fs(11.5))
                             .text_color(rgb(0xFFFFFF))
                             .cursor_pointer()
-                            .child(ui_kit::i18n::t(lang, "back_today"))
+                            .child(ui_kit::i18n::t(lang, "dock.back_today"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.swallow_blank = true;
                                 this.select_date(Range::Today);
@@ -570,13 +570,13 @@ impl LineView {
                     div()
                         .text_size(fs(12.5))
                         .text_color(palette.ink)
-                        .child(ui_kit::i18n::t(lang, "empty_today_title")),
+                        .child(ui_kit::i18n::t(lang, "dock.empty_today_title")),
                 )
                 .child(
                     div()
                         .text_size(fs(11.))
                         .text_color(rgb(0x6B6763))
-                        .child(ui_kit::i18n::t(lang, "empty_today_hint")),
+                        .child(ui_kit::i18n::t(lang, "dock.empty_today_hint")),
                 );
             if recent_count > 0 {
                 paper = paper.child(
@@ -597,7 +597,7 @@ impl LineView {
                                 .cursor_pointer()
                                 .child(format!(
                                     "{} →",
-                                    ui_kit::i18n::t(lang, "look_recent")
+                                    ui_kit::i18n::t(lang, "dock.look_recent")
                                 ))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.swallow_blank = true;
@@ -774,7 +774,7 @@ impl LineView {
                             div()
                                 .text_size(fs(11.))
                                 .text_color(palette.ink_soft)
-                                .child(ui_kit::i18n::t(lang, "items_unit")),
+                                .child(ui_kit::i18n::t(lang, "rope.dock.items_unit")),
                         ),
                 )
                 .child(bundle)
@@ -787,13 +787,13 @@ impl LineView {
                         .text_size(fs(10.5))
                         .text_color(if selected { palette.accent } else { palette.ink_soft })
                         .child(if selected {
-                            ui_kit::i18n::t(lang, "opened_tap_close").to_string()
+                            ui_kit::i18n::t(lang, "dock.opened_tap_close").to_string()
                         } else {
                             format!(
                                 "{} {} {}",
-                                ui_kit::i18n::t(lang, "tap_to_open"),
+                                ui_kit::i18n::t(lang, "dock.tap_to_open"),
                                 count,
-                                ui_kit::i18n::t(lang, "items_unit")
+                                ui_kit::i18n::t(lang, "rope.dock.items_unit")
                             )
                         }),
                 )
@@ -816,7 +816,7 @@ impl LineView {
                         .bg(with_alpha(palette.accent, 41))
                         .text_size(fs(9.5))
                         .text_color(palette.accent)
-                        .child(ui_kit::i18n::t(lang, "opened_tag")),
+                        .child(ui_kit::i18n::t(lang, "dock.opened_tag")),
                 );
             }
             layer = layer.child(card);
@@ -860,7 +860,7 @@ impl LineView {
                     .top(px(90.))
                     .text_size(fs(11.))
                     .text_color(palette.ink_soft)
-                    .child(ui_kit::i18n::t(lang, "empty_hint")),
+                    .child(ui_kit::i18n::t(lang, "dock.empty_hint")),
             );
         }
         layer

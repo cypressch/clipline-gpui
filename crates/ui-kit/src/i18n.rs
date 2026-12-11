@@ -75,9 +75,9 @@ mod tests {
     /// 从两份内嵌语言表查文案，未知键原样返回。
     #[test]
     fn embedded_catalogs_keep_lookup_and_fallback() {
-        assert_eq!(t(Lang::Zh, "action_failed"), "失败");
-        assert_eq!(t(Lang::En, "action_failed"), "Failed");
-        assert_eq!(t(Lang::Zh, "move_done"), "已复制到 {path}（{bytes}），重启后生效");
+        assert_eq!(t(Lang::Zh, "app.error.action_failed"), "失败");
+        assert_eq!(t(Lang::En, "app.error.action_failed"), "Failed");
+        assert_eq!(t(Lang::Zh, "settings.data.location.move_done"), "已复制到 {path}（{bytes}），重启后生效");
         assert_eq!(t(Lang::En, "__missing__"), "__missing__");
     }
 

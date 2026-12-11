@@ -197,11 +197,11 @@ pub(super) enum Action {
 }
 
 pub(super) const ACTIONS: [(Action, &str, &str); 5] = [
-    (Action::Copy, "⧉", "merge_copy"),
-    (Action::Paste, "⇩", "merge_paste"),
-    (Action::Category, "◈", "merge_category"),
-    (Action::Delete, "✕", "merge_delete"),
-    (Action::Clear, "⊘", "merge_clear"),
+    (Action::Copy, "⧉", "merge.copy"),
+    (Action::Paste, "⇩", "merge.paste"),
+    (Action::Category, "◈", "multi.category"),
+    (Action::Delete, "✕", "multi.delete"),
+    (Action::Clear, "⊘", "multi.clear"),
 ];
 
 pub(super) use ui_card::cards::Hint;
@@ -237,7 +237,7 @@ impl LineView {
                 .map(|item| item.id),
         );
         if ids.is_empty() {
-            crate::hooks::notify::notice(crate::hooks::notify::Class::Result, "merge_need_select", "");
+            crate::hooks::notify::notice(crate::hooks::notify::Class::Result, "multi.need_select", "");
             return;
         }
         match action {
@@ -251,7 +251,7 @@ impl LineView {
             }
             Action::Delete => {
                 clip_win::remove_items(&ids);
-                crate::hooks::notify::count(crate::hooks::notify::Class::Result, "nt_deleted", ids.len());
+                crate::hooks::notify::count(crate::hooks::notify::Class::Result, "app.notify.deleted", ids.len());
                 self.items.retain(|item| !self.selected.contains(&item.id));
                 self.selected.clear();
                 self.selection_anchor = None;
@@ -314,7 +314,7 @@ impl LineView {
                     format!(
                         "{} {}",
                         if self.multi { "✓" } else { "□" },
-                        t(lang, "multi")
+                        t(lang, "multi.title")
                     ),
                     self.multi,
                 )
@@ -337,9 +337,9 @@ impl LineView {
                     t(
                         lang,
                         if self.multi_expanded {
-                            "multi_collapse"
+                            "multi.collapse"
                         } else {
-                            "multi_expand"
+                            "multi.expand"
                         },
                     )
                     .to_string(),
@@ -369,7 +369,7 @@ impl LineView {
             self.selected.len(),
             if hidden > 0 { " ·" } else { "" }
         );
-        let hidden_label = t(lang, "multi_hidden").replace("{n}", &hidden.to_string());
+        let hidden_label = t(lang, "multi.hidden").replace("{n}", &hidden.to_string());
         let ticket = capsule(count, false)
             .id("multi-count")
             .tooltip(move |_, cx| cx.new(|_| Hint(hidden_label.clone())).into());

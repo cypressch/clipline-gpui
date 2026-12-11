@@ -483,12 +483,12 @@ impl MigrationView {
                 );
                 self.status_ok = true;
                 self.finished = true;
-                crate::notify::notice(crate::notify::Class::Status, "nt_imported", "");
+                crate::notify::notice(crate::notify::Class::Status, "app.notify.imported", "");
             }
             Err(err) => {
                 self.status = Some(tr("overlay.migrate.failed_with_detail").replace("{detail}", &err.to_string()));
                 self.status_ok = false;
-                crate::notify::notice(crate::notify::Class::Error, "nt_import_error", "");
+                crate::notify::notice(crate::notify::Class::Error, "app.notify.import_error", "");
             }
         }
         cx.notify();

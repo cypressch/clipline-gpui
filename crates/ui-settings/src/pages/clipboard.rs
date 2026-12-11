@@ -13,8 +13,8 @@ impl SettingsView {
         let scroll = segmented(
             "scroll",
             vec![
-                ("pages".into(), i18n::t(lang, "scroll_pages").to_string()),
-                ("smooth".into(), i18n::t(lang, "scroll_smooth").to_string()),
+                ("pages".into(), i18n::t(lang, "settings.general.scroll_pages").to_string()),
+                ("smooth".into(), i18n::t(lang, "settings.general.scroll_smooth").to_string()),
             ],
             settings.scroll_mode.clone(),
             |value, _window, cx| {
@@ -34,20 +34,20 @@ impl SettingsView {
             }
         });
         content
-            .child(row(i18n::t(lang, "scroll_mode"), scroll))
+            .child(row(i18n::t(lang, "settings.general.scroll_mode"), scroll))
             .child(row_desc(
-                i18n::t(lang, "show_source"),
-                i18n::t(lang, "show_source_desc"),
+                i18n::t(lang, "settings.clipboard.show_source"),
+                i18n::t(lang, "settings.clipboard.show_source_desc"),
                 source_switch,
             ))
-            .child(row_desc(i18n::t(lang, "copy_to_front"), i18n::t(lang, "copy_to_front_desc"),
+            .child(row_desc(i18n::t(lang, "settings.clipboard.copy_to_front"), i18n::t(lang, "settings.clipboard.copy_to_front_desc"),
                 switch("copy-to-front", settings.copy_to_front, palette, |_, _, cx| {
                     let updated = app_state::update(cx, |s| s.copy_to_front = !s.copy_to_front);
                     if let Err(err) = clip_store::settings::save_settings(&updated) { eprintln!("保存复制置前失败：{err}"); }
                 })))
-            .child(row_desc_with_hint(i18n::t(lang, "copy_jump"),
-                (!settings.copy_to_front).then(|| i18n::t(lang, "copy_jump_need_prev")),
-                i18n::t(lang, "copy_jump_desc"),
+            .child(row_desc_with_hint(i18n::t(lang, "settings.clipboard.copy_jump"),
+                (!settings.copy_to_front).then(|| i18n::t(lang, "settings.clipboard.copy_jump_need_prev")),
+                i18n::t(lang, "settings.clipboard.copy_jump_desc"),
                 if settings.copy_to_front {
                     switch("copy-jump", settings.copy_jump, palette, |_, _, cx| {
                         let updated = app_state::update(cx, |s| if s.copy_to_front { s.copy_jump = !s.copy_jump });
@@ -67,10 +67,10 @@ impl SettingsView {
             vec![
                 (
                     "lossless".into(),
-                    i18n::t(lang, "compress_lossless").to_string(),
+                    i18n::t(lang, "settings.clipboard.compress_lossless").to_string(),
                 ),
-                ("high".into(), i18n::t(lang, "compress_high").to_string()),
-                ("small".into(), i18n::t(lang, "compress_small").to_string()),
+                ("high".into(), i18n::t(lang, "settings.clipboard.compress_high").to_string()),
+                ("small".into(), i18n::t(lang, "settings.clipboard.compress_small").to_string()),
             ],
             settings.image_compress.clone(),
             |value, _window, cx| {
@@ -84,8 +84,8 @@ impl SettingsView {
             },
         );
         row_desc(
-            i18n::t(lang, "compress_tier"),
-            i18n::t(lang, "compress_tier_desc"),
+            i18n::t(lang, "settings.clipboard.compress_tier"),
+            i18n::t(lang, "settings.clipboard.compress_tier_desc"),
             tiers,
         )
     }
@@ -95,13 +95,13 @@ impl SettingsView {
         let palette = ui_kit::widgets::current_palette();
         let progress = repack::progress();
         if progress.running {
-            let control = button("repack-cancel", i18n::t(lang, "repack_cancel"), palette, |_, _, _| {
+            let control = button("repack-cancel", i18n::t(lang, "settings.clipboard.repack_cancel"), palette, |_, _, _| {
                 repack::cancel();
             });
             let text = ui_kit::i18n::t(lang, "settings.clipboard.recompressing_0_1_images_you_can").replace("{0}", &progress.done.to_string()).replace("{1}", &progress.total.to_string());
-            return row_desc(i18n::t(lang, "repack"), text, control);
+            return row_desc(i18n::t(lang, "settings.clipboard.repack"), text, control);
         }
-        let control = button("repack-start", i18n::t(lang, "repack_start"), palette, |_, _window, cx| {
+        let control = button("repack-start", i18n::t(lang, "settings.clipboard.repack_start"), palette, |_, _window, cx| {
             if !repack::start() {
                 return;
             }
@@ -109,11 +109,11 @@ impl SettingsView {
             app_state::update(cx, |_| {});
         });
         let text = if progress.total == 0 {
-            i18n::t(lang, "repack_desc").to_string()
+            i18n::t(lang, "settings.clipboard.repack_desc").to_string()
         } else {
             ui_kit::i18n::t(lang, "settings.clipboard.last_run_0_images_1_saved").replace("{0}", &(progress.done - progress.failed).to_string()).replace("{1}", &human_bytes(progress.saved).to_string())
         };
-        row_desc(i18n::t(lang, "repack"), text, control)
+        row_desc(i18n::t(lang, "settings.clipboard.repack"), text, control)
     }
 }
 

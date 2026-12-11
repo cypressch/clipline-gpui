@@ -269,7 +269,7 @@ impl LineView {
                     entry.note = None;
                 }
                 self.refresh_search(cx);
-                self.cat_toast = Some((ui_kit::i18n::t(lang, "note_deleted").to_string(), Instant::now()));
+                self.cat_toast = Some((ui_kit::i18n::t(lang, "note.note_deleted").to_string(), Instant::now()));
                 cx.spawn(async move |this, cx| {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(1200))

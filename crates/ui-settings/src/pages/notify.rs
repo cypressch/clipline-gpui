@@ -44,10 +44,10 @@ fn save(cx: &mut App, change: impl FnOnce(&mut Settings)) {
 }
 
 /// 同一设置键的行和开关只绑定一次。
-fn toggle(key: &'static str, on: bool, field: Flag, lang: Lang, p: Palette) -> impl IntoElement {
+fn toggle(id: &'static str, key: &'static str, on: bool, field: Flag, lang: Lang, p: Palette) -> impl IntoElement {
     row(
         i18n::t(lang, key),
-        switch(key, on, p, move |_, _, cx| save(cx, |s| *field(s) = !on)),
+        switch(id, on, p, move |_, _, cx| save(cx, |s| *field(s) = !on)),
     )
 }
 
@@ -118,19 +118,19 @@ impl SettingsView {
         let enabled = s.notify_enabled;
         let t = move |key| i18n::t(lang, key);
         let options = [
-            "top-left",
-            "top",
-            "top-right",
-            "left",
-            "screen",
-            "right",
-            "bottom-left",
-            "bottom",
-            "bottom-right",
+            ("top-left", "app.notify.position.top_left"),
+            ("top", "app.notify.position.top"),
+            ("top-right", "app.notify.position.top_right"),
+            ("left", "app.notify.position.left"),
+            ("screen", "app.notify.position.screen"),
+            ("right", "app.notify.position.right"),
+            ("bottom-left", "app.notify.position.bottom_left"),
+            ("bottom", "app.notify.position.bottom"),
+            ("bottom-right", "app.notify.position.bottom_right"),
         ];
         let position = options
             .into_iter()
-            .position(|pos| pos != "screen" && pos == s.notify_position)
+            .position(|(pos, _)| pos != "screen" && pos == s.notify_position)
             .unwrap_or(2);
         let mut grid = div()
             .flex()
@@ -142,7 +142,7 @@ impl SettingsView {
             .shadow_sm();
         for (r, line) in options.chunks(3).enumerate() {
             let mut cells = div().flex().gap(px(5.));
-            for (c, &key) in line.iter().enumerate() {
+            for (c, &(key, label)) in line.iter().enumerate() {
                 let current = position == r * 3 + c;
                 let cell = div()
                     .w(px(34.))
@@ -162,7 +162,7 @@ impl SettingsView {
                     })
                     .text_color(p.ink_soft)
                     .child(if key == "screen" {
-                        div().child(t(key))
+                        div().child(t(label))
                     } else {
                         div().size(px(5.)).rounded(rs(2.)).bg(if current {
                             p.accent
@@ -175,7 +175,7 @@ impl SettingsView {
                         cell.id(key)
                             .cursor_pointer()
                             .hover(move |x| x.border_color(p.accent))
-                            .tooltip(move |_, cx| cx.new(|_| PositionTip(t(key))).into())
+                            .tooltip(move |_, cx| cx.new(|_| PositionTip(t(label))).into())
                             .on_click(move |_, _, cx| save(cx, |s| s.notify_position = key.into())),
                     )
                 } else {
@@ -184,11 +184,11 @@ impl SettingsView {
             }
             grid = grid.child(cells);
         }
-        let durations = [(2000, "nt_2s"), (3000, "nt_3s"), (5000, "nt_5s"), (0, "nt_until_close")];
+        let durations = [(2000, "settings.notify.2s"), (3000, "settings.notify.3s"), (5000, "settings.notify.5s"), (0, "settings.notify.until_close")];
         let (duration_ms, duration_key) = durations
             .into_iter()
             .find(|&(ms, _)| ms == s.notify_duration_ms)
-            .unwrap_or((3000, "nt_3s"));
+            .unwrap_or((3000, "settings.notify.3s"));
         let duration = if enabled {
             segmented(
                 "notify-duration",
@@ -202,56 +202,60 @@ impl SettingsView {
         };
         let mut preferences = div()
             .opacity(if enabled { 1. } else { 0.45 })
-            .child(heading("nt_preferences", lang))
-            .child(row(t("nt_position"), grid))
-            .child(row(t("nt_duration"), duration))
-            .child(heading("nt_daily", lang));
-        let flags: [(&str, bool, Flag); 5] = [
-            ("nt_startup", s.notify_startup, |s| &mut s.notify_startup),
-            ("nt_copy_preview", s.notify_copy_preview, |s| {
+            .child(heading("settings.notify.preferences", lang))
+            .child(row(t("settings.notify.position"), grid))
+            .child(row(t("settings.notify.duration"), duration))
+            .child(heading("settings.notify.daily", lang));
+        let flags: [(&str, &str, bool, Flag); 5] = [
+            ("nt_startup", "settings.notify.startup", s.notify_startup, |s| &mut s.notify_startup),
+            ("nt_copy_preview", "settings.notify.copy_preview", s.notify_copy_preview, |s| {
                 &mut s.notify_copy_preview
             }),
-            ("nt_status", s.notify_status, |s| &mut s.notify_status),
-            ("nt_result", s.notify_result, |s| &mut s.notify_result),
-            ("nt_error", s.notify_error, |s| &mut s.notify_error),
+            ("nt_status", "settings.notify.status", s.notify_status, |s| &mut s.notify_status),
+            ("nt_result", "settings.notify.result", s.notify_result, |s| &mut s.notify_result),
+            ("nt_error", "settings.notify.error", s.notify_error, |s| &mut s.notify_error),
         ];
-        for (i, (key, on, field)) in flags.into_iter().enumerate() {
+        for (i, (id, key, on, field)) in flags.into_iter().enumerate() {
             if i == 3 {
-                preferences = preferences.child(heading("nt_feedback", lang));
+                preferences = preferences.child(heading("settings.notify.feedback", lang));
             }
             preferences = if enabled {
-                preferences.child(toggle(key, on, field, lang, p))
+                preferences.child(toggle(id, key, on, field, lang, p))
             } else {
                 preferences.child(row(
                     t(key),
-                    inactive(t(if on { "nt_on" } else { "nt_off" })),
+                    inactive(t(if on { "settings.notify.on" } else { "settings.notify.off" })),
                 ))
             };
         }
         let mut sounds = div()
             .opacity(if enabled { 1. } else { 0.45 })
-            .child(heading("nt_sound", lang));
-        for (key, cue, flag, file) in [
+            .child(heading("settings.notify.sound", lang));
+        for (id, key, cue, flag, file) in [
             (
                 "nt_sound_startup",
+                "settings.notify.sound_startup",
                 Cue::Startup,
                 (|s: &mut Settings| &mut s.sound_startup) as Flag,
                 (|s: &mut Settings| &mut s.sound_startup_file) as FileField,
             ),
             (
                 "nt_sound_copy",
+                "settings.notify.sound_copy",
                 Cue::Copy,
                 |s: &mut Settings| &mut s.sound_copy,
                 |s: &mut Settings| &mut s.sound_copy_file,
             ),
             (
                 "nt_sound_paste",
+                "settings.notify.sound_paste",
                 Cue::Paste,
                 |s: &mut Settings| &mut s.sound_paste,
                 |s: &mut Settings| &mut s.sound_paste_file,
             ),
         ] {
             sounds = sounds.child(sound_row(
+                id,
                 key,
                 cue,
                 flag,
@@ -262,15 +266,15 @@ impl SettingsView {
                 p,
                 cx,
             ));
-            let (volume_key, volume_field): (&str, fn(&mut Settings) -> &mut u8) = match cue {
+            let (volume_id, volume_key, volume_field): (&str, &str, fn(&mut Settings) -> &mut u8) = match cue {
                 Cue::Startup => continue,
-                Cue::Copy => ("nt_copy_volume", |s| &mut s.sound_copy_volume),
-                Cue::Paste => ("nt_paste_volume", |s| &mut s.sound_paste_volume),
+                Cue::Copy => ("nt_copy_volume", "settings.notify.copy_volume", |s| &mut s.sound_copy_volume),
+                Cue::Paste => ("nt_paste_volume", "settings.notify.paste_volume", |s| &mut s.sound_paste_volume),
             };
             let volume = cue.prefs(s).2.min(100);
             let control = if enabled {
                 rope_slider(
-                    volume_key,
+                    volume_id,
                     volume,
                     0,
                     100,
@@ -293,23 +297,23 @@ impl SettingsView {
             .flex()
             .items_center()
             .justify_between()
-            .child(heading("nt_external", lang));
+            .child(heading("settings.notify.external", lang));
         if enabled && !self.sound_files.scanning {
             header = header.child(button_ghost(
                 "sound-rescan",
-                t("nt_rescan"),
+                t("settings.notify.rescan"),
                 p,
                 cx.listener(|view, _, _, cx| view.scan_sounds(cx)),
             ));
         }
         let dir = clip_store::paths::data_dir().join("sound");
         files = files.child(header).child(row_desc(
-            t("nt_folder"),
+            t("settings.notify.folder"),
             dir.display().to_string(),
             if enabled {
                 button_ghost(
                     "sound-folder",
-                    t("nt_open_folder"),
+                    t("settings.notify.open_folder"),
                     p,
                     cx.listener(move |view, _, _, cx| {
                         view.sound_files.error = std::fs::create_dir_all(&dir)
@@ -325,9 +329,9 @@ impl SettingsView {
             },
         ));
         let scan_state = if self.sound_files.scanning {
-            t("nt_scanning").into()
+            t("settings.notify.scanning").into()
         } else {
-            t("nt_sound_count").replace("{n}", &self.sound_files.files.len().to_string())
+            t("settings.notify.sound_count").replace("{n}", &self.sound_files.files.len().to_string())
         };
         let chips = div()
             .flex()
@@ -341,9 +345,10 @@ impl SettingsView {
                     .bg(p.card)
             }));
         content
-            .child(heading("nt_page", lang))
+            .child(heading("settings.notify.page", lang))
             .child(toggle(
                 "nt_enabled",
+                "settings.notify.enabled",
                 enabled,
                 |s| &mut s.notify_enabled,
                 lang,
@@ -387,6 +392,7 @@ fn sound_name(path: &std::path::Path) -> String {
 
 /// 音效的启用、下拉、试听相互独立；缺失文件回落为无。
 fn sound_row(
+    id: &'static str,
     key: &'static str,
     cue: Cue,
     flag: Flag,
@@ -401,9 +407,9 @@ fn sound_row(
     let selected = cue.selection(value);
     let t = |key| i18n::t(lang, key);
     let mut options = vec![
-        (sound::PEG.into(), t("nt_peg").into()),
-        (sound::PAPER.into(), t("nt_paper").into()),
-        (sound::SILENT.into(), t("nt_none").into()),
+        (sound::PEG.into(), t("settings.notify.peg").into()),
+        (sound::PAPER.into(), t("settings.notify.paper").into()),
+        (sound::SILENT.into(), t("settings.notify.none").into()),
     ];
     options.extend(
         files
@@ -419,18 +425,18 @@ fn sound_row(
         .iter()
         .find(|(k, _)| *k == selected)
         .map(|(_, name)| name.clone())
-        .unwrap_or_else(|| t("nt_none").into());
+        .unwrap_or_else(|| t("settings.notify.none").into());
     let control = if s.notify_enabled {
         div()
             .flex()
             .items_center()
             .gap_2()
-            .child(switch(key, on, p, move |_, _, cx| {
+            .child(switch(id, on, p, move |_, _, cx| {
                 save(cx, |s| *flag(s) = !on)
             }))
             .child(
                 // 保留菜单原有的键盘导航、焦点恢复和当前项勾选。
-                Button::new(format!("{key}-file"))
+                Button::new(format!("{id}-file"))
                     .custom(ButtonCustomVariant::new(cx)
                         .color(p.rope.into()).foreground(p.ink.into())
                         .hover(theme::with_alpha(p.accent, 46).into())
@@ -460,8 +466,8 @@ fn sound_row(
                     }),
             )
             .child(button_ghost(
-                &format!("{key}-preview"),
-                t("nt_preview"),
+                &format!("{id}-preview"),
+                t("settings.notify.preview"),
                 p,
                 move |_, _, cx| (get().notify.preview_sound)(cue, &app_state::read(cx).settings, true),
             ))
@@ -469,11 +475,11 @@ fn sound_row(
     } else {
         inactive(format!(
             "{} · {label}",
-            t(if on { "nt_on" } else { "nt_off" })
+            t(if on { "settings.notify.on" } else { "settings.notify.off" })
         ))
         .into_any_element()
     };
     div()
         .child(row(t(key), control))
-        .children(missing.then(|| inactive(t("nt_missing")).text_color(p.ink_soft)))
+        .children(missing.then(|| inactive(t("settings.notify.missing")).text_color(p.ink_soft)))
 }

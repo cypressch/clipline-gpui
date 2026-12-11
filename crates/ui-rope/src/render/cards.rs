@@ -244,7 +244,7 @@ impl LineView {
             let show_actions = !self.multi && self.hovered == Some(item.id) && !drag_target;
             let number = index + 1 - usize::from(stack);
             let binding = quick.as_ref().and_then(|(keys, registered)| {
-                (number <= 9 && registered[number - 1]).then(|| format!("{} · {}", keys[number - 1], ui_kit::i18n::t(lang, "quick_paste")))
+                (number <= 9 && registered[number - 1]).then(|| format!("{} · {}", keys[number - 1], ui_kit::i18n::t(lang, "quick.title")))
             });
             let (corner_push, pin_right, moving) = self.card_slides.entry(item.id).or_default().update(
                 show_actions,
@@ -512,7 +512,7 @@ impl LineView {
                             .items_center()
                             .text_sm()
                             .text_color(palette.ink_soft)
-                            .child(ui_kit::i18n::t(lang, "image_missing"))
+                            .child(ui_kit::i18n::t(lang, "card.image_missing"))
                             .into_any_element()
                     } else {
                         // 图片卡：缩略图铺满整张卡片，来源/收藏/编号浮在图片之上。
@@ -580,13 +580,13 @@ impl LineView {
                                 .and_then(|path| path.file_name())
                                 .map(|name| name.to_string_lossy().to_string())
                                 .unwrap_or_else(|| {
-                                    ui_kit::i18n::t(lang, "file").to_string()
+                                    ui_kit::i18n::t(lang, "rope.menu.file").to_string()
                                 });
                             // 元信息：替代原来那个「+N 个文件」，不再与吊牌重复报数。
                             let total = item.files.len();
                             let dirs = item.dir_count();
                             let meta = if item.pending_files > 0 {
-                                format!("{} · {}", ui_kit::i18n::t(lang, "sync_files_pending"), item.pending_files)
+                                format!("{} · {}", ui_kit::i18n::t(lang, "rope.dock.sync_files_pending"), item.pending_files)
                             } else if total == 0 {
                                 String::new()
                             } else if dirs == total {
@@ -640,7 +640,7 @@ impl LineView {
                                         .whitespace_nowrap()
                                         .text_ellipsis()
                                         .child(if missing {
-                                            ui_kit::i18n::t(lang, "missing").to_string()
+                                            ui_kit::i18n::t(lang, "card.missing").to_string()
                                         } else {
                                             meta
                                         }),
@@ -843,7 +843,7 @@ impl LineView {
                     None
                 },
                 self.copied.get(&item.id).map(|at| at.elapsed().as_secs_f32()),
-                ui_kit::i18n::t(lang, "copied"),
+                ui_kit::i18n::t(lang, "app.copied"),
                 palette.accent,
                 self.selected.contains(&item.id),
                 self.hovered == Some(item.id),

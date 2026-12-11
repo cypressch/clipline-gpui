@@ -26,8 +26,8 @@ pub(crate) fn register() {
         },
         notify: hooks::notify::Hooks {
             set_enabled: notify::set_enabled,
-            settings_error: |err| notify::notice(notify::Class::Error, "nt_settings_error", err),
-            cleaned: |cards| notify::count(notify::Class::Status, "nt_cleaned", cards),
+            settings_error: |err| notify::notice(notify::Class::Error, "app.notify.settings_error", err),
+            cleaned: |cards| notify::count(notify::Class::Status, "app.notify.cleaned", cards),
             scan_sounds: notify::sound::scan,
             sound_readable: notify::sound::readable,
             preview_sound: notify::play,

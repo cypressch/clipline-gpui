@@ -410,7 +410,7 @@ impl SettingsView {
                 div()
                     .text_size(px(12.))
                     .text_color(palette.ink_soft)
-                    .child(i18n::t(lang, "theme_hint")),
+                    .child(i18n::t(lang, "settings.look.theme_hint")),
             )
             .child(grid)
             // 夹子：主题下面、强调色上面。五张 134 宽卡一行排开（134×5 + 10×4 = 710 ≤ 720），
@@ -452,19 +452,19 @@ impl SettingsView {
             // 「减少动效」是总闸：它开着时阵风行整行降到 50% 并摘掉点击回调，
             // 否则用户点了没反应，就是死控件。
             .child(row_desc_with_hint(
-                i18n::t(lang, "wind_gusts"),
+                i18n::t(lang, "settings.general.wind_gusts"),
                 if settings.reduced_motion {
-                    Some(i18n::t(lang, "gust_hint"))
+                    Some(i18n::t(lang, "settings.general.gust_hint"))
                 } else {
                     None
                 },
-                i18n::t(lang, "wind_gusts_desc"),
+                i18n::t(lang, "settings.general.wind_gusts_desc"),
                 gust_switch,
                 settings.reduced_motion,
             ))
             .child(row_desc(
-                i18n::t(lang, "reduced_motion"),
-                i18n::t(lang, "reduced_motion_desc"),
+                i18n::t(lang, "settings.general.reduced_motion"),
+                i18n::t(lang, "settings.general.reduced_motion_desc"),
                 switch_track("reduced-motion", settings.reduced_motion, palette, true).on_click(
                     cx.listener(|this, _, _, cx| {
                         let on = !app_state::read(cx).settings.reduced_motion;
@@ -485,9 +485,9 @@ impl SettingsView {
         let card_style = segmented(
             "category-card-style",
             vec![
-                ("band".into(), i18n::t(lang, "category_style_band").to_string()),
-                ("label".into(), i18n::t(lang, "category_style_label").to_string()),
-                ("tint".into(), i18n::t(lang, "category_style_tint").to_string()),
+                ("band".into(), i18n::t(lang, "settings.look.category_style_band").to_string()),
+                ("label".into(), i18n::t(lang, "settings.look.category_style_label").to_string()),
+                ("tint".into(), i18n::t(lang, "settings.look.category_style_tint").to_string()),
             ],
             settings.category_card_style.clone(),
             |value, _window, cx| {
@@ -498,8 +498,8 @@ impl SettingsView {
         let note_style = segmented(
             "note-card-style",
             vec![
-                ("strip".into(), i18n::t(lang, "note_style_strip").to_string()),
-                ("stub".into(), i18n::t(lang, "note_style_stub").to_string()),
+                ("strip".into(), i18n::t(lang, "note.note_style_strip").to_string()),
+                ("stub".into(), i18n::t(lang, "note.note_style_stub").to_string()),
             ],
             ui_card::NoteStyle::from_key(&settings.note_card_style)
                 .key()
@@ -516,10 +516,10 @@ impl SettingsView {
                     .mb_1()
                     .text_size(gpui_kit::px(12.))
                     .text_color(palette.ink_soft)
-                    .child(i18n::t(lang, "category_section")),
+                    .child(i18n::t(lang, "settings.look.category_section")),
             )
-            .child(row(i18n::t(lang, "category_card_style"), card_style))
-            .child(row(i18n::t(lang, "note_card_style"), note_style));
+            .child(row(i18n::t(lang, "settings.look.category_card_style"), card_style))
+            .child(row(i18n::t(lang, "note.note_card_style"), note_style));
         content
     }
 }

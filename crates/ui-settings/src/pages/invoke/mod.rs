@@ -69,7 +69,7 @@ impl SettingsView {
         let capturing = self.capturing && self.quick_capture.is_none();
         let status = self.status.clone().or_else(|| {
             clip_win::hotkey::startup_error()
-                .map(|_| i18n::t(lang, "hotkey_taken").to_string())
+                .map(|_| i18n::t(lang, "settings.invoke.hotkey_taken").to_string())
         });
         let status_ok = self.status_ok;
         let rejecting = self.rejected.is_some();
@@ -79,9 +79,9 @@ impl SettingsView {
             self.frames.request(window, cx, clip_win::motion::window_hz);
         }
         let button_label = if capturing {
-            i18n::t(lang, "capturing")
+            i18n::t(lang, "settings.invoke.capturing")
         } else {
-            i18n::t(lang, "rebind")
+            i18n::t(lang, "settings.invoke.rebind")
         };
         let rebind_button = widgets::paper_action(
             "rebind", palette,
@@ -146,8 +146,8 @@ impl SettingsView {
         let modes = widgets::segmented(
             "quick-mode",
             vec![
-                ("uniform".into(), t("quick_uniform").into()),
-                ("custom".into(), t("quick_custom").into()),
+                ("uniform".into(), t("quick.uniform").into()),
+                ("custom".into(), t("quick.custom").into()),
             ],
             settings.quick_paste_mode.clone(),
             {
@@ -168,9 +168,9 @@ impl SettingsView {
             .gap(px(10.))
             .opacity(if enabled { 1. } else { 0.5 })
             .child(
-                row(t("quick_mode"))
+                row(t("quick.mode"))
                     .child(modes)
-                    .child(small(t("quick_mode_hint"))),
+                    .child(small(t("quick.mode_hint"))),
             );
         if custom {
             for first in [0, 3, 6] {
@@ -189,7 +189,7 @@ impl SettingsView {
                             div()
                                 .text_size(px(10.))
                                 .text_color(palette.accent)
-                                .child(t(if waiting { "capturing" } else { "quick_failed" })),
+                                .child(t(if waiting { "settings.invoke.capturing" } else { "quick.failed" })),
                         );
                     } else {
                         for key in bindings[slot].split('+') {
@@ -220,12 +220,12 @@ impl SettingsView {
                             div()
                                 .text_size(px(11.))
                                 .text_color(palette.ink_soft)
-                                .child(t("quick_slot").replace("{n}", &(slot + 1).to_string())),
+                                .child(t("quick.slot").replace("{n}", &(slot + 1).to_string())),
                         )
                         .child(keys.when(!waiting, |d| {
                             // 整张槽位可点；改键札只标入口，不另挂监听。
                             d.child(widgets::paper_action(("quick-pick", slot), palette, widgets::ActionTone::Paper, false)
-                                .h(px(22.)).px(px(5.)).text_size(px(11.)).child(t("quick_pick")))
+                                .h(px(22.)).px(px(5.)).text_size(px(11.)).child(t("quick.pick")))
                         }))
                         .when(editable, |d| {
                             d.cursor_pointer()
@@ -239,7 +239,7 @@ impl SettingsView {
                 }
                 options = options.child(cells);
             }
-            options = options.child(small(t("quick_hint")));
+            options = options.child(small(t("quick.hint")));
         } else {
             let mut mods = div().flex().gap(px(6.));
             let mut caps = div()
@@ -283,9 +283,9 @@ impl SettingsView {
             }
             options = options
                 .child(
-                    row(t("quick_modifiers"))
+                    row(t("quick.modifiers"))
                         .child(mods)
-                        .child(small(t("quick_modifiers_hint"))),
+                        .child(small(t("quick.modifiers_hint"))),
                 )
                 .child(
                     div()
@@ -309,7 +309,7 @@ impl SettingsView {
                         .child(caps),
                 )
                 .when(enabled && registered.contains(&false), |d| {
-                    d.child(small(t("quick_failed")))
+                    d.child(small(t("quick.failed")))
                 });
         }
         div()
@@ -334,9 +334,9 @@ impl SettingsView {
                                 div()
                                     .text_size(px(13.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(t("quick_paste")),
+                                    .child(t("quick.title")),
                             )
-                            .child(small(t("quick_desc"))),
+                            .child(small(t("quick.desc"))),
                     )
                     .child(
                         widgets::switch_track("quick-toggle", enabled, palette, !self.capturing)
@@ -438,13 +438,13 @@ fn page(
                         .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.ink)
-                        .child(i18n::t(lang, "hotkey")),
+                        .child(i18n::t(lang, "settings.invoke.hotkey")),
                 )
                 .child(
                     div()
                         .text_size(px(11.5))
                         .text_color(soft)
-                        .child(i18n::t(lang, "rebind_hint")),
+                        .child(i18n::t(lang, "settings.invoke.rebind_hint")),
                 ),
         )
         .child(rebind_button);

@@ -63,7 +63,7 @@ impl PreviewCard {
         if (self.zoom - 1.0).abs() < f32::EPSILON {
             ui_kit::i18n::t(lang, "overlay.preview.fit_zoom")
                 .replace("{percent}", &percent.to_string())
-                .replace("{fit}", ui_kit::i18n::t(lang, "fit_window"))
+                .replace("{fit}", ui_kit::i18n::t(lang, "overlay.preview.fit_window"))
         } else {
             ui_kit::i18n::t(lang, "overlay.preview.zoom").replace("{percent}", &percent.to_string())
         }
@@ -124,7 +124,7 @@ impl PreviewCard {
                         .flex_none()
                         .text_size(fs(10.))
                         .text_color(rgba(PANEL_LABEL_INK))
-                        .child(label("info_name")),
+                        .child(label("overlay.preview.info_name")),
                 )
                 .child(
                     div()
@@ -142,9 +142,9 @@ impl PreviewCard {
 
         // 其余五行：普通行。
         for (key, value) in [
-            (label("info_source"), source),
-            (label("info_format"), format),
-            (label("info_size"), size),
+            (label("overlay.preview.info_source"), source),
+            (label("overlay.preview.info_format"), format),
+            (label("overlay.preview.info_size"), size),
         ] {
             panel = panel.child(info_row(key, value));
         }
@@ -160,7 +160,7 @@ impl PreviewCard {
                     .flex_none()
                     .text_size(fs(10.))
                     .text_color(rgba(PANEL_LABEL_INK))
-                    .child(label("info_zoom")),
+                    .child(label("overlay.preview.info_zoom")),
             )
             .child(
                 div()
@@ -203,8 +203,8 @@ impl PreviewCard {
         panel = panel.child(zoom_row);
 
         for (key, value) in [
-            (label("info_time"), time),
-            (label("info_paste"), pastes),
+            (label("overlay.preview.info_time"), time),
+            (label("overlay.preview.info_paste"), pastes),
         ] {
             panel = panel.child(info_row(key, value));
         }
@@ -324,7 +324,7 @@ impl Render for PreviewCard {
                         .bg(rgb(0xF3F0EE))
                         .text_size(fs(13.))
                         .text_color(palette.ink_soft)
-                        .child(ui_kit::i18n::t(lang, "cannot_preview"))
+                        .child(ui_kit::i18n::t(lang, "overlay.preview.cannot_preview"))
                         .into_any_element(),
                     None => div()
                         .w(px(image_w))
@@ -406,7 +406,7 @@ impl Render for PreviewCard {
                     .text_color(rgba(PANEL_LABEL_INK))
                     .opacity(hint)
                     .occlude()
-                    .child(ui_kit::i18n::t(lang, "preview_hint")),
+                    .child(ui_kit::i18n::t(lang, "overlay.preview.preview_hint")),
             );
             // 淡出结束后回到静态零重绘。
             self.frames.request(window, cx, clip_win::motion::window_hz);
@@ -437,7 +437,7 @@ impl Render for PreviewCard {
                     .hover(|style| style.bg(rgb(0xFFFFFF)).text_color(palette.accent))
                     .occlude()
                     .child(div().text_size(fs(11.)).text_color(palette.accent).child("⧉"))
-                    .child(ui_kit::i18n::t(lang, "open_in_viewer"))
+                    .child(ui_kit::i18n::t(lang, "overlay.preview.open_in_viewer"))
                     .on_click(cx.listener(move |_this, _event, _window, _cx| {
                         // 看图器立刻抢前台，用户下一步就是点它：这几下不算「点绳子外面」。
                         clip_win::global_click::keep_open_for(1500);

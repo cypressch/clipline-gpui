@@ -80,12 +80,12 @@ impl LineView {
         // 底部胶囊栏：类型筛选 + 只看收藏。
         let mut bar_buttons = div().flex().items_center().gap_1().min_w(px(0.));
         for (value, label) in [
-            (None, ui_kit::i18n::t(lang, "all")),
-            (Some(clip_core::model::Kind::Text), ui_kit::i18n::t(lang, "text")),
-            (Some(clip_core::model::Kind::Link), ui_kit::i18n::t(lang, "link")),
-            (Some(clip_core::model::Kind::Color), ui_kit::i18n::t(lang, "color")),
-            (Some(clip_core::model::Kind::Image), ui_kit::i18n::t(lang, "image")),
-            (Some(clip_core::model::Kind::File), ui_kit::i18n::t(lang, "file")),
+            (None, ui_kit::i18n::t(lang, "rope.dock.all")),
+            (Some(clip_core::model::Kind::Text), ui_kit::i18n::t(lang, "card.text")),
+            (Some(clip_core::model::Kind::Link), ui_kit::i18n::t(lang, "rope.menu.link")),
+            (Some(clip_core::model::Kind::Color), ui_kit::i18n::t(lang, "card.color")),
+            (Some(clip_core::model::Kind::Image), ui_kit::i18n::t(lang, "rope.menu.image")),
+            (Some(clip_core::model::Kind::File), ui_kit::i18n::t(lang, "rope.menu.file")),
         ] {
             let selected = filter == value;
             bar_buttons = bar_buttons.child(
@@ -369,7 +369,7 @@ impl LineView {
                         s.bg(rgb(0xFBE9E6)).text_color(palette.accent)
                     }
                 })
-                .child(ui_kit::i18n::t(lang, "by_date"))
+                .child(ui_kit::i18n::t(lang, "rope.dock.by_date"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.date_fold = !this.date_fold;
                     if this.date_fold {
@@ -431,7 +431,7 @@ impl LineView {
                     .text_color(palette.accent)
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(0xF3F0EE)))
-                    .child(ui_kit::i18n::t(lang, "tidy"))
+                    .child(ui_kit::i18n::t(lang, "rope.dock.tidy"))
                     .on_click(cx.listener(|this, _, _, cx| {
                     let invalid_ids: Vec<u64> = this
                         .items
@@ -442,9 +442,9 @@ impl LineView {
                     if !invalid_ids.is_empty() {
                         let before = this.items.clone();
                         let removed = invalid_ids.len();
-                        crate::hooks::notify::count(crate::hooks::notify::Class::Warning, "nt_invalid", removed);
+                        crate::hooks::notify::count(crate::hooks::notify::Class::Warning, "app.notify.invalid", removed);
                         clip_win::remove_items(&invalid_ids);
-                        crate::hooks::notify::count(crate::hooks::notify::Class::Result, "nt_organized", removed);
+                        crate::hooks::notify::count(crate::hooks::notify::Class::Result, "app.notify.organized", removed);
                         this.items.retain(|item| !invalid_ids.contains(&item.id));
                         // 选中的失效卡片一并从选择集里清掉。
                         this.selected.retain(|id| !invalid_ids.contains(id));
@@ -583,10 +583,10 @@ impl LineView {
                                 .rounded(rs(10.))
                                 .shadow_md()
                                 .child(div().text_sm().text_color(palette.ink).child(text))
-                                .child(Button::new("toast-undo").label(ui_kit::i18n::t(lang, "undo")).on_click(
+                                .child(Button::new("toast-undo").label(ui_kit::i18n::t(lang, "app.undo")).on_click(
                                     cx.listener(move |this, _, _, cx| {
                                         clip_win::replace_items(restore.clone());
-                                        crate::hooks::notify::notice(crate::hooks::notify::Class::Result, "nt_undo", "");
+                                        crate::hooks::notify::notice(crate::hooks::notify::Class::Result, "app.notify.undo", "");
                                         this.items = restore.clone();
                                         this.undo_toast = None;
                                         this.selected.clear();

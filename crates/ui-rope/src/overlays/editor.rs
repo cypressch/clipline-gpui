@@ -87,7 +87,7 @@ impl LineView {
         }
         // 落库 + 摘要回填都交给 clipboard（内存里不留全文）。
         let Some(updated) = clip_win::update_text(id, &text) else {
-            crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "save_failed", "");
+            crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "app.save_failed", "");
             return;
         };
         if let Some(card) = self.items.iter_mut().find(|card| card.id == id) {
@@ -222,29 +222,29 @@ impl LineView {
         let step = line_height.as_f32().max(1.0);
 
         let type_label = match item.kind {
-            clip_core::model::Kind::Text => ui_kit::i18n::t(lang, "text"),
-            clip_core::model::Kind::Link => ui_kit::i18n::t(lang, "link"),
-            clip_core::model::Kind::Color => ui_kit::i18n::t(lang, "color"),
-            clip_core::model::Kind::Image => ui_kit::i18n::t(lang, "image"),
-            clip_core::model::Kind::File => ui_kit::i18n::t(lang, "file"),
+            clip_core::model::Kind::Text => ui_kit::i18n::t(lang, "card.text"),
+            clip_core::model::Kind::Link => ui_kit::i18n::t(lang, "rope.menu.link"),
+            clip_core::model::Kind::Color => ui_kit::i18n::t(lang, "card.color"),
+            clip_core::model::Kind::Image => ui_kit::i18n::t(lang, "rope.menu.image"),
+            clip_core::model::Kind::File => ui_kit::i18n::t(lang, "rope.menu.file"),
         };
         // 字数：超限时变红并带「超出 N」；默认灰。
         let count_text = if over == 0 {
-            format!("{count} {}", ui_kit::i18n::t(lang, "chars"))
+            format!("{count} {}", ui_kit::i18n::t(lang, "note.chars"))
         } else {
             format!(
                 "{count} {} · {} {over}",
-                ui_kit::i18n::t(lang, "chars"),
-                ui_kit::i18n::t(lang, "over_by")
+                ui_kit::i18n::t(lang, "note.chars"),
+                ui_kit::i18n::t(lang, "note.over_by")
             )
         };
         let count_color = if over == 0 { rgb(0xA79E99) } else { rgb(0xC0352B) };
 
         // 左下角状态：有 Esc 二次确认提示优先，其次「未保存」。
         let status: Option<&'static str> = if self.editor_esc_warn.is_some() {
-            Some(ui_kit::i18n::t(lang, "discard_hint"))
+            Some(ui_kit::i18n::t(lang, "note.discard_hint"))
         } else if dirty {
-            Some(ui_kit::i18n::t(lang, "unsaved"))
+            Some(ui_kit::i18n::t(lang, "note.unsaved"))
         } else {
             None
         };
@@ -457,7 +457,7 @@ impl LineView {
             .text_color(rgb(0x6F666B))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(0xF4F1EF)))
-            .child(ui_kit::i18n::t(lang, "cancel"))
+            .child(ui_kit::i18n::t(lang, "settings.window.cancel"))
             .on_click(cx.listener(|this, _, _, cx| this.close_editor(cx)));
         // 保存：三态——已保存（600ms）→ 有改动可点 → 无改动/超限置灰。
         let saved_flash = self.editor_saved.is_some();
@@ -475,20 +475,20 @@ impl LineView {
                 .bg(ui_kit::theme::with_alpha(palette.accent, 31))
                 .text_color(palette.accent)
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .child(ui_kit::i18n::t(lang, "saved_ok"));
+                .child(ui_kit::i18n::t(lang, "note.saved_ok"));
         } else if save_enabled {
             save = save
                 .bg(palette.accent)
                 .text_color(rgb(0xFFFFFF))
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .cursor_pointer()
-                .child(ui_kit::i18n::t(lang, "save"))
+                .child(ui_kit::i18n::t(lang, "settings.window.save"))
                 .on_click(cx.listener(|this, _, _, cx| this.save_edit(cx)));
         } else {
             save = save
                 .bg(rgb(0xF4F1EF))
                 .text_color(rgb(0xA79E99))
-                .child(ui_kit::i18n::t(lang, "save"));
+                .child(ui_kit::i18n::t(lang, "settings.window.save"));
         }
         foot = foot
             .child(div().flex_1())

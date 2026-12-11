@@ -111,9 +111,28 @@ fn run_app() {
         copied: notify::copied,
         window_hz: motion::window_hz,
     });
+    // Windows 通知仍发送原标签，在进入展示层前映射到词表键。
+    fn notification_key(label: &'static str) -> &'static str {
+        match label {
+            "merge_busy" => "merge.busy",
+            "merge_pasted" => "merge.pasted",
+            "merge_copy_only" => "merge.copy_only",
+            "merge_copied" => "merge.copied",
+            "nt_deleted" => "app.notify.deleted",
+            "nt_pinned" => "app.notify.pinned",
+            "nt_unpinned" => "app.notify.unpinned",
+            "nt_hotkey_error" => "app.notify.hotkey_error",
+            "nt_write_error" => "app.notify.write_error",
+            "nt_image_error" => "app.notify.image_error",
+            "save_failed" => "app.save_failed",
+            _ => label,
+        }
+    }
     clip_win::register_hooks(clip_win::Hooks {
-        notice: |class, label, detail| notify::notice(class.into(), label, detail),
-        count: |class, label, count| notify::count(class.into(), label, count),
+        notice: |class, label, detail| {
+            notify::notice(class.into(), notification_key(label), detail)
+        },
+        count: |class, label, count| notify::count(class.into(), notification_key(label), count),
         copied: notify::copied,
         paste: notify::paste,
         open_hwnd: preview::open_hwnd,
@@ -187,7 +206,7 @@ fn run_app() {
             hotkey::configure_quick(&settings);
             if let Err(err) = hotkey::spawn(&settings.hotkey_clip) {
                 eprintln!("{err}");
-                notify::notice(notify::Class::Error, "nt_hotkey_error", err);
+                notify::notice(notify::Class::Error, "app.notify.hotkey_error", err);
             }
         }
         // 窗口/任务栏图标（构建时嵌入的 icon.ico）。

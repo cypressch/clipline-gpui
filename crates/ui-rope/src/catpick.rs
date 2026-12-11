@@ -153,7 +153,7 @@ impl LineView {
         }
         let text = match name {
             Some(name) => ui_kit::i18n::t(lang, "rope.category.filed_to_name").replace("{name}", &name.to_string()),
-            None => t(lang, "category_cleared").to_string(),
+            None => t(lang, "rope.category.cleared").to_string(),
         };
         self.cat_toast = Some((text, Instant::now()));
         self.cat_pick = None;
@@ -274,7 +274,7 @@ impl LineView {
                         .flex_1()
                         .text_size(fs(12.))
                         .text_color(palette.ink)
-                        .child(t(lang, "no_category")),
+                        .child(t(lang, "rope.category.no_category")),
                 )
                 .child(if none_selected {
                     div()
@@ -442,7 +442,7 @@ impl LineView {
                     div()
                         .text_size(fs(12.))
                         .text_color(palette.accent)
-                        .child(t(lang, "new_category")),
+                        .child(t(lang, "rope.category.new_category")),
                 ),
         );
 

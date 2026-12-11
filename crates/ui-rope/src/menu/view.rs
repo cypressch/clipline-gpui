@@ -730,7 +730,7 @@ impl LineView {
                         .h(px(SUB_ROW_H))
                         .text_size(fs(11.))
                         .text_color(rgb(0x766D68))
-                        .child(t(lang, "sync_no_send_targets")),
+                        .child(t(lang, "rope.menu.sync.no_send_targets")),
                 );
                 if lan_available {
                     panel = panel.child(row(
@@ -761,9 +761,9 @@ impl LineView {
                 let detail = if activity.and_then(|state| state.queued.get(index)) == Some(&true) {
                     sync_pill(ui_kit::i18n::t(lang, "rope.menu.queued"), rgb(0xA06918))
                 } else if !peer.enabled {
-                    sync_pill(t(lang, "sync_row_disconnected"), rgb(0xC9C3BE))
+                    sync_pill(t(lang, "settings.sync.disconnected"), rgb(0xC9C3BE))
                 } else if matches!(presence, Presence::Reconnecting | Presence::Checking) {
-                    sync_pill(t(lang, "sync_row_reconnecting"), color)
+                    sync_pill(t(lang, "settings.sync.reconnecting"), color)
                 } else {
                     let time = if presence == Presence::Online {
                         peer.last_sync
@@ -781,7 +781,7 @@ impl LineView {
                             time.map(clip_win::timefmt::day_and_time)
                                 .unwrap_or_else(|| {
                                     if presence == Presence::Offline {
-                                        t(lang, "sync_row_offline").into()
+                                        t(lang, "rope.dock.offline").into()
                                     } else {
                                         "—".into()
                                     }
@@ -806,7 +806,7 @@ impl LineView {
                     (ui_kit::i18n::t(lang, "rope.menu.unconfirmed_retry"), rgb(0xAA4747))
                 }
                 None if registered => (ui_kit::i18n::t(lang, "rope.menu.send"), rgb(0x4A7C59)),
-                None => (t(lang, "sync_dav_unregistered"), rgb(0x766D68)),
+                None => (t(lang, "settings.sync.not_registered"), rgb(0x766D68)),
             };
             let dav = row(
                 n,
@@ -847,7 +847,7 @@ impl LineView {
                 .child(row(
                     n + 1,
                     div().child("⚙"),
-                    t(lang, "sync_manage_devices").into(),
+                    t(lang, "rope.menu.sync.manage_devices").into(),
                     div().child("›"),
                 ));
             layers.push(panel.into_any_element());

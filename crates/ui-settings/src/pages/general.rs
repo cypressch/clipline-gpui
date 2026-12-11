@@ -22,8 +22,8 @@ impl SettingsView {
         let language = segmented(
             "lang",
             vec![
-                ("auto".into(), i18n::t(lang, "lang_auto").to_string()),
-                ("zh".into(), i18n::t(lang, "lang_zh").to_string()),
+                ("auto".into(), i18n::t(lang, "settings.general.lang_auto").to_string()),
+                ("zh".into(), i18n::t(lang, "settings.general.lang_zh").to_string()),
                 ("en".into(), "English".to_string()),
             ],
             settings.lang.clone(),
@@ -37,8 +37,8 @@ impl SettingsView {
         let display = segmented(
             "line-display",
             vec![
-                ("cursor".into(), i18n::t(lang, "display_cursor").to_string()),
-                ("top".into(), i18n::t(lang, "display_top").to_string()),
+                ("cursor".into(), i18n::t(lang, "settings.invoke.display_cursor").to_string()),
+                ("top".into(), i18n::t(lang, "settings.invoke.display_top").to_string()),
             ],
             settings.line_display.clone(),
             |value, _window, cx| {
@@ -108,9 +108,9 @@ impl SettingsView {
         let display_desc = ui_kit::i18n::t(lang, "settings.general.follow_the_cursor_or_pin_to");
         let autostart_desc = ui_kit::i18n::t(lang, "settings.general.start_in_the_background_after_sign");
         content
-            .child(row_desc(i18n::t(lang, "lang"), lang_desc, language))
+            .child(row_desc(i18n::t(lang, "settings.general.lang"), lang_desc, language))
             .child(row_desc(
-                i18n::t(lang, "line_display"),
+                i18n::t(lang, "settings.invoke.line_display"),
                 display_desc,
                 display,
             ))
@@ -126,7 +126,7 @@ impl SettingsView {
                 opacity,
             ))
             .child(row_desc(
-                i18n::t(lang, "autostart"),
+                i18n::t(lang, "settings.general.autostart"),
                 autostart_desc,
                 switch("autostart", autostart_on, palette, cx.listener(|this, _, _, cx| {
                         let target = !this.autostart_enabled;
@@ -138,13 +138,13 @@ impl SettingsView {
                             Err(err) => {
                                 let lang = i18n::resolve(&app_state::read(cx).settings.lang);
                                 this.status =
-                                    Some(format!("{}：{err}", i18n::t(lang, "autostart_failed")));
+                                    Some(format!("{}：{err}", i18n::t(lang, "app.autostart_failed")));
                             }
                         }
                         cx.notify();
                     })),
             ))
-            .child(div().text_xs().child(i18n::t(lang, "tray_hint")))
+            .child(div().text_xs().child(i18n::t(lang, "settings.general.tray_hint")))
             .child(match &self.status {
                 Some(status) => div().text_sm().child(status.clone()),
                 None => div(),

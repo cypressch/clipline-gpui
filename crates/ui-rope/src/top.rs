@@ -52,7 +52,7 @@ impl LineView {
                     .find(|item| item.topped_at.is_none())
                     .map(|item| item.id);
                 if topped {
-                    notify::count(Class::Result, "nt_topped", n);
+                    notify::count(Class::Result, "top.notice.pinned", n);
                     if !self.top_collapsed {
                         let now = Instant::now();
                         let start = if app_state::read(cx).settings.reduced_motion {
@@ -67,13 +67,13 @@ impl LineView {
                         self.top_flash = Some((ids[0], Instant::now(), false));
                     }
                 } else if all {
-                    notify::count(Class::Result, "nt_top_all_off", n);
+                    notify::count(Class::Result, "top.notice.cleared", n);
                 } else {
                     self.top_flash = Some((ids[0], Instant::now(), false));
-                    notify::notice(Class::Result, "nt_untopped", "");
+                    notify::notice(Class::Result, "top.notice.unpinned", "");
                 }
             }
-            None => notify::notice(Class::Error, "nt_top_error", ""),
+            None => notify::notice(Class::Error, "top.notice.save_failed", ""),
         }
         cx.notify();
     }
@@ -188,7 +188,7 @@ pub(super) fn capsule(
         .child(if compact {
             n.to_string()
         } else {
-            count_text(lang, "topped_count", n)
+            count_text(lang, "top.count", n)
         })
         .when(!compact, |d| {
             d.child(div().w(px(1.)).h(px(12.)).bg(rgba(0xC08A2E55)))
@@ -197,9 +197,9 @@ pub(super) fn capsule(
                     t(
                         lang,
                         if collapsed {
-                            "top_expand"
+                            "top.expand"
                         } else {
-                            "top_collapse"
+                            "top.collapse"
                         }
                     ),
                     if collapsed { "▾" } else { "▴" }
@@ -214,9 +214,9 @@ pub(super) fn capsule(
                 TopTip(t(
                     lang,
                     if collapsed {
-                        "top_tip_expand"
+                        "top.tip_expand"
                     } else {
-                        "top_tip_collapse"
+                        "top.tip_collapse"
                     },
                 ))
             })
@@ -307,7 +307,7 @@ pub(super) fn envelope(
                 .text_size(px(11.))
                 .text_color(rgb(0x8A6118))
                 .child(pin_glyph(12., rgb(AMBER)))
-                .child(count_text(lang, "top_stack_title", n)),
+                .child(count_text(lang, "top.stack_title", n)),
         )
         .child(
             div()
@@ -330,7 +330,7 @@ pub(super) fn envelope(
             Text => ("≡", item.text.clone()),
             Link => ("↗", super::render::link_host(&item.text)),
             Color => ("◈", item.text.clone()),
-            Image => ("▧", t(lang, "top_image").to_string()),
+            Image => ("▧", t(lang, "rope.menu.image").to_string()),
             File => (
                 if item.first_is_dir() { "▰" } else { "▤" },
                 item.files
@@ -372,7 +372,7 @@ pub(super) fn envelope(
                     .items_center()
                     .text_size(px(10.5))
                     .text_color(palette.ink_soft)
-                    .child(count_text(lang, "top_stack_more", n - 4)),
+                    .child(count_text(lang, "top.stack_more", n - 4)),
             )
         })
         .child(
@@ -385,7 +385,7 @@ pub(super) fn envelope(
                 .items_center()
                 .text_size(px(11.))
                 .text_color(rgb(AMBER))
-                .child(format!("{} ⌄", t(lang, "top_expand_all"))),
+                .child(format!("{} ⌄", t(lang, "top.expand_all"))),
         )
         .child(
             div()
