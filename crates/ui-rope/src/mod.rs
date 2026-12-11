@@ -26,7 +26,6 @@ mod slide;
 mod wind;
 
 use ui_card::scale;
-use actions::{EDIT_LIMIT, ease_out};
 use ui_card::{clip, fileicon, peekimg, search};
 use ui_card::cards::{card, item_missing, parse_hex_color, temp_text_file};
 use ui_card::clip::peg;

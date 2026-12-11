@@ -79,7 +79,7 @@ impl LineView {
     }
 
     /// B·「捏一下」：稿纸里保存成功后，只让被改的那张卡抖一下。
-    fn start_single_jolt(&mut self, id: u64, cx: &mut Context<Self>) {
+    pub(crate) fn start_single_jolt(&mut self, id: u64, cx: &mut Context<Self>) {
         let reduced = app_state::read(cx).settings.reduced_motion;
         self.jolt.begin_single(id, reduced);
         cx.notify();
@@ -137,55 +137,6 @@ impl LineView {
         self.scroll_anim_start = None;
     }
 
-    /// 打开预览：图片卡直接开无边框预览窗（独立窗，可缩放），其它类型回纸卡浮层。
-    pub(super) fn open_preview(&mut self, id: u64, cx: &mut Context<Self>) {
-        // 图片卡：新窗口，纸卡预览不参与（多图网格点格子也走同一条路）。
-        if let Some(item) = self.items.iter().find(|item| item.id == id) {
-            if item.kind == clip_core::model::Kind::Image {
-                if let Some(target) = crate::hooks::preview::Target::of_item(item) {
-                    crate::hooks::preview::open(target, cx);
-                    return;
-                }
-            }
-        }
-        self.preview = Some(id);
-        self.preview_closing = None;
-        self.preview_at = Some(Instant::now());
-        // 浮层一开，按下那张卡的拖出意图就作废（否则在预览里按住一挪会拖文件）。
-        self.drag_origin = None;
-        cx.notify();
-    }
-
-    /// 关闭预览：保留 140ms 上抬 + 淡出，帧同样由 render 预约。
-    pub(super) fn close_preview(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.preview.take() else {
-            return;
-        };
-        self.preview_at = None;
-        self.preview_closing = Some((id, Instant::now()));
-        cx.notify();
-    }
-
-    /// 收尾：动画走完了就清状态（由 render 每帧调一次）。
-    pub(super) fn settle_preview_anim(&mut self) -> bool {
-        let mut active = false;
-        if let Some(start) = self.preview_at {
-            if start.elapsed().as_secs_f32() >= 0.19 {
-                self.preview_at = None;
-            } else {
-                active = true;
-            }
-        }
-        if let Some((_, start)) = self.preview_closing {
-            if start.elapsed().as_secs_f32() >= 0.14 {
-                self.preview_closing = None;
-                self.preview_bounds = None;
-            } else {
-                active = true;
-            }
-        }
-        active
-    }
 
     /// 打开右键菜单：预览/编辑打开时不响应（菜单会盖住它们，逻辑上也対不上）。
     pub(super) fn open_menu(&mut self, id: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
@@ -426,166 +377,10 @@ impl LineView {
             }
         }
     }
-
-    /// 打开预览浮层，并把这条的备注载入编辑器（链接卡用）。
-    /// 打开预览浮层（链接卡不再有备注编辑，只展示内容）。
-    pub(super) fn preview_card(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.editing = None;
-        self.open_preview(id, cx);
-        cx.notify();
-    }
-
-    /// 打开编辑浮层（稿纸卡），正文由数据层取全文。
-    ///
-    /// 卡片列表里只剩 preview 摘要（≤160 字），所以三个入口（双击 / 右键「编辑内容」/
-    /// 悬停左下 ✎）都得先回数据层拿全文；拿不到（已被淘汰/替换）才回退到摘要，
-    /// 不能直接把空串塞进编辑器——那就是「点 ✎ 打开是空的」那个 bug。
-    pub(super) fn begin_edit_full(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let full = clip_store::history::full_text(id).unwrap_or_else(|| {
-            self.items
-                .iter()
-                .find(|item| item.id == id)
-                .map(|item| item.text.clone())
-                .unwrap_or_default()
-        });
-        self.begin_edit(id, &full, window, cx);
-    }
-
-    /// 打开编辑浮层（稿纸卡），并把卡片内容放进编辑器。
-    fn begin_edit(&mut self, id: u64, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // 预览和编辑互斥：这里直接清掉，不留淡出残影盖在稿纸上。
-        self.preview = None;
-        self.preview_at = None;
-        self.preview_closing = None;
-        self.preview_bounds = None;
-        self.editing = Some(id);
-        self.editor_at = Some(Instant::now());
-        self.editor_closing = None;
-        self.editor_saved = None;
-        self.editor_esc_warn = None;
-        // 双击进编辑：把第一下点击挂起的复制取消掉。
-        self.pending_copy.remove(&id);
-        // 双击/点 ✎ 时卡片自己也收到了按下（会武装 drag_origin）。进了编辑页面键就
-        // 交回稿纸，这个残留必须清掉：在稿纸里按住左键框选文字时鼠标一移 > 6px 就会
-        // 被拖出逻辑接手，启动 OLE 模态拖拽 → 卡死闪退。
-        self.drag_origin = None;
-        let text = text.to_string();
-        // 「未保存」判断与保存对比都拿这份全文，列表里的摘要不能用。
-        self.editing_original = text.clone();
-        self.editor
-            .update(cx, |state, cx| state.set_value(text, window, cx));
-        // 打开后直接聚焦输入框，省得用户再点一下。
-        let handle = self.editor.read(cx).focus_handle(cx);
-        window.focus(&handle, cx);
-    }
-
-    /// 编辑器里的当前文本。
-    fn editor_value(&self, cx: &Context<Self>) -> String {
-        self.editor.read(cx).value().to_string()
-    }
-
-    /// 编辑器内容与原文是否不同（决定「保存」亮不亮、Esc 要不要二次确认）。
-    pub(super) fn editor_dirty(&self, cx: &Context<Self>) -> bool {
-        // 没在编辑就没有「未保存」这回事。
-        if self.editing.is_none() {
-            return false;
-        }
-        self.editor.read(cx).value().as_ref() != self.editing_original
-    }
-
-    /// 保存编辑结果：先写 SQLite，再刷新绳上的摘要；稿纸短暂显示「已保存」。
-    ///
-    /// 没改动、或字数超限时不做事（此时按钮本来就是灰的，防止快捷键也能穿过去）。
-    pub(super) fn save_edit(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.editing else {
-            return;
-        };
-        let text = self.editor_value(cx);
-        if text.chars().count() > EDIT_LIMIT {
-            return;
-        }
-        if text == self.editing_original {
-            return;
-        }
-        // 落库 + 摘要回填都交给 clipboard（内存里不留全文）。
-        let Some(updated) = clip_win::update_text(id, &text) else {
-            crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "save_failed", "");
-            return;
-        };
-        if let Some(card) = self.items.iter_mut().find(|card| card.id == id) {
-            card.text = updated.text;
-            card.content_hash = updated.content_hash;
-        }
-        let query = self.search.read(cx).value();
-        if !query.trim().is_empty() {
-            self.refresh_search(cx);
-        }
-        self.editing_original = text;
-        self.editor_saved = Some(Instant::now());
-        // 绳上那张卡也要有反馈：稿纸盖住正中几张时靠稿纸下沉（见 overlays），
-        // 卡片露出来的时候靠这一下横移。
-        self.start_single_jolt(id, cx);
-        // 600ms 后把「已保存 ✓」换回常态（上扬 2px 的动画只跑前 120ms）。
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(600))
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                if view.editor_saved.is_some() {
-                    view.editor_saved = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// 关闭编辑浮层：留 90ms 上抬淡出，真正清状态交给 settle_editor_anim。
-    pub(super) fn close_editor(&mut self, cx: &mut Context<Self>) {
-        if self.editing.is_none() || self.editor_closing.is_some() {
-            return;
-        }
-        self.editor_closing = Some(Instant::now());
-        cx.notify();
-    }
-
-    /// 编辑浮层动画收尾：关闭满 90ms 就清掉状态；返回是否还要继续画帧。
-    pub(super) fn settle_editor_anim(&mut self) -> bool {
-        let mut active = false;
-        if let Some(start) = self.editor_at {
-            if start.elapsed().as_secs_f32() >= 0.12 {
-                self.editor_at = None;
-            } else {
-                active = true;
-            }
-        }
-        if let Some(start) = self.editor_closing {
-            if start.elapsed().as_secs_f32() >= 0.09 {
-                self.editor_closing = None;
-                self.editing = None;
-                self.editor_bounds = None;
-                self.editor_esc_warn = None;
-                self.editor_saved = None;
-            } else {
-                active = true;
-            }
-        }
-        // 保存成功后的下沉回落跑 160ms（设计稿：「上扬 2px」换成「下沉 3px 回落」）。
-        if let Some(start) = self.editor_saved {
-            if start.elapsed().as_secs_f32() < 0.16 {
-                active = true;
-            }
-        }
-        active
-    }
 }
 
-/// 编辑内容的字数上限（超过就不允许保存，只改字色不铺红底）。
-pub(super) const EDIT_LIMIT: usize = 20_000;
-
 /// 开合动画的缓动（三次 ease-out）：120ms 这种时长用它跟贝塞尔视觉上分不出来。
-pub(super) fn ease_out(p: f32) -> f32 {
+pub(crate) fn ease_out(p: f32) -> f32 {
     let p = p.clamp(0.0, 1.0);
     1.0 - (1.0 - p).powi(3)
 }
