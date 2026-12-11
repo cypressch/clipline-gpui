@@ -5,22 +5,21 @@ use clip_store::settings::SyncSettings;
 use gpui_kit::{component::input::{InputEvent, InputState}, prelude::FluentBuilder, *};
 use ui_kit::{app_state, i18n::Lang, theme::{self, Palette}, widgets::{ActionTone, paper_action, switch_track}};
 
-use super::{PeerAction, device_icon, label, view::{controls, note, pairing_digits, paper_input, section}};
+use super::{PeerAction, device_icon, view::{controls, note, pairing_digits, paper_input, section}};
 use crate::settings::SettingsView;
 
 impl SettingsView {
     fn paired_card(&self, peer: &lan::Peer, settings: &SyncSettings, lang: Lang, p: Palette, cx: &mut Context<Self>) -> Div {
-        let tr = |zh, en| label(lang, zh, en);
         let presence = if settings.lan_enabled { peer.presence() } else { lan::Presence::Offline };
         let gray = presence == lan::Presence::Offline;
         let (state, color) = match presence {
-            lan::Presence::Online => (tr("在线", "Online"), rgb(0x38805e)),
-            lan::Presence::Reconnecting => (tr("重连中", "Reconnecting"), rgb(0xad721f)),
-            lan::Presence::Offline => (tr("已断开", "Disconnected"), p.ink_soft),
-            lan::Presence::Checking => (tr("探测中", "Checking"), p.ink_soft),
+            lan::Presence::Online => (ui_kit::i18n::t(lang, "settings.sync.online"), rgb(0x38805e)),
+            lan::Presence::Reconnecting => (ui_kit::i18n::t(lang, "settings.sync.reconnecting"), rgb(0xad721f)),
+            lan::Presence::Offline => (ui_kit::i18n::t(lang, "settings.sync.disconnected"), p.ink_soft),
+            lan::Presence::Checking => (ui_kit::i18n::t(lang, "settings.sync.checking"), p.ink_soft),
         };
         let mut meta = peer.addr.clone();
-        for (caption, time) in [(tr("上次同步", "Last sync"), peer.last_sync), (tr("上次在线", "Last online"), peer.last_seen)] {
+        for (caption, time) in [(ui_kit::i18n::t(lang, "settings.sync.last_sync"), peer.last_sync), (ui_kit::i18n::t(lang, "settings.sync.last_online"), peer.last_seen)] {
             if let Some(time) = time {
                 if !meta.is_empty() { meta.push_str(" · "); }
                 meta.push_str(&format!("{caption} {}", clip_win::timefmt::day_and_time(time)));
@@ -33,10 +32,10 @@ impl SettingsView {
         if gray {
             let uid = uid.clone();
             actions = actions.child(paper_action(SharedString::from(format!("lan-resume-{uid}")), p, ActionTone::Paper, available)
-                .child(tr("连接", "Connect"))
+                .child(ui_kit::i18n::t(lang, "settings.sync.connect"))
                 .on_click(cx.listener(move |view, _, _, cx| view.peer_action(&uid, PeerAction::Connect, lang, cx))));
         } else {
-            for (pull, caption) in [(false, tr("立即同步", "Sync now")), (true, tr("只拉取", "Pull only"))] {
+            for (pull, caption) in [(false, ui_kit::i18n::t(lang, "settings.sync.sync_now")), (true, ui_kit::i18n::t(lang, "settings.sync.pull_only"))] {
                 let uid = uid.clone();
                 actions = actions.child(paper_action(SharedString::from(format!("lan-sync-{uid}-{pull}")), p, ActionTone::Paper, transfer)
                     .child(caption)
@@ -48,15 +47,15 @@ impl SettingsView {
             id == uid && *action == destructive && std::time::Instant::now() < *until
         });
         let title = match (gray, armed) {
-            (true, true) => tr("确认移除", "Confirm removal"),
-            (true, false) => tr("移除设备", "Remove device"),
-            (false, true) => tr("确认断开", "Confirm disconnect"),
-            (false, false) => tr("断开", "Disconnect"),
+            (true, true) => ui_kit::i18n::t(lang, "settings.sync.confirm_removal"),
+            (true, false) => ui_kit::i18n::t(lang, "settings.sync.remove_device"),
+            (false, true) => ui_kit::i18n::t(lang, "settings.sync.confirm_disconnect"),
+            (false, false) => ui_kit::i18n::t(lang, "settings.sync.disconnect"),
         };
         let uid = uid.clone();
         actions = actions
             .child(paper_action(SharedString::from(format!("lan-scope-{uid}")), p, ActionTone::Paper, true)
-                .child(tr("范围", "Scope"))
+                .child(ui_kit::i18n::t(lang, "settings.sync.scope"))
                 .on_click(cx.listener(|view, _, window, cx| view.open_scope(window, cx))))
             .child(paper_action(SharedString::from(format!("lan-peer-action-{uid}")), p, ActionTone::Warning, available)
                 .child(title)
@@ -67,7 +66,7 @@ impl SettingsView {
             .child(device_icon(p, &peer.name, 34.))
             .child(div().flex_1().min_w_0()
                 .child(div().flex().items_center().gap_2().text_size(px(13.))
-                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(if peer.name.is_empty() { tr("未命名设备", "Unnamed device").to_owned() } else { peer.name.clone() }))
+                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(if peer.name.is_empty() { ui_kit::i18n::t(lang, "settings.sync.unnamed_device").to_owned() } else { peer.name.clone() }))
                     .child(div().flex_none().text_size(px(11.)).text_color(color).child(format!("● {state}"))))
                 .when(!meta.is_empty(), |el| el.child(note(p, meta))))
             .child(actions)
@@ -96,8 +95,7 @@ impl SettingsView {
         let port = self.sync.port.as_ref().unwrap();
         let can_edit_port =
             settings.lan_enabled && self.sync.lan_job.is_none() && !self.sync.lan_transferring;
-        let tr = |zh, en| label(lang, zh, en);
-        let mut devices = section(p, tr("我的设备", "My devices"), None);
+        let mut devices = section(p, ui_kit::i18n::t(lang, "settings.sync.my_devices"), None);
         if let Some(peers) = self.sync.paired_devices().filter(|p| !p.is_empty()) {
             devices = devices.children(peers.iter().map(|peer| self.paired_card(peer, settings, lang, p, cx)));
         } else {
@@ -105,8 +103,8 @@ impl SettingsView {
                 note(
                     p,
                     match self.sync.paired_devices() {
-                        Some(_) => tr("还没有配对设备", "No paired devices"),
-                        None => tr("暂无可读取的设备记录", "No device records available"),
+                        Some(_) => ui_kit::i18n::t(lang, "settings.sync.no_paired_devices"),
+                        None => ui_kit::i18n::t(lang, "settings.sync.no_device_records_available"),
                     },
                 )
                 .px_3()
@@ -116,8 +114,8 @@ impl SettingsView {
                 .rounded(theme::rs(8.)),
             );
         }
-        let mut pairing = section(p, tr("添加设备", "Add device"), None)
-            .child(note(p, tr("两台设备都打开配对窗口。在一台选择对端，然后输入对端显示的六位码。", "Open pairing on both devices. On one device, select the other device and enter the six digits shown there.")));
+        let mut pairing = section(p, ui_kit::i18n::t(lang, "settings.sync.add_device"), None)
+            .child(note(p, ui_kit::i18n::t(lang, "settings.sync.open_pairing_on_both_devices_on")));
         if let Some(job) = self.sync.lan_job.as_ref().filter(|_| settings.lan_enabled) {
             use std::time::Instant;
             let seconds = job
@@ -130,12 +128,12 @@ impl SettingsView {
             let failed = matches!(state, PairState::Failed(_));
             if !failed {
                 let status = match &state {
-                    PairState::Searching(_) => tr("正在搜索附近设备…", "Looking for nearby devices…"),
-                    PairState::Connecting => tr("正在连接设备…", "Connecting…"),
-                    PairState::ShowCode(_) => tr("请在发起连接的设备输入这串数字", "Enter these digits on the device that started the connection"),
-                    PairState::EnterCode => tr("请输入对端屏幕上的六位码", "Enter the six digits shown on the other device"),
-                    PairState::Verifying => tr("正在验证配对码…", "Verifying pairing code…"),
-                    _ => tr("等待连接，可从列表选择或手填 IP", "Waiting for a connection. Select a device or enter its IP"),
+                    PairState::Searching(_) => ui_kit::i18n::t(lang, "settings.sync.looking_for_nearby_devices"),
+                    PairState::Connecting => ui_kit::i18n::t(lang, "settings.sync.connecting"),
+                    PairState::ShowCode(_) => ui_kit::i18n::t(lang, "settings.sync.enter_these_digits_on_the_device"),
+                    PairState::EnterCode => ui_kit::i18n::t(lang, "settings.sync.enter_the_six_digits_shown_on"),
+                    PairState::Verifying => ui_kit::i18n::t(lang, "settings.sync.verifying_pairing_code"),
+                    _ => ui_kit::i18n::t(lang, "settings.sync.waiting_for_a_connection_select_a"),
                 };
                 let code = match &state {
                     PairState::ShowCode(code) => Some(pairing_digits(p, code)),
@@ -145,7 +143,7 @@ impl SettingsView {
                     && matches!(state, PairState::Waiting | PairState::Found(_) | PairState::ManualOnly))
                 .then(|| {
                     paper_action("lan-find", p, ActionTone::Primary, true)
-                        .child(tr("搜索附近设备", "Find nearby devices"))
+                        .child(ui_kit::i18n::t(lang, "settings.sync.find_nearby_devices"))
                         .on_click(cx.listener(|view, _, _, _| {
                             if let Some(job) = &view.sync.lan_job {
                                 job.search();
@@ -158,7 +156,7 @@ impl SettingsView {
                     .children(code)
                     .child(div().flex_1().min_w(px(140.))
                         .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("{} · {seconds}s", tr("配对", "Pairing"))))
+                            .child(format!("{} · {seconds}s", ui_kit::i18n::t(lang, "settings.sync.pairing"))))
                         .child(note(p, status))).children(search));
             }
             if !matches!(state, PairState::EnterCode) {
@@ -168,7 +166,7 @@ impl SettingsView {
                 PairState::Failed(_) => {
                     pairing = pairing.child(
                         paper_action("lan-retry", p, ActionTone::Primary, settings.lan_enabled)
-                            .child(tr("重试配对", "Retry pairing"))
+                            .child(ui_kit::i18n::t(lang, "settings.sync.retry_pairing"))
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.sync.lan_job = None;
                                 view.start_lan_pairing(lang, cx);
@@ -188,7 +186,7 @@ impl SettingsView {
                     pairing = pairing.child(controls()
                         .child(div().w(px(128.)).child(paper_input(input, p, false, window, cx)))
                         .child(paper_action("lan-submit-code", p, ActionTone::Primary, valid)
-                            .child(tr("验证并配对", "Verify and pair"))
+                            .child(ui_kit::i18n::t(lang, "settings.sync.verify_and_pair"))
                             .on_click(cx.listener(|view, _, _, cx| view.submit_lan_code(cx)))));
                 }
                 PairState::Connecting | PairState::ShowCode(_) | PairState::Verifying | PairState::Done => {}
@@ -204,7 +202,7 @@ impl SettingsView {
                             )
                             .child(
                                 paper_action("lan-connect", p, ActionTone::Paper, true)
-                                    .child(tr("连接 IP", "Connect by IP"))
+                                    .child(ui_kit::i18n::t(lang, "settings.sync.connect_by_ip"))
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         let addr = lan::address(
                                             &ip.read(cx).value().to_string(),
@@ -215,11 +213,7 @@ impl SettingsView {
                                             job.connect(addr);
                                             view.sync.lan_notice = None;
                                         } else {
-                                            view.sync.lan_notice = Some(label(
-                                                lang,
-                                                "请输入局域网 IPv4 地址和端口",
-                                                "Enter a local IPv4 address and port",
-                                            ));
+                                            view.sync.lan_notice = Some(ui_kit::i18n::t(lang, "settings.sync.enter_a_local_ipv4_address_and"));
                                         }
                                         cx.notify();
                                     })),
@@ -228,10 +222,7 @@ impl SettingsView {
                     if matches!(state, PairState::ManualOnly) {
                         pairing = pairing.child(note(
                             p,
-                            tr(
-                                "附近发现不可用，可手填 IP 继续配对",
-                                "Discovery unavailable; enter an IP to continue",
-                            ),
+                            ui_kit::i18n::t(lang, "settings.sync.discovery_unavailable_enter_an_ip_to"),
                         ));
                     }
                     let searching = matches!(state, PairState::Searching(_));
@@ -239,10 +230,7 @@ impl SettingsView {
                         if addresses.is_empty() && !searching {
                             pairing = pairing.child(note(
                                 p,
-                                tr(
-                                    "未发现设备，可手填 IP",
-                                    "No devices found; try entering an IP",
-                                ),
+                                ui_kit::i18n::t(lang, "settings.sync.no_devices_found_try_entering_an"),
                             ));
                         }
                         pairing = pairing.children(addresses.into_iter().map(|addr| {
@@ -250,7 +238,7 @@ impl SettingsView {
                                 .find(|peer| peer.addr.parse::<std::net::SocketAddrV4>().ok() == Some(addr));
                             let can_pair = known.is_none();
                             let name = known.filter(|peer| !peer.name.is_empty())
-                                .map(|peer| peer.name.as_str()).unwrap_or(tr("局域网设备", "LAN device"));
+                                .map(|peer| peer.name.as_str()).unwrap_or(ui_kit::i18n::t(lang, "settings.sync.lan_device"));
                             div().h(px(47.)).px_3().flex().items_center().gap_2().bg(p.card)
                                 .rounded(theme::rs(8.))
                                 .child(device_icon(p, known.map_or("", |peer| peer.name.as_str()), 30.))
@@ -259,10 +247,10 @@ impl SettingsView {
                                         .child(div().truncate().child(name.to_owned()))
                                         .when(known.is_some(), |row| row.child(div().px_2().rounded_full()
                                             .bg(theme::with_alpha(rgb(0x38805e), 35)).text_color(rgb(0x38805e))
-                                            .child(tr("已配对", "Paired")))))
+                                            .child(ui_kit::i18n::t(lang, "settings.sync.paired")))))
                                     .child(note(p, format!("{} · {}", addr.ip(), addr.port()))))
                                 .child(paper_action(SharedString::from(format!("lan-find-{addr}")), p, ActionTone::Paper, known.is_none())
-                                    .child(tr("配对", "Pair"))
+                                    .child(ui_kit::i18n::t(lang, "settings.sync.pair"))
                                     .on_click(cx.listener(move |view, _, _, _| {
                                         if can_pair && let Some(job) = &view.sync.lan_job { job.connect(addr); }
                                     })))
@@ -271,7 +259,7 @@ impl SettingsView {
                             pairing = pairing.child(div().h(px(47.)).px_3().flex().items_center().gap_2()
                                 .border_1().border_dashed().border_color(p.ink_soft).rounded(theme::rs(8.))
                                 .child(div().size(px(30.)).rounded(theme::rs(6.)).bg(theme::with_alpha(p.ink_soft, 32)))
-                                .child(note(p, tr("正在搜索附近设备…", "Looking for nearby devices…"))));
+                                .child(note(p, ui_kit::i18n::t(lang, "settings.sync.looking_for_nearby_devices"))));
                         }
                     }
                 }
@@ -279,9 +267,9 @@ impl SettingsView {
             pairing = pairing.child(
                 paper_action("lan-cancel", p, ActionTone::Paper, true)
                     .child(if failed {
-                        tr("收起", "Close")
+                        ui_kit::i18n::t(lang, "settings.sync.close")
                     } else {
-                        tr("取消配对", "Cancel pairing")
+                        ui_kit::i18n::t(lang, "settings.sync.cancel_pairing")
                     })
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.sync.lan_job = None;
@@ -292,21 +280,18 @@ impl SettingsView {
         } else {
             pairing = pairing.child(
                 paper_action("lan-open", p, ActionTone::Primary, settings.lan_enabled)
-                    .child(tr("打开配对窗口", "Open pairing window"))
+                    .child(ui_kit::i18n::t(lang, "settings.sync.open_pairing_window"))
                     .on_click(cx.listener(move |view, _, _, cx| view.start_lan_pairing(lang, cx))),
             );
         }
         pairing = pairing.children(self.sync.lan_notice.map(|text| note(p, text)));
-        let network = section(p, tr("局域网同步", "Local network sync"), None)
+        let network = section(p, ui_kit::i18n::t(lang, "settings.sync.local_network_sync"), None)
             .child(
                 controls()
                     .justify_between()
                     .child(note(
                         p,
-                        tr(
-                            "开启后可互相推送与拉取，只连接已配对设备",
-                            "Enable push and pull with paired devices only",
-                        ),
+                        ui_kit::i18n::t(lang, "settings.sync.enable_push_and_pull_with_paired"),
                     ))
                     .child(
                         switch_track("sync-lan", settings.lan_enabled, p, true).on_click(
@@ -325,12 +310,12 @@ impl SettingsView {
             )
             .child(
                 controls()
-                    .child(note(p, tr("端口", "Port")))
+                    .child(note(p, ui_kit::i18n::t(lang, "settings.sync.port")))
                     .child(div().w(px(84.)).child(paper_input(port, p, !can_edit_port, window, cx)))
                     .child(paper_action("lan-save-port", p, ActionTone::Paper, can_edit_port)
-                        .child(tr("保存端口", "Save port"))
+                        .child(ui_kit::i18n::t(lang, "settings.sync.save_port"))
                         .on_click(cx.listener(move |view, _, _, cx| view.save_lan_port(lang, cx))))
-                    .child(note(p, tr("自动发现", "Discovery")))
+                    .child(note(p, ui_kit::i18n::t(lang, "settings.sync.discovery")))
                     .child(
                         switch_track(
                             "sync-discovery",
@@ -353,10 +338,7 @@ impl SettingsView {
             .child(
                 controls()
                     .justify_between()
-                    .child(note(p, tr(
-                        "自动同步 · 约每分钟与已配对设备收发",
-                        "Automatic sync · Push and pull with paired devices about once a minute",
-                    )))
+                    .child(note(p, ui_kit::i18n::t(lang, "settings.sync.automatic_sync_push_and_pull_with")))
                     .child(
                         switch_track(
                             "sync-lan-auto",

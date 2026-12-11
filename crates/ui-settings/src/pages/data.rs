@@ -189,10 +189,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let unlimited = i18n::t(lang, "retention_unlimited").to_string();
-        let day = |days: u32| match lang {
-            Lang::Zh => format!("{days} 天"),
-            Lang::En => format!("{days}d"),
-        };
+        let day = |days: u32| ui_kit::i18n::t(lang, "settings.data.days_d").replace("{days}", &days.to_string());
         let time_options = vec![
             ("7".to_string(), day(7)),
             ("14".to_string(), day(14)),
@@ -854,11 +851,12 @@ impl SettingsView {
 
     /// 弹出目录选择器挑新数据目录。
     fn pick_move_target(&mut self, cx: &mut Context<Self>) {
+        let lang = i18n::resolve(&app_state::read(cx).settings.lang);
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("选择新的数据目录".into()),
+            prompt: Some(i18n::t(lang, "settings.data.choose_new_directory").into()),
         });
         cx.spawn(async move |this, cx| {
             let picked = match receiver.await {

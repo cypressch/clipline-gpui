@@ -6,7 +6,7 @@ use ui_kit::theme::rs;
 use gpui_kit::{prelude::FluentBuilder, *};
 
 use ui_kit::app_state;
-use ui_kit::i18n::{self, Lang};
+use ui_kit::i18n;
 use ui_kit::theme;
 
 use ui_kit::widgets::{ActionTone, paper_action, set_current_palette};
@@ -156,13 +156,10 @@ impl Render for SettingsView {
             .detach();
         }
         let page_title = current_page.title(lang);
-        let subtitle = match (current_page, lang) {
-            (Page::Sync, Lang::Zh) => "同步操作即时生效；底栏取消不会撤销。",
-            (Page::Sync, Lang::En) => "Sync actions apply immediately and are not undone by Cancel.",
-            (Page::About, Lang::Zh) => "版本信息与更新设置；此页操作即时生效。",
-            (Page::About, Lang::En) => "Version and updates. Actions on this page apply immediately.",
-            (_, Lang::Zh) => "修改即时预览；保存保留，取消还原本次修改。",
-            (_, Lang::En) => "Changes apply immediately. Save keeps them; Cancel reverts them.",
+        let subtitle = match current_page {
+            Page::Sync => ui_kit::i18n::t(lang, "settings.window.sync_actions_apply_immediately_and_are"),
+            Page::About => ui_kit::i18n::t(lang, "settings.window.version_and_updates_actions_on_this"),
+            _ => ui_kit::i18n::t(lang, "settings.window.changes_apply_immediately_save_keeps_them"),
         };
         let titlebar = div()
             .h(px(44.))
@@ -301,7 +298,7 @@ impl Render for SettingsView {
                         div()
                             .text_size(px(13.))
                             .text_color(palette.ink_soft)
-                            .child("ClipLine 设置"),
+                            .child(ui_kit::i18n::t(lang, "settings.window.title")),
                     ),
             );
         let header = div()
@@ -315,23 +312,14 @@ impl Render for SettingsView {
                     .text_color(palette.ink_soft)
                     .child(subtitle),
             );
-        let save_label = match lang {
-            Lang::Zh => "保存",
-            Lang::En => "Save",
-        };
-        let cancel_label = match lang {
-            Lang::Zh => "取消",
-            Lang::En => "Cancel",
-        };
+        let save_label = ui_kit::i18n::t(lang, "settings.window.save");
+        let cancel_label = ui_kit::i18n::t(lang, "settings.window.cancel");
         let cancel_btn = paper_action("cancel-settings", palette, ActionTone::Paper, true)
             .h(px(34.)).px(px(14.)).text_size(px(13.))
             .child(cancel_label)
             .on_click(cx.listener(|this, _, window, cx| {
                 if let Err(err) = this.revert(cx) {
-                    this.footer_error = Some(match i18n::resolve(&app_state::read(cx).settings.lang) {
-                        Lang::Zh => format!("无法还原设置：{err}"),
-                        Lang::En => format!("Could not revert settings: {err}"),
-                    });
+                    this.footer_error = Some(ui_kit::i18n::t(i18n::resolve(&app_state::read(cx).settings.lang), "settings.window.could_not_revert_settings_err").replace("{err}", &err.to_string()));
                     cx.notify();
                     return;
                 }

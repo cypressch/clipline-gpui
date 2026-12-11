@@ -223,8 +223,6 @@ pub(in crate::settings) fn render(
     p: Palette,
     cx: &App,
 ) -> Div {
-    let zh = lang == Lang::Zh;
-    let tr = |zh_text: &'static str, en_text: &'static str| if zh { zh_text } else { en_text };
     let state = &(get().update.state)(cx);
     let never = s.update_check == Frequency::Never;
     let busy = matches!(
@@ -232,24 +230,24 @@ pub(in crate::settings) fn render(
         State::Checking | State::Downloading(..) | State::Ready(..) | State::Restarting
     );
     let stamp = if s.update_last_check == 0 {
-        tr("尚未检查", "Not checked yet").to_owned()
+        ui_kit::i18n::t(lang, "settings.about.not_checked_yet").to_owned()
     } else {
         let minutes = (get().update.now)().saturating_sub(s.update_last_check) / 60_000;
         let ago = if minutes < 1 {
-            tr("刚刚", "just now").to_owned()
+            ui_kit::i18n::t(lang, "settings.about.just_now").to_owned()
         } else if minutes < 60 {
-            format!("{minutes}{}", tr(" 分钟前", " min ago"))
+            format!("{minutes}{}", ui_kit::i18n::t(lang, "settings.about.min_ago"))
         } else if minutes < 1440 {
-            format!("{}{}", minutes / 60, tr(" 小时前", " h ago"))
+            format!("{}{}", minutes / 60, ui_kit::i18n::t(lang, "settings.about.h_ago"))
         } else {
-            format!("{}{}", minutes / 1440, tr(" 天前", " d ago"))
+            format!("{}{}", minutes / 1440, ui_kit::i18n::t(lang, "settings.about.d_ago"))
         };
-        format!("{}{ago}", tr("上次检查：", "Last checked: "))
+        format!("{}{ago}", ui_kit::i18n::t(lang, "settings.about.last_checked"))
     };
     let check_label = if busy {
-        tr("检查中…", "Checking…")
+        ui_kit::i18n::t(lang, "settings.about.checking")
     } else {
-        tr("检查更新", "Check for updates")
+        ui_kit::i18n::t(lang, "settings.about.check_for_updates")
     };
     let check_button = paper_action("about-check", p, ActionTone::Primary, !busy)
         .h(px(34.))
@@ -288,18 +286,15 @@ pub(in crate::settings) fn render(
                         .child(
                             div().px(px(7.)).py(px(1.)).rounded(rs(9.)).border_1().border_color(border(p))
                                 .text_size(px(10.5)).text_color(p.ink_soft)
-                                .child(if version::CHANNEL == "portable" { tr("便携版", "Portable") } else { "dev" }),
+                                .child(if version::CHANNEL == "portable" { ui_kit::i18n::t(lang, "settings.about.portable") } else { "dev" }),
                         ),
                 )
-                .child(paragraph(tr(
-                    "复制过的文字、图片、文件都会挂到一排晾衣绳上，点一下又复制回剪贴板。",
-                    "Copied text, images and files hang on a line. Click a clip to copy it again.",
-                ), 12., 19., p).mt(px(5.)))
+                .child(paragraph(ui_kit::i18n::t(lang, "settings.about.copied_text_images_and_files_hang"), 12., 19., p).mt(px(5.)))
                 .child(
                     row().mt(px(3.)).gap(px(4.))
-                        .child(slim(tr("构建", "Build"), p))
+                        .child(slim(ui_kit::i18n::t(lang, "settings.about.build"), p))
                         .child(slim(build_stamp(), p).font_family("Consolas"))
-                        .child(slim(tr("· 数据只在本机", "· Data stays on this device"), p))
+                        .child(slim(ui_kit::i18n::t(lang, "settings.about.data_stays_on_this_device"), p))
                         .child(slim(path.file_name().unwrap_or_default().to_string_lossy().into_owned(), p).font_family("Consolas")),
                 ),
         )
@@ -309,22 +304,19 @@ pub(in crate::settings) fn render(
                 .child(slim(stamp, p)),
         );
 
-    let intro = section().child(title(tr("软件简介", "About ClipLine")))
-        .child(paragraph(tr(
-            "ClipLine 是一个 Windows 剪贴板历史工具：复制即记录，按分类归堆、贴备注、全文搜索，用完点一下就复制回去。界面是一条全屏宽的透明晾衣绳，呼出时不抢当前窗口的焦点，收起像没出现过。数据保存在本机，不联网也能用，也不上传任何剪贴板内容。",
-            "ClipLine keeps your Windows clipboard history as you copy. Organize clips by category, add notes, search full text and click a clip to copy it again. The transparent line spans the screen and opens without taking focus. Clipboard data stays on your device and is available offline.",
-        ), 12.5, 22., p).mt(px(6.)))
+    let intro = section().child(title(ui_kit::i18n::t(lang, "settings.about.about_clipline")))
+        .child(paragraph(ui_kit::i18n::t(lang, "settings.about.clipline_keeps_your_windows_clipboard_history"), 12.5, 22., p).mt(px(6.)))
         .child(row().gap(px(6.)).mt(px(10.)).children([
-            tr("全程本地", "Local"), tr("便携免安装", "Portable"), tr("零上传", "No uploads"), tr("开源 Apache-2.0", "Open source · Apache-2.0"),
+            ui_kit::i18n::t(lang, "settings.about.local"), ui_kit::i18n::t(lang, "settings.about.portable_2"), ui_kit::i18n::t(lang, "settings.about.no_uploads"), ui_kit::i18n::t(lang, "settings.about.open_source_apache_2_0"),
         ].map(|label| tag(label, true, p))));
 
     let picks = segmented(
         "update-frequency",
         [
-            (Frequency::Daily, tr("每天", "Daily")),
-            (Frequency::Three, tr("每三天", "Every 3 days")),
-            (Frequency::Weekly, tr("每周", "Weekly")),
-            (Frequency::Never, tr("永不更新", "Never")),
+            (Frequency::Daily, ui_kit::i18n::t(lang, "settings.about.daily")),
+            (Frequency::Three, ui_kit::i18n::t(lang, "settings.about.every_3_days")),
+            (Frequency::Weekly, ui_kit::i18n::t(lang, "settings.about.weekly")),
+            (Frequency::Never, ui_kit::i18n::t(lang, "settings.about.never")),
         ]
         .map(|(value, label)| (value, label.to_owned())),
         s.update_check,
@@ -332,76 +324,61 @@ pub(in crate::settings) fn render(
     );
     let (headline, color) = match state {
         State::Idle if never => (
-            tr(
-                "自动更新检查已关闭，需要时可手动检查",
-                "Automatic checks are off; you can still check manually",
-            )
+            ui_kit::i18n::t(lang, "settings.about.automatic_checks_are_off_you_can")
             .into(),
             p.rope,
         ),
-        State::Idle => (tr("尚未检查更新", "No update check yet").into(), p.rope),
+        State::Idle => (ui_kit::i18n::t(lang, "settings.about.no_update_check_yet").into(), p.rope),
         State::Checking => (
-            tr("正在访问 GitHub 发布页…", "Checking GitHub Releases…").into(),
+            ui_kit::i18n::t(lang, "settings.about.checking_github_releases").into(),
             rgba(0xe3a147ff),
         ),
         State::Latest => (
-            format!("{} · v{}", tr("已是最新", "Up to date"), version::VERSION),
+            format!("{} · v{}", ui_kit::i18n::t(lang, "settings.about.up_to_date"), version::VERSION),
             rgba(0x45945bff),
         ),
         State::Available(r) => (
-            format!("{} v{}", tr("发现新版本", "New version"), r.version),
+            format!("{} v{}", ui_kit::i18n::t(lang, "settings.about.new_version"), r.version),
             rgba(0xd7643eff),
         ),
         State::Downloading(r, _) => (
-            format!("{} v{}", tr("正在下载", "Downloading"), r.version),
+            format!("{} v{}", ui_kit::i18n::t(lang, "settings.about.downloading"), r.version),
             rgba(0xd7643eff),
         ),
         State::Ready(r) => (
             format!(
                 "{} v{}",
-                tr("校验通过，可重启更新", "Verified and ready to restart"),
+                ui_kit::i18n::t(lang, "settings.about.verified_and_ready_to_restart"),
                 r.version
             ),
             rgba(0x45945bff),
         ),
         State::Restarting => (
-            tr("正在准备替换并重启…", "Preparing to replace and restart…").into(),
+            ui_kit::i18n::t(lang, "settings.about.preparing_to_replace_and_restart").into(),
             p.ink_soft,
         ),
         State::Error(_, _) => (
-            tr(
-                "更新未完成，可重试或打开发布页",
-                "Update failed; retry or open the release page",
-            )
+            ui_kit::i18n::t(lang, "settings.about.update_failed_retry_or_open_the")
             .into(),
             rgba(0xd7643eff),
         ),
     };
     let frequency_hint = match s.update_check {
-        Frequency::Daily => tr(
-            "每天自动检查一次，只在发现新版本时提醒",
-            "Checks daily and only flags new releases",
-        ),
-        Frequency::Three => tr(
-            "每三天自动检查一次，只在发现新版本时提醒",
-            "Checks every three days and only flags new releases",
-        ),
-        Frequency::Weekly => tr(
-            "每周自动检查一次，只在发现新版本时提醒",
-            "Checks weekly and only flags new releases",
-        ),
-        Frequency::Never => tr("需要时可手动检查", "You can still check manually"),
+        Frequency::Daily => ui_kit::i18n::t(lang, "settings.about.checks_daily_and_only_flags_new"),
+        Frequency::Three => ui_kit::i18n::t(lang, "settings.about.checks_every_three_days_and_only"),
+        Frequency::Weekly => ui_kit::i18n::t(lang, "settings.about.checks_weekly_and_only_flags_new"),
+        Frequency::Never => ui_kit::i18n::t(lang, "settings.about.you_can_still_check_manually"),
     };
     let mut updates = section()
         .child(
             row()
                 .justify_between()
                 .gap(px(16.))
-                .child(title(tr("版本更新", "Updates")))
+                .child(title(ui_kit::i18n::t(lang, "settings.about.updates")))
                 .child(
                     row()
                         .justify_end()
-                        .child(slim(tr("检查频率", "Check frequency"), p).text_size(px(11.5)))
+                        .child(slim(ui_kit::i18n::t(lang, "settings.about.check_frequency"), p).text_size(px(11.5)))
                         .child(picks),
                 ),
         )
@@ -426,14 +403,14 @@ pub(in crate::settings) fn render(
                 .children(matches!(state, State::Error(None, _)).then(|| {
                     button_ghost(
                         "about-recheck",
-                        tr("重试检查", "Retry check"),
+                        ui_kit::i18n::t(lang, "settings.about.retry_check"),
                         p,
                         |_, _, cx| (get().update.check)(cx, true),
                     )
                 }))
                 .child(button_ghost(
                     "about-error-release",
-                    tr("打开发布页", "Open release page"),
+                    ui_kit::i18n::t(lang, "settings.about.open_release_page"),
                     p,
                     |_, _, cx| cx.open_url(net::RELEASES),
                 )),
@@ -493,7 +470,7 @@ pub(in crate::settings) fn render(
             State::Ready(..) => {
                 actions = actions.child(primary_button(
                     "about-restart",
-                    tr("重启并更新", "Restart and update"),
+                    ui_kit::i18n::t(lang, "settings.about.restart_and_update"),
                     p,
                     |_, _, cx| (get().update.restart)(cx),
                 ));
@@ -503,14 +480,14 @@ pub(in crate::settings) fn render(
                     let release = (*r).clone();
                     actions.child(primary_button(
                         "about-download",
-                        tr("下载并更新", "Download update"),
+                        ui_kit::i18n::t(lang, "settings.about.download_update"),
                         p,
                         move |_, _, cx| (get().update.download)(cx, release.clone()),
                     ))
                 } else {
                     actions.child(primary_button(
                         "about-release",
-                        tr("打开下载页", "Open downloads"),
+                        ui_kit::i18n::t(lang, "settings.about.open_downloads"),
                         p,
                         |_, _, cx| cx.open_url(net::RELEASES),
                     ))
@@ -519,13 +496,13 @@ pub(in crate::settings) fn render(
                 actions = actions
                     .child(secondary_button(
                         "about-later",
-                        tr("稍后", "Later"),
+                        ui_kit::i18n::t(lang, "settings.about.later"),
                         p,
                         |_, _, cx| (get().update.dismiss)(cx, None),
                     ))
                     .child(secondary_button(
                         "about-skip",
-                        tr("跳过此版本", "Skip this version"),
+                        ui_kit::i18n::t(lang, "settings.about.skip_this_version"),
                         p,
                         move |_, _, cx| (get().update.dismiss)(cx, Some(version.clone())),
                     ));
@@ -534,7 +511,7 @@ pub(in crate::settings) fn render(
         if matches!(state, State::Downloading(..) | State::Ready(..)) {
             actions = actions.child(secondary_button(
                 "about-cancel",
-                tr("取消更新", "Cancel update"),
+                ui_kit::i18n::t(lang, "settings.about.cancel_update"),
                 p,
                 |_, _, cx| (get().update.cancel)(cx),
             ));
@@ -572,14 +549,14 @@ pub(in crate::settings) fn render(
                     )
                     .children(
                         (!r.date.is_empty())
-                            .then(|| slim(format!("{}{}", r.date, tr(" 发布", "")), p)),
+                            .then(|| slim(format!("{}{}", r.date, ui_kit::i18n::t(lang, "settings.about.release_date_suffix")), p)),
                     )
                     .children(r.size().map(|bytes| {
                         slim(
                             format!(
                                 "{:.1} MB · {}",
                                 bytes as f64 / 1_000_000.,
-                                tr("便携版 exe", "Portable exe")
+                                ui_kit::i18n::t(lang, "settings.about.portable_exe")
                             ),
                             p,
                         )
@@ -599,21 +576,18 @@ pub(in crate::settings) fn render(
         updates = updates.child(release_card
             .children((!r.notes.is_empty()).then_some(notes))
             .child(actions.mt(px(12.)))
-            .child(paragraph(tr(
-                "下载后先校验 SHA-256；替换在重启时完成，旧 exe 留一份 .bak；数据目录、设置与热键都不受影响。",
-                "The download is checked with SHA-256. Restarting replaces the executable and keeps a .bak copy. Data, settings and shortcuts stay in place.",
-            ), 10.5, 17., p).mt(px(9.))));
+            .child(paragraph(ui_kit::i18n::t(lang, "settings.about.the_download_is_checked_with_sha"), 10.5, 17., p).mt(px(9.))));
     }
     if !s.update_skipped.is_empty() {
         updates = updates.child(
             row()
                 .child(slim(
-                    format!("{} v{}", tr("已跳过", "Skipped"), s.update_skipped),
+                    format!("{} v{}", ui_kit::i18n::t(lang, "settings.about.skipped"), s.update_skipped),
                     p,
                 ))
                 .child(button_ghost(
                     "about-unskip",
-                    tr("不再跳过", "Clear skip"),
+                    ui_kit::i18n::t(lang, "settings.about.clear_skip"),
                     p,
                     |_, _, cx| (get().update.clear_skip)(cx),
                 )),
@@ -628,28 +602,25 @@ pub(in crate::settings) fn render(
         updates = updates.child(slim(
             format!(
                 "{} {}",
-                tr("旧版备份：", "Previous executable: "),
+                ui_kit::i18n::t(lang, "settings.about.previous_executable"),
                 backup.display()
             ),
             p,
         ));
     }
-    updates = updates.child(paragraph(tr(
-        "检查更新访问 GitHub 的公开发布接口，不上传剪贴板内容。永不更新仅关闭自动检查。更新只接受官方发布资产，校验不通过时请手动下载。",
-        "Update checks use GitHub's public release API without uploading clipboard content. Never disables automatic checks. Updates accept only official release assets. If verification fails, download the release manually.",
-    ), 11., 18., p).mt(px(10.)));
+    updates = updates.child(paragraph(ui_kit::i18n::t(lang, "settings.about.update_checks_use_github_s_public"), 11., 18., p).mt(px(10.)));
 
     let path_text = path.display().to_string();
     let log = clip_store::paths::log_dir().join("clipline.log");
     let help = section()
-        .child(title(tr("数据与帮助", "Data and help")))
+        .child(title(ui_kit::i18n::t(lang, "settings.about.data_and_help")))
         .child(help_row(
-            tr("数据目录", "Data folder"),
+            ui_kit::i18n::t(lang, "settings.about.data_folder"),
             path_text.clone(),
             row()
                 .child(help_button(
                     "about-data",
-                    tr("打开", "Open"),
+                    ui_kit::i18n::t(lang, "settings.about.open"),
                     p,
                     move |_, _, _| {
                         if let Err(e) = shell_open::open_path(&path) {
@@ -659,7 +630,7 @@ pub(in crate::settings) fn render(
                 ))
                 .child(help_button(
                     "about-copy",
-                    tr("复制路径", "Copy path"),
+                    ui_kit::i18n::t(lang, "settings.about.copy_path"),
                     p,
                     move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(path_text.clone()))
@@ -669,11 +640,11 @@ pub(in crate::settings) fn render(
             p,
         ))
         .child(help_row(
-            tr("日志", "Log"),
+            ui_kit::i18n::t(lang, "settings.about.log"),
             log.display().to_string(),
             row().child(help_button(
                 "about-log",
-                tr("打开", "Open"),
+                ui_kit::i18n::t(lang, "settings.about.open"),
                 p,
                 move |_, _, _| {
                     let path = if log.is_file() {
@@ -690,29 +661,26 @@ pub(in crate::settings) fn render(
             p,
         ))
         .child(help_row(
-            tr("项目主页与反馈", "Project and feedback"),
+            ui_kit::i18n::t(lang, "settings.about.project_and_feedback"),
             net::HOME.trim_start_matches("https://").to_owned(),
             row()
                 .child(help_button(
                     "about-home",
-                    tr("打开主页", "Project home"),
+                    ui_kit::i18n::t(lang, "settings.about.project_home"),
                     p,
                     |_, _, cx| cx.open_url(net::HOME),
                 ))
                 .child(help_button(
                     "about-issues",
-                    tr("报告问题", "Report an issue"),
+                    ui_kit::i18n::t(lang, "settings.about.report_an_issue"),
                     p,
                     |_, _, cx| cx.open_url(&format!("{}/issues", net::HOME)),
                 )),
             false,
             p,
         ));
-    let credits = section().child(title(tr("开源与致谢", "Open source and credits")))
-        .child(paragraph(tr(
-            "ClipLine 以 Apache-2.0 许可开源，欢迎读源码、改主题、提问题。感谢这些组件：",
-            "ClipLine is open source under Apache-2.0. Explore the source, customize themes or report an issue. Thanks to these projects:",
-        ), 12., 20., p).mt(px(6.)))
+    let credits = section().child(title(ui_kit::i18n::t(lang, "settings.about.open_source_and_credits")))
+        .child(paragraph(ui_kit::i18n::t(lang, "settings.about.clipline_is_open_source_under_apache"), 12., 20., p).mt(px(6.)))
         .child(row().gap(px(6.)).mt(px(10.)).children(
             ["GPUI 0.3.15", "gpui-kit 0.12", "SQLite", "libwebp", "rodio", "serde"].map(|label| tag(label, false, p)),
         ));

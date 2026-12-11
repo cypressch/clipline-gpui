@@ -48,10 +48,7 @@ impl SettingsView {
                 }
             },
         );
-        let (fps_title, fps_desc, screen) = match lang {
-            Lang::Zh => ("动画帧率限制", "限制呼出、收回和其他动画的帧率；也可跟随当前屏幕。", "屏幕刷新率"),
-            Lang::En => ("Animation frame rate limit", "Caps window and UI animations, or follows the current display.", "Display refresh rate"),
-        };
+        let (fps_title, fps_desc, screen) = (ui_kit::i18n::t(lang, "settings.general.animation_frame_rate_limit"), ui_kit::i18n::t(lang, "settings.general.caps_window_and_ui_animations_or"), ui_kit::i18n::t(lang, "settings.general.display_refresh_rate"));
         let fps = segmented(
             "animation-fps",
             [(60, "60"), (90, "90"), (120, "120"), (0, screen)]
@@ -91,7 +88,7 @@ impl SettingsView {
             .child(div().flex().gap_2().children([
                 ("−", percent.saturating_sub(1)),
                 ("+", percent.saturating_add(1)),
-                (if matches!(lang, Lang::Zh) { "恢复默认" } else { "Reset" }, scale::default_percent()),
+                (ui_kit::i18n::t(lang, "settings.general.reset"), scale::default_percent()),
             ].map(|(label, value)| {
                 div().id(ElementId::Name(format!("card-scale-{label}").into()))
                     .px(px(8.)).h(px(24.)).flex().items_center().rounded(rs(8.))
@@ -106,19 +103,10 @@ impl SettingsView {
                     .child(ui_card::clip::peg_element(palette, ui_card::clip::ClipStyle::from_key(&settings.clip_style))))
                 .child(div().mt(px(16.)).text_color(palette.ink)
                     .text_size(px((13. * percent as f32 * settings.font_scale as f32 / 10000.).clamp(10.5, 20.)))
-                    .child(if matches!(lang, Lang::Zh) { "纸卡大小预览" } else { "Card size preview" })));
-        let lang_desc = match lang {
-            Lang::Zh => "界面文案跟随系统，也可以在这里手动切换中英文。",
-            Lang::En => "Follows the system language, or pick one manually.",
-        };
-        let display_desc = match lang {
-            Lang::Zh => "跟随鼠标：在哪块屏幕顶边呼出，就在哪块屏幕放下；选定屏未连接时用主屏。",
-            Lang::En => "Follow the cursor, or pin to the primary display.",
-        };
-        let autostart_desc = match lang {
-            Lang::Zh => "登录系统后自动在后台待命，不占任务栏。",
-            Lang::En => "Start in the background after sign-in.",
-        };
+                    .child(ui_kit::i18n::t(lang, "settings.general.card_size_preview"))));
+        let lang_desc = ui_kit::i18n::t(lang, "settings.general.follows_the_system_language_or_pick");
+        let display_desc = ui_kit::i18n::t(lang, "settings.general.follow_the_cursor_or_pin_to");
+        let autostart_desc = ui_kit::i18n::t(lang, "settings.general.start_in_the_background_after_sign");
         content
             .child(row_desc(i18n::t(lang, "lang"), lang_desc, language))
             .child(row_desc(
@@ -128,22 +116,13 @@ impl SettingsView {
             ))
             .child(row_desc(fps_title, fps_desc, fps))
             .child(row_desc(
-                if matches!(lang, Lang::Zh) { "卡片缩放" } else { "Card size" },
-                if matches!(lang, Lang::Zh) { "缩小可多挂几张，放大更易阅读；底栏与按钮大小不变。" }
-                else { "Fit more cards or enlarge the text without resizing the controls." },
+                ui_kit::i18n::t(lang, "settings.general.card_size"),
+                ui_kit::i18n::t(lang, "settings.general.fit_more_cards_or_enlarge_the"),
                 zoom,
             ))
             .child(row_desc(
-                if matches!(lang, Lang::Zh) {
-                    "胶囊透明度"
-                } else {
-                    "Capsule opacity"
-                },
-                if matches!(lang, Lang::Zh) {
-                    "控制底部胶囊与右下角设置按钮的透明度；越低越透出背后的内容。"
-                } else {
-                    "Opacity of the bottom capsule and the settings button."
-                },
+                ui_kit::i18n::t(lang, "settings.general.capsule_opacity"),
+                ui_kit::i18n::t(lang, "settings.general.opacity_of_the_bottom_capsule_and"),
                 opacity,
             ))
             .child(row_desc(

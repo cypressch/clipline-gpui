@@ -410,15 +410,11 @@ fn page(
     // 键帽与边框恢复常态，只留红色小标和状态行。
     let bad_now = tone == Tone::Bad && rejecting;
 
-    let (tag, tag_color) = match (tone, lang) {
-        (Tone::Capturing, Lang::Zh) => ("等待输入", accent),
-        (Tone::Capturing, Lang::En) => ("Waiting", accent),
-        (Tone::Ok, Lang::Zh) => ("已生效", green),
-        (Tone::Ok, Lang::En) => ("Updated", green),
-        (Tone::Bad, Lang::Zh) => ("注册失败", accent),
-        (Tone::Bad, Lang::En) => ("Failed", accent),
-        (_, Lang::Zh) => ("当前组合", soft),
-        (_, Lang::En) => ("Current", soft),
+    let (tag, tag_color) = match tone {
+        Tone::Capturing => (ui_kit::i18n::t(lang, "settings.invoke.waiting"), accent),
+        Tone::Ok => (ui_kit::i18n::t(lang, "settings.invoke.updated"), green),
+        Tone::Bad => (ui_kit::i18n::t(lang, "settings.invoke.failed"), accent),
+        _ => (ui_kit::i18n::t(lang, "settings.invoke.current"), soft),
     };
 
     let border = if bad_now {
@@ -533,10 +529,7 @@ fn page(
         .text_size(px(11.5));
     match (tone, status) {
         (Tone::Capturing, _) => {
-            status_row = status_row.text_color(soft).child(match lang {
-                Lang::Zh => "按 Esc 取消",
-                Lang::En => "Esc cancels",
-            });
+            status_row = status_row.text_color(soft).child(ui_kit::i18n::t(lang, "settings.invoke.esc_cancels"));
         }
         (_, Some(text)) => {
             let color = if tone == Tone::Ok { green } else { accent };

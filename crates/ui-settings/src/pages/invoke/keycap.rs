@@ -83,10 +83,7 @@ pub(super) fn keycap(
                 .border_color(theme::with_alpha(palette.accent, 130))
                 .text_size(px(11.))
                 .text_color(palette.accent)
-                .child(match lang {
-                    Lang::Zh => "按新键",
-                    Lang::En => "Press",
-                }),
+                .child(ui_kit::i18n::t(lang, "settings.invoke.press")),
             6.,
         )
     } else {

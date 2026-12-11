@@ -10,8 +10,7 @@ use ui_kit::{app_state, i18n::Lang, theme::{self, Palette, rs}};
 
 impl SettingsView {
     pub(super) fn font_options(&self, lang: Lang, palette: Palette, cx: &mut Context<Self>) -> Div {
-        let zh = matches!(lang, Lang::Zh);
-        let system = if zh { "跟随系统" } else { "Follow system" };
+        let system = ui_kit::i18n::t(lang, "settings.look.follow_system");
         let current = &app_state::read(cx).settings.font_family;
         let query = self.font_input.read(cx).value().to_lowercase();
         let fonts: Vec<_> = std::iter::once(("system", system))
@@ -44,7 +43,7 @@ impl SettingsView {
         }
         if fonts.is_empty() {
             panel = panel.child(div().p_2().text_xs().text_color(palette.ink_soft)
-                .child(if zh { "没有匹配的字体" } else { "No matching fonts" }));
+                .child(ui_kit::i18n::t(lang, "settings.look.no_matching_fonts")));
         }
         if pages > 1 {
             let pager = |id, label, target, enabled, cx: &mut Context<Self>| {
@@ -56,9 +55,9 @@ impl SettingsView {
                     .opacity(if enabled { 1. } else { 0.55 })
             };
             panel = panel.child(div().flex().flex_wrap().items_center().justify_between().gap_1()
-                .child(pager("font-prev", if zh { "‹ 上一页" } else { "‹ Prev" }, page.saturating_sub(1), page > 0, cx))
+                .child(pager("font-prev", ui_kit::i18n::t(lang, "settings.look.prev"), page.saturating_sub(1), page > 0, cx))
                 .child(div().text_xs().child(format!("{}/{}", page + 1, pages)))
-                .child(pager("font-next", if zh { "下一页 ›" } else { "Next ›" }, page + 1, page + 1 < pages, cx)));
+                .child(pager("font-next", ui_kit::i18n::t(lang, "settings.look.next"), page + 1, page + 1 < pages, cx)));
         }
         panel
     }

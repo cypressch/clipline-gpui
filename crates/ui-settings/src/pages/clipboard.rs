@@ -98,16 +98,7 @@ impl SettingsView {
             let control = button("repack-cancel", i18n::t(lang, "repack_cancel"), palette, |_, _, _| {
                 repack::cancel();
             });
-            let text = match lang {
-                Lang::Zh => format!(
-                    "正在重压 {}/{} 张（鼠标可继续用，随时可停）",
-                    progress.done, progress.total
-                ),
-                Lang::En => format!(
-                    "Recompressing {}/{} images (you can keep using the app)",
-                    progress.done, progress.total
-                ),
-            };
+            let text = ui_kit::i18n::t(lang, "settings.clipboard.recompressing_0_1_images_you_can").replace("{0}", &progress.done.to_string()).replace("{1}", &progress.total.to_string());
             return row_desc(i18n::t(lang, "repack"), text, control);
         }
         let control = button("repack-start", i18n::t(lang, "repack_start"), palette, |_, _window, cx| {
@@ -120,18 +111,7 @@ impl SettingsView {
         let text = if progress.total == 0 {
             i18n::t(lang, "repack_desc").to_string()
         } else {
-            match lang {
-                Lang::Zh => format!(
-                    "上一轮处理 {} 张，省下 {}；能压的都处理过了",
-                    progress.done - progress.failed,
-                    human_bytes(progress.saved)
-                ),
-                Lang::En => format!(
-                    "Last run: {} images, {} saved",
-                    progress.done - progress.failed,
-                    human_bytes(progress.saved)
-                ),
-            }
+            ui_kit::i18n::t(lang, "settings.clipboard.last_run_0_images_1_saved").replace("{0}", &(progress.done - progress.failed).to_string()).replace("{1}", &human_bytes(progress.saved).to_string())
         };
         row_desc(i18n::t(lang, "repack"), text, control)
     }

@@ -120,29 +120,20 @@ pub(super) fn pairing_digits(p: Palette, code: &str) -> Div {
 
 fn transport_label(lang: Lang, transport: Transport) -> &'static str {
     match transport {
-        Transport::Lan => label(lang, "局域网", "LAN"),
+        Transport::Lan => ui_kit::i18n::t(lang, "settings.sync.lan"),
         Transport::Dav => "WebDAV",
     }
 }
 
 fn batch_counts(lang: Lang, progress: &Progress) -> String {
-    match lang {
-        Lang::Zh => format!(
-            "已确认上传 {} 批、接收 {} 批",
-            progress.sent, progress.received
-        ),
-        Lang::En => format!(
-            "{} pushed, {} received (confirmed batches)",
-            progress.sent, progress.received
-        ),
-    }
+    ui_kit::i18n::t(lang, "settings.sync.0_pushed_1_received_confirmed_batches").replace("{0}", &progress.sent.to_string()).replace("{1}", &progress.received.to_string())
 }
 
 fn progress_label(lang: Lang, progress: &Progress) -> String {
     let phase = match progress.phase {
-        Phase::Connect => label(lang, "连接校验中", "Verifying connection"),
-        Phase::Push => label(lang, "正在推送", "Pushing"),
-        Phase::Pull => label(lang, "正在拉取", "Pulling"),
+        Phase::Connect => ui_kit::i18n::t(lang, "settings.sync.verifying_connection"),
+        Phase::Push => ui_kit::i18n::t(lang, "settings.sync.pushing"),
+        Phase::Pull => ui_kit::i18n::t(lang, "settings.sync.pulling"),
     };
     format!(
         "{} · {phase} · {}",
@@ -173,10 +164,7 @@ fn sync_meter(p: Palette, lang: Lang, progress: Progress) -> Div {
             )
             .child(note(
                 p,
-                match lang {
-                    Lang::Zh => format!("当前对象 · 已校验 {done}/{total} 块"),
-                    Lang::En => format!("Current object · {done}/{total} chunks verified"),
-                },
+                ui_kit::i18n::t(lang, "settings.sync.current_object_done_total_chunks_verified").replace("{done}", &done.to_string()).replace("{total}", &total.to_string()),
             ));
     }
     // 总批数未知时只标记当前阶段，不用固定百分比冒充传输量。
@@ -191,9 +179,9 @@ fn sync_meter(p: Palette, lang: Lang, progress: Progress) -> Div {
                 .child(note(
                     p,
                     match phase {
-                        Phase::Connect => label(lang, "校验连接", "Connect"),
-                        Phase::Push => label(lang, "推送", "Push"),
-                        Phase::Pull => label(lang, "拉取", "Pull"),
+                        Phase::Connect => ui_kit::i18n::t(lang, "settings.sync.connect_2"),
+                        Phase::Push => ui_kit::i18n::t(lang, "settings.sync.push"),
+                        Phase::Pull => ui_kit::i18n::t(lang, "settings.sync.pull"),
                     },
                 ))
         }))
@@ -213,7 +201,6 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let tr = |zh, en| label(lang, zh, en);
         if self.sync.fields.is_none() {
             let draft = sync_worker::form_draft(&settings.device_name);
             self.sync.draft_notice = draft.as_ref().err().copied();
@@ -222,7 +209,7 @@ impl SettingsView {
                     InputState::new(window, cx)
                         .masked(matches!(index, 2 | 3))
                         .placeholder(match index {
-                            4 => tr("输入设备名", "Enter a device name"),
+                            4 => ui_kit::i18n::t(lang, "settings.sync.enter_a_device_name"),
                             5 => "192.168.1.20:47821",
                             _ => "",
                         })
@@ -365,28 +352,28 @@ impl SettingsView {
         let actions = [
             (
                 "dav-test",
-                tr("测试连接", "Test connection"),
+                ui_kit::i18n::t(lang, "settings.sync.test_connection"),
                 Action::Test,
                 true,
                 ActionTone::Paper,
             ),
             (
                 "dav-register",
-                tr("登记 WebDAV 目录", "Register WebDAV folder"),
+                ui_kit::i18n::t(lang, "settings.sync.register_webdav_folder"),
                 Action::Register,
                 !settings.webdav_enabled && self.sync.acknowledged,
                 ActionTone::Primary,
             ),
             (
                 "dav-upload",
-                tr("立即上传一批", "Upload one batch"),
+                ui_kit::i18n::t(lang, "settings.sync.upload_one_batch"),
                 Action::Transfer(Transfer::Push),
                 ready,
                 ActionTone::Primary,
             ),
             (
                 "dav-pull",
-                tr("拉取云端", "Pull from cloud"),
+                ui_kit::i18n::t(lang, "settings.sync.pull_from_cloud"),
                 Action::Transfer(Transfer::Pull),
                 ready,
                 ActionTone::Paper,
@@ -410,14 +397,14 @@ impl SettingsView {
             }
         });
         let (ok, status) = if busy {
-            (true, tr("处理中…", "Working…").into())
+            (true, ui_kit::i18n::t(lang, "settings.sync.working").into())
         } else {
             self.sync.status.clone().unwrap_or((
                 true,
                 if ready {
-                    tr("已登记 WebDAV 目录", "WebDAV folder registered")
+                    ui_kit::i18n::t(lang, "settings.sync.webdav_folder_registered")
                 } else {
-                    tr("尚未登记 WebDAV 目录", "No WebDAV folder registered")
+                    ui_kit::i18n::t(lang, "settings.sync.no_webdav_folder_registered")
                 }
                 .into(),
             ))
@@ -425,25 +412,16 @@ impl SettingsView {
         let transfer_hint = if !cloud || busy {
             None
         } else if !ready && settings.webdav_enabled {
-            Some(tr(
-                "本机尚未登记此目录。先关闭自动同步，再登记 WebDAV 目录。",
-                "This device has no registered folder. Turn off automatic sync, then register the WebDAV folder.",
-            ))
+            Some(ui_kit::i18n::t(lang, "settings.sync.this_device_has_no_registered_folder"))
         } else if !ready {
-            Some(tr(
-                "本机尚未登记。请在上方填写同步口令（已有云端库用原口令），确认下方提示后点「登记 WebDAV 目录」。登记成功即可手动上传或拉取。",
-                "Enter the sync passphrase above (use the original for an existing cloud library), confirm below, then select Register WebDAV folder to enable manual upload and pull.",
-            ))
+            Some(ui_kit::i18n::t(lang, "settings.sync.enter_the_sync_passphrase_above_use"))
         } else if paused {
-            Some(tr(
-                "WebDAV 已暂停。请在「同步状态」恢复后再上传或拉取。",
-                "WebDAV is paused. Resume it under Sync status before uploading or pulling.",
-            ))
+            Some(ui_kit::i18n::t(lang, "settings.sync.webdav_is_paused_resume_it_under"))
         } else {
             None
         };
         let mut save_name = paper_action("sync-device-save", p, ActionTone::Paper, lan_editable)
-            .child(tr("保存设备名", "Save device name"));
+            .child(ui_kit::i18n::t(lang, "settings.sync.save_device_name"));
         if lan_editable {
             save_name = save_name.on_click(cx.listener(move |view, _, _, cx| {
                 if !view.sync.busy && app_state::read(cx).settings.sync.lan_enabled {
@@ -458,13 +436,13 @@ impl SettingsView {
                 .child(
                     note(
                         p,
-                        format!("{} {target}", tr("当前目录：", "Current folder:")),
+                        format!("{} {target}", ui_kit::i18n::t(lang, "settings.sync.current_folder")),
                     )
                     .min_w(px(0.)),
                 )
                 .child(
                     paper_action("dav-open", p, ActionTone::Paper, cloud_editable)
-                        .child(tr("打开云端", "Open cloud folder"))
+                        .child(ui_kit::i18n::t(lang, "settings.sync.open_cloud_folder"))
                         .on_click(move |_, _, cx| {
                             if cloud_editable && app_state::read(cx).settings.sync.webdav_available
                             {
@@ -490,53 +468,50 @@ impl SettingsView {
                 controls()
                     .child(note(
                         p,
-                        tr(
-                            "我知道口令丢失后无法解密",
-                            "I understand that losing the passphrase prevents decryption",
-                        ),
+                        ui_kit::i18n::t(lang, "settings.sync.i_understand_that_losing_the_passphrase"),
                     ))
                     .child(switch),
             )
         };
         let [devices, pairing, local_network] = self.lan_sections(settings, lang, p, window, cx);
         let lan_panel = div().child(local_network.border_t_0())
-            .child(section(p, tr("本机设备名", "This device"), None)
-                .child(note(p, tr("设备名在配对确认后交给对端；云端只使用设备 ID。", "Your peer receives this name after pairing. The cloud uses only a device ID.")))
+            .child(section(p, ui_kit::i18n::t(lang, "settings.sync.this_device"), None)
+                .child(note(p, ui_kit::i18n::t(lang, "settings.sync.your_peer_receives_this_name_after")))
                 .child(controls().child(div().flex_1().min_w(px(160.)).child(paper_input(name, p, !lan_editable, window, cx))).child(save_name))
                 .children(self.sync.device_notice.map(|(ok, text)| note(p, text).text_color(if ok { p.ink_soft } else { p.accent }))))
             .child(devices).child(pairing);
-        let shared_head = section_with_action(p, tr("同步口令", "Sync passphrase"), Some("Argon2id"),
+        let shared_head = section_with_action(p, ui_kit::i18n::t(lang, "settings.sync.sync_passphrase"), Some("Argon2id"),
             Some(paper_action("sync-open-scope", p, ActionTone::Paper, true)
-                .child(tr("同步范围…", "Sync scope…"))
+                .child(ui_kit::i18n::t(lang, "settings.sync.sync_scope"))
                 .on_click(cx.listener(|view, _, window, cx| view.open_scope(window, cx)))
                 .into_any_element()))
-                .child(note(p, tr("口令只在本机派生加密密钥，云端只保存密文。", "The key is derived locally. Only encrypted data is stored in the cloud.")))
-                .child(field(tr("同步口令", "Sync passphrase"), if passphrase_editable {
+                .child(note(p, ui_kit::i18n::t(lang, "settings.sync.the_key_is_derived_locally_only")))
+                .child(field(ui_kit::i18n::t(lang, "settings.sync.sync_passphrase"), if passphrase_editable {
                     paper_input(passphrase, p, false, window, cx).mask_toggle()
                 } else {
                     paper_input(passphrase, p, true, window, cx)
                 }, true))
-                .child(note(p, tr("输入会加密保存在本机。口令丢失无法找回，暂不支持更换已有云端库的口令。", "Inputs are saved locally with encryption. Passphrase recovery and rotation are not available.")).text_color(p.accent))
-                .when_some(self.sync.draft_notice, |el, err| el.child(note(p, tr(err, "Could not read or save the local sync draft")).text_color(p.accent)));
-        let dav_panel = section_with_action(p, tr("WebDAV 云端", "WebDAV cloud"), Some(tr("坚果云等", "HTTPS")), Some(cloud_switch.into_any_element())).border_t_0()
-                .child(note(p, tr("只传密文块；先同步存量，之后按变更追加，断网后可续传。", "Only encrypted chunks are sent. Later rounds send new changes and can resume after interruptions.")))
-                .child(note(p, tr("输入自动保存为本机加密草稿，不会更改已登记的配置。", "Edits are saved as an encrypted local draft and do not change the registered configuration.")))
-                .child(field(tr("文件夹地址", "Folder URL"), paper_input(&fields[0], p, !cloud_editable, window, cx), false))
-                .child(field(tr("账号", "Account"), paper_input(&fields[1], p, !cloud_editable, window, cx), false))
-                .child(field(tr("应用密码", "App password"), paper_input(&fields[2], p, !cloud_editable, window, cx), false))
-                .child(note(p, tr("凭据由 Windows DPAPI 保护。测试只读；登记可能创建云端密钥文件，但不上传卡片。更换目录前请关闭自动同步。", "Windows DPAPI protects credentials. Testing is read-only. Registration may create a cloud key file but does not upload cards. Turn off automatic sync before changing folders.")))
+                .child(note(p, ui_kit::i18n::t(lang, "settings.sync.inputs_are_saved_locally_with_encryption")).text_color(p.accent))
+                .when_some(self.sync.draft_notice, |el, err| el.child(note(p, label(lang, err, ui_kit::i18n::t(Lang::En, "settings.sync.draft_read_or_save_failed"))).text_color(p.accent)));
+        let dav_panel = section_with_action(p, ui_kit::i18n::t(lang, "settings.sync.webdav_cloud"), Some(ui_kit::i18n::t(lang, "settings.sync.https")), Some(cloud_switch.into_any_element())).border_t_0()
+                .child(note(p, ui_kit::i18n::t(lang, "settings.sync.only_encrypted_chunks_are_sent_later")))
+                .child(note(p, ui_kit::i18n::t(lang, "settings.sync.edits_are_saved_as_an_encrypted")))
+                .child(field(ui_kit::i18n::t(lang, "settings.sync.folder_url"), paper_input(&fields[0], p, !cloud_editable, window, cx), false))
+                .child(field(ui_kit::i18n::t(lang, "settings.sync.account"), paper_input(&fields[1], p, !cloud_editable, window, cx), false))
+                .child(field(ui_kit::i18n::t(lang, "settings.sync.app_password"), paper_input(&fields[2], p, !cloud_editable, window, cx), false))
+                .child(note(p, ui_kit::i18n::t(lang, "settings.sync.windows_dpapi_protects_credentials_testing_is")))
                 .child(controls().justify_between()
-                    .child(note(p, tr("图片分块大小（1–32 MiB）", "Image chunk size (1–32 MiB)")))
+                    .child(note(p, ui_kit::i18n::t(lang, "settings.sync.image_chunk_size_1_32_mib")))
                     .child(controls().children(chunks).when(!cloud_editable, |el| el.child(note(p, format!("{mib} MiB")))).child(test)))
                 .children(transfer_hint.map(|hint| note(p, hint).text_color(p.accent)))
                 .children(confirm_passphrase)
                 .child(controls().justify_between().child(controls().child(register).child(upload).child(pull))
-                    .child(controls().child(note(p, tr("自动同步", "Automatic sync"))).child(toggle)))
+                    .child(controls().child(note(p, ui_kit::i18n::t(lang, "settings.sync.automatic_sync"))).child(toggle)))
                 .children(registered)
                 .child(note(p, status).text_color(if ok { p.ink_soft } else { p.accent }));
         let (selected_transport, status_title) = match tab {
-            SyncTab::Lan => (Transport::Lan, tr("局域网状态", "LAN status")),
-            SyncTab::Dav => (Transport::Dav, tr("云端状态", "Cloud status")),
+            SyncTab::Lan => (Transport::Lan, ui_kit::i18n::t(lang, "settings.sync.lan_status")),
+            SyncTab::Dav => (Transport::Dav, ui_kit::i18n::t(lang, "settings.sync.cloud_status")),
         };
         let channel_status = section(p, status_title, None)
                 .children(self.sync.activity.iter().flat_map(|state| {
@@ -551,14 +526,14 @@ impl SettingsView {
                         let title = transport_label(lang, transport);
                         let status = match (active, paused) {
                             (Some(progress), false) => progress_label(lang, &progress),
-                            (Some(progress), true) => format!("{title} · {} · {}", tr("将在本批结束后暂停", "Pausing after the current batch"), batch_counts(lang, &progress)),
-                            (None, _) => format!("{title} · {}", tr("已暂停，已确认进度保留", "Paused; confirmed progress is kept")),
+                            (Some(progress), true) => format!("{title} · {} · {}", ui_kit::i18n::t(lang, "settings.sync.pausing_after_the_current_batch"), batch_counts(lang, &progress)),
+                            (None, _) => format!("{title} · {}", ui_kit::i18n::t(lang, "settings.sync.paused_confirmed_progress_is_kept")),
                         };
                         Some(div().px_3().py_2().flex().flex_col().gap_2()
                             .rounded(theme::rs(8.)).bg(theme::with_alpha(p.accent, 20))
                             .child(controls().justify_between().child(note(p, status))
                             .child(paper_action(id, p, ActionTone::Paper, true)
-                                .child(if paused { tr("恢复", "Resume") } else { tr("暂停", "Pause") })
+                                .child(if paused { ui_kit::i18n::t(lang, "settings.sync.resume") } else { ui_kit::i18n::t(lang, "settings.sync.pause") })
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     sync_activity::set_paused(transport, !paused);
                                     if transport == Transport::Lan { view.sync.lan_round = None; }
@@ -568,25 +543,25 @@ impl SettingsView {
                             .children(active.map(|progress| sync_meter(p, lang, progress))))
                     }).collect::<Vec<_>>()
                 }))
-                .when(tab == SyncTab::Lan, |el| el.children(self.sync.lan_transferring.then(|| note(p, tr("正在处理局域网同步请求…", "Handling LAN sync request…"))).or_else(|| self.sync.lan_round.map(|text| note(p, text)))))
+                .when(tab == SyncTab::Lan, |el| el.children(self.sync.lan_transferring.then(|| note(p, ui_kit::i18n::t(lang, "settings.sync.handling_lan_sync_request"))).or_else(|| self.sync.lan_round.map(|text| note(p, text)))))
                 .children((tab == SyncTab::Dav && !self.sync.activity.iter().any(|a| a.has_activity(Transport::Dav))).then(|| match self.sync.last_round {
-                    Some(RoundStatus::Complete) => note(p, tr("✓ 最近一轮 WebDAV 同步已完成", "✓ Last WebDAV round completed")),
-                    Some(RoundStatus::Incomplete) => note(p, tr("最近一轮 WebDAV 尚未确认完成，已确认进度保留", "Last WebDAV round is not confirmed complete; confirmed progress is kept")),
-                    None => note(p, tr("暂无 WebDAV 同步记录", "No WebDAV sync rounds recorded")),
+                    Some(RoundStatus::Complete) => note(p, ui_kit::i18n::t(lang, "settings.sync.last_webdav_round_completed")),
+                    Some(RoundStatus::Incomplete) => note(p, ui_kit::i18n::t(lang, "settings.sync.last_webdav_round_is_not_confirmed")),
+                    None => note(p, ui_kit::i18n::t(lang, "settings.sync.no_webdav_sync_rounds_recorded")),
                 }))
                 .children(self.sync.activity.iter().filter(|a| a.recent.iter().any(|entry| entry.progress.transport == selected_transport)).map(|activity| {
                     div().flex().flex_col().gap_1().pt_2()
-                        .child(note(p, tr("本次运行 · 最近同步", "Recent sync · This session")))
+                        .child(note(p, ui_kit::i18n::t(lang, "settings.sync.recent_sync_this_session")))
                         .children(activity.recent.iter().filter(|entry| entry.progress.transport == selected_transport).map(|entry| {
                             let time = clip_win::timefmt::day_and_time(entry.finished_at);
                             let (mark, result) = match entry.outcome {
-                                Outcome::Complete => ("✓", tr("本轮完成", "Round complete")),
-                                Outcome::Incomplete => ("!", tr("本轮未完成", "Round incomplete")),
-                                Outcome::Paused => ("Ⅱ", tr("本轮已暂停", "Round paused")),
+                                Outcome::Complete => ("✓", ui_kit::i18n::t(lang, "settings.sync.round_complete")),
+                                Outcome::Incomplete => ("!", ui_kit::i18n::t(lang, "settings.sync.round_incomplete")),
+                                Outcome::Paused => ("Ⅱ", ui_kit::i18n::t(lang, "settings.sync.round_paused")),
                             };
                             let detail = entry.failure.map(|failure| {
-                                let stage = tr(failure.stage.0, failure.stage.1);
-                                let reason = tr(failure.reason.0, failure.reason.1);
+                                let stage = label(lang, failure.stage.0, failure.stage.1);
+                                let reason = label(lang, failure.reason.0, failure.reason.1);
                                 match failure.http {
                                     Some(status) => format!("{stage} · {reason} (HTTP {status})"),
                                     None => format!("{stage} · {reason}"),
@@ -600,12 +575,12 @@ impl SettingsView {
                         }))
                 }));
         let conflicts = self.sync.conflicts.filter(|&count| count > 0).map(|count| {
-            let text = format!("{count} {}", tr("条冲突待裁决 · 两个版本已保留", "pending conflicts · Both versions retained"));
+            let text = format!("{count} {}", ui_kit::i18n::t(lang, "settings.sync.pending_conflicts_both_versions_retained"));
             controls().justify_between().child(note(p, text)).px_3().py_2()
                 .rounded(theme::rs(8.)).bg(theme::with_alpha(p.accent, 26))
                 .when(self.sync.review.is_none() && !self.sync.review_loading, |el| {
                     el.child(paper_action("sync-review", p, ActionTone::Paper, true)
-                        .child(tr("去裁决", "Review conflicts"))
+                        .child(ui_kit::i18n::t(lang, "settings.sync.review_conflicts"))
                         .on_click(cx.listener(|view, _, _, cx| view.load_conflict(0, cx))))
                 })
         });
@@ -613,8 +588,8 @@ impl SettingsView {
         let tabs = div().flex().gap_1().border_b_1()
             .border_color(theme::with_alpha(p.ink_soft, 48))
             .children([
-                ("sync-tab-lan", SyncTab::Lan, tr("局域网同步", "Local network"), format!("{count} {}", tr("台", "devices"))),
-                ("sync-tab-dav", SyncTab::Dav, tr("WebDAV 云端", "WebDAV cloud"), if ready { tr("已连接", "Connected") } else { tr("未登记", "Not registered") }.into()),
+                ("sync-tab-lan", SyncTab::Lan, ui_kit::i18n::t(lang, "settings.sync.local_network"), format!("{count} {}", ui_kit::i18n::t(lang, "settings.sync.devices"))),
+                ("sync-tab-dav", SyncTab::Dav, ui_kit::i18n::t(lang, "settings.sync.webdav_cloud"), if ready { ui_kit::i18n::t(lang, "settings.sync.connected") } else { ui_kit::i18n::t(lang, "settings.sync.not_registered") }.into()),
             ].map(|(id, choice, title, state)| {
                 let selected = choice == tab;
                 paper_action(id, p, if selected { ActionTone::Primary } else { ActionTone::Paper }, true)
@@ -640,7 +615,6 @@ impl SettingsView {
         &self, settings: &SyncSettings, lang: Lang, p: Palette, cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let focus = self.sync.scope_focus.as_ref()?;
-        let tr = |zh, en| label(lang, zh, en);
         let close = |view: &mut Self, cx: &mut Context<Self>| {
             view.sync.scope_focus = None;
             cx.notify();
@@ -653,16 +627,16 @@ impl SettingsView {
         };
         type ScopeField = fn(&mut SyncSettings) -> &mut bool;
         let rows: [(_, _, _, ScopeField); 6] = [
-            ("sync-scope-attachments", tr("图片卡", "Image cards"), tr("关掉后新图留本机，仍可接收对端图片", "New local images stay local; incoming images still sync"), |s| &mut s.publish_attachments),
-            ("sync-scope-source", tr("来源应用名称", "Source app name"), tr("只影响新记录的版本", "Applies to new change records only"), |s| &mut s.publish_source),
-            ("sync-scope-source-icons", tr("来源应用图标", "Source app icon"), tr("需先打开来源名称", "Requires source app names"), |s| &mut s.publish_source_icons),
-            ("sync-scope-notes-categories", tr("备注与分类", "Notes and categories"), tr("关掉后本机的备注、分类改动不发送", "Turn off to keep local note and category changes here"), |s| &mut s.publish_notes_categories),
-            ("sync-scope-pins-favorites", tr("置顶与收藏", "Pins and favorites"), tr("关掉后本机的置顶、收藏改动不发送", "Turn off to keep local pin and favorite changes here"), |s| &mut s.publish_pins_favorites),
-            ("sync-scope-settings", tr("白名单设置", "Allowlisted settings"), tr("关掉后不发送也不应用收到的设置", "Off: neither send nor apply settings"), |s| &mut s.sync_allowed_settings),
+            ("sync-scope-attachments", ui_kit::i18n::t(lang, "settings.sync.image_cards"), ui_kit::i18n::t(lang, "settings.sync.new_local_images_stay_local_incoming"), |s| &mut s.publish_attachments),
+            ("sync-scope-source", ui_kit::i18n::t(lang, "settings.sync.source_app_name"), ui_kit::i18n::t(lang, "settings.sync.applies_to_new_change_records_only"), |s| &mut s.publish_source),
+            ("sync-scope-source-icons", ui_kit::i18n::t(lang, "settings.sync.source_app_icon"), ui_kit::i18n::t(lang, "settings.sync.requires_source_app_names"), |s| &mut s.publish_source_icons),
+            ("sync-scope-notes-categories", ui_kit::i18n::t(lang, "settings.sync.notes_and_categories"), ui_kit::i18n::t(lang, "settings.sync.turn_off_to_keep_local_note"), |s| &mut s.publish_notes_categories),
+            ("sync-scope-pins-favorites", ui_kit::i18n::t(lang, "settings.sync.pins_and_favorites"), ui_kit::i18n::t(lang, "settings.sync.turn_off_to_keep_local_pin"), |s| &mut s.publish_pins_favorites),
+            ("sync-scope-settings", ui_kit::i18n::t(lang, "settings.sync.allowlisted_settings"), ui_kit::i18n::t(lang, "settings.sync.off_neither_send_nor_apply_settings"), |s| &mut s.sync_allowed_settings),
         ];
         let mut current = settings.clone();
         let body = div().id("sync-scope-rows").min_h(px(0.)).overflow_y_scroll()
-            .child(row(tr("正文（文字 / 链接 / 颜色）", "Text, links and colors"), tr("始终同步，不可关闭", "Always included"), switch_track("sync-scope-text", true, p, false).into_any_element()))
+            .child(row(ui_kit::i18n::t(lang, "settings.sync.text_links_and_colors"), ui_kit::i18n::t(lang, "settings.sync.always_included"), switch_track("sync-scope-text", true, p, false).into_any_element()))
             .children(rows.map(|(id, title, description, field)| {
                 let needs_source = id == "sync-scope-source-icons";
                 let available = !needs_source || current.publish_source;
@@ -690,13 +664,13 @@ impl SettingsView {
                 .w(px(440.)).max_w_full().max_h_full().px(px(18.)).py_3()
                 .flex().flex_col().gap_2().rounded(theme::rs(12.)).shadow_lg()
                 .bg(p.card).text_color(p.ink)
-                .child(div().flex_shrink_0().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(tr("同步范围", "Sync scope")))
-                .child(note(p, tr("对所有已配对设备与 WebDAV 一起生效。已记录的版本不会撤回。", "Applies to all paired devices and WebDAV. Recorded versions are not recalled.")))
+                .child(div().flex_shrink_0().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(ui_kit::i18n::t(lang, "settings.sync.sync_scope_2")))
+                .child(note(p, ui_kit::i18n::t(lang, "settings.sync.applies_to_all_paired_devices_and")))
                 .child(body)
                 .child(controls().flex_shrink_0().justify_between()
-                    .child(note(p, tr("即时生效，无需保存", "Changes apply immediately")))
+                    .child(note(p, ui_kit::i18n::t(lang, "settings.sync.changes_apply_immediately")))
                     .child(paper_action("sync-scope-done", p, ActionTone::Primary, true)
-                        .child(tr("完成", "Done"))
+                        .child(ui_kit::i18n::t(lang, "settings.sync.done"))
                         .on_click(cx.listener(move |view, _, _, cx| close(view, cx))))))
             .into_any_element())
     }

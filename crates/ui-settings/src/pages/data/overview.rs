@@ -369,10 +369,7 @@ fn source_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
         let rest_apps = stats.source_apps.saturating_sub(stats.sources.len());
         block = block.child(tally_row(
             Tally {
-                label: match lang {
-                    Lang::Zh => format!("其它（{rest_apps} 个应用）"),
-                    Lang::En => format!("Others ({rest_apps} apps)"),
-                },
+                label: ui_kit::i18n::t(lang, "settings.data.others_rest_apps_apps").replace("{rest_apps}", &rest_apps.to_string()),
                 count: stats.sources_rest,
                 muted: true,
             },
@@ -404,10 +401,7 @@ fn category_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
     }
     block.child(tally_row(
         Tally {
-            label: match lang {
-                Lang::Zh => "未分类".to_string(),
-                Lang::En => "Uncategorized".to_string(),
-            },
+            label: ui_kit::i18n::t(lang, "settings.data.uncategorized").to_string(),
             count: stats.uncategorized,
             muted: true,
         },
@@ -463,16 +457,7 @@ fn memory_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
     if over {
         let over_by = stats.mem_working_set - maintenance::MEMORY_BUDGET;
         block = block.child(div().text_size(px(11.)).text_color(palette.accent).child(
-            match lang {
-                Lang::Zh => format!(
-                    "工作集超出硬指标 {}（50 MB 是目标值，实际地板比它高）",
-                    maintenance::human_bytes(over_by)
-                ),
-                Lang::En => format!(
-                    "Working set is {} over the 50 MB target",
-                    maintenance::human_bytes(over_by)
-                ),
-            },
+            ui_kit::i18n::t(lang, "settings.data.working_set_is_0_over_the").replace("{0}", &(maintenance::human_bytes(over_by)).to_string()),
         ));
     }
     block

@@ -54,7 +54,7 @@ impl Page {
             Page::Notify => i18n::t(lang, "nt_page"),
             Page::Look => i18n::t(lang, "look"),
             Page::Data => i18n::t(lang, "data"),
-            Page::Sync => match lang { Lang::Zh => "数据同步", Lang::En => "Data sync" },
+            Page::Sync => ui_kit::i18n::t(lang, "settings.window.data_sync"),
             Page::About => i18n::t(lang, "about"),
         }
     }
@@ -122,7 +122,7 @@ impl SettingsView {
     /// 创建设置视图，默认停在外观页（便于验收主题切换）。
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let font_input = cx.new(|cx| {
-            gpui_kit::component::input::InputState::new(window, cx).placeholder("搜索字体…")
+            gpui_kit::component::input::InputState::new(window, cx).placeholder(ui_kit::i18n::t(i18n::resolve(&app_state::read(cx).settings.lang), "settings.window.font_search_placeholder"))
         });
         let _font_sub =
             Some(

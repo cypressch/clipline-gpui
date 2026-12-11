@@ -137,7 +137,7 @@ impl SettingsView {
             let _ = this.update(cx, |view, cx| {
                 if view.sync.visit == visit {
                     view.sync.activity = Some(sync_activity::snapshot());
-                    view.sync.lan_notice = (!ok).then_some(label(lang, "设备状态已变，请重试", "Device state changed. Try again."));
+                    view.sync.lan_notice = (!ok).then_some(ui_kit::i18n::t(lang, "settings.sync.device_state_changed_try_again"));
                     cx.notify();
                 }
             });
@@ -155,11 +155,7 @@ impl SettingsView {
         let Some(port) = parse_lan_port(&input.read(cx).text().to_string()) else {
             self.sync.port_notice = Some((
                 false,
-                label(
-                    lang,
-                    "请输入 1–65535 的端口",
-                    "Enter a port from 1 to 65535",
-                ),
+                ui_kit::i18n::t(lang, "settings.sync.enter_a_port_from_1_to"),
             ));
             cx.notify();
             return;
@@ -169,13 +165,9 @@ impl SettingsView {
         self.sync.port_notice = Some((
             ok,
             if ok {
-                label(
-                    lang,
-                    "端口已保存。若对端仍连接旧端口，请重新配对",
-                    "Port saved. Pair again if a peer still connects to the old port",
-                )
+                ui_kit::i18n::t(lang, "settings.sync.port_saved_pair_again_if_a")
             } else {
-                label(lang, "无法保存端口", "Could not save port")
+                ui_kit::i18n::t(lang, "settings.sync.could_not_save_port")
             },
         ));
     }
@@ -198,17 +190,13 @@ impl SettingsView {
                 if view.sync.visit == visit {
                     view.sync.conflicts = conflicts;
                     view.sync.lan_round = Some(if result.is_ok() {
-                        label(lang, "局域网本轮已确认", "LAN round acknowledged")
+                        ui_kit::i18n::t(lang, "settings.sync.lan_round_acknowledged")
                     } else if result
                         .is_err_and(|error| error.kind() == std::io::ErrorKind::Interrupted)
                     {
-                        label(lang, "局域网同步已暂停", "LAN sync paused")
+                        ui_kit::i18n::t(lang, "settings.sync.lan_sync_paused")
                     } else {
-                        label(
-                            lang,
-                            "局域网同步未完成，已确认的进度保留",
-                            "LAN sync incomplete; confirmed progress is kept",
-                        )
+                        ui_kit::i18n::t(lang, "settings.sync.lan_sync_incomplete_confirmed_progress_is")
                     });
                 }
                 cx.notify();
@@ -241,11 +229,7 @@ impl SettingsView {
             settings.lan_discovery,
             password,
         ) else {
-            self.sync.lan_notice = Some(label(
-                lang,
-                "无法打开配对窗口",
-                "Could not open pairing window",
-            ));
+            self.sync.lan_notice = Some(ui_kit::i18n::t(lang, "settings.sync.could_not_open_pairing_window"));
             cx.notify();
             return;
         };
@@ -258,20 +242,20 @@ impl SettingsView {
                 let Some(job) = view.sync.lan_job.as_ref().filter(|j| j.deadline == deadline) else { return false };
                 match job.state() {
                     PairState::Done => {
-                        view.sync.lan_notice = Some(label(lang, "设备已配对", "Device paired"));
+                        view.sync.lan_notice = Some(ui_kit::i18n::t(lang, "settings.sync.device_paired"));
                         view.sync.lan_job = None;
                         view.sync.checked = false;
                     }
                     PairState::Failed(reason) => {
                         view.sync.lan_notice = Some(match reason {
-                            PairFailure::Listen => label(lang, "无法监听配对端口", "Could not listen on the pairing port"),
-                            PairFailure::Network => label(lang, "配对连接未完成", "Pairing connection did not complete"),
-                            PairFailure::Passphrase => label(lang, "两台设备需填写同一个至少 8 字的同步口令", "Enter the same passphrase of at least 8 characters on both devices"),
-                            PairFailure::Store => label(lang, "无法保存配对记录", "Could not save paired device"),
-                            PairFailure::Timeout => label(lang, "配对窗口已超时", "Pairing window expired"),
-                            PairFailure::Cancelled => label(lang, "配对已取消", "Pairing cancelled"),
-                            PairFailure::Code => label(lang, "配对码不正确，请重试并使用新码", "Incorrect pairing code. Retry and use the new code"),
-                            PairFailure::Cooldown => label(lang, "配对暂时受限，最多等 10 分钟再试", "Pairing is temporarily limited. Try again in up to 10 minutes."),
+                            PairFailure::Listen => ui_kit::i18n::t(lang, "settings.sync.could_not_listen_on_the_pairing"),
+                            PairFailure::Network => ui_kit::i18n::t(lang, "settings.sync.pairing_connection_did_not_complete"),
+                            PairFailure::Passphrase => ui_kit::i18n::t(lang, "settings.sync.enter_the_same_passphrase_of_at"),
+                            PairFailure::Store => ui_kit::i18n::t(lang, "settings.sync.could_not_save_paired_device"),
+                            PairFailure::Timeout => ui_kit::i18n::t(lang, "settings.sync.pairing_window_expired"),
+                            PairFailure::Cancelled => ui_kit::i18n::t(lang, "settings.sync.pairing_cancelled"),
+                            PairFailure::Code => ui_kit::i18n::t(lang, "settings.sync.incorrect_pairing_code_retry_and_use"),
+                            PairFailure::Cooldown => ui_kit::i18n::t(lang, "settings.sync.pairing_is_temporarily_limited_try_again"),
                         });
                         cx.notify();
                         return false;
@@ -365,11 +349,7 @@ impl SettingsView {
         if name.chars().count() > 40 || name.chars().any(char::is_control) {
             self.sync.device_notice = Some((
                 false,
-                label(
-                    lang,
-                    "设备名最多 40 个字，不能含控制字符",
-                    "Use up to 40 characters, without control characters",
-                ),
+                ui_kit::i18n::t(lang, "settings.sync.use_up_to_40_characters_without"),
             ));
             cx.notify();
             return;
@@ -380,9 +360,9 @@ impl SettingsView {
         self.sync.device_notice = Some((
             saved,
             if saved {
-                label(lang, "设备名已保存", "Device name saved")
+                ui_kit::i18n::t(lang, "settings.sync.device_name_saved")
             } else {
-                label(lang, "无法保存设备名", "Could not save device name")
+                ui_kit::i18n::t(lang, "settings.sync.could_not_save_device_name")
             },
         ));
     }
@@ -405,7 +385,7 @@ impl SettingsView {
             Err(_) => {
                 self.sync.status = Some((
                     false,
-                    label(lang, "无法保存同步选项", "Could not save sync options").into(),
+                    ui_kit::i18n::t(lang, "settings.sync.could_not_save_sync_options").into(),
                 ));
                 cx.notify();
                 false
@@ -481,53 +461,28 @@ impl SettingsView {
                 if matches!(action, Action::Register | Action::Transfer(_)) {
                     view.sync.set_target(registered);
                 }
-                let tr = |zh, en| label(lang, zh, en);
                 let text = match result {
-                    Ok((Some(ProbeResult::FolderReachable), _)) => tr(
-                        "目录可访问，未校验同步口令",
-                        "Folder reachable; sync passphrase not verified",
-                    ),
-                    Ok((Some(ProbeResult::KeyVerified), _)) => tr(
-                        "连接成功，口令与云端一致",
-                        "Connected; cloud passphrase verified",
-                    ),
-                    Ok((Some(ProbeResult::NoKeyFile), _)) => tr(
-                        "目录可访问，未发现同步密钥文件",
-                        "Folder reachable; no sync key file found",
-                    ),
+                    Ok((Some(ProbeResult::FolderReachable), _)) => ui_kit::i18n::t(lang, "settings.sync.folder_reachable_sync_passphrase_not_verified"),
+                    Ok((Some(ProbeResult::KeyVerified), _)) => ui_kit::i18n::t(lang, "settings.sync.connected_cloud_passphrase_verified"),
+                    Ok((Some(ProbeResult::NoKeyFile), _)) => ui_kit::i18n::t(lang, "settings.sync.folder_reachable_no_sync_key_file"),
                     Ok((None, uploaded)) => match action {
                         Action::Register => {
                             view.sync.checked = true;
                             view.sync.acknowledged = false;
-                            tr(
-                                "目录已登记，凭据已保护",
-                                "Folder registered; credentials protected",
-                            )
+                            ui_kit::i18n::t(lang, "settings.sync.folder_registered_credentials_protected")
                         }
                         Action::Transfer(Transfer::Push) if uploaded => {
-                            tr("已确认上传一批", "One batch uploaded and verified")
+                            ui_kit::i18n::t(lang, "settings.sync.one_batch_uploaded_and_verified")
                         }
                         Action::Transfer(Transfer::Push) => {
-                            tr("暂无待上传变更", "No changes to upload")
+                            ui_kit::i18n::t(lang, "settings.sync.no_changes_to_upload")
                         }
-                        _ => tr("本轮同步完成", "Sync round complete"),
+                        _ => ui_kit::i18n::t(lang, "settings.sync.sync_round_complete"),
                     },
-                    Err(sync_worker::ATTACHMENT_REJECTED) => tr(
-                        sync_worker::ATTACHMENT_REJECTED,
-                        "WebDAV rejected an attachment chunk (HTTP 413). Confirmed progress kept.",
-                    ),
-                    Err(sync_worker::ATTACHMENT_FAILED) => tr(
-                        sync_worker::ATTACHMENT_FAILED,
-                        "Attachment upload failed. Confirmed progress kept.",
-                    ),
-                    Err(sync_worker::PUBLISH_FAILED) => tr(
-                        sync_worker::PUBLISH_FAILED,
-                        "WebDAV upload not confirmed. Confirmed progress kept.",
-                    ),
-                    Err(err) => tr(
-                        err,
-                        "WebDAV action failed. Check your configuration or try again.",
-                    ),
+                    Err(sync_worker::ATTACHMENT_REJECTED) => ui_kit::i18n::t(lang, "settings.sync.webdav_rejected_an_attachment_chunk_http"),
+                    Err(sync_worker::ATTACHMENT_FAILED) => ui_kit::i18n::t(lang, "settings.sync.attachment_upload_failed_confirmed_progress_kept"),
+                    Err(sync_worker::PUBLISH_FAILED) => ui_kit::i18n::t(lang, "settings.sync.webdav_upload_not_confirmed_confirmed_progress"),
+                    Err(err) => label(lang, err, ui_kit::i18n::t(Lang::En, "settings.sync.webdav_action_failed")),
                 };
                 view.sync.status = Some((result.is_ok(), text.into()));
                 cx.notify();

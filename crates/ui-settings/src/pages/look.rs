@@ -32,24 +32,14 @@ impl SettingsView {
             ThemeId::Porcelain,
             ThemeId::Graphite,
         ] {
-            let name = match lang {
-                Lang::Zh => match theme {
-                    ThemeId::Pink => "粉色（默认）",
-                    ThemeId::Soft => "柔彩日常",
-                    ThemeId::Silver => "经典银灰",
-                    ThemeId::Linen => "棉麻木夹",
-                    ThemeId::Porcelain => "奶白轻盈",
-                    ThemeId::Graphite => "石墨金属",
-                },
-                Lang::En => match theme {
-                    ThemeId::Pink => "Pink",
-                    ThemeId::Soft => "Soft",
-                    ThemeId::Silver => "Silver",
-                    ThemeId::Linen => "Linen",
-                    ThemeId::Porcelain => "Porcelain",
-                    ThemeId::Graphite => "Graphite",
-                },
-            };
+            let name = match theme {
+                    ThemeId::Pink => ui_kit::i18n::t(lang, "settings.look.pink"),
+                    ThemeId::Soft => ui_kit::i18n::t(lang, "settings.look.soft"),
+                    ThemeId::Silver => ui_kit::i18n::t(lang, "settings.look.silver"),
+                    ThemeId::Linen => ui_kit::i18n::t(lang, "settings.look.linen"),
+                    ThemeId::Porcelain => ui_kit::i18n::t(lang, "settings.look.porcelain"),
+                    ThemeId::Graphite => ui_kit::i18n::t(lang, "settings.look.graphite"),
+                };
             let palette = theme.palette();
             let selected = theme == theme_now;
             let mini = div()
@@ -165,28 +155,8 @@ impl SettingsView {
         }
         // ── 夹子：五款卡片夹（17×34 同尺寸，只换造型）──
         // 卡宽 134、间距 10（134×5 + 10×4 = 710 ≤ 内容列 720），高 88 = 预览 58 + 标签 30。
-        let (clip_title, clip_note) = if matches!(lang, Lang::Zh) {
-            (
-                "夹子",
-                "晾衣绳上的每张卡由它夹住；预览卡用的是另一枚专属夹子，不跟随此项。",
-            )
-        } else {
-            (
-                "Clips",
-                "Every card is held by it; the preview card uses its own clip and ignores this.",
-            )
-        };
-        let clip_names = if matches!(lang, Lang::Zh) {
-            [
-                "木夹（默认）",
-                "金属长尾夹",
-                "塑料弹簧夹",
-                "皮质挂扣",
-                "回形针",
-            ]
-        } else {
-            ["Wood (default)", "Binder", "Spring", "Leather", "Paperclip"]
-        };
+        let (clip_title, clip_note) = (ui_kit::i18n::t(lang, "settings.look.clips"), ui_kit::i18n::t(lang, "settings.look.every_card_is_held_by_it"));
+        let clip_names = [ui_kit::i18n::t(lang, "settings.look.wood_default"), ui_kit::i18n::t(lang, "settings.look.binder"), ui_kit::i18n::t(lang, "settings.look.spring"), ui_kit::i18n::t(lang, "settings.look.leather"), ui_kit::i18n::t(lang, "settings.look.paperclip")];
         let mut clip_grid = div().mt(px(12.)).flex().gap(px(10.));
         for (index, style) in ClipStyle::ALL.into_iter().enumerate() {
             let selected = settings.clip_style == style.key();
@@ -271,25 +241,17 @@ impl SettingsView {
                     })),
             );
         }
-        let accent_label = if matches!(lang, Lang::Zh) {
-            "强调色"
-        } else {
-            "Accent"
-        };
-        let accent_desc = if matches!(lang, Lang::Zh) {
-            "按钮、选中态与收藏星的主色；默认跟随主题。"
-        } else {
-            "Primary color for buttons and selections."
-        };
+        let accent_label = ui_kit::i18n::t(lang, "settings.look.accent");
+        let accent_desc = ui_kit::i18n::t(lang, "settings.look.primary_color_for_buttons_and_selections");
         let accent_keys = [
-            ("theme", "跟随主题", 0xC0352B),
-            ("terracotta", "陶土橙", 0xB4693C),
-            ("mint", "薄荷绿", 0x4A7C59),
-            ("sky", "晴空蓝", 0x2B6CB0),
-            ("navy", "深海蓝", 0x1F3A5F),
+            ("theme", "settings.look.accent_theme", 0xC0352B),
+            ("terracotta", "settings.look.accent_terracotta", 0xB4693C),
+            ("mint", "settings.look.accent_mint", 0x4A7C59),
+            ("sky", "settings.look.accent_sky", 0x2B6CB0),
+            ("navy", "settings.look.accent_navy", 0x1F3A5F),
         ];
         let mut accent_control = div().flex().items_center().gap_2();
-        for (key, label, color) in accent_keys {
+        for (key, label_key, color) in accent_keys {
             let selected = settings.accent == key;
             let key_owned = key.to_string();
             accent_control = accent_control.child(
@@ -317,7 +279,7 @@ impl SettingsView {
                         div()
                             .text_size(px(10.5))
                             .text_color(palette.ink_soft)
-                            .child(label),
+                            .child(ui_kit::i18n::t(lang, label_key)),
                     )
                     .on_click(cx.listener(move |_, _, _, cx| {
                         let updated = app_state::update(cx, |s| s.accent = key_owned.clone());
@@ -326,16 +288,8 @@ impl SettingsView {
                     })),
             );
         }
-        let tray_label = if matches!(lang, Lang::Zh) {
-            "托盘图标"
-        } else {
-            "Tray icon"
-        };
-        let tray_desc = if matches!(lang, Lang::Zh) {
-            "跟随强调色；窗口/托盘同步换色。"
-        } else {
-            "Follows the accent color."
-        };
+        let tray_label = ui_kit::i18n::t(lang, "settings.look.tray_icon");
+        let tray_desc = ui_kit::i18n::t(lang, "settings.look.follows_the_accent_color");
         let tray_colors = [0xC0352B, 0xB4693C, 0x4A7C59, 0x2B6CB0, 0x1F3A5F];
         let mut tray_control = div().flex().items_center().gap_2();
         for (idx, color) in tray_colors.into_iter().enumerate() {
@@ -379,18 +333,10 @@ impl SettingsView {
                     })),
             );
         }
-        let font_label = if matches!(lang, Lang::Zh) {
-            "字体"
-        } else {
-            "Font"
-        };
-        let font_desc = if matches!(lang, Lang::Zh) {
-            "晾衣绳文字整体换字体。"
-        } else {
-            "Font family for the rope UI."
-        };
+        let font_label = ui_kit::i18n::t(lang, "settings.look.font");
+        let font_desc = ui_kit::i18n::t(lang, "settings.look.font_family_for_the_rope_ui");
         let current_font = if settings.font_family == "system" {
-            if matches!(lang, Lang::Zh) { "跟随系统" } else { "Follow system" }.to_string()
+            ui_kit::i18n::t(lang, "settings.look.follow_system").to_string()
         } else {
             settings.font_family.clone()
         };
@@ -419,16 +365,8 @@ impl SettingsView {
                         cx.notify();
                     })),
             );
-        let font_scale_label = if matches!(lang, Lang::Zh) {
-            "字号"
-        } else {
-            "Text size"
-        };
-        let font_scale_desc = if matches!(lang, Lang::Zh) {
-            "整体按百分比缩放，每处文字保持原有相对大小。"
-        } else {
-            "Scales every text size by the same percentage."
-        };
+        let font_scale_label = ui_kit::i18n::t(lang, "settings.look.text_size");
+        let font_scale_desc = ui_kit::i18n::t(lang, "settings.look.scales_every_text_size_by_the");
         let font_scale_control = rope_slider(
             "font-scale",
             settings.font_scale,
@@ -441,16 +379,8 @@ impl SettingsView {
                 let _ = clip_store::settings::save_settings(&updated);
             }),
         );
-        let radius_label = if matches!(lang, Lang::Zh) {
-            "圆角"
-        } else {
-            "Radius"
-        };
-        let radius_desc = if matches!(lang, Lang::Zh) {
-            "卡片、胶囊与按钮的圆角整体按百分比缩放。"
-        } else {
-            "Scales every corner radius by percentage."
-        };
+        let radius_label = ui_kit::i18n::t(lang, "settings.look.radius");
+        let radius_desc = ui_kit::i18n::t(lang, "settings.look.scales_every_corner_radius_by_percentage");
         let radius_control = rope_slider(
             "radius-scale",
             settings.radius_scale,
