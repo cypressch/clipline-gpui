@@ -4,7 +4,8 @@ use gpui_kit::*;
 
 use ui_kit::theme::Palette;
 use crate::clip::{peg_at, ClipStyle};
-use crate::{fs, rs};
+use crate::fs;
+use ui_kit::theme::rs;
 use super::scale::cs;
 
 // ── 复制成功的提示（卡片正中的「绳子 + 夹子 + 纸片」）──
@@ -32,7 +33,7 @@ fn ease_out(p: f32) -> f32 {
 ///
 /// 纯函数，方便单测锁定每一段的边界（快照式的「看着对」不算数）。
 /// `elapsed` 单位是秒，超过 [`COPY_MS`] 后返回全零。
-pub(super) fn copy_anim(elapsed: f32) -> (f32, f32, f32, f32) {
+fn copy_anim(elapsed: f32) -> (f32, f32, f32, f32) {
     let t = elapsed.max(0.0);
     // 绳：0 → 满宽，0.14s ease-out。
     let rope_w = COPY_ROPE_W * ease_out((t / 0.14).min(1.0));
@@ -52,7 +53,7 @@ pub(super) fn copy_anim(elapsed: f32) -> (f32, f32, f32, f32) {
     (rope_w, drop_dy - 6.0 * fade_p, alpha, lift)
 }
 /// 解析 #RGB / #RRGGBB / #RRGGBBAA；解析不了返回 None（保留原样显示）。
-pub(super) fn parse_hex_color(text: &str) -> Option<Rgba> {
+pub fn parse_hex_color(text: &str) -> Option<Rgba> {
     let hex = text.trim().strip_prefix('#')?;
     if !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
         return None;
@@ -87,7 +88,7 @@ pub(super) fn parse_hex_color(text: &str) -> Option<Rgba> {
 
 /// 文件类型对应的标签底色（与现有 ClipLine 的分色保持一致）。
 #[allow(dead_code)]
-pub(super) fn file_color(ext: &str) -> Rgba {
+fn file_color(ext: &str) -> Rgba {
     match ext {
         "doc" | "docx" => rgb(0x2b6cb0),
         "xls" | "xlsx" | "csv" => rgb(0x2f855a),
@@ -134,7 +135,7 @@ fn dav_status(palette: Palette, synced: bool) -> Div {
 ///
 /// selected：多选选中（右上角打勾 + 顶部强调条）；missing：文件已失效（整卡置灰）。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn card(
+pub fn card(
     palette: Palette,
     // 夹子款式：五款同尺寸，只换造型（见 line/clip.rs）。
     clip_style: ClipStyle,
@@ -169,7 +170,7 @@ pub(super) fn card(
     // 是否是右键菜单目标或正在拖拽的卡片：加 2px 强调色阴影环（不用 border，不占 1px 布局）。
     menu_target: bool,
     // 分类标记（色带 / 牛皮标签 / 整纸淡染）；None = 未分类。
-    category_mark: Option<(super::category::CardStyle, AnyElement)>,
+    category_mark: Option<(crate::CardStyle, AnyElement)>,
     // 备注「贴在纸面上」的那一款（便签条）：必须画在卡片自己的子层里，才盖得住正文。
     // 卡下票根先于卡片绘制（见 render.rs），不从这里进来。
     note_mark: Option<AnyElement>,
@@ -202,7 +203,7 @@ pub(super) fn card(
         let mut shadows = Vec::with_capacity(3);
         if let Some((elapsed, reduced)) = top_flash {
             let p = (elapsed / 0.52).clamp(0., 1.);
-            let color = rgba((super::top::AMBER << 8) | if reduced { 255 } else { (89. * (1. - p)) as u32 });
+            let color = rgba((AMBER << 8) | if reduced { 255 } else { (89. * (1. - p)) as u32 });
             shadows.push(BoxShadow::new(px(0.), px(0.), Hsla::from(color))
                 .spread_radius(px(if reduced { 2. } else { 2. + 8. * p })));
         } else if (menu_target || copy_ring) && !selected {
@@ -235,7 +236,7 @@ pub(super) fn card(
     }
     // 牛皮标签要盖在图片和颜色块上，色带与淡染保留原来的底层顺序。
     match category_mark {
-        Some((super::category::CardStyle::Label, mark)) => element = element.child(body).child(mark),
+        Some((crate::CardStyle::Label, mark)) => element = element.child(body).child(mark),
         Some((_, mark)) => element = element.child(mark).child(body),
         None => element = element.child(body),
     }
@@ -248,7 +249,7 @@ pub(super) fn card(
         element = element.child(mark);
     }
 
-    if topped { element = element.child(super::top::stripe()); }
+    if topped { element = element.child(stripe()); }
     if let Some(button) = top_button { element = element.child(button); }
 
     // 键帽保留并滑开，普通编号才在悬停时隐藏。
@@ -271,7 +272,7 @@ pub(super) fn card(
             .shadow(vec![BoxShadow::new(px(0.), px(2. - corner_push), rgb(0xCFC9C4).into())])
             .flex().items_center().justify_center().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(0x2A2826)).child(badge.to_string()).id("quick-cap")
-            .tooltip(move |_, cx| cx.new(|_| super::multi::Hint(binding.clone())).into()));
+            .tooltip(move |_, cx| cx.new(|_| Hint(binding.clone())).into()));
     } else if !multi && !hovered {
         element = element.child(
             div()
@@ -414,11 +415,11 @@ pub(super) fn card(
                         .whitespace_nowrap()
                         .bg(palette.panel)
                         .border_1()
-                        .border_color(rgb(super::top::AMBER))
+                        .border_color(rgb(AMBER))
                         .rounded(rs(4.))
                         .text_color(palette.ink)
                         .text_size(px(10.))
-                        .child(div().size(px(4.)).rounded(rs(2.)).bg(rgb(super::top::AMBER)))
+                        .child(div().size(px(4.)).rounded(rs(2.)).bg(rgb(AMBER)))
                         .child(label),
                 ),
         );
@@ -560,14 +561,14 @@ pub(super) fn card(
 }
 
 /// 文件卡是否全部失效：所有源路径都不存在。
-pub(super) fn item_missing(item: &clip_core::model::ClipItem) -> bool {
+pub fn item_missing(item: &clip_core::model::ClipItem) -> bool {
     item.kind == clip_core::model::Kind::File
         && !item.files.is_empty()
         && item.files.iter().all(|path| !path.exists())
 }
 
 /// 文字/链接/颜色卡拖出时生成的临时文件路径；写失败返回 None。
-pub(super) fn temp_text_file(item: &clip_core::model::ClipItem) -> Option<std::path::PathBuf> {
+pub fn temp_text_file(item: &clip_core::model::ClipItem) -> Option<std::path::PathBuf> {
     let directory = std::env::temp_dir().join("clipline-gpui-drag");
     std::fs::create_dir_all(&directory).ok()?;
     // 链接用 .md、其它用 .txt，跟原版的 text_drag_ext 默认值一致。
@@ -626,5 +627,33 @@ mod tests {
         assert!(side >= 20.0, "左侧留白 {side}");
         // 静止时纸片底 = 绳 y 96 + 12 + 38 = 146，仍在 204 之内，不压到卡底备注条。
         assert!(96.0 + 12.0 + COPY_PAPER_H <= 204.0);
+    }
+}
+
+pub const AMBER: u32 = 0xC08A2E;
+
+pub fn stripe() -> Div {
+    use super::scale::cs;
+    div()
+        .absolute()
+        .left(px(0.))
+        .top(cs(12.))
+        .bottom(cs(12.))
+        .w(cs(3.))
+        .rounded(rs(1.5))
+        .bg(rgb(AMBER))
+}
+
+pub struct Hint(pub String);
+impl Render for Hint {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(rs(6.))
+            .bg(rgb(0x32302E))
+            .text_color(rgb(0xFFFFFF))
+            .text_size(px(11.))
+            .child(self.0.clone())
     }
 }

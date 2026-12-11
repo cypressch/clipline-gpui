@@ -130,7 +130,7 @@ impl Render for LineView {
         let width = window.viewport_size().width;
         let palette = self.palette;
         // 夹子款式：设置页切了即时生效（全局状态一变绳子窗口就重绘）。
-        let clip_style = crate::clip::ClipStyle::from_key(&app_state::read(cx).settings.clip_style);
+        let clip_style = ui_card::clip::ClipStyle::from_key(&app_state::read(cx).settings.clip_style);
         // 界面语言（设置页可切换，切换后订阅会触发重绘）。
         let lang = ui_kit::i18n::resolve(&app_state::read(cx).settings.lang);
         // 先应用类型、分类、收藏与搜索，再按同一份结果分段。
@@ -1204,10 +1204,10 @@ impl Render for LineView {
             });
             card_centers.insert(item.id, point(center, y + cs(75.)));
             // 分类标记与备注常驻展示。
-            let note_style = crate::category::NoteStyle::from_key(
+            let note_style = ui_card::NoteStyle::from_key(
                 &app_state::read(cx).settings.note_card_style,
             );
-            let card_style = crate::category::CardStyle::from_key(
+            let card_style = ui_card::CardStyle::from_key(
                 &app_state::read(cx).settings.category_card_style,
             );
             let category_mark = item
@@ -1224,7 +1224,7 @@ impl Render for LineView {
                 .note
                 .as_deref()
                 .filter(|body| !body.trim().is_empty())
-                .map(|body| crate::note::card_note(note_style, body, palette, &needle, note_hovered, note_index))
+                .map(|body| ui_card::note::card_note(note_style, body, palette, &needle, note_hovered, note_index))
                 .map(|mark| {
                     // 点便签或票根直接打开备注弹窗。
                     mark.id(ElementId::Name(format!("note-mark-{note_id}").into()))
@@ -1257,7 +1257,7 @@ impl Render for LineView {
                         .into_any_element()
                 });
             // 便签盖在正文上，票根先画以便卡片压住它的上缘。
-            let (note_mark_for_card, note_mark_behind) = if note_style == crate::category::NoteStyle::Strip {
+            let (note_mark_for_card, note_mark_behind) = if note_style == ui_card::NoteStyle::Strip {
                 (note_mark, None)
             } else {
                 (None, note_mark)

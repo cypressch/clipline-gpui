@@ -1058,6 +1058,7 @@ dependencies = [
  "sha2 0.10.9",
  "sync",
  "tempfile",
+ "ui-card",
  "ui-kit",
  "ui-rope",
  "url",
@@ -7653,6 +7654,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ui-card"
+version = "0.2.0"
+dependencies = [
+ "clip-core",
+ "clip-store",
+ "gpui-kit",
+ "image",
+ "svgtypes",
+ "ui-kit",
+]
+
+[[package]]
 name = "ui-kit"
 version = "0.2.0"
 dependencies = [
@@ -7671,9 +7684,8 @@ dependencies = [
  "clip-store",
  "clip-win",
  "gpui-kit",
- "image",
- "svgtypes",
  "sync",
+ "ui-card",
  "ui-kit",
 ]
 

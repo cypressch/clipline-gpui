@@ -9,7 +9,7 @@ pub(super) fn register() {
         reload_from_disk: Some(clip_store::history::reload_from_disk),
         remove_items: Some(clip_win::remove_items),
         refresh_asset_paths: Some(clip_store::history::refresh_asset_paths),
-        cache_bytes: Some(ui_rope::peekimg::cached_bytes),
+        cache_bytes: Some(ui_card::peekimg::cached_bytes),
         process_memory: Some(process_memory),
         backup_stamp: Some(clip_win::timefmt::day_and_time),
         save_settings: Some(super::save_sync_settings),

@@ -18,8 +18,9 @@ use std::time::Instant;
 use gpui_kit::*;
 use clip_win::PanEvent;
 
-use ui_rope::{PreviewTarget, peekimg};
-use ui_rope::fs;
+use ui_card::peekimg;
+use ui_rope::PreviewTarget;
+use ui_card::fs;
 use ui_kit::theme::rs;
 use ui_kit::app_state;
 use ui_kit::theme::Palette;

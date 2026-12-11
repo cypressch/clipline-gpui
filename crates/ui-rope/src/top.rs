@@ -7,7 +7,8 @@ use ui_kit::{
 use gpui_kit::prelude::FluentBuilder;
 
 pub(super) const STACK_ID: u64 = u64::MAX;
-pub(super) const AMBER: u32 = 0xC08A2E;
+pub(super) use ui_card::cards::AMBER;
+use ui_card::cards::stripe;
 
 impl LineView {
     pub(super) fn toggle_top_collapse(&mut self, cx: &mut Context<Self>) {
@@ -144,18 +145,6 @@ pub(super) fn pin_glyph(size: f32, color: Rgba) -> impl IntoElement {
     )
     .w(px(size))
     .h(px(size))
-}
-
-pub(super) fn stripe() -> Div {
-    use super::scale::cs;
-    div()
-        .absolute()
-        .left(px(0.))
-        .top(cs(12.))
-        .bottom(cs(12.))
-        .w(cs(3.))
-        .rounded(rs(1.5))
-        .bg(rgb(AMBER))
 }
 
 fn count_text(lang: Lang, key: &'static str, n: usize) -> String {

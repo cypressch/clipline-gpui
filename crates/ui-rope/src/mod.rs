@@ -9,34 +9,32 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::*;
 
 mod actions;
-mod cards;
 mod hooks;
 pub use hooks::{Hooks, NotifyClass, PreviewTarget, SyncTab, UpdateBadge, register_hooks};
 pub mod category;
 mod catpick;
-mod dye;
-pub mod clip;
-pub mod fileicon;
+mod dye_picker;
 mod fold;
 mod jolt;
 mod menu;
-mod note;
+mod note_editor;
 mod overlays;
-pub mod peekimg;
 mod render;
 mod top;
 mod multi;
 mod slide;
 mod wind;
 
+use ui_card::scale;
 use actions::{EDIT_LIMIT, ease_out};
-use cards::{card, item_missing, parse_hex_color, temp_text_file};
-use clip::peg;
+use ui_card::{clip, fileicon, peekimg, search};
+use ui_card::cards::{card, item_missing, parse_hex_color, temp_text_file};
+use ui_card::clip::peg;
+use ui_card::fs;
+use ui_kit::theme::rs;
 use menu::{CardMenu, MenuAction};
 use wind::{slots_for, Wind};
 use clip_core::scale::{self as card_scale, pitch};
-mod scale;
-mod search;
 use fold::{range_of, range_of_at, Range};
 use jolt::Jolt;
 
@@ -190,7 +188,7 @@ pub struct LineView {
     cat_scroll: ScrollHandle,
     dye_input: Entity<InputState>,
     _dye_sub: Subscription,
-    dye_drag: Option<dye::DyeArea>,
+    dye_drag: Option<dye_picker::DyeArea>,
     dye_hsv: (f32, f32, f32),
     /// 管理面板里拖拽排序的进度（被拖的行、目标行、是否真拖起来了）。
     cat_row_drag: Option<category::CatRowDrag>,
@@ -724,25 +722,6 @@ fn rope_element(rope_color: Rgba) -> impl IntoElement {
     .absolute()
     .inset_0()
 }
-
-/// 晾衣绳文字整体缩放（百分比）。
-static TEXT_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
-use ui_kit::theme::rs;
-
-/// 按当前字号百分比缩放一个像素值。
-pub fn fs(value: f32) -> gpui_kit::Pixels {
-    let scale = TEXT_SCALE.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
-    gpui_kit::px(value * scale)
-}
-
-/// 在应用设置时同步字号（钳制到设置允许范围）。
-pub fn set_font_scale(font_scale: u8) {
-    TEXT_SCALE.store(font_scale.clamp(90, 130) as u32, std::sync::atomic::Ordering::Relaxed);
-}
-
-
-
-
 
 #[cfg(test)]
 mod pill_tests {

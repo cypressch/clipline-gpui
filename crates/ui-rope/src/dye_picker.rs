@@ -1,5 +1,6 @@
 //! 染色样卡：连续 HSV 取色，或输入不透明的 CSS 色值。
 use super::*;
+use ui_card::dye::{parse_dye, to_hsv};
 use super::category::{color_of, hsv_rgb};
 use ui_kit::i18n::{Lang, t};
 use ui_kit::theme::with_alpha;
@@ -17,25 +18,6 @@ const HUE_Y: f32 = 125.;
 const W: f32 = PAPER_W - 2. * INSET;
 const H: f32 = 86.;
 const HUE_H: f32 = 16.;
-
-fn parse_dye(text: &str) -> Option<u32> {
-    let text = text.trim().to_ascii_lowercase();
-    let color: svgtypes::Color = if matches!(text.len(), 3 | 6) && text.bytes().all(|b| b.is_ascii_hexdigit()) {
-        format!("#{text}").parse().ok()?
-    } else {
-        text.parse().ok()?
-    };
-    (color.alpha == 255).then(|| u32::from_be_bytes([0, color.red, color.green, color.blue]))
-}
-
-fn to_hsv(value: u32) -> (f32, f32, f32) {
-    let c = rgb(value);
-    let v = c.r.max(c.g).max(c.b);
-    let d = v - c.r.min(c.g).min(c.b);
-    let h = if d == 0. { 0. } else if v == c.r { (c.g - c.b) / d }
-        else if v == c.g { 2. + (c.b - c.r) / d } else { 4. + (c.r - c.g) / d };
-    (60. * h.rem_euclid(6.), if v == 0. { 0. } else { d / v }, v)
-}
 
 impl LineView {
     pub(super) fn open_dye(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -131,18 +113,5 @@ impl LineView {
             .child(div().absolute().bottom(px(4.)).left(px(12.)).text_size(fs(10.)).text_color(palette.ink_soft)
                 .child(if valid.is_some() || code.trim().is_empty() { "HEX · RGB · HSL" } else { t(lang, "category_color_invalid") }))
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn accepts_common_color_codes_without_discarding_alpha() {
-        for input in ["#00F", "0000ff", "rgb(0, 0, 255)", "rgb(0 0 255)", "hsl(240, 100%, 50%)", "blue"] {
-            assert_eq!(super::parse_dye(input), Some(0x0000FF), "{input}");
-        }
-        assert_eq!(super::parse_dye("#000"), Some(0));
-        assert_eq!(super::parse_dye("#0000"), None);
-        assert_eq!(super::parse_dye("nope"), None);
     }
 }

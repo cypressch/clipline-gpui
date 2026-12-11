@@ -9,7 +9,8 @@
 //!   全卡固定色只有两处：塑料夹那根「弹簧钢」横条、预览 B 的铜件；
 //! - GPUI 没有渐变：稿里的 linear-gradient 一律用 2–3 层叠放的实色圆角 div 近似。
 
-use super::*;
+use gpui_kit::*;
+use ui_kit::theme::rs;
 use ui_kit::theme::Palette;
 
 /// 夹子外框（宽）：五款共用，所以卡片/绳子/风动都不用改。
@@ -81,7 +82,7 @@ impl ClipStyle {
 }
 
 /// 相对亮度（0–1）：判断「深色主题」用，与右键菜单回形针同一口径。
-pub(super) fn luminance(color: Rgba) -> f32 {
+fn luminance(color: Rgba) -> f32 {
     0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
 }
 
@@ -97,7 +98,7 @@ pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 }
 
 /// 往白里提亮 `amount`（0–1）：稿里「提亮 18%」就是与白混 18%。
-pub(super) fn lighten(color: Rgba, amount: f32) -> Rgba {
+fn lighten(color: Rgba, amount: f32) -> Rgba {
     Rgba {
         r: color.r + (1.0 - color.r) * amount,
         g: color.g + (1.0 - color.g) * amount,
@@ -124,7 +125,7 @@ fn darken(color: Rgba, amount: f32) -> Rgba {
 ///
 /// 判断用亮度阈值 0.30：其余五套的 peg_bottom 亮度都在 0.44 以上（粉色 0.51），
 /// 只有石墨是 0.20，中间没有第三套，所以这个阈值不会误伤。
-pub(super) fn clip_colors(palette: Palette) -> (Rgba, Rgba) {
+pub fn clip_colors(palette: Palette) -> (Rgba, Rgba) {
     let ink_ref = rgb(0x2E2A2C);
     let dark_theme = luminance(palette.peg_bottom) < 0.30;
     let base = if dark_theme {
@@ -157,7 +158,7 @@ fn leather_colors(palette: Palette) -> (Rgba, Rgba) {
 ///
 /// 尺寸变了线宽也得跟着变，否则 16 宽那枚会显得细、14 宽那枚会糊成一块。
 #[derive(Clone, Copy)]
-pub(super) struct ClipPen {
+pub struct ClipPen {
     /// 阴影（比墨线细一圈）。
     shadow: f32,
     /// 墨线（轮廓）。
@@ -168,7 +169,7 @@ pub(super) struct ClipPen {
 
 impl ClipPen {
     /// 右键菜单那枚 14×22：2.5 / 2.9 / 2.0（IMPLEMENTATION 16.5 定稿，别动）。
-    pub(super) const MENU: ClipPen = ClipPen {
+    pub const MENU: ClipPen = ClipPen {
         shadow: 2.5,
         ink: 2.9,
         wire: 2.0,
@@ -243,7 +244,7 @@ pub(super) fn paperclip_path(
 ///
 /// `dy` 是出现动画的位移（菜单用；卡片上恒为 0）。返回元素自带尺寸与 0,0 定位，
 /// 调用方只需要把它摆到目标位置。
-pub(super) fn paperclip_canvas(
+pub fn paperclip_canvas(
     palette: Palette,
     width: f32,
     height: f32,
@@ -313,13 +314,13 @@ fn circle(left: f32, top: f32, width: f32, height: f32) -> Div {
 }
 
 /// 卡片顶部的夹子（不参与风动补偿）。
-pub(super) fn peg(palette: Palette, style: ClipStyle) -> AnyElement {
+pub fn peg(palette: Palette, style: ClipStyle) -> AnyElement {
     peg_at(palette, style, 0.0)
 }
 
 /// 带纵向补偿的夹子：`keep` 是卡片被风吹起的位移（向上为负），
 /// 夹子反向挪同样距离，看起来就是「纸在夹子里飘、夹子还咬在绳上」。
-pub(super) fn peg_at(palette: Palette, style: ClipStyle, keep: f32) -> AnyElement {
+pub fn peg_at(palette: Palette, style: ClipStyle, keep: f32) -> AnyElement {
     // 180 宽卡片上的位置：居中（(180 - 17) / 2 = 81.5）。
     peg_placed(palette, style, super::scale::cs(90.).as_f32() - 8.5, keep)
 }
@@ -327,7 +328,7 @@ pub(super) fn peg_at(palette: Palette, style: ClipStyle, keep: f32) -> AnyElemen
 /// 把夹子摆到卡片的指定横向位置（更宽的卡片自己算，例如预览卡）。
 ///
 /// `keep` 是卡片被风吹起的位移（向上为负），夹子反向补偿，始终咬在绳上。
-pub(super) fn peg_placed(palette: Palette, style: ClipStyle, left: f32, keep: f32) -> AnyElement {
+fn peg_placed(palette: Palette, style: ClipStyle, left: f32, keep: f32) -> AnyElement {
     // 相对纸顶再上提 1px；风动补偿独立，不改变挂绳基准。
     div()
         .absolute()
@@ -593,7 +594,7 @@ fn paperclip_body(palette: Palette) -> AnyElement {
 /// 定位由调用方给（`left 305 · top −13`，环心＝绳＝纸顶 +2）。
 /// 环洞里那一截 16×2 的绳必须画出来：绳在纸后面、环在纸前面，真「透」过去看不到，
 /// 不补这一截，环里只剩纸，整枚就读成一个牌子而不是「穿在绳上的夹子」。
-pub(super) fn preview_clip(palette: Palette) -> AnyElement {
+pub fn preview_clip(palette: Palette) -> AnyElement {
     let (light, dark) = leather_colors(palette);
     div()
         .w(px(PV_W))

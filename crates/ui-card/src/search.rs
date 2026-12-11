@@ -2,13 +2,13 @@
 use gpui_kit::{HighlightStyle, Rgba, StyledText};
 use std::ops::Range;
 
-pub(super) fn ranges(text: &str, needle: &str) -> Vec<Range<usize>> {
+pub fn ranges(text: &str, needle: &str) -> Vec<Range<usize>> {
     if needle.is_empty() { return Vec::new(); }
     text.to_ascii_lowercase().match_indices(&needle.to_ascii_lowercase())
         .map(|(i, s)| i..i + s.len()).collect()
 }
 
-pub(super) fn snippet(text: &str, hit: &Range<usize>, budget: usize) -> String {
+pub fn snippet(text: &str, hit: &Range<usize>, budget: usize) -> String {
     let start = text[..hit.start].char_indices().rev().nth(budget / 5)
         .map_or(0, |(i, ch)| i + ch.len_utf8());
     let room = budget.saturating_sub(text[start..hit.end].chars().count());
@@ -18,13 +18,13 @@ pub(super) fn snippet(text: &str, hit: &Range<usize>, budget: usize) -> String {
     format!("{}{before}{}{after}{}", if start > 0 { "…" } else { "" }, &text[hit.clone()], if end < text.len() { "…" } else { "" })
 }
 
-pub(super) fn marked(text: String, needle: &str, active: Option<usize>, color: Rgba) -> StyledText {
+pub fn marked(text: String, needle: &str, active: Option<usize>, color: Rgba) -> StyledText {
     let spans = ranges(&text, needle).into_iter().enumerate()
         .map(|(i, span)| (span, active == Some(i)));
     marked_spans(text, spans, color)
 }
 
-pub(super) fn marked_spans(text: String, spans: impl IntoIterator<Item = (Range<usize>, bool)>, color: Rgba) -> StyledText {
+pub fn marked_spans(text: String, spans: impl IntoIterator<Item = (Range<usize>, bool)>, color: Rgba) -> StyledText {
     StyledText::new(text).with_highlights(spans.into_iter().map(|(span, current)| {
         (span, HighlightStyle {
             background_color: Some(ui_kit::theme::with_alpha(color, if current { 148 } else { 87 }).into()),
@@ -33,7 +33,7 @@ pub(super) fn marked_spans(text: String, spans: impl IntoIterator<Item = (Range<
     }))
 }
 
-pub(super) fn navigate(hits: &[(usize, u64, usize)], current: Option<(u64, usize)>, step: i32) -> Option<(usize, u64, usize)> {
+pub fn navigate(hits: &[(usize, u64, usize)], current: Option<(u64, usize)>, step: i32) -> Option<(usize, u64, usize)> {
     let total = hits.iter().map(|row| row.2).sum::<usize>() as i64;
     if total == 0 { return None; }
     let mut offset = 0;

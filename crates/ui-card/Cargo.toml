@@ -1,0 +1,14 @@
+[package]
+name = "ui-card"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+clip-core = { path = "../clip-core" }
+clip-store = { path = "../clip-store" }
+gpui-kit.workspace = true
+image.workspace = true
+svgtypes.workspace = true
+ui-kit = { path = "../ui-kit" }

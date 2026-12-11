@@ -10,16 +10,16 @@
 //! - 族色全部取自现有八色 + 牛皮，不新增色相；
 //! - 列表版（20×24）只留 8×8 族色块：8px 下再画折角与细节只会糊成一团。
 
-use super::*;
+use gpui_kit::*;
 
 /// 卡片里的纸型图标尺寸（稿：纸 44×54 r6）。
-pub(crate) const CARD_ICON_W: f32 = 44.0;
+pub const CARD_ICON_W: f32 = 44.0;
 /// 卡片里的纸型图标高度。
-pub(crate) const CARD_ICON_H: f32 = 54.0;
+pub const CARD_ICON_H: f32 = 54.0;
 /// 预览列表里的小纸型。
-pub(crate) const ROW_ICON_W: f32 = 20.0;
+const ROW_ICON_W: f32 = 20.0;
 /// 预览列表里的小纸型高度。
-pub(crate) const ROW_ICON_H: f32 = 24.0;
+const ROW_ICON_H: f32 = 24.0;
 
 /// 纸面与描边（与备注票纸同一套色，卡里看着是一叠东西）。
 const PAPER: u32 = 0xFFFFFF;
@@ -66,7 +66,7 @@ pub enum Family {
 
 impl Family {
     /// 扩展名 → 族（大小写不敏感；没有扩展名 → 未知）。
-    pub(crate) fn of(ext: Option<&str>) -> Self {
+    fn of(ext: Option<&str>) -> Self {
         let Some(ext) = ext else {
             return Family::Unknown;
         };
@@ -97,7 +97,7 @@ impl Family {
     }
 
     /// 族色（八色 + 牛皮；不新增色相）。
-    pub(crate) fn color(self) -> u32 {
+    fn color(self) -> u32 {
         match self {
             Family::Image => 0x2F6F6B,
             Family::Doc => 0x4A4E56,
@@ -116,7 +116,7 @@ impl Family {
 /// 格式条 / 未知族中央字要写的字：扩展名大写，最多 4 字，超出取前 3 +「…」。
 ///
 /// 没有扩展名时给 `FILE`（未知族）或空串（有字标的族不画格式条）。
-pub(crate) fn ext_label(path: &std::path::Path) -> String {
+pub fn ext_label(path: &std::path::Path) -> String {
     let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
         return String::new();
     };
@@ -132,7 +132,7 @@ pub(crate) fn ext_label(path: &std::path::Path) -> String {
 }
 
 /// 未知族纸中央那行大字：4 字内原样，超出取前 3 +「…」，无扩展名写 `FILE`。
-pub(crate) fn unknown_label(path: &std::path::Path) -> String {
+fn unknown_label(path: &std::path::Path) -> String {
     let label = ext_label(path);
     if label.is_empty() {
         "FILE".to_string()
@@ -389,7 +389,7 @@ fn dir_glyph(width: f32, height: f32, small: bool) -> AnyElement {
 ///
 /// `path` 用来取扩展名（格式条与未知族中央字都要它）。
 /// 返回的元素**有真实尺寸、不绝对定位**：卡片和预览列表都把它当普通子节点摆。
-pub(crate) fn card_icon(path: &std::path::Path, is_dir: bool) -> AnyElement {
+pub fn card_icon(path: &std::path::Path, is_dir: bool) -> AnyElement {
     let family = Family::of_path(path, is_dir);
     if family == Family::Dir {
         return dir_glyph(CARD_ICON_W, CARD_ICON_H, false);

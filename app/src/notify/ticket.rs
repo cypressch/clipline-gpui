@@ -1,6 +1,6 @@
 //! 纸票与工作区定位；只在入场/退场时请求动画帧。
 use super::Class;
-use ui_rope::{fileicon, peekimg};
+use ui_card::{fileicon, peekimg};
 use clip_win::win_frame;
 use ui_kit::{i18n::{self, Lang}, theme::{Palette, rs}};
 use clip_core::model::{ClipItem, Kind};

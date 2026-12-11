@@ -212,19 +212,7 @@ pub(super) const ACTIONS: [(Action, &str, &str); 5] = [
     (Action::Clear, "⊘", "merge_clear"),
 ];
 
-pub(super) struct Hint(pub String);
-impl Render for Hint {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px(px(8.))
-            .py(px(4.))
-            .rounded(rs(6.))
-            .bg(rgb(0x32302E))
-            .text_color(rgb(0xFFFFFF))
-            .text_size(px(11.))
-            .child(self.0.clone())
-    }
-}
+pub(super) use ui_card::cards::Hint;
 
 impl LineView {
     pub(super) fn select_card(&mut self, id: u64, shift: bool) {
