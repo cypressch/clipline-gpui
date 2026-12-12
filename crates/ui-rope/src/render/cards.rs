@@ -1,34 +1,12 @@
 //! 卡片舞台上的纸卡、堆叠与搜索命中。
 
 use super::*;
+use super::card_transfer::{self, PaperArgs, truncate_chars};
 use crate::scale::font as card_font;
 use crate::wind::slot_of;
 use clip_store::item_file_invalid as item_invalid;
 use gpui_kit::prelude::FluentBuilder;
 use ui_kit::theme::with_alpha;
-
-/// 计数吊牌几何（稿：40×24，left 136 / top −30 —— 卡外右上角）。
-const TAG_W: f32 = 40.0;
-/// 吊牌高度。
-const TAG_H: f32 = 24.0;
-/// 吊牌左边（136..176，正好在卡片 180 宽之内、夹子 81..99 之外）。
-const TAG_LEFT: f32 = 136.0;
-/// 吊牌顶边：负数表示在卡片上沿之上。
-const TAG_TOP: f32 = -30.0;
-/// 细绳长度：吊牌下沿（−30 + 24 = −6）往下 6px 正好接到卡片上沿 y = 0。
-/// 用户 2026-11-29 专门提过这根绳不能忘 —— 少了它吊牌就是浮着的。
-const TAG_THREAD: f32 = 6.0;
-/// 多选堆叠的「＋N」：N = 总项数 − 1，超过 99 显示 99+；只有一项时返回 None（不画纸边也不画吊牌）。
-fn stack_badge(total: usize) -> Option<String> {
-    let rest = total.saturating_sub(1);
-    if rest == 0 {
-        return None;
-    }
-    Some(format!(
-        "＋{}",
-        if rest > 99 { "99+".to_string() } else { rest.to_string() }
-    ))
-}
 
 impl LineView {
     pub(super) fn render_cards(
@@ -37,6 +15,12 @@ impl LineView {
         let CardScroll { page, flash, offset, first } = scroll;
         let Frame { width, max_cards, stage_w, pitch, switching, lang, palette, clip_style, exiting, stack, amber, transition, exit_time, exit_count, .. } = *frame;
         let prefs = &frame.prefs;
+        // 手动媒体：一帧只读一份同步快照，卡片只拿整理好的进度，渲染期不查库不扫盘。
+        let media = &self.media_index;
+        if media.animating() {
+            let hz = if media.moving() { crate::hooks::window_hz } else { card_transfer::wait_hz };
+            self.frames.request(window, cx, hz);
+        }
         let quick = &frame.quick;
         let needle = &frame.needle;
         let visible_items = &frame.visible_items;
@@ -75,7 +59,15 @@ impl LineView {
         let mut sliding_controls = false;
         let mut page_hit_count = 0;
         self.request_visible_search_text(frame, first, cx);
+        let media = &self.media_index;
         for (index, item) in visible_items.iter().enumerate().skip(first).take(max_cards + 2) {
+            if frame.temp_slots.contains(&index) {
+                let slot = slot_of(index, self.wind_anchor);
+                let x = px(block_inset + pitch * index as f32 - offset + self.wind.dx(slot));
+                let y = hanging_card_y((px(row_start) + x + cs(90.)).as_f32(), width) + px(self.wind.dy(slot));
+                cards_surface = cards_surface.child(card_transfer::temp_card(frame, &media.temps[index - frame.temp_slots.start], x, y, cx));
+                continue;
+            }
             let Some(item) = item.map(|index| &self.items[index]) else {
                 let x = px(block_inset + pitch * index as f32 - offset);
                 let y = hanging_card_y((px(row_start) + x + cs(90.)).as_f32(), width);
@@ -818,51 +810,33 @@ impl LineView {
                     .text_size(card_font(11.)).child(search::marked(text, &needle, active_hit.map(|_| 0), amber))
                 ).into_any_element()
             } else { body };
-            let paper = card(
-                palette,
-                clip_style,
-                item.id,
-                number,
-                self.multi,
-                binding,
-                (count > 0).then_some((count, spans.len() > summary_spans.len(), active_hit.is_some())),
-                corner_push,
-                px(0.),
-                y - hover_top,
-                body,
-                actions,
+            let paper = card_transfer::paper(PaperArgs {
+                palette, clip_style, id: item.id, badge: number, multi: self.multi, binding,
+                search_ticket: (count > 0).then_some((count, spans.len() > summary_spans.len(), active_hit.is_some())),
+                corner_push, x: px(0.), y: y - hover_top, body, actions,
                 // 关掉「显示来源信息」时卡片不画来源（采集侧也不再记录）。
-                if prefs.show_source {
-                    item.source.clone()
-                } else {
-                    None
-                },
-                if prefs.show_source {
-                    item.source_icon.clone()
-                } else {
-                    None
-                },
-                self.copied.get(&item.id).map(|at| at.elapsed().as_secs_f32()),
-                ui_kit::i18n::t(lang, "app.copied"),
-                palette.accent,
-                self.selected.contains(&item.id),
-                self.hovered == Some(item.id),
-                item.pinned,
-                item.topped_at.is_some(),
+                source: prefs.show_source.then(|| item.source.clone()).flatten(),
+                source_icon: prefs.show_source.then(|| item.source_icon.clone()).flatten(),
+                copied: self.copied.get(&item.id).map(|at| at.elapsed().as_secs_f32()),
+                copied_label: ui_kit::i18n::t(lang, "app.copied"),
+                accent: palette.accent,
+                selected: self.selected.contains(&item.id),
+                hovered: self.hovered == Some(item.id),
+                pinned: item.pinned,
+                topped: item.topped_at.is_some(),
                 top_button,
-                flash.map(|(_, t, _)| (t, prefs.reduced_motion)),
-                item_invalid(item),
-                on_press,
-                on_right,
-                on_click,
+                top_flash: flash.map(|(_, t, _)| (t, prefs.reduced_motion)),
+                missing: item_invalid(item),
+                on_press, on_right, on_click,
                 // 抬起量（风动 + 反馈动效）：阴影跟着散开，卡片才像被抬离绳面。
-                (-(self.wind.dy(index) + jolt_dy)).max(0.0),
-                menu_target || drag_target,
+                wind_lift: (-(self.wind.dy(index) + jolt_dy)).max(0.0),
+                menu_target: menu_target || drag_target,
                 category_mark,
-                note_mark_for_card,
+                note_mark: note_mark_for_card,
                 dav_badge,
-                item.sync_conflict.then_some(ui_kit::i18n::t(lang, "rope.card.conflict")),
-            );
+                conflict_label: item.sync_conflict.then_some(ui_kit::i18n::t(lang, "rope.card.conflict")),
+                transfer: media.for_card(item.id, &item.uid),
+            });
             // 让悬停监听与纸卡点击分属两个元素，按四角按钮时不会丢掉悬停。
             cards_surface = cards_surface.child(
                 div()
@@ -883,114 +857,12 @@ impl LineView {
                     .opacity(reveal)
                     .child(paper),
             );
-            cards_surface = attach_stack_badge(cards_surface, stack_rest, x, y, palette);
+            cards_surface = card_transfer::attach_stack_badge(cards_surface, stack_rest, x, y, palette);
         }
         self.card_slides.retain(|id, _| self.card_bounds.contains_key(id));
         if self.hovered.is_some_and(|id| !self.card_bounds.contains_key(&id)) {
             self.hovered = None;
         }
         CardElements { surface: cards_surface, centers: card_centers, slide_now, sliding_controls, page_hit_count }
-    }
-}
-
-/// 超长文本按字符截断并补省略号（卡片里不做换行）。
-fn truncate_chars(text: &str, max: usize) -> String {
-    let count = text.chars().count();
-    if count <= max {
-        text.to_string()
-    } else {
-        let head: String = text.chars().take(max).collect();
-        format!("{head}…")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::stack_badge;
-
-    /// 堆叠吊牌：只有一项时不画；两项起「＋1」；超过 99 封顶「＋99+」。
-    #[test]
-    fn stack_badge_counts_the_rest() {
-        assert_eq!(stack_badge(0), None);
-        assert_eq!(stack_badge(1), None);
-        assert_eq!(stack_badge(2).as_deref(), Some("＋1"));
-        assert_eq!(stack_badge(9).as_deref(), Some("＋8"));
-        // 稿子口径：剩余 > 99 才封顶「99+」，恰好 99 仍写「＋99」。
-        assert_eq!(stack_badge(100).as_deref(), Some("＋99"));
-        assert_eq!(stack_badge(101).as_deref(), Some("＋99+"));
-        assert_eq!(stack_badge(128).as_deref(), Some("＋99+"));
-    }
-
-}
-
-fn attach_stack_badge(mut cards_surface: Div, stack_rest: usize, x: Pixels, y: Pixels, palette: Palette) -> Div {
-    // 计数吊牌：卡外右上方（left 136 / top −30），骑在卡片上沿外侧 ——
-    // 卡里四个角全被占了（色带 / 编号 / 悬停 ✕ / 来源徽标），塞进去只能压正文。
-    // 画在卡片之后：吊牌是「挂上去的」，必须压在卡边之上。
-    if let Some(badge) = stack_badge(stack_rest + 1) {
-        const ROPE: u32 = 0xAC9E9D;
-        cards_surface = cards_surface.child(
-            div()
-                .absolute()
-                .left(x + cs(TAG_LEFT + TAG_W) - px(TAG_W))
-                .top(y + px(TAG_TOP))
-                .w(px(TAG_W))
-                .h(px(TAG_H))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(palette.accent)
-                .rounded_tl(rs(6.))
-                .rounded_tr(rs(6.))
-                .rounded_bl(rs(6.))
-                .rounded_br(rs(6.))
-                .shadow_md()
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(rgb(0xFFFFFF))
-                        .child(badge),
-                )
-                // 穿孔：吊牌顶部正中一颗 4×4 的绳色圆（绳子从这里穿进去）。
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(18.))
-                        .top(px(3.))
-                        .w(px(4.))
-                        .h(px(4.))
-                        .bg(rgb(ROPE))
-                        .rounded_tl(rs(9.))
-                        .rounded_tr(rs(9.))
-                        .rounded_bl(rs(9.))
-                        .rounded_br(rs(9.)),
-                )
-                // 细绳：吊牌下沿往下 6px，正好接到卡片上沿（缺了这 6px 吊牌就是浮着的）。
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(19.5))
-                        .top(px(TAG_H))
-                        .w(px(1.))
-                        .h(px(TAG_THREAD))
-                        .bg(rgb(ROPE)),
-                ),
-        );
-    }
-    cards_surface
-}
-#[cfg(test)]
-mod tag_tests {
-    use super::{TAG_H, TAG_LEFT, TAG_THREAD, TAG_TOP, TAG_W};
-
-    /// 吊牌几何：细绳必须**正好**把吊牌下沿连到卡片上沿（用户点名的那根绳）。
-    #[test]
-    fn tag_thread_reaches_the_card() {
-        assert_eq!(TAG_TOP + TAG_H + TAG_THREAD, 0.0, "细绳末端要落在卡片上沿 y=0");
-        assert!(TAG_TOP + TAG_H < 0.0, "吊牌整体在卡外，不压卡内角标");
-        assert_eq!(TAG_LEFT + TAG_W, 176.0, "吊牌右缘 176，仍在 180 宽的卡之内");
-        // 夹子居中占 81..99，吊牌从 136 起 —— 两者不相交。
-        assert!(TAG_LEFT >= 99.0);
     }
 }

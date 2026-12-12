@@ -24,7 +24,23 @@ impl Db {
         result
     }
 
-    fn insert_item_rows(&mut self, item: &mut ClipItem, full_text: &str) -> Result<()> {
+    /// 复用外层建卡事务，禁止在事务之外单独写入多张表。
+    pub fn insert_received_file(&self, tx: &rusqlite::Transaction<'_>, item: &mut ClipItem, text: &str) -> Result<()> {
+        if !std::ptr::eq(&self.conn, &**tx) || item.kind != Kind::File || item.files.is_empty() {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.insert_item_rows(item, text)
+    }
+
+    /// 手动媒体收到的图片：与文件卡同样必须待在调用方的事务里。
+    pub fn insert_received_image(&self, tx: &rusqlite::Transaction<'_>, item: &mut ClipItem, text: &str) -> Result<()> {
+        if !std::ptr::eq(&self.conn, &**tx) || item.kind != Kind::Image || item.image_uid.is_empty() {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        self.insert_item_rows(item, text)
+    }
+
+    fn insert_item_rows(&self, item: &mut ClipItem, full_text: &str) -> Result<()> {
         if item.uid.is_empty() {
             item.uid = crate::db::new_uid();
         }

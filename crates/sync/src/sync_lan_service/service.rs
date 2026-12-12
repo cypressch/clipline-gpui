@@ -28,6 +28,12 @@ struct QueuedCards {
     receipt: SendReceipt,
 }
 
+static QUEUE_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn card_queue_revision() -> u64 {
+    QUEUE_REVISION.load(std::sync::atomic::Ordering::Acquire)
+}
+
 static CARD_QUEUE: Mutex<Vec<QueuedCards>> = Mutex::new(Vec::new());
 
 pub fn wake(enabled: bool, port: u16, auto: bool) {
@@ -108,6 +114,7 @@ pub fn queue_cards(uid: &str, ids: Vec<u64>) -> Option<SendReceipt> {
     }
     let receipt = SendReceipt::default();
     queue.push(QueuedCards { uid: uid.to_owned(), ids, receipt: receipt.clone() });
+    QUEUE_REVISION.fetch_add(1, std::sync::atomic::Ordering::Release);
     worker.unpark();
     Some(receipt)
 }
@@ -135,7 +142,11 @@ fn send_queued_cards() {
             if result.is_ok() {
                 let _ = receipt.set(Instant::now());
             }
+            let before = queue.len();
             queue.retain(|entry| entry.uid != uid || entry.ids != ids);
+            if queue.len() != before {
+                QUEUE_REVISION.fetch_add(1, std::sync::atomic::Ordering::Release);
+            }
         }
     }
 }
@@ -322,6 +333,17 @@ fn listen(port: u16) {
     }).is_err() {
         return;
     }
+    let (media_tx, media_rx) = mpsc::sync_channel::<TcpStream>(0);
+    // 每条媒体连接单独一个线程：一条停在等用户确认，不能挡住下一条报价。
+    if thread::Builder::new().name("clipline-media-dispatch".into()).spawn(move || {
+        while let Ok(mut wire) = media_rx.recv() {
+            let spawned = thread::Builder::new().name("clipline-media-receive".into())
+                .spawn(move || { let _ = super::media::receive(&mut wire); });
+            if spawned.is_err() { break; }
+        }
+    }).is_err() {
+        return;
+    }
     while active() {
         if let Ok((mut wire, addr)) = listener.accept() {
             if address(&addr.to_string(), port).is_none() || prepare(&wire).is_err() {
@@ -339,6 +361,9 @@ fn listen(port: u16) {
                 }
                 b"CLT1" => {
                     let _ = transfer_tx.try_send(wire);
+                }
+                b"CLM1" => {
+                    let _ = media_tx.try_send(wire);
                 }
                 PING_TAG => {
                     let _ = ping_connection(&mut wire, Role::Server, None, &clip_store::paths::data_dir(), |uid| {

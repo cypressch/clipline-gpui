@@ -76,11 +76,9 @@ pub(crate) struct CardMenu {
     pub(super) sync_keyboard: bool,
 }
 
-pub(super) fn supported(item: &clip_core::model::ClipItem) -> bool {
-    matches!(
-        item.kind,
-        clip_core::model::Kind::Text | clip_core::model::Kind::Link | clip_core::model::Kind::Color
-    )
+/// 云端手动发送属二期：文件与目录卡不给这一行入口，文字、链接、颜色、图片照旧。
+pub(super) fn cloud_row_visible(kind: clip_core::model::Kind) -> bool {
+    kind != clip_core::model::Kind::File
 }
 
 fn sync_row(lang: Lang, enabled: bool) -> MenuRow {
@@ -95,7 +93,7 @@ fn sync_row(lang: Lang, enabled: bool) -> MenuRow {
     }
 }
 
-pub(super) fn multi_rows(lang: Lang, supported: bool) -> Vec<MenuRow> {
+pub(super) fn multi_rows(lang: Lang, enabled: bool) -> Vec<MenuRow> {
     let mut rows: Vec<_> = crate::multi::ACTIONS
         .into_iter()
         .map(|(action, glyph, key)| {
@@ -111,7 +109,7 @@ pub(super) fn multi_rows(lang: Lang, supported: bool) -> Vec<MenuRow> {
             }
         })
         .collect();
-    let mut row = sync_row(lang, supported);
+    let mut row = sync_row(lang, enabled);
     row.label = t(lang, "rope.menu.sync.send_selected");
     let before_delete = rows.iter().position(|row| row.danger).unwrap_or(rows.len());
     rows.insert(before_delete, row);
@@ -265,7 +263,7 @@ pub(super) fn rows_for(item: &clip_core::model::ClipItem, lang: Lang) -> Vec<Men
         divider: true,
         action: MenuAction::AddCategory,
     });
-    rows.push(sync_row(lang, supported(item)));
+    rows.push(sync_row(lang, true));
     rows.push(MenuRow {
         glyph: "×",
         label: t(lang, "app.delete"),
@@ -329,18 +327,12 @@ mod tests {
         assert_eq!(menu_height(&rows_for(&noted, Lang::Zh)), 354.0);
         assert_eq!(text.last().map(|row| row.action), Some(MenuAction::Delete));
 
-        // 文件卡和图片卡保留相同行数，但不开放正文副本发送。
+        // 文件卡与图片卡也开放数据同步菜单；云端那一行在执行时按类型收起。
         let file = rows_for(&item(Kind::File, false), Lang::Zh);
         assert_eq!(file.len(), 9);
         assert_eq!(menu_height(&file), 322.0);
         assert!(
             file.iter()
-                .filter(|row| !row.enabled)
-                .all(|row| row.action == MenuAction::Sync)
-        );
-        assert!(
-            !file
-                .iter()
                 .find(|row| row.action == MenuAction::Sync)
                 .unwrap()
                 .enabled

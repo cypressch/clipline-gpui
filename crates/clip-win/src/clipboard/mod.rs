@@ -1,6 +1,7 @@
 //! Windows 剪贴板的监听与写回入口。
 
 mod cache;
+pub(crate) use cache::{next_id, now_ms};
 mod listener;
 mod read;
 mod selection;

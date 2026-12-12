@@ -17,9 +17,25 @@ mod dye_picker;
 mod fold;
 mod jolt;
 mod menu;
+mod media_send;
 mod note_editor;
 mod overlays;
 mod render;
+
+fn update_if_changed<T: PartialEq>(current: &mut T, next: T) -> bool {
+    if *current == next { return false; }
+    *current = next;
+    true
+}
+
+fn history_differs(a: &[clip_core::model::ClipItem], b: &[clip_core::model::ClipItem]) -> bool {
+    a.len() != b.len() || a.iter().zip(b).any(|(a, b)| {
+        (a.id, a.content_hash, a.topped_at, a.ts, a.sync_conflict, a.dav_synced)
+            != (b.id, b.content_hash, b.topped_at, b.ts, b.sync_conflict, b.dav_synced)
+            || a.image_path != b.image_path || a.thumb_path != b.thumb_path
+            || a.files != b.files || a.pending_files != b.pending_files
+    })
+}
 mod top;
 mod multi;
 mod slide;
@@ -27,7 +43,7 @@ mod wind;
 
 use ui_card::scale;
 use ui_card::{clip, fileicon, peekimg, search};
-use ui_card::cards::{card, item_missing, parse_hex_color, temp_text_file};
+use ui_card::cards::{item_missing, parse_hex_color, temp_text_file};
 use ui_card::clip::peg;
 use ui_card::fs;
 use ui_kit::theme::rs;
@@ -132,6 +148,8 @@ pub struct LineView {
     sync_targets: Vec<::sync::sync_lan_service::Peer>,
     sync_scroll: ScrollHandle,
     sync_menu_activity: Option<menu::SyncMenuActivity>,
+    sync_queue_revision: Option<u64>,
+    media_index: render::card_transfer::MediaIndex,
     sync_receipts: HashMap<usize, ::sync::sync_activity::SendReceipt>,
     sync_sent_since: Option<Instant>,
     sync_menu_dav_registered: bool,
@@ -395,8 +413,7 @@ impl LineView {
         });
         // 定时把监听线程的列表同步到界面（300ms 一次，变化才重绘）。
         cx.spawn(async move |this, cx| {
-            // 菜单打开时把轮询加快到 30ms：钩子只能把按键存下来，
-            // 得靠这一拍 notify 才能把按键送进 render 去执行（否则菜单静止时根本不画帧）。
+            // 菜单独立用 100ms 节拍；键盘钩子直接唤醒窗口。
             let mut wait_ms: u64 = 300;
             let mut zoom_delta = 0;
             loop {
@@ -510,18 +527,14 @@ impl LineView {
                 let updated = this.update(cx, |view, cx| {
                     view.refresh_sync_badges(cx);
                     view.refresh_sync_menu(cx);
-                    let snapshot = clip_store::history::store().lock().unwrap().clone();
+                    if view.media_index.refresh() { cx.notify(); }
+                    let history = clip_store::history::store().lock().unwrap();
                     // 图片卡正文恒空、指纹恒同，换过落盘文件只能靠代数发现。
                     let epoch = clip_store::history::asset_epoch();
-                    let changed = snapshot.len() != view.items.len()
-                        || epoch != view.asset_epoch
-                        || snapshot.iter().zip(&view.items).any(|(a, b)|
-                            (a.id, a.content_hash, a.topped_at, a.ts, a.sync_conflict, a.dav_synced)
-                                != (b.id, b.content_hash, b.topped_at, b.ts, b.sync_conflict, b.dav_synced)
-                                || a.image_path != b.image_path || a.thumb_path != b.thumb_path
-                                || a.files != b.files || a.pending_files != b.pending_files);
+                    let snapshot = (epoch != view.asset_epoch || history_differs(&history, &view.items)).then(|| history.clone());
+                    drop(history);
                     view.asset_epoch = epoch;
-                    if changed {
+                    if let Some(snapshot) = snapshot {
                         // 最前面换了 id 说明来了新卡片，触发落绳动画。
                         let front = snapshot.iter().find(|item| item.topped_at.is_none()).map(|item| item.id);
                         if front != view.front_id {
@@ -536,12 +549,7 @@ impl LineView {
                         view.items = snapshot;
                         cx.notify();
                     }
-                    // 菜单按键已到、还没被 render 取走：催一帧；
-                    // 同时把下一拍的间隔调好（菜单开着用短拍，平时还是 300ms）。
-                    if clip_win::esc_hook::menu_key_pending() {
-                        cx.notify();
-                    }
-                    wait_ms = if view.menu.is_some() || view.search_focused || !view.query.is_empty() { 30 } else { 300 };
+                    wait_ms = if view.menu.is_some() { 100 } else if view.search_focused || !view.query.is_empty() { 30 } else { 300 };
                 });
                 if updated.is_err() {
                     break;
@@ -604,6 +612,8 @@ impl LineView {
             sync_targets: Vec::new(),
             sync_scroll: ScrollHandle::new(),
             sync_menu_activity: None,
+            sync_queue_revision: None,
+            media_index: Default::default(),
             sync_receipts: HashMap::new(),
             sync_sent_since: None,
             sync_menu_dav_registered: false,

@@ -176,6 +176,8 @@ pub fn card(
     note_mark: Option<AnyElement>,
     dav_badge: Option<bool>,
     conflict_label: Option<&'static str>,
+    // 手动媒体传输快照：底边 3px 进度条。只读这份数据，渲染期不查库不扫盘。
+    transfer: Option<crate::transfer::CardTransferUi>,
 ) -> AnyElement {
     let mut element = div()
         .absolute()
@@ -556,6 +558,10 @@ pub fn card(
                         .child(copied_label),
                 ),
         );
+    }
+    // 传输进度条压在纸面最下层边缘，必须最后画：它要盖住正文与来源徽标的贴边部分。
+    if let Some(transfer) = transfer {
+        element = element.child(crate::transfer::bottom_bar(&transfer));
     }
     element.into_any_element()
 }

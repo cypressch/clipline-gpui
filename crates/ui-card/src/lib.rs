@@ -8,6 +8,7 @@ pub mod note;
 pub mod peekimg;
 pub mod scale;
 pub mod search;
+pub mod transfer;
 
 /// 卡片怎么表示分类：顶部色带 / 牛皮标签 / 整纸淡染。
 #[derive(Clone, Copy, PartialEq, Eq)]

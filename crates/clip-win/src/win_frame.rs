@@ -360,7 +360,7 @@ pub fn request_paint(window: &(impl HasWindowHandle + ?Sized)) {
     }
 }
 
-fn post_paint(hwnd: HWND) {
+pub(crate) fn post_paint(hwnd: HWND) {
     use windows::Win32::UI::WindowsAndMessaging::WM_PAINT;
     unsafe { let _ = PostMessageW(Some(hwnd), WM_PAINT, WPARAM(0), LPARAM(0)); }
 }

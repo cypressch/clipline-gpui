@@ -102,9 +102,17 @@ pub fn make_thumbnail(
     root: &std::path::Path,
     image_uid: &str,
 ) -> Option<(String, String)> {
+    make_thumbnail_at(&db.conn, root, image_uid)
+}
+
+/// 同 [`make_thumbnail`]，但只借连接：建卡事务里也要能补缩略图。
+pub fn make_thumbnail_at(
+    conn: &rusqlite::Connection,
+    root: &std::path::Path,
+    image_uid: &str,
+) -> Option<(String, String)> {
     // 1) 找到原图文件
-    let rel_path: String = db
-        .conn
+    let rel_path: String = conn
         .query_row(
             "SELECT rel_path FROM asset WHERE uid = ?1",
             [image_uid],
@@ -136,7 +144,8 @@ pub fn make_thumbnail(
     thumb.write_to(&mut png, image::ImageFormat::Png).ok()?;
 
     // 3) 登记成资源（kind = 2），同一张缩略图只落一份
-    let asset = db.store_asset(
+    let asset = Db::store_asset_at(
+        conn,
         root,
         NewAsset {
             kind: AssetKind::Thumb,

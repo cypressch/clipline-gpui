@@ -1,6 +1,10 @@
 //! LAN 配对与加密收发。发现结果只作为地址提示，不建立信任。
 
+mod media;
 mod pairing;
+
+pub use media::{MediaControl, SendFailure, classify_send_failure, dismiss_media, request_media_accept,
+    request_media_control, send_image, send_media};
 mod peers;
 mod service;
 mod transfer;
@@ -14,7 +18,7 @@ use std::{
 
 pub use pairing::{PairFailure, PairJob, PairState, address, start, valid_pairing_code};
 pub use peers::{Peer, Presence, disconnect, peers, reconnect, remove};
-pub use service::{cards_queued, queue_cards, wake};
+pub use service::{card_queue_revision, cards_queued, queue_cards, wake};
 pub use transfer::{TRANSFER, paused, transfer};
 pub(crate) use service::nudge;
 

@@ -1,4 +1,7 @@
-use super::{Peer, SUB_W, clip::clip_colors, cycle_sync_choice, sort_sync_targets, sync_choices, sync_device_height, sync_position};
+use super::{Peer, SUB_W, SyncChoice, clip::clip_colors, cycle_sync_choice, rows_for,
+    sort_sync_targets, sync_choices, sync_device_height, sync_position};
+use clip_core::model::{ClipItem, Kind};
+use crate::menu::model::cloud_row_visible;
 use gpui_kit::{point, px, size};
 
 fn peer(name: &str, status: &str, enabled: bool, last_sync: i64) -> Peer {
@@ -25,7 +28,7 @@ fn disconnected_device_remains_in_menu_but_cannot_send() {
     ];
     sort_sync_targets(&mut peers);
     assert_eq!(peers[1].name, "disconnected");
-    assert_eq!(sync_choices(&peers, true), [0, 2, 3]);
+    assert_eq!(sync_choices(&peers, true, true).0, [0, 2, 3]);
 }
 
 #[test]
@@ -49,7 +52,7 @@ fn keyboard_wraps_past_disabled_rows_but_can_select_offline() {
         peer("disabled", "offline", false, 1),
         peer("offline", "offline", true, 0),
     ];
-    let choices = sync_choices(&peers, true);
+    let choices = sync_choices(&peers, true, true).0;
     assert_eq!(cycle_sync_choice(&choices, 3, 1), 1);
     assert_eq!(cycle_sync_choice(&choices, 1, -1), 3);
 }
@@ -58,8 +61,8 @@ fn keyboard_wraps_past_disabled_rows_but_can_select_offline() {
 fn empty_devices_reserve_a_row_and_offer_pairing_when_enabled() {
     assert_eq!(sync_device_height(0), 34.);
     assert_eq!(sync_device_height(21), 8. * 34.);
-    assert_eq!(sync_choices(&[], true), [0, 1, 2]);
-    assert_eq!(sync_choices(&[], false), [0, 1]);
+    assert_eq!(sync_choices(&[], true, true).0, [0, 1, 2]);
+    assert_eq!(sync_choices(&[], false, true).0, [0, 1]);
 }
 
 #[test]
@@ -111,4 +114,58 @@ fn clip_colors_follow_theme() {
         (0x79, 0x7D, 0x85)
     );
     assert_eq!((ink.r * 255.0).round() as u32, 0x1C);
+}
+
+#[test]
+fn sync_row_opens_for_every_kind() {
+    for kind in [Kind::Text, Kind::Link, Kind::Color, Kind::Image, Kind::File] {
+        let item = ClipItem::fresh(1, kind, "x".into(), None, Vec::new(), 0, None, None);
+        let row = rows_for(&item, ui_kit::i18n::Lang::Zh)
+            .into_iter()
+            .find(|row| row.action == super::MenuAction::Sync)
+            .unwrap_or_else(|| panic!("{kind:?} 没有数据同步行"));
+        assert!(row.enabled, "{kind:?} 的数据同步行要能点");
+    }
+}
+
+#[test]
+fn file_cards_hide_the_cloud_row_and_shift_the_tail() {
+    let peers = [peer("a", "online", true, 0)];
+    let (rows, tail) = sync_choices(&peers, true, false);
+    assert_eq!(tail.cloud, None, "文件卡没有云端行");
+    assert_eq!(rows, [0, 1], "局域网目标 + 设备设置");
+    assert_eq!(tail.action(0), None, "0 是局域网目标，不是尾巴");
+    assert_eq!(tail.action(1), Some(SyncChoice::Settings), "少一行云端后 n 位落到设备设置");
+}
+
+#[test]
+fn image_and_text_cards_keep_the_cloud_row() {
+    let peers = [peer("a", "online", true, 0)];
+    let (rows, tail) = sync_choices(&peers, true, true);
+    assert_eq!(rows, [0, 1, 2]);
+    assert_eq!(tail.action(1), Some(SyncChoice::Cloud));
+    assert_eq!(tail.action(2), Some(SyncChoice::Settings));
+}
+
+#[test]
+fn file_card_cannot_reach_the_cloud_queue() {
+    for kind in [Kind::Text, Kind::Link, Kind::Color, Kind::Image] {
+        assert!(cloud_row_visible(kind), "{kind:?} 保留云端行");
+    }
+    assert!(!cloud_row_visible(Kind::File), "文件卡不给云端入口");
+    // 文件卡的行表里没有云端位，点任何尾巴行都不会走到 queue_card。
+    let peers = [peer("a", "online", true, 0)];
+    let (_, tail) = sync_choices(&peers, true, false);
+    for index in tail.rows() {
+        assert_ne!(tail.action(index), Some(SyncChoice::Cloud));
+    }
+}
+
+#[test]
+fn pairing_row_keeps_its_own_index_with_and_without_cloud() {
+    let with_cloud = sync_choices(&[], true, true).1;
+    assert_eq!((with_cloud.cloud, with_cloud.settings, with_cloud.pairing), (Some(0), 1, Some(2)));
+    let without_cloud = sync_choices(&[], true, false).1;
+    assert_eq!((without_cloud.cloud, without_cloud.settings, without_cloud.pairing), (None, 0, Some(1)));
+    assert_eq!(without_cloud.action(1), Some(SyncChoice::Pairing), "配对行不能串成云端");
 }

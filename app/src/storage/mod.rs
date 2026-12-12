@@ -1,6 +1,7 @@
 //! 应用端同步接线与平台适配。
 
 mod hooks;
+pub(crate) use hooks::install_media_picker;
 mod sync_dpapi;
 pub(crate) mod sync_maintenance;
 

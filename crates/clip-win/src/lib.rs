@@ -23,6 +23,7 @@ pub mod hotkey;
 pub mod hotkey_capture;
 pub mod locale;
 pub mod log_file;
+pub mod manual_media;
 pub mod shell_open;
 pub mod single_instance;
 pub mod tray;

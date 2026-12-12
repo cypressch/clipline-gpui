@@ -16,7 +16,35 @@ pub(super) fn register() {
         save_settings: Some(super::save_sync_settings),
         settings_saved: Some(super::start_sync_workers),
         recover: Some(::sync::db::sync::recover),
+        choose_media_folder: Some(choose_media_folder),
+        recover_manual_media: Some(clip_win::manual_media::recover_cancellations),
     });
+}
+
+type FolderReply = std::sync::mpsc::Sender<Option<std::path::PathBuf>>;
+static MEDIA_PICKER: std::sync::OnceLock<async_channel::Sender<(u64, FolderReply)>> = std::sync::OnceLock::new();
+
+fn choose_media_folder(bytes: u64) -> std::sync::mpsc::Receiver<Option<std::path::PathBuf>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Some(picker) = MEDIA_PICKER.get() {
+        let _ = picker.try_send((bytes, tx));
+    }
+    rx
+}
+
+pub(crate) fn install_media_picker(cx: &mut gpui_kit::App) {
+    let (tx, rx) = async_channel::bounded(1);
+    if MEDIA_PICKER.set(tx).is_err() { return; }
+    cx.spawn(async move |cx| {
+        while let Ok((bytes, reply)) = rx.recv().await {
+            let prompt = format!("选择接收目录 · {bytes} 字节");
+            let picker = cx.update(|app| app.prompt_for_paths(gpui_kit::PathPromptOptions {
+                files: false, directories: true, multiple: false, prompt: Some(prompt.into()),
+            }));
+            let path = picker.await.ok().and_then(Result::ok).flatten().and_then(|paths| paths.into_iter().next());
+            let _ = reply.send(path);
+        }
+    }).detach();
 }
 
 /// 从已刷新的存储快照取摘要，按收卡顺序交给现有复制票队列。

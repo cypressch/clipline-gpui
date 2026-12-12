@@ -122,3 +122,61 @@ CREATE TABLE IF NOT EXISTS sync_log (
   level TEXT NOT NULL,
   text TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS manual_media_task (
+  device_row INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  chunk_bytes INTEGER NOT NULL CHECK (chunk_bytes > 0),
+  transport TEXT NOT NULL CHECK (transport IN ('lan', 'dav')),
+  direction TEXT NOT NULL CHECK (direction IN ('send', 'receive')),
+  offer_id TEXT NOT NULL,
+  card_uid TEXT NOT NULL,
+  local_card_id INTEGER,
+  manifest BLOB NOT NULL,
+  total_bytes INTEGER NOT NULL CHECK (total_bytes >= 0),
+  state TEXT NOT NULL CHECK (state IN ('waiting','accepted','running','paused',
+    'interrupted','verifying','publishing','complete','failed','cancelling','cancelled','declined')),
+  dest_root TEXT,
+  dest_identity BLOB,
+  staging_name TEXT,
+  staging_identity BLOB,
+  retry_count INTEGER NOT NULL DEFAULT 0 CHECK (retry_count >= 0),
+  error_code TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (device_row, sha256, chunk_bytes, transport, direction, offer_id),
+  UNIQUE (device_row, transport, direction, offer_id)
+);
+
+CREATE TABLE IF NOT EXISTS manual_media_part (
+  device_row INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  chunk_bytes INTEGER NOT NULL,
+  transport TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  offer_id TEXT NOT NULL,
+  idx INTEGER NOT NULL CHECK (idx >= 0),
+  rel_path TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('file','dir')),
+  file_sha256 TEXT,
+  bytes INTEGER NOT NULL CHECK (bytes >= 0),
+  done_bytes INTEGER NOT NULL DEFAULT 0 CHECK (done_bytes BETWEEN 0 AND bytes),
+  state TEXT NOT NULL CHECK (state IN ('pending','staged','verified','publish_intent','published')),
+  source_path TEXT,
+  source_identity BLOB,
+  staged_rel TEXT,
+  final_rel TEXT,
+  publish_identity BLOB,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (device_row, sha256, chunk_bytes, transport, direction, offer_id, idx),
+  FOREIGN KEY (device_row, sha256, chunk_bytes, transport, direction, offer_id)
+    REFERENCES manual_media_task (device_row, sha256, chunk_bytes, transport, direction, offer_id),
+  CHECK ((kind = 'dir' AND bytes = 0 AND file_sha256 IS NULL) OR
+         (kind = 'file' AND file_sha256 IS NOT NULL))
+);
+-- 主库维持 foreign_keys = OFF，手动媒体关系由局部触发器兜底。
+CREATE TRIGGER IF NOT EXISTS manual_media_part_parent BEFORE INSERT ON manual_media_part
+WHEN NOT EXISTS (SELECT 1 FROM manual_media_task AS t WHERE
+  (t.device_row,t.sha256,t.chunk_bytes,t.transport,t.direction,t.offer_id) =
+  (NEW.device_row,NEW.sha256,NEW.chunk_bytes,NEW.transport,NEW.direction,NEW.offer_id))
+BEGIN SELECT RAISE(ABORT, 'manual media part requires task'); END;

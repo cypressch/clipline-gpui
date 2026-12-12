@@ -103,6 +103,57 @@ pub enum ManualLanEventKind {
     LegacyFailed(Failure),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManualMedia {
+    pub device_row: i64,
+    pub started_at: std::time::Instant,
+    pub offer_id: String,
+    pub peer_uid: String,
+    pub card_uid: String,
+    pub local_card_id: Option<i64>,
+    pub completed_at: Option<std::time::Instant>,
+    pub title: String,
+    pub transport: Transport,
+    pub direction: &'static str,
+    pub phase: &'static str,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    pub error_code: Option<String>,
+}
+
+pub(super) fn record_media(mut entry: ManualMedia) {
+    let mut activity = ACTIVITY.lock().unwrap();
+    let rows = &mut activity.manual_media;
+    if let Some(index) = rows.iter().position(|row| row.device_row == entry.device_row
+        && row.offer_id == entry.offer_id && row.direction == entry.direction && row.transport == entry.transport) {
+        entry.started_at = rows[index].started_at;
+        if rows[index] == entry { return; }
+        rows.remove(index);
+    }
+    rows.push_front(entry);
+    rows.make_contiguous().sort_by_key(|row| match row.phase {
+        "running" | "waiting" | "published" => 0,
+        "complete" => 2,
+        _ => 1,
+    });
+    activity.media_revision = activity.media_revision.wrapping_add(1);
+}
+
+pub(super) fn forget_media(device_row: i64, offer: &str, direction: &str) {
+    let mut activity = ACTIVITY.lock().unwrap();
+    let before = activity.manual_media.len();
+    activity.manual_media.retain(|row| row.device_row != device_row || row.offer_id != offer
+        || row.direction != direction || row.transport != Transport::Lan);
+    if activity.manual_media.len() != before {
+        activity.media_revision = activity.media_revision.wrapping_add(1);
+    }
+}
+
+pub fn media_since(revision: u64) -> Option<(u64, VecDeque<ManualMedia>)> {
+    let activity = ACTIVITY.lock().unwrap();
+    (activity.media_revision != revision).then(|| (activity.media_revision, activity.manual_media.clone()))
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub active: [Option<Progress>; 2],
@@ -113,6 +164,8 @@ pub struct Snapshot {
     pub manual_dav: Option<(u64, ManualDav)>,
     // 只有主动发送卡片的 LAN 轮次有目标和选中卡片，普通同步不占菜单进度。
     pub manual_lan: Option<ManualLan>,
+    pub manual_media: VecDeque<ManualMedia>,
+    pub media_revision: u64,
     // 手动发送诊断单独限长，避免挤占同步轮次历史。
     pub manual_lan_recent: VecDeque<ManualLanEvent>,
     pub lan_peers: Option<std::sync::Arc<[super::sync_lan_service::Peer]>>,
@@ -126,6 +179,8 @@ static ACTIVITY: Mutex<Snapshot> = Mutex::new(Snapshot {
     dav_badge: None,
     manual_dav: None,
     manual_lan: None,
+    manual_media: VecDeque::new(),
+    media_revision: 0,
     manual_lan_recent: VecDeque::new(),
     lan_peers: None,
 });

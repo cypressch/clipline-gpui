@@ -31,7 +31,7 @@ pub(super) fn consume_suppressed(key: &str) -> bool {
 }
 
 /// 生成一个唯一 id。
-pub(super) fn next_id() -> u64 {
+pub(crate) fn next_id() -> u64 {
     let mut seq = SEQ.lock().unwrap();
     *seq += 1;
     let millis = std::time::SystemTime::now()
@@ -42,7 +42,7 @@ pub(super) fn next_id() -> u64 {
 }
 
 /// 当前 Unix 毫秒时间戳。
-pub(super) fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64)

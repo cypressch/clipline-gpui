@@ -1,6 +1,6 @@
 //! 右键菜单绘制、同步子菜单和键盘交互。
 
-use super::model::{DIVIDER_H, MENU_PAD_Y, MENU_W, MenuRow, ROW_H, menu_height, multi_rows, place, rows_for, stack_rows, supported};
+use super::model::{DIVIDER_H, MENU_PAD_Y, MENU_W, MenuRow, ROW_H, menu_height, multi_rows, place, rows_for, stack_rows};
 use crate::{clip, *};
 use crate::actions::ease_out;
 use ui_kit::i18n::{Lang, t};
@@ -8,11 +8,15 @@ use ui_kit::theme::with_alpha;
 use gpui_kit::prelude::FluentBuilder;
 use std::time::Duration;
 
+mod media_list;
+mod sync;
+
+use self::sync::{SyncChoice, sync_choices};
+
 const SUB_W: f32 = 228.0;
 const SUB_ROW_H: f32 = 34.0;
 const SUB_ROW_TALL: f32 = 44.0;
 const SUB_VISIBLE: usize = 8;
-const SUB_PROGRESS_H: f32 = 3.0;
 const SENT_HOLD: Duration = Duration::from_millis(1200);
 
 use ::sync::{
@@ -20,30 +24,27 @@ use ::sync::{
     sync_lan_service::{Peer, Presence},
 };
 
-#[derive(PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 pub(crate) struct SyncMenuActivity {
     dav: Option<ManualDav>,
     dav_chunks: Option<(u64, u64)>,
     queued: Vec<bool>,
     lan: Option<(usize, Option<(u64, u64)>)>,
     sent: Vec<usize>,
+    // 手动媒体进度：最多 8 条，活跃与待处理在前（快照已排好）。
+    media: Vec<::sync::sync_activity::ManualMedia>,
 }
 
 fn sync_device_height(count: usize) -> f32 {
     count.clamp(1, SUB_VISIBLE) as f32 * SUB_ROW_H
 }
 
-fn progress_fraction(progress: (u64, u64)) -> f32 {
-    let (done, total) = progress;
-    (done as f32 / total.max(1) as f32).clamp(0., 1.)
-}
-
 fn with_progress(row: Stateful<Div>, progress: Option<(u64, u64)>, color: Rgba) -> Stateful<Div> {
-    row.when_some(progress, |row, progress| {
+    row.when_some(progress, |row, (done, total)| {
         row.h(px(SUB_ROW_TALL)).pb(px(SUB_ROW_TALL - SUB_ROW_H)).child(
             div().absolute().left(px(12.)).right(px(10.)).bottom(px(5.))
-                .h(px(SUB_PROGRESS_H)).rounded_full().bg(rgb(0xEFE6DB))
-                .child(div().h_full().w(relative(progress_fraction(progress))).rounded_full().bg(color)),
+                .h(ui_kit::progress::track_height()).rounded_full().bg(rgb(0xEFE6DB))
+                .child(div().h_full().w(relative(ui_kit::progress::ratio(done, total))).rounded_full().bg(color)),
         )
     })
 }
@@ -77,17 +78,6 @@ fn unsupported_peer_reason(_peer: &Peer) -> Option<&'static str> {
 
 fn version_reason(supports_manual_card_receive: Option<bool>) -> Option<&'static str> {
     (supports_manual_card_receive == Some(false)).then_some("rope.menu.sync.version_unsupported")
-}
-
-fn sync_choices(peers: &[Peer], lan_available: bool) -> Vec<usize> {
-    peers
-        .iter()
-        .enumerate()
-        .filter_map(|(i, peer)| {
-            (peer.enabled && lan_available && unsupported_peer_reason(peer).is_none()).then_some(i)
-        })
-        .chain(peers.len()..peers.len() + 2 + usize::from(peers.is_empty() && lan_available))
-        .collect()
 }
 
 /// 便签后面两层往下露出的距离（第三层比第二层多露 5）。
@@ -146,15 +136,7 @@ impl LineView {
     }
 
     fn selected_menu_rows(&self, lang: Lang) -> Vec<MenuRow> {
-        multi_rows(
-            lang,
-            self.selected.len() <= 100
-                && self
-                    .items
-                    .iter()
-                    .filter(|item| self.selected.contains(&item.id))
-                    .all(supported),
-        )
+        multi_rows(lang, self.selected.len() <= 100)
     }
 
     pub(crate) fn open_sync_menu(&mut self, cx: &mut Context<Self>) {
@@ -166,10 +148,11 @@ impl LineView {
             );
         sort_sync_targets(&mut self.sync_targets);
         self.sync_scroll = ScrollHandle::new();
+        self.sync_queue_revision = None;
         self.sync_receipts.clear();
         self.sync_sent_since = None;
         self.sync_menu_dav_registered = ::sync::sync_worker::registered_for_push();
-        let choices = sync_choices(&self.sync_targets, Self::lan_menu_available(cx));
+        let (choices, _) = self.sync_choice_rows(cx);
         if let Some(menu) = self.menu.as_mut() {
             menu.sync_choice = choices.first().copied();
             menu.sync_opened = Instant::now();
@@ -204,19 +187,22 @@ impl LineView {
         } else {
             None
         };
+        let revision = ::sync::sync_lan_service::card_queue_revision();
+        let queued = if self.sync_queue_revision == Some(revision) {
+            self.sync_menu_activity.as_ref().map(|activity| activity.queued.clone()).unwrap_or_default()
+        } else {
+            self.sync_queue_revision = Some(revision);
+            self.sync_targets.iter().map(|peer| ::sync::sync_lan_service::cards_queued(&peer.uid, &ids)).collect()
+        };
         let next = SyncMenuActivity {
             lan,
             sent,
             dav,
             dav_chunks,
-            queued: self
-                .sync_targets
-                .iter()
-                .map(|peer| ::sync::sync_lan_service::cards_queued(&peer.uid, &ids))
-                .collect(),
+            media: snapshot.manual_media.iter().take(SUB_VISIBLE).cloned().collect(),
+            queued,
         };
-        if self.sync_menu_activity.as_ref() != Some(&next) {
-            self.sync_menu_activity = Some(next);
+        if update_if_changed(&mut self.sync_menu_activity, Some(next)) {
             cx.notify();
         }
     }
@@ -241,7 +227,6 @@ impl LineView {
         if self.sync_receipts.get(&index).is_some_and(|receipt| receipt.get().is_some()) {
             return;
         }
-        let n = self.sync_targets.len();
         if let Some(peer) = self.sync_targets.get(index) {
             if unsupported_peer_reason(peer).is_some() {
                 return;
@@ -253,29 +238,29 @@ impl LineView {
                 self.close_menu(cx);
                 settings::open_sync(cx, SyncTab::Lan);
             }
-        } else {
-            if index == n && self.sync_menu_dav_registered {
-                if app_state::read(cx).settings.sync.webdav_available {
-                    if let Some(receipt) = ::sync::sync_worker::queue_card(id) {
-                        self.sync_receipts.insert(index, receipt);
-                        self.refresh_sync_menu(cx);
-                    }
-                }
-                return;
-            }
-            self.close_menu(cx);
-            if index == n + 2 {
+            return;
+        }
+        match self.sync_choice_rows(cx).1.action(index) {
+            Some(SyncChoice::Cloud) => self.queue_cloud(id, index, cx),
+            Some(SyncChoice::Pairing) => {
+                self.close_menu(cx);
                 settings::open_sync_pairing(cx);
-            } else {
-                settings::open_sync(
-                    cx,
-                    if index == n {
-                        SyncTab::Dav
-                    } else {
-                        SyncTab::Lan
-                    },
-                );
             }
+            Some(SyncChoice::Settings) => {
+                self.close_menu(cx);
+                settings::open_sync(cx, SyncTab::Lan);
+            }
+            None => {}
+        }
+    }
+
+    /// 云端手动发送：文件与目录卡属二期，这里再挡一层，展示藏了也进不了队列。
+    fn queue_cloud(&mut self, id: u64, index: usize, cx: &mut Context<Self>) {
+        if !self.cloud_row_shown(id) || !self.sync_menu_dav_registered { return; }
+        if !app_state::read(cx).settings.sync.webdav_available { return; }
+        if let Some(receipt) = ::sync::sync_worker::queue_card(id) {
+            self.sync_receipts.insert(index, receipt);
+            self.refresh_sync_menu(cx);
         }
     }
 
@@ -284,10 +269,11 @@ impl LineView {
         if ids.is_empty() || (self.selected.contains(&id) && ids.len() != self.selected.len()) {
             return;
         }
-        if let Some(receipt) = ::sync::sync_lan_service::queue_cards(&peer.uid, ids) {
+        let (media, receipt) = crate::media_send::dispatch(&self.items, ids, &peer.uid);
+        if let Some(receipt) = receipt {
             self.sync_receipts.insert(index, receipt);
             self.refresh_sync_menu(cx);
-        }
+        } else if media { self.close_menu(cx); }
     }
 
     /// 菜单用键盘操作（↑↓ 换行 / ↵ 执行 / Del 删除）。
@@ -295,9 +281,7 @@ impl LineView {
     /// 绳子窗口不抢焦点，键盘事件是 esc_hook 的全局钩子拦下来送到这里的。
     /// 返回前不改状态也会 notify：高亮行要跟着变。
     pub(crate) fn handle_menu_key(&mut self, vk: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(menu) = self.menu else {
-            return;
-        };
+        let Some(menu) = self.menu else { return; };
         let lang = ui_kit::i18n::resolve(&app_state::read(cx).settings.lang);
         let rows = if menu.id == crate::top::STACK_ID {
             stack_rows(lang)
@@ -311,7 +295,7 @@ impl LineView {
             return;
         };
         if let Some(index) = menu.sync_choice {
-            let choices = sync_choices(&self.sync_targets, Self::lan_menu_available(cx));
+            let (choices, _) = self.sync_choice_rows(cx);
             match vk {
                 0x0D if choices.contains(&index) => self.run_sync_choice(menu.id, index, cx),
                 0x25 => {
@@ -634,9 +618,11 @@ impl LineView {
         ];
         self.menu.as_mut().unwrap().sync_bounds = None;
         if let Some(choice) = menu.sync_choice.filter(|_| closing.is_none()) {
+            let cloud_row = self.cloud_row_shown(menu.id);
             let peers = &self.sync_targets;
             let n = peers.len();
             let lan_available = Self::lan_menu_available(cx);
+            let (_, tail) = sync_choices(peers, lan_available, cloud_row);
             let activity = self.sync_menu_activity.as_ref();
             let registered = self.sync_menu_dav_registered;
             let dav_status = activity.and_then(|state| state.dav);
@@ -648,6 +634,9 @@ impl LineView {
                 0.
             };
             let sent = |index| activity.is_some_and(|state| state.sent.contains(&index));
+            let media = activity.map_or(&[][..], |state| state.media.as_slice());
+            // 手动媒体那块：一行小标题 + 最多 8 行进度。
+            let media_height = if media.is_empty() { 0. } else { 33. + SUB_ROW_H * media.len() as f32 };
             let h = (12.
                 + 31.
                 + 6.
@@ -655,12 +644,15 @@ impl LineView {
                 + DIVIDER_H
                 + 2. * SUB_ROW_H
                 + device_height
+                + media_height
                 + if n == 0 && lan_available {
                     SUB_ROW_H
                 } else {
                     0.
                 }
-                + if dav_progress.is_some() { SUB_ROW_TALL - SUB_ROW_H } else { 0. })
+                + if dav_progress.is_some() { SUB_ROW_TALL - SUB_ROW_H } else { 0. }
+                // 云端那一块整块不画时，高度也要跟着收，否则底下留一条空白。
+                - if tail.cloud.is_none() { 22. + SUB_ROW_H } else { 0. })
             .min((height.as_f32() - 16.).max(1.));
             let anchor = rows
                 .iter()
@@ -761,6 +753,8 @@ impl LineView {
                 );
             }
             let id = menu.id;
+            // 手动媒体块先建好：它要用 &mut cx，不能和下面的行闭包抢借用。
+            let media_rows = media_list::build(media, lang, cx);
             // 每一行都能点：灰行不出死点，点了走设置对应的标签（见稿 §5）。
             let row = |index, icon: Div, name: String, detail: Div| {
                 let focused = index == choice && menu.sync_keyboard;
@@ -800,9 +794,9 @@ impl LineView {
                         .text_color(rgb(0x766D68))
                         .child(t(lang, "rope.menu.sync.no_send_targets")),
                 );
-                if lan_available {
+                if let Some(pairing) = tail.pairing {
                     panel = panel.child(row(
-                        n + 2,
+                        pairing,
                         div().child("+"),
                         ui_kit::i18n::t(lang, "rope.menu.open_pairing_window").into(),
                         div(),
@@ -878,32 +872,38 @@ impl LineView {
             if n > 0 {
                 panel = panel.child(device_rows);
             }
-            let (label, color) = match dav_status.filter(|_| registered) {
-                Some(ManualDav::Queued) => (ui_kit::i18n::t(lang, "rope.menu.cloud_queued"), rgb(0xA06918)),
-                Some(ManualDav::Sending) => (ui_kit::i18n::t(lang, "rope.menu.sending"), rgb(0xA06918)),
-                Some(ManualDav::Uploaded) => (ui_kit::i18n::t(lang, "rope.menu.uploaded"), rgb(0x4A7C59)),
-                Some(ManualDav::Failed) => {
-                    (ui_kit::i18n::t(lang, "rope.menu.unconfirmed_retry"), rgb(0xAA4747))
-                }
-                None if registered => (ui_kit::i18n::t(lang, "rope.menu.send"), rgb(0x4A7C59)),
-                None => (t(lang, "settings.sync.not_registered"), rgb(0x766D68)),
-            };
-            let label = if sent(n) { t(lang, "rope.menu.sync.uploaded") } else { label };
-            let dav = with_progress(
-                row(n, div().child("☁"), t(lang, "rope.menu.webdav").into(), sync_pill(label, color)),
-                dav_progress,
-                color,
-            );
-            panel = panel
-                .child(title(ui_kit::i18n::t(lang, "rope.menu.cloud"), String::new()))
-                .child(dav)
-                .child(div().mx(px(12.)).my(px(5.)).h(px(1.)).bg(rgb(0xE3DDD8)))
-                .child(row(
-                    n + 1,
-                    div().child("⚙"),
-                    t(lang, "rope.menu.sync.manage_devices").into(),
-                    div().child("›"),
-                ));
+            // 手动媒体：只读进度，终态多一颗 ✕（见 media_list）。
+            for element in media_rows {
+                panel = panel.child(element);
+            }
+            // 云端那一块只在允许的卡片上画：文件与目录卡连标题都不出现。
+            if let Some(cloud) = tail.cloud {
+                let (label, color) = match dav_status.filter(|_| registered) {
+                    Some(ManualDav::Queued) => (ui_kit::i18n::t(lang, "rope.menu.cloud_queued"), rgb(0xA06918)),
+                    Some(ManualDav::Sending) => (ui_kit::i18n::t(lang, "rope.menu.sending"), rgb(0xA06918)),
+                    Some(ManualDav::Uploaded) => (ui_kit::i18n::t(lang, "rope.menu.uploaded"), rgb(0x4A7C59)),
+                    Some(ManualDav::Failed) => {
+                        (ui_kit::i18n::t(lang, "rope.menu.unconfirmed_retry"), rgb(0xAA4747))
+                    }
+                    None if registered => (ui_kit::i18n::t(lang, "rope.menu.send"), rgb(0x4A7C59)),
+                    None => (t(lang, "settings.sync.not_registered"), rgb(0x766D68)),
+                };
+                let label = if sent(cloud) { t(lang, "rope.menu.sync.uploaded") } else { label };
+                panel = panel
+                    .child(title(ui_kit::i18n::t(lang, "rope.menu.cloud"), String::new()))
+                    .child(with_progress(
+                        row(cloud, div().child("☁"), t(lang, "rope.menu.webdav").into(), sync_pill(label, color)),
+                        dav_progress,
+                        color,
+                    ))
+                    .child(div().mx(px(12.)).my(px(5.)).h(px(1.)).bg(rgb(0xE3DDD8)));
+            }
+            panel = panel.child(row(
+                tail.settings,
+                div().child("⚙"),
+                t(lang, "rope.menu.sync.manage_devices").into(),
+                div().child("›"),
+            ));
             layers.push(panel.into_any_element());
         }
         layers

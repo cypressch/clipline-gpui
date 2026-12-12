@@ -207,6 +207,7 @@ pub(super) fn install(
     // 上次退出时没有写完的只标为中断，不冒充云端确认。
     tx.execute_batch("UPDATE sync_chunk SET state='interrupted' WHERE state IN ('checking', 'uploading');
                       UPDATE sync_object SET state='interrupted' WHERE state IN ('preparing', 'uploading');")?;
+    super::manual_media::recover(&tx)?;
     let has_payload: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sync_change') WHERE name = 'payload')",
         [],

@@ -8,6 +8,8 @@ pub type Recover = fn(&rusqlite::Transaction<'_>, &Path) -> rusqlite::Result<()>
 /// 应用可在写设置前记录同步范围与日志。
 pub type SaveSettings = fn(&Settings) -> Result<(), String>;
 
+pub type MediaFolder = fn(u64) -> std::sync::mpsc::Receiver<Option<std::path::PathBuf>>;
+
 /// 由应用启动时注入的回调；未安装时用存储库的默认行为。
 #[derive(Default)]
 pub struct Hooks {
@@ -21,6 +23,8 @@ pub struct Hooks {
     pub save_settings: Option<SaveSettings>,
     pub settings_saved: Option<fn(&Settings)>,
     pub recover: Option<Recover>,
+    pub choose_media_folder: Option<MediaFolder>,
+    pub recover_manual_media: Option<fn(&crate::db::Db)>,
 }
 
 static HOOKS: OnceLock<Hooks> = OnceLock::new();
@@ -35,6 +39,8 @@ static DEFAULT: Hooks = Hooks {
     save_settings: None,
     settings_saved: None,
     recover: None,
+    choose_media_folder: None,
+    recover_manual_media: None,
 };
 
 /// 在首次借用共享数据库前注册平台回调；只接受第一次注册。
@@ -59,6 +65,10 @@ pub fn manual_cards_received(uids: &[String]) {
     if let Some(received) = get().manual_cards_received {
         received(uids);
     }
+}
+
+pub fn choose_media_folder(bytes: u64) -> Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>> {
+    get().choose_media_folder.map(|choose| choose(bytes))
 }
 
 /// 通知应用重新加载图片资产路径。

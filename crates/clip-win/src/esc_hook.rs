@@ -64,11 +64,6 @@ pub fn take_menu_key() -> Option<i32> {
     (key != 0).then_some(key)
 }
 
-/// 是否有菜单按键还没人取（界面线程据此知道要赶紧画一帧，把按键交给 render 处理）。
-pub fn menu_key_pending() -> bool {
-    MENU_KEY.load(Ordering::Relaxed) != 0
-}
-
 /// 界面线程同步搜索框聚焦状态（钩子线程据此判断空格要不要吞掉）。
 pub fn set_search_focused(focused: bool) {
     SEARCH_FOCUSED.store(focused, Ordering::Relaxed);
@@ -207,6 +202,10 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             || vk == VK_DELETE.0 as u32
         {
             MENU_KEY.store(vk as i32, Ordering::Relaxed);
+            let raw = hotkey::line_hwnd();
+            if raw != 0 {
+                crate::win_frame::post_paint(HWND(raw as *mut core::ffi::c_void));
+            }
             return LRESULT(1);
         }
     }

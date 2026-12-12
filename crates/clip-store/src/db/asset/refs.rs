@@ -6,7 +6,7 @@ use crate::db::{Db, now_ms};
 
 impl Db {
     /// 给一条已存在的资源加减引用计数（删卡时用 -1）。
-    pub fn bump_asset(&mut self, uid: &str, delta: i64) {
+    pub fn bump_asset(&self, uid: &str, delta: i64) {
         if uid.is_empty() {
             return;
         }

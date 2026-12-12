@@ -188,6 +188,7 @@ fn run_app() {
         // 安装跨窗口全局状态，供设置窗口读写。
         crate::shell::install_settings(cx, settings.clone());
         shell::update::install(cx);
+        storage::install_media_picker(cx);
         notify::install(cx, &settings);
         // 先启动剪贴板监听并加载已有数据，再创建窗口，保证首帧就能读到已有卡片。
         clip_win::start();

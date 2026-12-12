@@ -55,7 +55,7 @@ impl SyncBadges {
         )
     }
 
-    fn from_state(prefs: &SyncSettings, state: &sync_activity::Snapshot) -> Self {
+    pub(super) fn from_state(prefs: &SyncSettings, state: &sync_activity::Snapshot) -> Self {
         let lan = state
             .lan_peers
             .as_ref()
@@ -266,8 +266,7 @@ impl LineView {
 
     pub(super) fn refresh_sync_badges(&mut self, cx: &mut Context<Self>) {
         let next = SyncBadges::current(cx);
-        if next != self.sync_badges {
-            self.sync_badges = next;
+        if update_if_changed(&mut self.sync_badges, next) {
             cx.notify();
         }
     }

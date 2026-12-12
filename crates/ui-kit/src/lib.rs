@@ -4,6 +4,7 @@ pub mod app_state;
 pub mod i18n;
 pub mod motion;
 pub mod overlay;
+pub mod progress;
 pub mod theme;
 pub mod widgets;
 pub mod notification_sound;

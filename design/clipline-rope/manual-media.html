@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>ClipLine · 手动媒体发送</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #352a27;
+  --muted: #6a5650;
+  --paper: #fffdfb;
+  --track: #efe6db;
+  --send: #a84e37;
+  --receive: #286d65;
+  --pause: #8b641d;
+  --fail: #a0363f;
+  --complete: #326849;
+  --line: #dfcfc3;
+  font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  color: var(--ink);
+  background: radial-gradient(ellipse at 30% 0, #fff8f1 0, transparent 62%), #f5ebe1;
+}
+main { max-width: 1280px; margin: auto; padding: 38px clamp(16px, 4vw, 48px) 48px; }
+header { display: grid; gap: 7px; padding-bottom: 23px; border-bottom: 1px solid var(--line); }
+h1, h2, h3, p { margin: 0; }
+.brand { color: var(--send); font-weight: 700; font-size: 13px; letter-spacing: .12em; }
+h1 { font-size: clamp(26px, 4vw, 42px); letter-spacing: -.035em; }
+header p, footer p { font-size: 13px; color: var(--muted); line-height: 1.65; }
+section { --s: 1; padding-block: 21px 24px; border-bottom: 1px solid var(--line); }
+section[data-scale="80"] { --s: .8; }
+section[data-scale="150"] { --s: 1.5; }
+h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; font-size: 17px; }
+h2 small { font-size: 12px; color: var(--muted); font-weight: 500; }
+.rail { overflow-x: auto; padding: 12px 0 7px; }
+.rope {
+  position: relative; display: flex; gap: calc(20px * var(--s));
+  min-width: max-content; padding: 14px 12px 14px;
+}
+.rope::before {
+  content: ""; position: absolute; inset: 18px 0 auto; height: 3px;
+  border-radius: 2px; background: #b89a84; box-shadow: inset 0 1px #e6cebc;
+}
+.card {
+  --state: var(--send); --ratio: 62%;
+  position: relative; display: flex; flex-direction: column; flex: none;
+  width: calc(180px * var(--s)); height: calc(204px * var(--s));
+  border-radius: calc(10px * var(--s)); background: var(--paper);
+  box-shadow: 0 0 0 1px #e4d4ca, 0 5px 12px #63413217;
+  padding: calc(24px * var(--s)) calc(12px * var(--s)) calc(12px * var(--s));
+  font-size: max(10px, calc(12px * var(--s))); line-height: 1.28;
+}
+.card::before {
+  content: ""; position: absolute; top: calc(-15px * var(--s)); left: 50%;
+  translate: -50%; width: calc(17px * var(--s)); height: calc(34px * var(--s));
+  border-radius: calc(6px * var(--s));
+  background: linear-gradient(180deg, #e3b7a3, #de9a80 45%, #b67560 47%, #eab29a 55%, #d97757);
+  box-shadow: inset 1px 0 #ffffff60, 0 3px 6px #5a281940;
+}
+.card[data-state="receive"] { --state: var(--receive); --ratio: 38%; }
+.card[data-state="waiting"] { --state: var(--muted); --ratio: 0%; }
+.card[data-state="failed"] { --state: var(--fail); --ratio: 38%; }
+.peer { color: var(--muted); }
+.folder {
+  margin: calc(14px * var(--s)) 0 calc(7px * var(--s)); align-self: flex-start;
+  position: relative; width: calc(38px * var(--s)); height: calc(25px * var(--s));
+  background: #ecd2aa; border-radius: 4px; box-shadow: inset 0 -2px #d6ad75;
+}
+.folder::before {
+  content: ""; position: absolute; top: calc(-4px * var(--s)); width: 52%;
+  height: calc(7px * var(--s)); border-radius: 3px 3px 0 0; background: #ecd2aa;
+}
+h3 { font-size: calc(15px * var(--s)); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.detail { margin-top: calc(3px * var(--s)); color: var(--muted); font-variant-numeric: tabular-nums; }
+.transfer { margin-top: auto; }
+.status { display: flex; align-items: center; justify-content: space-between; gap: 4px; color: var(--state); font-weight: 700; }
+.action {
+  font: inherit; line-height: 1.1; color: var(--state); background: var(--paper); border: 1px solid currentColor;
+  border-radius: 4px; padding: calc(3px * var(--s)) calc(6px * var(--s)); white-space: nowrap; cursor: pointer;
+}
+.action:hover { background: #f7ede6; }
+.action:active { background: #ecd9ce; }
+.action:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.bytes { margin: calc(4px * var(--s)) 0 calc(5px * var(--s)); color: var(--muted); font-variant-numeric: tabular-nums; }
+/* 跟随菜单逻辑高度，卡片缩放只改变宽度及内边距。 */
+.track { height: 3px; border-radius: 3px; background: var(--track); overflow: hidden; }
+.fill { width: var(--ratio); height: 100%; border-radius: inherit; background: var(--state); }
+footer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; padding-top: 20px; }
+.legend { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; }
+.legend i { display: inline-block; width: 24px; height: 3px; border-radius: 3px; background: var(--sample); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">CLIPLINE · 晾衣绳</div>
+    <h1>手动媒体发送</h1>
+    <p>局域网卡片状态稿 · 进度来自已确认写盘的字节。按钮仅展示外观与焦点。</p>
+    <p>实现口径：真实卡片只在底边画 3 px 进度条；状态行、字节数与暂停/重试/取消按钮在临时接收卡与同步菜单。</p>
+    <p>绳上的格位依次给置顶卡（折叠时为置顶信封）、临时接收卡、普通卡。临时卡先到先排，满页顺延，与普通卡共用木夹和分页。取消、超时或放弃后，下一拍收走临时卡。</p>
+  </header>
+  <section data-scale="100" aria-labelledby="scale100">
+    <h2 id="scale100">100% <small>180 × 204 · 轨道 3 px</small></h2>
+    <div class="rail"><div class="rope">
+      <article class="card" data-state="send">
+        <p class="peer">发往 书房电脑</p><div class="folder" aria-hidden="true"></div><h3>拍摄素材</h3><p class="detail">目录 · 24 项</p>
+        <div class="transfer"><div class="status"><span>发送中</span><button class="action" type="button">暂停</button></div><p class="bytes">148.8 / 240 MiB</p><div class="track" role="progressbar" aria-label="发送进度" aria-valuenow="62"><div class="fill"></div></div></div>
+      </article>
+      <article class="card" data-state="receive">
+        <p class="peer">来自 随身笔记本</p><div class="folder" aria-hidden="true"></div><h3>展览样张</h3><p class="detail">目录 · 16 项</p>
+        <div class="transfer"><div class="status"><span>接收中</span><button class="action" type="button">取消</button></div><p class="bytes">91.2 / 240 MiB</p><div class="track" role="progressbar" aria-label="接收进度" aria-valuenow="38"><div class="fill"></div></div></div>
+      </article>
+      <article class="card" data-state="waiting">
+        <p class="peer">发往 客厅电脑</p><div class="folder" aria-hidden="true"></div><h3>排版交接</h3><p class="detail">目录 · 8 项</p>
+        <div class="transfer"><div class="status"><span>等待对方选目录</span></div><p class="bytes">尚未传输 · 82 MiB</p><div class="track" aria-hidden="true"><div class="fill"></div></div></div>
+      </article>
+      <article class="card" data-state="failed">
+        <p class="peer">来自 工作电脑</p><div class="folder" aria-hidden="true"></div><h3>访谈录音</h3><p class="detail">网络断开 · 断点已保留</p>
+        <div class="transfer"><div class="status"><span>传输失败</span><button class="action" type="button">重试</button></div><p class="bytes">91.2 / 240 MiB</p><div class="track" role="progressbar" aria-label="失败前进度" aria-valuenow="38"><div class="fill"></div></div></div>
+      </article>
+    </div></div>
+  </section>
+  <section data-scale="80" aria-labelledby="scale80">
+    <h2 id="scale80">80% <small>144 × 163.2 · 轨道 3 px</small></h2>
+    <div class="rail"><div class="rope">
+      <article class="card" data-state="send">
+        <p class="peer">发往 书房电脑</p><div class="folder" aria-hidden="true"></div><h3>拍摄素材</h3><p class="detail">目录 · 24 项</p>
+        <div class="transfer"><div class="status"><span>发送中</span><button class="action" type="button">暂停</button></div><p class="bytes">148.8 / 240 MiB</p><div class="track" role="progressbar" aria-label="发送进度" aria-valuenow="62"><div class="fill"></div></div></div>
+      </article>
+      <article class="card" data-state="receive">
+        <p class="peer">来自 随身笔记本</p><div class="folder" aria-hidden="true"></div><h3>展览样张</h3><p class="detail">目录 · 16 项</p>
+        <div class="transfer"><div class="status"><span>接收中</span><button class="action" type="button">取消</button></div><p class="bytes">91.2 / 240 MiB</p><div class="track" role="progressbar" aria-label="接收进度" aria-valuenow="38"><div class="fill"></div></div></div>
+      </article>
+      <article class="card" data-state="waiting">
+        <p class="peer">发往 客厅电脑</p><div class="folder" aria-hidden="true"></div><h3>排版交接</h3><p class="detail">目录 · 8 项</p>
+        <div class="transfer"><div class="status"><span>等待对方选目录</span></div><p class="bytes">尚未传输 · 82 MiB</p><div class="track" aria-hidden="true"><div class="fill"></div></div></div>
+      </article>
+      <article class="card" data-state="failed">
+        <p class="peer">来自 工作电脑</p><div class="folder" aria-hidden="true"></div><h3>访谈录音</h3><p class="detail">网络断开 · 断点已保留</p>
+        <div class="transfer"><div class="status"><span>传输失败</span><button class="action" type="button">重试</button></div><p class="bytes">91.2 / 240 MiB</p><div class="track" role="progressbar" aria-label="失败前进度" aria-valuenow="38"><div class="fill"></div></div></div>
+      </article>
+    </div></div>
+  </section>
+  <section data-scale="150" aria-labelledby="scale150">
+    <h2 id="scale150">150% <small>270 × 306 · 轨道 3 px</small></h2>
+    <div class="rail"><div class="rope">
+      <article class="card" data-state="send">
+        <p class="peer">发往 书房电脑</p><div class="folder" aria-hidden="true"></div><h3>拍摄素材</h3><p class="detail">目录 · 24 项</p>
+        <div class="transfer"><div class="status"><span>发送中</span><button class="action" type="button">暂停</button></div><p class="bytes">148.8 / 240 MiB</p><div class="track" role="progressbar" aria-label="发送进度" aria-valuenow="62"><div class="fill"></div></div></div>
+      </article>
+      <article class="card" data-state="receive">
+        <p class="peer">来自 随身笔记本</p><div class="folder" aria-hidden="true"></div><h3>展览样张</h3><p class="detail">目录 · 16 项</p>
+        <div class="transfer"><div class="status"><span>接收中</span><button class="action" type="button">取消</button></div><p class="bytes">91.2 / 240 MiB</p><div class="track" role="progressbar" aria-label="接收进度" aria-valuenow="38"><div class="fill"></div></div></div>
+      </article>
+      <article class="card" data-state="waiting">
+        <p class="peer">发往 客厅电脑</p><div class="folder" aria-hidden="true"></div><h3>排版交接</h3><p class="detail">目录 · 8 项</p>
+        <div class="transfer"><div class="status"><span>等待对方选目录</span></div><p class="bytes">尚未传输 · 82 MiB</p><div class="track" aria-hidden="true"><div class="fill"></div></div></div>
+      </article>
+      <article class="card" data-state="failed">
+        <p class="peer">来自 工作电脑</p><div class="folder" aria-hidden="true"></div><h3>访谈录音</h3><p class="detail">网络断开 · 断点已保留</p>
+        <div class="transfer"><div class="status"><span>传输失败</span><button class="action" type="button">重试</button></div><p class="bytes">91.2 / 240 MiB</p><div class="track" role="progressbar" aria-label="失败前进度" aria-valuenow="38"><div class="fill"></div></div></div>
+      </article>
+    </div></div>
+  </section>
+  <footer aria-label="补充状态色">
+    <span class="legend"><i style="--sample: var(--pause)" aria-hidden="true"></i>暂停 · 保留已传字节</span>
+    <span class="legend"><i style="--sample: var(--complete)" aria-hidden="true"></i>完成 · 全量校验且已保存</span>
+  </footer>
+</main>
+</body>
+</html>

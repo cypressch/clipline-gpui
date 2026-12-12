@@ -10,6 +10,7 @@ pub mod asset;
 pub mod category;
 pub mod item;
 pub mod journal;
+pub mod manual_media;
 pub mod sync_records;
 pub mod source_app;
 pub mod stats;
@@ -101,6 +102,9 @@ impl Db {
         )?;
         journal::install(&db.conn, &db.root, recover)?;
         db.init_meta()?;
+        if let Some(cleanup) = crate::hooks::get().recover_manual_media {
+            cleanup(&db);
+        }
         Ok(db)
     }
 

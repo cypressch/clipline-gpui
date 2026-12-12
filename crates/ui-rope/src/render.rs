@@ -5,6 +5,7 @@ use super::scale::cs;
 use ui_kit::i18n::Lang;
 
 mod cards;
+pub(super) mod card_transfer;
 mod dock;
 mod stage;
 
@@ -38,6 +39,7 @@ struct Frame {
     midnight: i64,
     selected_date: Range,
     visible_items: Vec<Option<usize>>,
+    temp_slots: std::ops::Range<usize>,
     topped: Vec<usize>,
     has_filtered_items: bool,
     transition: Option<f32>,
@@ -56,6 +58,24 @@ struct Frame {
 }
 
 const EDGE_PAD: f32 = 10.0;
+
+fn insert_media_slots(slots: &mut Vec<Option<usize>>, count: usize, ordinary: Vec<usize>) -> std::ops::Range<usize> {
+    let temps = slots.len()..slots.len() + count;
+    slots.resize(temps.end, None);
+    slots.extend(ordinary.into_iter().map(Some));
+    temps
+}
+
+#[cfg(test)]
+mod slot_tests {
+    #[test]
+    fn receiving_slots_spill_to_next_page() {
+        let mut slots = vec![Some(0), Some(1)];
+        let temps = super::insert_media_slots(&mut slots, 4, vec![2, 3]);
+        assert_eq!(temps, 2..6);
+        assert_eq!(slots.chunks(4).collect::<Vec<_>>(), &[&[Some(0), Some(1), None, None], &[None, None, Some(2), Some(3)]]);
+    }
+}
 
 impl Render for LineView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -183,7 +203,9 @@ impl LineView {
         let exiting = self.top_collapsed && !prefs.reduced_motion && transition.is_some_and(|t| t < exit_time);
         let stack = self.top_collapsed && !exiting && !topped.is_empty();
         let mut slots: Vec<_> = if stack { vec![None] } else { topped.iter().copied().map(Some).collect() };
-        slots.extend(visible_items.into_iter().map(Some));
+        self.media_index.refresh();
+        let temp_slots = insert_media_slots(&mut slots, self.media_index.temps.len(), visible_items);
+        has_filtered_items |= !temp_slots.is_empty();
         let visible_items = slots;
         self.visible_ids.clear();
         self.visible_ids.extend(visible_items.iter().flatten().map(|&index| self.items[index].id));
@@ -241,6 +263,7 @@ impl LineView {
             midnight,
             selected_date,
             visible_items,
+            temp_slots,
             topped,
             has_filtered_items,
             transition,
