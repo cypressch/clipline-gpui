@@ -1001,14 +1001,14 @@ dependencies = [
 
 [[package]]
 name = "clip-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "clip-store"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "clip-core",
@@ -1023,7 +1023,7 @@ dependencies = [
 
 [[package]]
 name = "clip-win"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clip-core",
  "clip-store",
@@ -1043,7 +1043,7 @@ dependencies = [
 
 [[package]]
 name = "clipline-gpui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-channel",
  "clip-core",
@@ -4391,7 +4391,7 @@ dependencies = [
 
 [[package]]
 name = "migrate"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clip-core",
  "clip-store",
@@ -7122,7 +7122,7 @@ dependencies = [
 
 [[package]]
 name = "sync"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -7656,7 +7656,7 @@ dependencies = [
 
 [[package]]
 name = "ui-card"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clip-core",
  "clip-store",
@@ -7668,7 +7668,7 @@ dependencies = [
 
 [[package]]
 name = "ui-kit"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clip-core",
  "clip-store",
@@ -7679,7 +7679,7 @@ dependencies = [
 
 [[package]]
 name = "ui-overlay"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-channel",
  "clip-core",
@@ -7697,7 +7697,7 @@ dependencies = [
 
 [[package]]
 name = "ui-rope"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clip-core",
  "clip-store",
@@ -7710,7 +7710,7 @@ dependencies = [
 
 [[package]]
 name = "ui-settings"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clip-core",
  "clip-store",
