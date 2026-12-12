@@ -64,3 +64,46 @@ v0.3.0 实测：四节齐全，`SHA256` 行在场，资产 46,609,408 字节与 
 - 提交前跑 `git diff --check`，一条提交只做一件事。
 - 出包前执行 `taskkill /F /IM clipline-gpui.exe`，再走 `scripts\release.bat`。
 - 推送 `github.com` 需带 `-c http.proxy=http://127.0.0.1:7890`；`api.github.com` 与 `uploads.github.com` 直连不带代理。
+
+## 4. 提交信息
+
+首行写 `前缀: 概要`，前缀与冒号之间不加空格，冒号后一个空格，整行不超过一句、不加句号。空行后逐条列改动，一行一条，以 `- ` 开头。正文不写为什么改、不列受影响文件、不写未验证结论、不夹原话。
+
+| 前缀 | 用途 |
+|---|---|
+| `feat` | 新增功能 |
+| `fix` | 修复缺陷 |
+| `docs` | 文档更新 |
+| `style` | 代码风格调整，不影响逻辑 |
+| `refactor` | 代码重构，既非新增功能也非修缺陷 |
+| `perf` | 性能优化 |
+| `test` | 增加或修改测试用例 |
+| `chore` | 构建过程或辅助工具变动 |
+| `build` | 影响构建系统的更改 |
+| `ci` | 持续集成相关更改 |
+| `revert` | 回滚先前的提交 |
+| `merge` | 合并分支或代码 |
+| `update` | 普通更新，如依赖版本、注释 |
+| `init` | 初始化项目或模块 |
+| `config` | 配置文件修改 |
+| `release` | 发布版本 |
+| `optimize` | 非性能优化的逻辑改善 |
+| `typo` | 修复拼写错误 |
+| `wip` | 临时提交，工作未完成 |
+| `break` | 破坏性变更，可能不向下兼容 |
+
+选前缀的补充口径：
+
+- 一次提交只用一个前缀，按改动的主要意图选取。拆分、搬迁、重命名一律 `refactor`，只有新增可观察能力才用 `feat`。
+- 只动 `docs/**` 与 `*.md` 用 `docs`；版本号与发布准备用 `release`；依赖与脚本工具变动用 `chore` 或 `build`。
+- 改动本身混杂时先拆提交，不给一条提交硬套前缀。
+- 已推送的提交改写信息属于改历史，须先取得确认；改写后 tag 与 Release 指向的提交一并复核。
+
+检查区间内首行是否都带前缀：
+
+```bash
+git log --format='%s' 8a5f59a..HEAD \
+  | grep -cvE '^(feat|fix|docs|style|refactor|perf|test|chore|build|ci|revert|merge|update|init|config|release|optimize|typo|wip|break): '
+```
+
+输出 `0` 即全部合规。现行实测：`8a5f59a..4a485cc` 共 40 条，30 条 `refactor`、4 条 `feat`、4 条 `docs`、1 条 `init`、1 条 `release`。
