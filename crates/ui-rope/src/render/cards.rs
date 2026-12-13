@@ -135,7 +135,8 @@ impl LineView {
             // 命中层覆盖上浮前后的范围，纸卡上移不会把贴着下沿的鼠标甩出去。
             let hover_lift = px(6.);
             let hover_top = y - hover_lift;
-            if self.hovered == Some(item.id) {
+            let hovered = !item.sync_conflict && self.hovered == Some(item.id);
+            if hovered {
                 y = hover_top;
             }
             // 记下这张卡在窗口里的位置：备注弹窗要贴着它下方弹。
@@ -233,7 +234,7 @@ impl LineView {
                     cx.notify();
                 }
             });
-            let show_actions = !self.multi && self.hovered == Some(item.id) && !drag_target;
+            let show_actions = !self.multi && hovered && !drag_target;
             let number = index + 1 - usize::from(stack);
             let binding = quick.as_ref().and_then(|(keys, registered)| {
                 (number <= 9 && registered[number - 1]).then(|| format!("{} · {}", keys[number - 1], ui_kit::i18n::t(lang, "quick.title")))
@@ -821,7 +822,7 @@ impl LineView {
                 copied_label: ui_kit::i18n::t(lang, "app.copied"),
                 accent: palette.accent,
                 selected: self.selected.contains(&item.id),
-                hovered: self.hovered == Some(item.id),
+                hovered,
                 pinned: item.pinned,
                 topped: item.topped_at.is_some(),
                 top_button,
@@ -834,7 +835,21 @@ impl LineView {
                 category_mark,
                 note_mark: note_mark_for_card,
                 dav_badge,
-                conflict_label: item.sync_conflict.then_some(ui_kit::i18n::t(lang, "rope.card.conflict")),
+                conflict_tag: item.sync_conflict.then(|| {
+                    let uid = item.uid.clone();
+                    div().id("card-conflict").px(cs(9.)).py(cs(4.)).rounded(rs(6.))
+                        .bg(palette.panel).border_1().border_color(amber).shadow_sm()
+                        .text_color(palette.ink).text_size(card_font(11.)).cursor_pointer().occlude()
+                        .hover(move |style| style.bg(palette.card))
+                        .active(|style| style.opacity(0.8))
+                        .child(ui_kit::i18n::t(lang, "rope.card.conflict"))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            ui_overlay::conflict::open(Some(uid.clone()), cx);
+                        }).into_any_element()
+                }),
                 transfer: media.for_card(item.id, &item.uid),
             });
             // 让悬停监听与纸卡点击分属两个元素，按四角按钮时不会丢掉悬停。
@@ -846,14 +861,16 @@ impl LineView {
                     .top(hover_top)
                     .w(cs(180.))
                     .h(cs(204.) + hover_lift)
-                    .on_hover(on_hover)
-                    // 从窗口外回到原卡片时，GPUI 可能保留上次的元素命中状态。
-                    .on_mouse_move(cx.listener(move |this, _, window, cx| {
-                        if window.is_window_hovered() && this.hovered != Some(hover_id) {
-                            this.hovered = Some(hover_id);
-                            cx.notify();
-                        }
-                    }))
+                    .when(!item.sync_conflict, |card| {
+                        card.on_hover(on_hover)
+                            // 从窗口外回到原卡片时，GPUI 可能保留上次的元素命中状态。
+                            .on_mouse_move(cx.listener(move |this, _, window, cx| {
+                                if window.is_window_hovered() && this.hovered != Some(hover_id) {
+                                    this.hovered = Some(hover_id);
+                                    cx.notify();
+                                }
+                            }))
+                    })
                     .opacity(reveal)
                     .child(paper),
             );

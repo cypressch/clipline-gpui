@@ -12,6 +12,8 @@ clip-win = { path = "../clip-win" }
 migrate = { path = "../migrate" }
 ui-card = { path = "../ui-card" }
 ui-kit = { path = "../ui-kit" }
+sync = { path = "../sync" }
+similar = "2.7"
 async-channel.workspace = true
 gpui-kit.workspace = true
 serde_json.workspace = true

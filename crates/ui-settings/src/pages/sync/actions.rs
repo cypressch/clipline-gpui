@@ -1,7 +1,7 @@
 //! 同步状态更新、配对、口令和冲突操作。
 
 use ::sync::{
-    db::sync::{SyncDbExt as _, incoming::{ConflictChoice, ConflictDbExt as _}},
+    db::sync::SyncDbExt as _,
     sync_activity,
     sync_lan_service::{self as lan, PairFailure, PairState},
     sync_worker::{self, ProbeResult, Transfer},
@@ -267,76 +267,6 @@ impl SettingsView {
             }).unwrap_or(false);
             if !live { break; }
         }).detach();
-    }
-
-    pub(super) fn resolve_conflict(&mut self, id: i64, choice: ConflictChoice, cx: &mut Context<Self>) {
-        if self.sync.review_loading {
-            return;
-        }
-        self.sync.review_loading = true;
-        self.sync.review_choice = None;
-        let visit = self.sync.visit;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let (ok, count, next) = cx
-                .background_executor()
-                .spawn(async move {
-                    let result = clip_store::db::with(|db| {
-                        let ok = db.resolve_sync_conflict(id, choice).is_ok();
-                        (
-                            ok,
-                            db.pending_sync_conflicts().ok(),
-                            db.next_sync_conflict(if ok { 0 } else { id - 1 })
-                                .map_err(|_| ()),
-                        )
-                    })
-                    .unwrap_or((false, None, Err(())));
-                    if result.0 {
-                        clip_store::history::reload_from_disk();
-                    }
-                    result
-                })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                if view.sync.visit == visit {
-                    view.sync.review_loading = false;
-                    view.sync.review_notice = Some(ok);
-                    view.sync.conflicts = count;
-                    view.sync.review = Some(next);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    pub(super) fn load_conflict(&mut self, after: i64, cx: &mut Context<Self>) {
-        if self.sync.review_loading {
-            return;
-        }
-        self.sync.review_loading = true;
-        self.sync.review_choice = None;
-        self.sync.review_notice = None;
-        let visit = self.sync.visit;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    clip_store::db::with(|db| db.next_sync_conflict(after))
-                        .ok_or(())?
-                        .map_err(|_| ())
-                })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                if view.sync.visit == visit {
-                    view.sync.review_loading = false;
-                    view.sync.review = Some(result);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     pub(super) fn save_device_name(&mut self, lang: Lang, cx: &mut Context<Self>) {

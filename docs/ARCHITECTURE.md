@@ -17,7 +17,7 @@
 | `ui-kit` | `crates/ui-kit/src/app_state.rs`、`crates/ui-kit/src/theme.rs`、`crates/ui-kit/src/widgets.rs`、`crates/ui-kit/src/motion.rs`、`crates/ui-kit/src/overlay.rs`、`crates/ui-kit/src/i18n.rs`、`crates/ui-kit/src/i18n/zh-CN.json`、`crates/ui-kit/src/i18n/en-US.json`、`crates/ui-kit/build.rs` | 设置与主题共享状态、基础控件、动效调度、跨窗类型和双语词表。构建脚本校验语言表键集合。 |
 | `ui-card` | `crates/ui-card/src/cards.rs`、`crates/ui-card/src/clip.rs`、`crates/ui-card/src/fileicon.rs`、`crates/ui-card/src/dye.rs`、`crates/ui-card/src/note.rs`、`crates/ui-card/src/peekimg.rs`、`crates/ui-card/src/search.rs` | 卡片、木夹、图标、染色、备注绘制、图片解码与纹理缓存、搜索高亮。 |
 | `ui-rope` | `crates/ui-rope/src/mod.rs`、`crates/ui-rope/src/actions.rs`、`crates/ui-rope/src/render/`、`crates/ui-rope/src/menu/`、`crates/ui-rope/src/category/`、`crates/ui-rope/src/overlays/`、`crates/ui-rope/src/multi.rs` | `LineView` 的状态、筛选分页、舞台与底栏、置顶、多选、卡片菜单、分类和窗内浮层。 |
-| `ui-overlay` | `crates/ui-overlay/src/preview/mod.rs`、`crates/ui-overlay/src/preview/view.rs`、`crates/ui-overlay/src/notify/`、`crates/ui-overlay/src/migrate_view.rs` | 独立图片预览、通知纸票与音效、旧版迁移窗。 |
+| `ui-overlay` | `crates/ui-overlay/src/preview/mod.rs`、`crates/ui-overlay/src/preview/view.rs`、`crates/ui-overlay/src/notify/`、`crates/ui-overlay/src/migrate_view.rs`、`crates/ui-overlay/src/conflict.rs` | 独立预览、冲突裁决窗、通知纸票与音效、旧版迁移窗。 |
 | `ui-settings` | `crates/ui-settings/src/mod.rs`、`crates/ui-settings/src/window.rs`、`crates/ui-settings/src/resize.rs`、`crates/ui-settings/src/fonts.rs`、`crates/ui-settings/src/hooks.rs`、`crates/ui-settings/src/pages/` | 设置窗状态、布局、拖边、字体选择、各设置页与应用层回调。 |
 
 ### 数据同步的四层
@@ -44,8 +44,8 @@
 | `migrate` | `clip-core`、`clip-store` |
 | `ui-kit` | `clip-core`、`clip-store` |
 | `ui-card` | `clip-core`、`clip-store`、`ui-kit` |
-| `ui-rope` | `clip-core`、`clip-store`、`clip-win`、`sync`、`ui-kit`、`ui-card` |
-| `ui-overlay` | `clip-core`、`clip-store`、`clip-win`、`migrate`、`ui-kit`、`ui-card` |
+| `ui-rope` | `clip-core`、`clip-store`、`clip-win`、`sync`、`ui-kit`、`ui-card`、`ui-overlay` |
+| `ui-overlay` | `clip-core`、`clip-store`、`clip-win`、`migrate`、`sync`、`ui-kit`、`ui-card` |
 | `ui-settings` | `clip-core`、`clip-store`、`clip-win`、`migrate`、`sync`、`ui-kit`、`ui-card` |
 | `clipline-gpui` | `clip-core`、`clip-store`、`clip-win`、`migrate`、`sync`、`ui-kit`、`ui-card`、`ui-rope`、`ui-overlay`、`ui-settings` |
 

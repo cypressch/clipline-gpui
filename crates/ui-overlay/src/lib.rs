@@ -3,3 +3,4 @@
 pub mod migrate_view;
 pub mod notify;
 pub mod preview;
+pub mod conflict;

@@ -207,6 +207,11 @@ fn two_databases_apply_snapshot_increment_conflict_and_forwarded_duplicate() {
     assert!(!preview.local_deleted);
     assert!(preview.remote_deleted);
     assert!(b.next_sync_conflict(preview.id).unwrap().is_none());
+    assert_eq!(b.conflict_rows(None).unwrap(), vec![(preview.id, "item".into())]);
+    assert_eq!(b.conflict_rows(Some("card")).unwrap(), b.conflict_rows(None).unwrap());
+    assert!(b.conflict_rows(Some("unrelated")).unwrap().is_empty());
+    assert!(b.conflict_review(preview.id + 1).unwrap().is_none());
+    assert_eq!(b.conflict_review(preview.id).unwrap().unwrap().local, preview.local);
     assert_eq!(b.pending_sync_conflicts().unwrap(), 1);
     assert_eq!(
         b.sync_pull_cursor(b_target, &a_id).unwrap(),

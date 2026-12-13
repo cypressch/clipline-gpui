@@ -80,7 +80,7 @@ fn remember(window: &Window, cx: &mut App) {
 
 pub trait Paper: 'static + Sized {
     fn content(&mut self, size: Size<Pixels>, window: &mut Window, cx: &mut Context<Shell<Self>>) -> AnyElement;
-    fn surface_color(&self) -> Rgba { rgb(PAPER) }
+    fn surface_color(&self, _cx: &App) -> Rgba { rgb(PAPER) }
     fn focus(&self) -> Option<FocusHandle> { None }
     fn escape(&mut self, _cx: &mut Context<Shell<Self>>) -> bool { true }
     fn zoom(&mut self, _by: f32, _cx: &mut Context<Shell<Self>>) {}
@@ -117,7 +117,7 @@ impl<P: Paper> Render for Shell<P> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
         let radius = rs(PAPER_RADIUS);
-        let surface_color = self.paper.surface_color();
+        let surface_color = self.paper.surface_color(cx);
         // 与设置窗一样，WM_SIZE 更新视口后连同正文一起重排。
         let content = self.paper.content(size(viewport.width, (viewport.height - px(PAPER_TOP + DRAG_HEIGHT)).max(px(0.))), window, cx);
         let lang = i18n::resolve(&app_state::read(cx).settings.lang);

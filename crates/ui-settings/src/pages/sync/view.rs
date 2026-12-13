@@ -578,11 +578,9 @@ impl SettingsView {
             let text = format!("{count} {}", ui_kit::i18n::t(lang, "settings.sync.pending_conflicts_both_versions_retained"));
             controls().justify_between().child(note(p, text)).px_3().py_2()
                 .rounded(theme::rs(8.)).bg(theme::with_alpha(p.accent, 26))
-                .when(self.sync.review.is_none() && !self.sync.review_loading, |el| {
-                    el.child(paper_action("sync-review", p, ActionTone::Paper, true)
-                        .child(ui_kit::i18n::t(lang, "settings.sync.review_conflicts"))
-                        .on_click(cx.listener(|view, _, _, cx| view.load_conflict(0, cx))))
-                })
+                .child(paper_action("sync-review", p, ActionTone::Paper, true)
+                    .child(ui_kit::i18n::t(lang, "settings.sync.review_conflicts"))
+                    .on_click(|_, _, cx| (crate::hooks::get().open_conflicts)(cx)))
         });
         let count = self.sync.paired_devices().map_or(0, <[_]>::len);
         let tabs = div().flex().gap_1().border_b_1()
@@ -605,7 +603,6 @@ impl SettingsView {
         content.gap_0()
             .child(shared_head.border_t_0())
             .children(conflicts)
-            .children(self.conflict_review(lang, p, cx))
             .child(tabs)
             .child(match tab { SyncTab::Lan => lan_panel, SyncTab::Dav => dav_panel })
             .child(channel_status)

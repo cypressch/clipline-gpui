@@ -34,6 +34,7 @@ pub(crate) fn register() {
         },
         build_stamp: option_env!("CLIPLINE_BUILD_STAMP").unwrap_or("dev"),
         open_migration: migrate_view::open,
+        open_conflicts: |cx| ui_overlay::conflict::open(None, cx),
         scan_file_cleanup,
         wipe_history: sync_maintenance::wipe_history,
         reset: sync_maintenance::reset,

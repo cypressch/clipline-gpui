@@ -70,6 +70,8 @@ pub trait SyncDbExt {
     ) -> Result<()>;
     fn overlay_sync_settings(&self, settings: &mut clip_store::settings::Settings) -> Result<()>;
     fn next_sync_conflict(&self, after: i64) -> Result<Option<ConflictPreview>>;
+    fn conflict_rows(&self, card: Option<&str>) -> Result<Vec<(i64, String)>>;
+    fn conflict_review(&self, id: i64) -> Result<Option<ConflictPreview>>;
     fn pending_sync_conflicts(&self) -> Result<u64>;
     fn next_sync_change(&self, after: i64, max_payload: usize) -> Result<Option<JournalRow>>;
     fn read_sync_change(
@@ -210,6 +212,14 @@ impl SyncDbExt for Db {
 
     fn next_sync_conflict(&self, after: i64) -> Result<Option<ConflictPreview>> {
         conflicts::next_sync_conflict(self, after)
+    }
+
+    fn conflict_rows(&self, card: Option<&str>) -> Result<Vec<(i64, String)>> {
+        conflicts::conflict_rows(self, card)
+    }
+
+    fn conflict_review(&self, id: i64) -> Result<Option<ConflictPreview>> {
+        conflicts::conflict_review(self, id)
     }
 
     fn pending_sync_conflicts(&self) -> Result<u64> {

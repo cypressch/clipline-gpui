@@ -175,7 +175,7 @@ pub fn card(
     // 卡下票根先于卡片绘制（见 render.rs），不从这里进来。
     note_mark: Option<AnyElement>,
     dav_badge: Option<bool>,
-    conflict_label: Option<&'static str>,
+    conflict_tag: Option<AnyElement>,
     // 手动媒体传输快照：底边 3px 进度条。只读这份数据，渲染期不查库不扫盘。
     transfer: Option<crate::transfer::CardTransferUi>,
 ) -> AnyElement {
@@ -325,7 +325,7 @@ pub fn card(
     }
     // 来源徽标：卡片左下角，标出这条内容是从哪个应用复制来的。
     // 悬停时让位给左下角的 ✎ 编辑图标（跟编号徽标、收藏星一样，悬停就让路）。
-    if let Some(name) = source.filter(|_| !hovered && conflict_label.is_none()) {
+    if let Some(name) = source.filter(|_| !hovered) {
         // 来源：浮起来的“布标胶囊”，图标用来源应用的真实图标，取不到时退回小点。
         let icon: AnyElement = match source_icon {
             Some(path) => div()
@@ -394,35 +394,6 @@ pub fn card(
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .child(name),
-                ),
-        );
-    }
-    // 冲突纸签只是状态提示，裁决仍从设置进入；不占四角按钮的位置。
-    if let Some(label) = conflict_label {
-        element = element.child(
-            div()
-                .absolute()
-                .left(px(30.))
-                .right(px(58.))
-                .bottom(px(6.))
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .h(px(18.))
-                        .px(px(4.))
-                        .flex()
-                        .items_center()
-                        .gap(px(2.))
-                        .whitespace_nowrap()
-                        .bg(palette.panel)
-                        .border_1()
-                        .border_color(rgb(AMBER))
-                        .rounded(rs(4.))
-                        .text_color(palette.ink)
-                        .text_size(px(10.))
-                        .child(div().size(px(4.)).rounded(rs(2.)).bg(rgb(AMBER)))
-                        .child(label),
                 ),
         );
     }
@@ -562,6 +533,15 @@ pub fn card(
     // 传输进度条压在纸面最下层边缘，必须最后画：它要盖住正文与来源徽标的贴边部分。
     if let Some(transfer) = transfer {
         element = element.child(crate::transfer::bottom_bar(&transfer));
+    }
+    if let Some(tag) = conflict_tag {
+        // 遮罩拦截底下的命中，中央标签单独接收点击。
+        element = element.child(
+            div().absolute().inset_0().rounded(rs(10.)).occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .bg(rgba(0xDADADA99)).flex().items_center().justify_center().child(tag),
+        );
     }
     element.into_any_element()
 }

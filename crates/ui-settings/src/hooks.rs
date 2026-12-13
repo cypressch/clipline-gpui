@@ -21,6 +21,7 @@ pub struct Hooks {
     pub notify: notify::Hooks,
     pub build_stamp: &'static str,
     pub open_migration: fn(&mut App, InstallSettings),
+    pub open_conflicts: fn(&mut App),
     pub scan_file_cleanup: fn() -> Result<FileCleanup, FileCleanupError>,
     pub wipe_history: fn() -> Result<(usize, u64), String>,
     pub reset: fn() -> Result<(), String>,

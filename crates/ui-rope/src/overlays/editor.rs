@@ -183,7 +183,7 @@ impl EditorPaper {
 }
 
 impl Paper for EditorPaper {
-    fn surface_color(&self) -> Rgba { rgb(0xFFFFFF) }
+    fn surface_color(&self, _cx: &App) -> Rgba { rgb(0xFFFFFF) }
 
     fn focus(&self) -> Option<FocusHandle> { Some(self.focus.clone()) }
 

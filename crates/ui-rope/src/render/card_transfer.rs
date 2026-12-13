@@ -379,7 +379,7 @@ pub(super) struct PaperArgs<P, R, C> {
     pub category_mark: Option<(ui_card::CardStyle, AnyElement)>,
     pub note_mark: Option<AnyElement>,
     pub dav_badge: Option<bool>,
-    pub conflict_label: Option<&'static str>,
+    pub conflict_tag: Option<AnyElement>,
     pub transfer: Option<CardTransferUi>,
 }
 
@@ -422,7 +422,7 @@ where
         args.category_mark,
         args.note_mark,
         args.dav_badge,
-        args.conflict_label,
+        args.conflict_tag,
         args.transfer,
     )
 }

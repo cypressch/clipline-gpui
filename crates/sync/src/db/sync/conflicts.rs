@@ -2,18 +2,38 @@ use super::*;
 
 /// 每次只读一张冲突票，限制正文长度，不加载文件或凭据。
 pub(super) fn next_sync_conflict(db: &Db, after: i64) -> Result<Option<ConflictPreview>> {
+    read_conflict(db, after, false, 321)
+}
+
+pub(super) fn conflict_review(db: &Db, id: i64) -> Result<Option<ConflictPreview>> {
+    read_conflict(db, id, true, 20_001)
+}
+
+pub(super) fn conflict_rows(db: &Db, card: Option<&str>) -> Result<Vec<(i64, String)>> {
+    let mut statement = db.connection().prepare(
+        "SELECT c.id, c.entity FROM sync_conflict c WHERE c.resolved_at IS NULL AND (
+            ?1 IS NULL OR (c.uid = ?1 AND c.entity IN ('item', 'image', 'note', 'top', 'files'))
+            OR (c.entity = 'asset' AND EXISTS(SELECT 1 FROM item_image im
+                WHERE im.item_uid = ?1 AND im.deleted_at IS NULL
+                  AND c.uid IN (im.image_uid, im.thumb_uid)))) ORDER BY c.id",
+    )?;
+    statement.query_map([card], |row| Ok((row.get(0)?, row.get(1)?)))?.collect()
+}
+
+fn read_conflict(db: &Db, id: i64, exact: bool, limit: i64) -> Result<Option<ConflictPreview>> {
     let head = head_filter("item", "entry.uid");
     let image_head = head_filter("image", "entry.uid");
+    let predicate = if exact { "id = ?1" } else { "id > ?1" };
     db.connection().query_row(
         &format!("WITH entry AS (
             SELECT *, local_json -> '$.payload' AS lhs,
                 CASE WHEN (remote_json ->> '$.payload') ->> '$.other_parent' IS NOT NULL
                      THEN (remote_json ->> '$.payload') ->> '$.value'
                      ELSE remote_json ->> '$.payload' END AS rhs
-            FROM sync_conflict WHERE resolved_at IS NULL AND id > ?1 ORDER BY id LIMIT 1
+            FROM sync_conflict WHERE resolved_at IS NULL AND {predicate} ORDER BY id LIMIT 1
          ) SELECT id, entity, local_rev, remote_rev,
-           substr(COALESCE(CASE WHEN entity = 'setting' THEN lhs ->> '$.field' || ': ' || (lhs -> '$.value') END, lhs ->> '$.image_uid', lhs ->> '$.sha256', lhs ->> '$.body', lhs ->> '$.name', lhs ->> '$.text'), 1, 321),
-           substr(COALESCE(CASE WHEN entity = 'setting' THEN rhs ->> '$.field' || ': ' || (rhs -> '$.value') END, rhs ->> '$.image_uid', rhs ->> '$.sha256', rhs ->> '$.body', rhs ->> '$.name', rhs ->> '$.text'), 1, 321),
+           substr(COALESCE(CASE WHEN entity = 'setting' THEN lhs ->> '$.field' || ': ' || (lhs -> '$.value') END, lhs ->> '$.image_uid', lhs ->> '$.sha256', lhs ->> '$.body', lhs ->> '$.name', lhs ->> '$.text'), 1, ?2),
+           substr(COALESCE(CASE WHEN entity = 'setting' THEN rhs ->> '$.field' || ': ' || (rhs -> '$.value') END, rhs ->> '$.image_uid', rhs ->> '$.sha256', rhs ->> '$.body', rhs ->> '$.name', rhs ->> '$.text'), 1, ?2),
            lhs IS 'null', remote_json ->> '$.op' IS 'del',
            COALESCE((entity = 'setting') OR (entity IN ('note', 'top') AND (
                (json_type(lhs) = 'object' AND (json_type(rhs) = 'object' OR rhs IS 'null')) OR
@@ -46,7 +66,7 @@ pub(super) fn next_sync_conflict(db: &Db, after: i64) -> Result<Option<ConflictP
            CASE WHEN entity = 'item' THEN lhs ->> '$.pinned' END,
            CASE WHEN entity = 'item' THEN rhs ->> '$.pinned' END
          FROM entry"),
-        [after],
+        [id, limit],
         |row| Ok(ConflictPreview {
             id: row.get(0)?, entity: row.get(1)?, local_rev: row.get(2)?, remote_rev: row.get(3)?,
             local: row.get(4)?, remote: row.get(5)?, local_deleted: row.get(6)?, remote_deleted: row.get(7)?,

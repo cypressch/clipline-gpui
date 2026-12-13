@@ -1,7 +1,6 @@
 //! 数据同步：按设计稿分节，未接通的能力不显示为可用。
 
 use ::sync::{
-    db::sync::incoming::ConflictChoice,
     sync_activity,
     sync_lan_service::{self as lan, PairJob},
     sync_worker::{self, RoundStatus},
@@ -11,7 +10,6 @@ use ui_kit::{i18n::Lang, overlay::SyncTab, theme::{self, Palette}};
 
 mod actions;
 mod lan_view;
-mod review;
 mod view;
 
 use actions::PeerAction;
@@ -39,10 +37,6 @@ pub(crate) struct SyncPage {
     activity: Option<sync_activity::Snapshot>,
     acknowledged: bool,
     conflicts: Option<u64>,
-    review: Option<Result<Option<::sync::db::sync::ConflictPreview>, ()>>,
-    review_loading: bool,
-    review_choice: Option<ConflictChoice>,
-    review_notice: Option<bool>,
     visit: u64,
     busy: bool,
     status: Option<(bool, String)>,
@@ -84,10 +78,6 @@ impl SyncPage {
         self.activity = None;
         self.acknowledged = false;
         self.conflicts = None;
-        self.review = None;
-        self.review_loading = false;
-        self.review_choice = None;
-        self.review_notice = None;
         self.status = None;
     }
 }
