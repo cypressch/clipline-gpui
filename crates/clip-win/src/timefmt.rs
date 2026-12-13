@@ -30,6 +30,14 @@ pub fn day_and_time(timestamp_ms: i64) -> String {
     time::day_and_time(timestamp_ms, now_ms(), local_offset_secs())
 }
 
+pub fn month_day_time(timestamp_ms: i64) -> String {
+    time::month_day_time(timestamp_ms, local_offset_secs())
+}
+
+pub fn date_and_time(timestamp_ms: i64) -> String {
+    time::date_and_time(timestamp_ms, local_offset_secs())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

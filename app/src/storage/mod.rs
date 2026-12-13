@@ -13,11 +13,11 @@ use sync::{db::sync::SyncDbExt as _, sync_cache, sync_lan_service, sync_settings
 
 /// 启动时才应用对端设置，避免在编辑设置或注册热键中途换值。
 pub fn load_startup_settings() -> (Settings, Option<String>) {
+    let (mut settings, warning) = clip_store::settings::recover_startup_settings();
+    if warning.is_some() {
+        return (settings, warning);
+    }
     store_db::with(|db| {
-        let (mut settings, warning) = read_settings_file();
-        if warning.is_some() {
-            return (settings, warning);
-        }
         if let Err(err) = db
             .set_attachment_scope(settings.sync.publish_attachments)
             .and_then(|()| db.set_notes_scope(settings.sync.publish_notes_categories))

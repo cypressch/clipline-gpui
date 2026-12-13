@@ -1,31 +1,38 @@
-//! 浮层绘制顺序与共享图片缓存入口。
+//! 绳窗浮层和独立纸窗入口。
 
 mod category_panel;
 mod editor;
+mod editor_json;
 mod preview;
 
 use super::*;
 
-impl LineView {
-    /// 渲染编辑 / 预览浮层；没有打开时返回空列表。
-    pub(super) fn render_overlays(
-        &mut self,
-        lang: ui_kit::i18n::Lang,
-        palette: Palette,
-        width: Pixels,
-        height: Pixels,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut out = Vec::new();
-        // 编辑浮层（稿纸卡）：双击文字卡 / 右键「编辑内容」后出现。
-        if let Some(paper) = self.render_editor(lang, palette, width, height, cx) {
-            out.push(paper);
-        }
-        self.render_preview_overlay(lang, palette, width, height, window, cx, &mut out);
+use gpui_kit::base::Root;
+use ui_overlay::preview::window::{Paper, Shell};
 
-        out.into_iter()
-            .map(|element| element.into_any_element())
-            .collect()
+pub(super) struct PaperWindow {
+    handle: WindowHandle<Root>,
+    close: Box<dyn Fn(&mut App)>,
+    pub(super) preview: bool,
+}
+
+impl PaperWindow {
+    fn new<P: Paper>(handle: WindowHandle<Root>, view: Entity<Shell<P>>, preview: bool) -> Self {
+        let view = view.downgrade();
+        Self { handle, preview, close: Box::new(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = view.update(cx, |shell, cx| shell.close(window, cx));
+            });
+        }) }
+    }
+
+    pub(super) fn alive(&self, cx: &mut App) -> bool {
+        self.handle.update(cx, |_, _, _| ()).is_ok()
+    }
+}
+
+impl LineView {
+    pub(crate) fn close_paper(&mut self, cx: &mut Context<Self>) {
+        if let Some(paper) = self.paper.take() { (paper.close)(cx); }
     }
 }

@@ -122,9 +122,28 @@ impl Default for SyncSettings {
 
 /// 应用设置。
 /// 新字段必须带默认值，保证旧文件能读。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FloatingView {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub monitor_id: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewPosition {
+    #[default]
+    Center,
+    Cursor,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub floating_view: Option<FloatingView>,
+    pub preview_position: PreviewPosition,
     /// 主题键名（pink / soft / silver / linen / porcelain / graphite）。
     pub theme: String,
     /// 强调色键名（本期先保留键位，默认跟随主题）。
@@ -316,6 +335,8 @@ impl Default for Settings {
             category_card_style: default_category_card_style(),
             note_card_style: default_note_card_style(),
             top_collapsed: false,
+            floating_view: None,
+            preview_position: PreviewPosition::Center,
             update_check: Default::default(),
             update_last_check: 0,
             update_skipped: String::new(),
@@ -389,7 +410,7 @@ fn cache_image_compress(settings: &Settings) {
 }
 /// 读取设置，并在解析成功后更新进程内缓存。
 pub fn load_settings() -> (Settings, Option<String>) {
-    match parse_settings_file() {
+    match parse_settings_file(&settings_path()) {
         Ok(Some(settings)) => {
             cache_show_source(&settings);
             cache_image_compress(&settings);
@@ -401,12 +422,33 @@ pub fn load_settings() -> (Settings, Option<String>) {
 
 /// 读取磁盘设置，不更新进程内缓存，供同步比较或启动时合并。
 pub fn read_settings_file() -> (Settings, Option<String>) {
-    settings_or_default(parse_settings_file())
+    settings_or_default(parse_settings_file(&settings_path()))
+}
+
+/// 启动时保留无法解析的原件，后续启动流程只会在文件缺失时写入默认设置。
+pub fn recover_startup_settings() -> (Settings, Option<String>) {
+    recover_settings_at(&settings_path())
+}
+
+fn recover_settings_at(path: &std::path::Path) -> (Settings, Option<String>) {
+    let (settings, warning) = settings_or_default(parse_settings_file(path));
+    let warning = warning.map(|warning| {
+        let backup = path.with_extension("json.bad");
+        // 保留上一次坏件；已有备份时另存一份，避免覆盖原始排障证据。
+        let backup = if backup.exists() {
+            path.with_extension(format!("json.{}.bad", crate::db::new_uid()))
+        } else { backup };
+        match std::fs::rename(path, &backup) {
+            Ok(()) => format!("{warning}，原件保留于 {}", backup.display()),
+            Err(err) => format!("{warning}，保留原件失败：{err}"),
+        }
+    });
+    (settings, warning)
 }
 
 /// 读取已有文件并区分缺失与解析失败。
-fn parse_settings_file() -> Result<Option<Settings>, serde_json::Error> {
-    match std::fs::read_to_string(settings_path()) {
+fn parse_settings_file(path: &std::path::Path) -> Result<Option<Settings>, serde_json::Error> {
+    match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str(&text).map(Some),
         Err(_) => Ok(None),
     }
@@ -484,6 +526,20 @@ mod storage_tests {
         replace_settings_file(&path, b"new").unwrap();
         assert_eq!(std::fs::read(path).unwrap(), b"new");
         assert_eq!(root.path().read_dir().unwrap().count(), 1);
+    }
+
+    #[test]
+    fn startup_preserves_bom_settings_before_writing_defaults() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        let raw = "\u{feff}{\"floating_view\":{\"x\":12,\"y\":34,\"w\":720,\"h\":520,\"monitor_id\":1}}";
+        std::fs::write(&path, raw.as_bytes()).unwrap();
+        let (defaults, warning) = recover_settings_at(&path);
+        assert!(warning.unwrap().contains("settings.json.bad"));
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(path.with_extension("json.bad")).unwrap(), raw.as_bytes());
+        replace_settings_file(&path, &serde_json::to_vec(&defaults).unwrap()).unwrap();
+        assert!(recover_settings_at(&path).1.is_none());
     }
 
     #[test]

@@ -353,6 +353,17 @@ pub fn apply_window_frame_raw(raw: isize, frame: WindowFrame) -> Result<(), Stri
     apply_frame(hwnd, frame)
 }
 
+/// 返回客户区的屏幕原点与宽高，单位为物理像素。
+pub fn client_screen_rect(window: &(impl HasWindowHandle + ?Sized)) -> Result<(i32, i32, i32, i32), String> {
+    let hwnd = hwnd_of(window)?;
+    let frame = measure_frame(hwnd)?;
+    let mut origin = POINT::default();
+    if !unsafe { ClientToScreen(hwnd, &mut origin) }.as_bool() {
+        return Err("读取客户区屏幕坐标失败".into());
+    }
+    Ok((origin.x, origin.y, frame.client_width, frame.client_height))
+}
+
 /// 透明窗没有系统背景擦除，主动排队一次绘制。
 pub fn request_paint(window: &(impl HasWindowHandle + ?Sized)) {
     if let Ok(hwnd) = hwnd_of(window) {
@@ -639,15 +650,25 @@ pub fn begin_window_drag(window: &(impl HasWindowHandle + ?Sized)) -> Result<(),
 }
 
 
-/// 设置窗是独立任务栏窗口：保留系统菜单和最小化能力，但不留系统边框。
+/// 设置窗去掉系统边框，并保留任务栏最小化能力。
 pub fn configure_settings_frame(window: &(impl HasWindowHandle + ?Sized)) -> Result<(), String> {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_STYLE, SWP_FRAMECHANGED, SetWindowLongPtrW, WS_MINIMIZEBOX,
-        WS_POPUP, WS_SYSMENU,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{WS_MINIMIZEBOX, WS_SYSMENU};
+    configure_borderless_frame(window, WS_SYSMENU | WS_MINIMIZEBOX)
+}
+
+/// 纸窗沿用无框客户区，但不添加系统菜单或最小化按钮。
+pub fn configure_paper_frame(window: &(impl HasWindowHandle + ?Sized)) -> Result<(), String> {
+    configure_borderless_frame(window, Default::default())
+}
+
+fn configure_borderless_frame(
+    window: &(impl HasWindowHandle + ?Sized),
+    extra_style: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE,
+) -> Result<(), String> {
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, SWP_FRAMECHANGED, SetWindowLongPtrW, WS_POPUP};
     let hwnd = hwnd_of(window)?;
     unsafe {
-        let style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX;
+        let style = WS_POPUP | extra_style;
         SetWindowLongPtrW(hwnd, GWL_STYLE, style.0 as isize);
         SetWindowPos(hwnd, None, 0, 0, 0, 0,
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)

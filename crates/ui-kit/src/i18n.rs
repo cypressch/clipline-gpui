@@ -15,6 +15,19 @@ pub enum Lang {
     En,
 }
 
+/// 返回语言表全部键，供双语对齐测试使用。
+#[cfg(test)]
+fn catalog_keys(lang: Lang) -> Vec<String> {
+    let json = match lang {
+        Lang::Zh => include_str!("i18n/zh-CN.json"),
+        Lang::En => include_str!("i18n/en-US.json"),
+    };
+    let values: HashMap<String, String> = serde_json::from_str(json).expect("构建时已校验语言表");
+    let mut keys: Vec<_> = values.into_keys().collect();
+    keys.sort();
+    keys
+}
+
 /// 把设置里的语言键解析成具体语言；auto 跟随系统 UI 语言。
 pub fn resolve(setting: &str) -> Lang {
     match setting {
@@ -73,6 +86,11 @@ mod tests {
     use super::*;
 
     /// 从两份内嵌语言表查文案，未知键原样返回。
+    #[test]
+    fn bilingual_catalogs_have_identical_keys() {
+        assert_eq!(catalog_keys(Lang::Zh), catalog_keys(Lang::En));
+    }
+
     #[test]
     fn embedded_catalogs_keep_lookup_and_fallback() {
         assert_eq!(t(Lang::Zh, "app.error.action_failed"), "失败");

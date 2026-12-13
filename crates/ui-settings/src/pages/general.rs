@@ -7,7 +7,7 @@ use ui_kit::i18n::{self, Lang};
 use crate::settings::SettingsView;
 use ui_kit::widgets::{rope_slider, row_desc, segmented, switch};
 use ui_kit::theme::Palette;
-use clip_store::settings::Settings;
+use clip_store::settings::{PreviewPosition, Settings};
 
 impl SettingsView {
     /// general 页。
@@ -45,6 +45,18 @@ impl SettingsView {
                 let updated = app_state::update(cx, |settings| settings.line_display = value);
                 if let Err(err) = clip_store::settings::save_settings(&updated) {
                     eprintln!("保存晾衣绳位置失败：{err}");
+                }
+            },
+        );
+        let preview_position = segmented(
+            "preview-position",
+            [(PreviewPosition::Center, "preview.center"), (PreviewPosition::Cursor, "preview.cursor")]
+                .map(|(value, key)| (value, i18n::t(lang, key).to_owned())),
+            settings.preview_position,
+            |value, _, cx| {
+                let updated = app_state::update(cx, |settings| settings.preview_position = value);
+                if let Err(error) = clip_store::settings::save_settings(&updated) {
+                    eprintln!("保存预览位置失败：{error}");
                 }
             },
         );
@@ -114,6 +126,7 @@ impl SettingsView {
                 display_desc,
                 display,
             ))
+            .child(row_desc(i18n::t(lang, "preview.position"), i18n::t(lang, "preview.position_desc"), preview_position))
             .child(row_desc(fps_title, fps_desc, fps))
             .child(row_desc(
                 ui_kit::i18n::t(lang, "settings.general.card_size"),

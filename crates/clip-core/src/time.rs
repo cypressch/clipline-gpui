@@ -42,6 +42,21 @@ pub fn day_and_time(timestamp_ms: i64, now_ms: i64, offset_secs: i64) -> String 
     )
 }
 
+pub fn month_day_time(timestamp_ms: i64, offset_secs: i64) -> String {
+    let local = timestamp_ms.div_euclid(1000).saturating_add(offset_secs);
+    let (_, month, day) = civil_from_days(local.div_euclid(86_400));
+    let minute = local.rem_euclid(86_400) / 60;
+    format!("{month:02}-{day:02} {:02}:{:02}", minute / 60, minute % 60)
+}
+
+/// 本地绝对时间，用于需要保留年份的卡片元数据。
+pub fn date_and_time(timestamp_ms: i64, offset_secs: i64) -> String {
+    let day = local_day(timestamp_ms, offset_secs);
+    let (year, month, date) = civil_from_days(day);
+    let minute = (timestamp_ms.div_euclid(1000) + offset_secs).rem_euclid(86_400) / 60;
+    format!("{year:04}-{month:02}-{date:02} {:02}:{:02}", minute / 60, minute % 60)
+}
+
 /// 把「年月日 时分秒」算成 Unix 秒（按 UTC 解释，仅用于求偏移）。
 pub fn civil_to_unix_seconds(
     year: i64,
@@ -83,6 +98,13 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn absolute_time_keeps_year_across_local_midnight() {
+        let at = civil_to_unix_seconds(2026, 1, 1, 0, 30, 0) * 1000;
+        assert_eq!(date_and_time(at, -3600), "2025-12-31 23:30");
+        assert_eq!(date_and_time(at, 3600), "2026-01-01 01:30");
+    }
 
     /// 1970-01-01 必须算成 0 天。
     #[test]

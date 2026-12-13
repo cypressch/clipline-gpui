@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="dsh-design" content="desktop windows">
+<title>预览与编辑 · 独立浮窗 / 信息区 / JSON 视图 · ClipLine</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="clips.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 0 0 72px; background: var(--bg-warm); color: var(--ink); font-family: var(--font); font-size: var(--fs-13); -webkit-font-smoothing: antialiased; }
+  h1,h2,h3,p,figure { margin: 0; }
+  code { font-family: var(--mono); font-size: 11.5px; }
+  .top { padding: 28px 40px 22px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .top h1 { font-size: var(--fs-18); font-weight: 600; letter-spacing: .2px; }
+  .top .lede { margin-top: 8px; max-width: 980px; font-size: var(--fs-12); line-height: 1.85; color: var(--muted); }
+  .top .lede b { color: var(--ink); font-weight: 600; }
+  main { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+  .block { margin-top: 22px; padding: 22px 24px 26px; background: var(--surface); border-radius: var(--r-md); box-shadow: var(--shadow-soft); }
+  .block > h2 { font-size: var(--fs-15); font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .block > h2 .idx { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; background: var(--primary-soft); color: var(--primary-deep); font-size: 11px; font-weight: 700; }
+  .block > .hint { margin-top: 8px; font-size: var(--fs-12); line-height: 1.8; color: var(--muted); max-width: 1040px; }
+  .block > .hint b { color: var(--ink); font-weight: 600; }
+  .badge-new { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px; background: var(--primary-soft); color: var(--primary-deep); font-size: 10px; font-weight: 700; }
+  .artboard { margin-top: 16px; }
+
+  /* ── 屏幕示意（工作区 + 窗口 + 手柄标注） ─────────────── */
+  .screens { display: flex; flex-wrap: wrap; gap: 20px; }
+  .screen { width: 520px; }
+  .screen .monitor { position: relative; height: 300px; border-radius: 10px; background: #EFE7E1; border: 1px solid #DED2CA; overflow: hidden; }
+  .screen .monitor .wall { position: absolute; inset: 0; background:
+      repeating-linear-gradient(90deg, rgba(255,255,255,.55) 0 1px, transparent 1px 26px),
+      repeating-linear-gradient(0deg, rgba(255,255,255,.45) 0 1px, transparent 1px 26px); }
+  .screen .monitor .taskbar { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; background: rgba(62,52,46,.16); }
+  .screen .win { position: absolute; border-radius: 10px; background: #FFFDFB; box-shadow: 0 10px 26px rgba(62,52,46,.20); }
+  .screen .win.centered { left: 50%; top: 50%; width: 300px; height: 196px; transform: translate(-50%, -50%); }
+  .screen .win.cursor { left: 202px; top: 96px; width: 262px; height: 168px; }
+  .screen .win .bar { position: absolute; left: 0; right: 0; top: 0; height: 26px; border-bottom: 1px dashed #D9CEC6; }
+  .screen .win .bar span { position: absolute; left: 10px; top: 6px; font-size: 10px; color: var(--muted); letter-spacing: .3px; }
+  .screen .grip { position: absolute; background: rgba(217,119,87,.22); border-radius: 3px; }
+  .screen .g-top { left: 12px; right: 12px; top: 2px; height: 4px; }
+  .screen .g-bottom { left: 12px; right: 12px; bottom: 2px; height: 4px; }
+  .screen .g-left { top: 12px; bottom: 12px; left: 2px; width: 4px; }
+  .screen .g-right { top: 12px; bottom: 12px; right: 2px; width: 4px; }
+  .screen .corner { position: absolute; width: 9px; height: 9px; border: 2px solid rgba(217,119,87,.55); border-radius: 2px; }
+  .screen .corner.tl { left: 3px; top: 3px; border-right: 0; border-bottom: 0; }
+  .screen .corner.br { right: 3px; bottom: 3px; border-left: 0; border-top: 0; }
+  .screen .mouse { position: absolute; width: 11px; height: 16px; }
+  .screen .mouse::before { content: ""; position: absolute; inset: 0; background: #3A3230; clip-path: polygon(0 0, 100% 42%, 58% 52%, 52% 100%); }
+  .screen .dim { position: absolute; font-size: 10px; color: #8C7F78; letter-spacing: .2px; }
+  .screen figcaption { margin-top: 8px; font-size: 11.5px; color: var(--muted); line-height: 1.7; }
+  .screen figcaption b { color: var(--ink); font-weight: 600; }
+
+  /* ── 浮窗 1:1 ───────────────────────────────────────── */
+  .win1 { --paper-radius: 12px; position: relative; width: 720px; height: 520px; border-radius: var(--paper-radius); background: #FFFDFB; box-shadow: 0 8px 18px rgba(62,52,46,.12), 0 26px 56px rgba(62,52,46,.16); display: flex; flex-direction: column; }
+  .win1.editor { width: 760px; height: 560px; }
+  .win1 .dragband { position: relative; height: 28px; flex: none; display: flex; align-items: center; padding-inline: 14px; border-radius: var(--paper-radius) var(--paper-radius) 0 0; border-bottom: 1px dashed rgba(62,52,46,.10); cursor: grab; }
+  .win1 .dragband .lbl { font-size: 10px; letter-spacing: .4px; color: #B3A69F; }
+  .win1 .dragband:hover { background: #F3E5D3; }
+  .win1 .dragband:active { cursor: grabbing; background: #EAD7BE; }
+  .win1 .clip { position: absolute; left: 50%; top: -10px; width: 26px; height: 30px; transform: translateX(-50%); }
+  .win1 .clip .bd { position: absolute; inset: 0; background: linear-gradient(180deg, #DCC08F, #B08D57 62%, #8A6C3E); border-radius: 4px 4px 6px 6px; box-shadow: 0 3px 6px rgba(90,60,25,.28); }
+  .win1 .clip .hole { position: absolute; left: 8px; top: 7px; width: 10px; height: 5px; border-radius: 3px; background: #FFFDFB; box-shadow: inset 0 1px 2px rgba(90,60,25,.35); }
+  .win1 .body { flex: 1; display: flex; min-height: 0; }
+  .win1 .main { flex: 1; min-width: 0; padding: 6px 20px 16px; display: flex; flex-direction: column; }
+  .win1 .meta { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+  .win1 .chip { height: 20px; padding: 0 8px; border-radius: 999px; background: rgba(192,53,43,.10); color: var(--primary-deep); font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; }
+  .win1 .chip.cat { background: #EED9A8; color: #6E5320; }
+  .win1 .chip.src { background: rgba(62,52,46,.07); color: #5D5350; }
+  .win1 .txt { margin-top: 12px; flex: 1; min-height: 0; overflow: hidden; font-family: var(--mono); font-size: 12px; line-height: 1.85; color: #3A3230; white-space: pre-wrap; word-break: break-word; }
+  .win1 .txt .ln { display: block; }
+  .win1 .side { width: 208px; flex: none; border-left: 1px dashed rgba(62,52,46,.12); padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
+  .win1 .side h3 { font-size: 10px; letter-spacing: .6px; color: #B3A69F; font-weight: 700; }
+  .win1 .kv { margin-top: 6px; }
+  .win1 .kv .k { font-size: 10.5px; color: var(--muted); }
+  .win1 .kv .v { margin-top: 3px; font-size: 15px; font-weight: 600; letter-spacing: .2px; }
+  .win1 .kv .v small { font-size: 10.5px; font-weight: 500; color: var(--muted); margin-left: 3px; }
+  .win1 .foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 20px 14px; border-top: 1px dashed rgba(62,52,46,.10); }
+  .win1 .foot .spacer { flex: 1; }
+  .btn { height: 28px; padding: 0 12px; border-radius: 7px; border: 1px solid rgba(62,52,46,.16); background: #FFFDFB; color: #4A403C; font-size: 11.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+  .btn.pri { background: var(--primary-deep); border-color: var(--primary-deep); color: #FFF8F4; }
+  .btn.soft { background: rgba(192,53,43,.09); border-color: rgba(192,53,43,.18); color: var(--primary-deep); }
+  .btn.dis { background: #F3EEEA; border-color: #E4DAD3; color: #B3A69F; }
+  .btn .k { font-size: 10px; opacity: .62; font-weight: 500; }
+  .win1 .cap { font-size: 10.5px; color: #B3A69F; margin-left: 6px; }
+
+  /* JSON 着色：五类 token */
+  .j-key { color: #8C4A2F; }
+  .j-str { color: #2F6E4F; }
+  .j-num { color: #A2521F; }
+  .j-bool { color: #6B4A9C; }
+  .j-nul { color: #6B4A9C; }
+  .j-pun { color: #9A8D86; }
+  .win1 .fold { margin: 6px 0; height: 24px; border-radius: 6px; background: repeating-linear-gradient(135deg, rgba(62,52,46,.045) 0 6px, transparent 6px 12px); border: 1px dashed rgba(62,52,46,.16); color: #7B6F69; font-size: 11px; display: flex; align-items: center; justify-content: center; }
+
+  /* 编辑器：行号槽 + 文本 + 状态条 */
+  .win1 .tabs { display: flex; gap: 6px; padding: 2px 20px 0; }
+  .win1 .tab { height: 26px; padding: 0 12px; border-radius: 7px 7px 0 0; font-size: 11.5px; font-weight: 600; color: #8C817B; display: inline-flex; align-items: center; }
+  .win1 .tab.on { background: rgba(192,53,43,.09); color: var(--primary-deep); box-shadow: inset 0 -2px 0 var(--primary-deep); }
+  .win1 .code { flex: 1; min-height: 0; display: flex; border-top: 1px dashed rgba(62,52,46,.12); background: #FFFEFC; }
+  .win1 .gutter { width: 42px; flex: none; padding: 10px 0; border-right: 1px dashed rgba(62,52,46,.10); text-align: right; font-family: var(--mono); font-size: 11.5px; line-height: 20px; color: #C0B4AD; }
+  .win1 .gutter span { display: block; padding-right: 8px; }
+  .win1 .gutter .bad { color: #C0352B; font-weight: 700; background: rgba(192,53,43,.08); }
+  .win1 .codearea { flex: 1; padding: 10px 14px; font-family: var(--mono); font-size: 12px; line-height: 20px; color: #3A3230; white-space: pre; overflow: hidden; }
+  .win1 .status { flex: none; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 20px; border-top: 1px dashed rgba(62,52,46,.10); font-size: 11px; color: var(--muted); }
+  .win1 .status .dot { width: 6px; height: 6px; border-radius: 3px; background: #C0352B; }
+  .win1 .status .err { color: #8C3128; font-weight: 600; }
+  .win1 .status .ok { color: #2F6E4F; font-weight: 600; }
+
+  /* ── 表格与注记 ─────────────────────────────────────── */
+  .tbl { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 11.5px; }
+  .tbl th, .tbl td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .tbl th { font-size: 10.5px; letter-spacing: .4px; color: var(--muted); font-weight: 700; background: rgba(62,52,46,.03); }
+  .tbl td b { font-weight: 600; }
+  .note { margin-top: 14px; padding: 12px 14px; border-radius: 9px; background: rgba(62,52,46,.035); border: 1px dashed rgba(62,52,46,.14); font-size: 11.5px; line-height: 1.8; color: #5D5350; }
+  .note b { color: var(--ink); font-weight: 600; }
+  .grid2 { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
+</style>
+</head>
+<body>
+
+<div class="top">
+  <h1>预览与编辑 · 独立浮窗 / 信息区 / JSON 视图</h1>
+  <p class="lede">
+    预览与编辑从绳窗内的居中纸片搬成独立浮窗：默认屏幕正中，也可跟随鼠标；顶部 28 px 按住即拖，四边四角 6 px 拖边缩放；
+    预览右侧补 <b>粘贴次数</b>、<b>最近复制</b>、<b>字符统计</b>；文本是 JSON 时给格式化着色视图与
+    <b>压缩复制</b>／<b>格式化复制</b>，编辑侧给「文本 / JSON」两个标签。方案见 <code>docs/design/preview-editor-window.md</code>。
+  </p>
+</div>
+
+<main>
+
+  <!-- ① 位置：居中 / 跟随鼠标 -->
+  <section class="block">
+    <h2><span class="idx">1</span>位置与形态<span class="badge-new">新</span></h2>
+    <p class="hint">
+      默认<b>屏幕工作区正中</b>；设置里可切到<b>跟随鼠标</b>，原点落在光标右下 12 px，越界时反向偏移并钳进边缘 8 px。
+      窗口不参与任务栏，不抢前台，置顶但可被 Esc 收起。图片预览沿用现有按图定尺寸，同样套这套位置规则。
+    </p>
+    <div class="screens artboard">
+      <figure class="screen">
+        <div class="monitor">
+          <div class="wall"></div>
+          <div class="win centered">
+            <div class="bar"><span>拖动带 28px</span></div>
+            <div class="g-top"></div><div class="g-bottom"></div><div class="g-left"></div><div class="g-right"></div>
+            <div class="corner tl"></div><div class="corner br"></div>
+          </div>
+          <div class="taskbar"></div>
+          <div class="dim" style="left: 14px; top: 12px;">工作区</div>
+        </div>
+        <figcaption><b>① 居中（默认）</b>：工作区四边等距，缩放 100% / 150% / 200% 都按逻辑 px 居中。</figcaption>
+      </figure>
+      <figure class="screen">
+        <div class="monitor">
+          <div class="wall"></div>
+          <div class="win cursor">
+            <div class="bar"><span>26px</span></div>
+            <div class="g-top"></div><div class="g-bottom"></div><div class="g-left"></div><div class="g-right"></div>
+            <div class="corner tl"></div><div class="corner br"></div>
+          </div>
+          <div class="mouse" style="left: 204px; top: 164px;"></div>
+          <div class="taskbar"></div>
+          <div class="dim" style="left: 214px; top: 148px;">光标右下 12px</div>
+        </div>
+        <figcaption><b>② 跟随鼠标</b>：以光标所在显示器为准；贴边打开时整窗翻到光标另一侧。</figcaption>
+      </figure>
+    </div>
+    <div class="note">
+      <b>几何记忆</b>：关闭时写一套 <code>floating_view</code>（x / y / w / h / 显示器 id），预览与编辑共用；换显示器或矩形八成越界时回落居中默认尺寸，不记忆越界状态。
+    </div>
+  </section>
+
+  <!-- ② 预览窗：文本卡 1:1 -->
+  <section class="block">
+    <h2><span class="idx">2</span>预览窗 · 文本卡（1:1，720×520）</h2>
+    <p class="hint">
+      左侧正文，右侧信息栏 208 px。<b>粘贴次数</b>取 <code>item.paste_count</code>，0 时写「还没复制过」；
+      <b>最近复制</b>取 <code>item.last_pasted_at</code>，60 秒内「刚刚」；<b>字符统计</b>按 Unicode 标量值计数、行数按换行计，千分位分组。
+    </p>
+    <div class="artboard">
+      <div class="win1">
+        <div class="dragband"><span class="lbl">按住任意处拖动</span><span class="clip"><span class="bd"></span><span class="hole"></span></span></div>
+        <div class="body">
+          <div class="main">
+            <div class="meta">
+              <span class="chip">文本</span>
+              <span class="chip cat">工作笔记</span>
+              <span class="chip src">Code.exe</span>
+            </div>
+            <div class="txt"><span class="ln">ClipLine 预览纸片：正文按需取全文，列表里只留 160 字摘要。</span><span class="ln">这一行用来确认 12px 等宽下每行大约放得下 58 个汉字。</span><span class="ln">第三行留白用于观察行距 1.85 的呼吸感是否够。</span><span class="ln">拖动带在顶部 28 px，不与任何按钮重叠。</span></div>
+          </div>
+          <aside class="side">
+            <div>
+              <h3>使用</h3>
+              <div class="kv"><div class="k">粘贴次数</div><div class="v">12<small>次</small></div></div>
+              <div class="kv"><div class="k">最近复制</div><div class="v">3<small>分钟前</small></div></div>
+            </div>
+            <div>
+              <h3>内容</h3>
+              <div class="kv"><div class="k">字符 · 行</div><div class="v">1 842<small>字符 · 37 行</small></div></div>
+            </div>
+            <div style="margin-top:auto; font-size: 10.5px; color: #B3A69F; line-height: 1.7;">Esc 收起<br>拖四边缩放</div>
+          </aside>
+        </div>
+        <div class="foot">
+          <button class="btn pri">复制<span class="k">Enter</span></button>
+          <button class="btn">编辑</button>
+          <button class="btn">收藏</button>
+          <span class="spacer"></span>
+          <button class="btn soft">发送</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ③ 预览窗：JSON 卡 -->
+  <section class="block">
+    <h2><span class="idx">3</span>预览窗 · JSON 卡（1:1，720×520）</h2>
+    <p class="hint">
+      识别条件：文本卡 + 全文 ≤ 1 MiB + 首字符为 <code>{</code> 或 <code>[</code> + <code>serde_json</code> 解析成功且顶层为对象或数组。
+      默认按 2 空格缩进格式化着色，超过 <b>400 行</b>折叠中段；按钮组多出<b>压缩复制</b>与<b>格式化复制</b>。
+    </p>
+    <div class="artboard">
+      <div class="win1">
+        <div class="dragband"><span class="lbl">JSON · 1.6 KiB · 解析通过</span><span class="clip"><span class="bd"></span><span class="hole"></span></span></div>
+        <div class="body">
+          <div class="main">
+            <div class="meta">
+              <span class="chip">文本</span>
+              <span class="chip" style="background:#E4F0E8; color:#2F6E4F;">JSON</span>
+              <span class="chip src">Postman.exe</span>
+            </div>
+            <div class="txt" style="font-size:12px;"><span class="ln"><span class="j-pun">{</span></span><span class="ln">  <span class="j-key">"name"</span><span class="j-pun">:</span> <span class="j-str">"clip-line"</span><span class="j-pun">,</span></span><span class="ln">  <span class="j-key">"version"</span><span class="j-pun">:</span> <span class="j-str">"0.4.0"</span><span class="j-pun">,</span></span><span class="ln">  <span class="j-key">"enabled"</span><span class="j-pun">:</span> <span class="j-bool">true</span><span class="j-pun">,</span></span><span class="ln">  <span class="j-key">"retries"</span><span class="j-pun">:</span> <span class="j-num">3</span><span class="j-pun">,</span></span><span class="ln">  <span class="j-key">"fallback"</span><span class="j-pun">:</span> <span class="j-nul">null</span><span class="j-pun">,</span></span><span class="ln">  <span class="j-key">"peers"</span><span class="j-pun">: [</span></span><span class="ln">    <span class="j-str">"192.168.1.12"</span><span class="j-pun">,</span></span><div class="fold">省略 214 行 · 点击展开</div><span class="ln">  <span class="j-pun">]</span></span><span class="ln"><span class="j-pun">}</span></span></div>
+          </div>
+          <aside class="side">
+            <div>
+              <h3>使用</h3>
+              <div class="kv"><div class="k">粘贴次数</div><div class="v">4<small>次</small></div></div>
+              <div class="kv"><div class="k">最近复制</div><div class="v">刚刚</div></div>
+            </div>
+            <div>
+              <h3>内容</h3>
+              <div class="kv"><div class="k">字符 · 行</div><div class="v">1 610<small>字符 · 240 行</small></div></div>
+              <div class="kv"><div class="k">压缩后</div><div class="v">1 084<small>字符</small></div></div>
+            </div>
+          </aside>
+        </div>
+        <div class="foot">
+          <button class="btn pri">复制<span class="k">Enter</span></button>
+          <button class="btn soft">压缩复制</button>
+          <button class="btn soft">格式化复制</button>
+          <button class="btn">编辑</button>
+          <span class="spacer"></span>
+          <span class="cap">两个额外动作只对 JSON 卡出现</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ④ 编辑窗：JSON 标签 -->
+  <section class="block">
+    <h2><span class="idx">4</span>编辑窗 · JSON 标签（1:1，760×560）</h2>
+    <p class="hint">
+      编辑窗给两个标签：<b>文本</b>（现有稿纸，不改）与 <b>JSON</b>（代码编辑器 + 行号槽 + 状态条）。
+      <code>gpui_component::input::Editor</code> 已在依赖树里，语言名 <code>json</code> 注册表内认 <code>json</code> 与 <code>jsonc</code>。
+      校验 250 ms 防抖，失败给行列号并置灰保存；<b>格式化</b>与<b>压缩</b>只改编辑区文本，保存写回原文、不隐式格式化。
+    </p>
+    <div class="artboard">
+      <div class="win1 editor">
+        <div class="dragband"><span class="lbl">按住任意处拖动</span><span class="clip"><span class="bd"></span><span class="hole"></span></span></div>
+        <div class="tabs"><span class="tab on">JSON</span><span class="tab">文本</span></div>
+        <div class="code">
+          <div class="gutter"><span>1</span><span>2</span><span class="bad">3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span></div>
+          <div class="codearea"><span class="j-pun">{</span>
+  <span class="j-key">"name"</span><span class="j-pun">:</span> <span class="j-str">"clip-line"</span><span class="j-pun">,</span>
+  <span class="j-key">"retries"</span><span class="j-pun">:</span> <span class="j-num">3</span>
+  <span class="j-key">"fallback"</span><span class="j-pun">:</span> <span class="j-nul">null</span><span class="j-pun">,</span>
+  <span class="j-key">"peers"</span><span class="j-pun">: [</span>
+    <span class="j-str">"192.168.1.12"</span>
+  <span class="j-pun">]</span>
+<span class="j-pun">}</span></div>
+        </div>
+        <div class="status"><span class="dot"></span><span class="err">第 3 行第 14 列：缺少逗号</span><span style="margin-left:auto;">UTF-8 · LF · 10 行</span></div>
+        <div class="foot">
+          <button class="btn">格式化</button>
+          <button class="btn">压缩</button>
+          <button class="btn">撤销</button>
+          <span class="spacer"></span>
+          <button class="btn dis">保存（先修正语法）</button>
+        </div>
+      </div>
+    </div>
+    <div class="note">
+      <b>校验通过时</b>状态条换成绿点与「解析通过 · 10 行」，保存按钮恢复主色，快捷键 <code>Ctrl+S</code> 可用。
+      切到<b>文本</b>标签可无视校验照常保存，避免语法错误把卡片锁死。
+    </div>
+  </section>
+
+  <!-- ⑤ 数值 -->
+  <section class="block">
+    <h2><span class="idx">5</span>数值与手感</h2>
+    <table class="tbl">
+      <thead><tr><th>项</th><th>取值</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>预览默认尺寸</td><td><b>720 × 520</b></td><td>图片预览仍按图尺寸，最小 372 × 260</td></tr>
+        <tr><td>编辑默认尺寸</td><td><b>760 × 560</b></td><td>横格纸横格仍等于 Textarea 实测行高</td></tr>
+        <tr><td>尺寸边界</td><td>最小 <b>420 × 280</b>，最大工作区 <b>90%</b></td><td>拖边过程只改外框，松手才重排文字</td></tr>
+        <tr><td>拖动带</td><td>顶部 <b>28 px</b></td><td>发 <code>WM_NCLBUTTONDOWN(HTCAPTION)</code>，走系统移动循环</td></tr>
+        <tr><td>缩放带</td><td>四边四角 <b>6 px</b></td><td>复用设置窗手柄逻辑，拖边采样光标</td></tr>
+        <tr><td>信息栏</td><td>宽 <b>208 px</b>，窄窗折到底部单行</td><td>粘贴次数 / 最近复制 / 字符统计</td></tr>
+        <tr><td>JSON 折叠阈值</td><td><b>400 行</b></td><td>折叠中段，条高 24 px</td></tr>
+        <tr><td>JSON 识别上限</td><td><b>1 MiB</b></td><td>超限不解析，按普通文本预览</td></tr>
+        <tr><td>按钮高度</td><td><b>28 px</b>，圆角 7</td><td>与设置页操作札同一档</td></tr>
+        <tr><td>JSON 配色</td><td>键 <code>#8C4A2F</code> · 字符串 <code>#2F6E4F</code> · 数字 <code>#A2521F</code> · 布尔与 null <code>#6B4A9C</code> · 标点 <code>#9A8D86</code></td><td>纸底暖色，深色主题按同一亮度档反相</td></tr>
+      </tbody>
+    </table>
+    <div class="note">
+      <b>组件成本（待拍板）</b>：编辑器用现成 <code>Editor</code>，不引依赖也能跑（高亮退成纯文本）。
+      开 <code>syntect</code> 只差 <code>two-face</code> 一个包，体积约 +3 MB；
+      <code>tree-sitter</code> 路线本地无缓存、要编 C 代码，本稿不采用。
+    </div>
+  </section>
+
+</main>
+</body>
+</html>

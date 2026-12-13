@@ -217,6 +217,15 @@ impl Db {
             .unwrap_or(0) as usize
     }
 
+    /// 读取存活卡片主记录的更新时间，复制统计不改此列。
+    pub fn item_updated_at(&self, id: u64) -> Result<i64> {
+        self.conn.query_row(
+            "SELECT updated_at FROM item WHERE id = ?1 AND deleted_at IS NULL",
+            [id as i64],
+            |row| row.get(0),
+        )
+    }
+
     pub fn item_ts(&self, id: u64) -> Result<i64> {
         self.conn
             .query_row("SELECT ts FROM item WHERE id = ?1", [id as i64], |row| {

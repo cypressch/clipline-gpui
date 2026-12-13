@@ -48,6 +48,26 @@ pub struct Palette {
     pub panel: Rgba,
 }
 
+/// JSON 预览固定使用浅色纸底，布尔和 null 共用字色。
+pub struct JsonPalette {
+    pub key: Rgba,
+    pub string: Rgba,
+    pub number: Rgba,
+    pub literal: Rgba,
+    pub punctuation: Rgba,
+}
+
+pub fn json_palette() -> JsonPalette {
+    use gpui_kit::rgb;
+    JsonPalette {
+        key: rgb(0x8C4A2F),
+        string: rgb(0x2F6E4F),
+        number: rgb(0xA2521F),
+        literal: rgb(0x6B4A9C),
+        punctuation: rgb(0x9A8D86),
+    }
+}
+
 /// 主题标识；顺序即设置页里的展示顺序。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ThemeId {
