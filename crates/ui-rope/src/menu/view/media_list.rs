@@ -1,4 +1,4 @@
-//! 二级菜单里的手动媒体列表：只读进度，终态多一颗 ✕ 撤走这条记录。
+//! 二级菜单里的手动媒体进度与控制。
 
 use super::{SUB_ROW_H, sync_pill, with_progress};
 use crate::*;
@@ -7,7 +7,7 @@ use ui_kit::i18n::{Lang, t};
 
 /// 终态才给 ✕：传输中（含暂停、重连、发布）关不掉。
 fn closable(phase: &str) -> bool {
-    matches!(phase, "complete" | "failed")
+    phase == "complete"
 }
 
 fn phase_color(entry: &ManualMedia) -> Rgba {
@@ -60,6 +60,22 @@ fn close_button(entry: &ManualMedia, cx: &mut Context<LineView>) -> impl IntoEle
         .child("✕")
 }
 
+fn action_button(entry: &ManualMedia, label: &'static str, control: ::sync::sync_lan_service::MediaControl,
+    cx: &mut Context<LineView>) -> impl IntoElement {
+    let entry = entry.clone();
+    div().id(ElementId::Name(format!("media-action-{}-{}-{}-{control:?}",
+        entry.device_row, entry.direction, entry.offer_id).into()))
+        .px(px(4.)).rounded(rs(4.)).text_size(fs(10.)).cursor_pointer()
+        .hover(|style| style.bg(rgb(0xEFE6DB)))
+        .active(|style| style.bg(rgb(0xECD9CE)))
+        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| {
+            this.swallow_blank = true;
+            ::sync::sync_lan_service::control_media(entry.device_row, entry.direction,
+                entry.peer_uid.clone(), entry.offer_id.clone(), control);
+        }))
+        .child(label)
+}
+
 /// 标题 + 最多 8 行进度；活跃与待处理在前（快照已排好）。
 pub(super) fn build(
     media: &[ManualMedia],
@@ -97,10 +113,22 @@ pub(super) fn build(
             .child(div().w(px(12.)).text_color(color).child(arrow))
             .child(div().flex_1().min_w_0().truncate().child(entry.title.clone()))
             .child(sync_pill(t(lang, phase_key(entry)), color));
+        use ::sync::sync_lan_service::MediaControl;
         if closable(entry.phase) {
             row = row.child(close_button(entry, cx));
+        } else {
+            let action = match entry.phase {
+                "running" => Some(("rope.media.pause", MediaControl::Pause)),
+                "paused" => Some(("rope.media.resume", MediaControl::Continue)),
+                "interrupted" | "failed" => Some(("rope.media.retry", MediaControl::Continue)),
+                _ => None,
+            };
+            if let Some((key, control)) = action {
+                row = row.child(action_button(entry, t(lang, key), control, cx));
+            }
+            row = row.child(action_button(entry, t(lang, "rope.media.cancel"), MediaControl::Cancel, cx));
         }
-        if entry.phase == "failed"
+        if matches!(entry.phase, "failed" | "paused" | "interrupted")
             && let Some(code) = entry.error_code.as_deref().filter(|code| !code.is_empty())
         {
             // 小字跨过状态徽标下方，给错误原因留出一整行的宽度。
@@ -112,8 +140,7 @@ pub(super) fn build(
         }
         rows.push(with_progress(
             row,
-            matches!(entry.phase, "running" | "verifying" | "publishing")
-                .then_some((entry.done_bytes, entry.total_bytes)),
+            (entry.done_bytes > 0 || entry.phase == "running").then_some((entry.done_bytes, entry.total_bytes)),
             color,
         ).into_any_element());
     }

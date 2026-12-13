@@ -151,7 +151,10 @@ impl LineView {
         self.sync_queue_revision = None;
         self.sync_receipts.clear();
         self.sync_sent_since = None;
-        self.sync_menu_dav_registered = ::sync::sync_worker::registered_for_push();
+        self.sync_menu_dav_pending = self.menu.and_then(|menu| {
+            ::sync::sync_worker::pending_cards(&self.send_ids(menu.id))
+        });
+        self.sync_menu_dav_checked = Some(Instant::now());
         let (choices, _) = self.sync_choice_rows(cx);
         if let Some(menu) = self.menu.as_mut() {
             menu.sync_choice = choices.first().copied();
@@ -179,10 +182,23 @@ impl LineView {
         let lan = snapshot.manual_lan.as_ref().filter(|manual| manual.ids == ids)
             .and_then(|manual| self.sync_targets.iter().position(|peer| peer.uid == manual.uid)
                 .map(|index| (index, manual.bytes)));
-        let dav = snapshot.manual_dav
-            .filter(|(id, _)| *id == menu.id)
-            .map(|(_, state)| state);
-        let dav_chunks = if self.sync_menu_dav_registered && dav == Some(ManualDav::Sending) {
+        if self.sync_menu_dav_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+            self.sync_menu_dav_checked = Some(Instant::now());
+            let pending = ::sync::sync_worker::pending_cards(&ids);
+            if update_if_changed(&mut self.sync_menu_dav_pending, pending) {
+                let (choices, _) = self.sync_choice_rows(cx);
+                if let Some(menu) = self.menu.as_mut()
+                    && menu.sync_choice.is_some_and(|choice| !choices.contains(&choice))
+                {
+                    menu.sync_choice = choices.first().copied();
+                }
+                crate::heartbeat_notify(cx);
+            }
+        }
+        let dav = snapshot.manual_dav.as_ref()
+            .filter(|(batch, _)| batch.iter().any(|id| ids.contains(id)))
+            .map(|(_, state)| *state);
+        let dav_chunks = if self.sync_menu_dav_pending.is_some() && dav == Some(ManualDav::Sending) {
             snapshot.active_for(Transport::Dav).and_then(|progress| progress.chunks)
         } else {
             None
@@ -256,9 +272,8 @@ impl LineView {
 
     /// 云端手动发送：文件与目录卡属二期，这里再挡一层，展示藏了也进不了队列。
     fn queue_cloud(&mut self, id: u64, index: usize, cx: &mut Context<Self>) {
-        if !self.cloud_row_shown(id) || !self.sync_menu_dav_registered { return; }
-        if !app_state::read(cx).settings.sync.webdav_available { return; }
-        if let Some(receipt) = ::sync::sync_worker::queue_card(id) {
+        if !self.cloud_row_shown(id) || !self.cloud_enabled(cx) { return; }
+        if let Some(receipt) = ::sync::sync_worker::queue_cards(&self.send_ids(id)) {
             self.sync_receipts.insert(index, receipt);
             self.refresh_sync_menu(cx);
         }
@@ -624,7 +639,8 @@ impl LineView {
             let lan_available = Self::lan_menu_available(cx);
             let (_, tail) = sync_choices(peers, lan_available, cloud_row);
             let activity = self.sync_menu_activity.as_ref();
-            let registered = self.sync_menu_dav_registered;
+            let registered = self.sync_menu_dav_pending.is_some();
+            let cloud_enabled = self.cloud_enabled(cx);
             let dav_status = activity.and_then(|state| state.dav);
             let dav_progress = activity.and_then(|state| state.dav_chunks);
             let lan = activity.and_then(|state| state.lan);
@@ -757,7 +773,8 @@ impl LineView {
             let media_rows = media_list::build(media, lang, cx);
             // 每一行都能点：灰行不出死点，点了走设置对应的标签（见稿 §5）。
             let row = |index, icon: Div, name: String, detail: Div| {
-                let focused = index == choice && menu.sync_keyboard;
+                let enabled = tail.cloud != Some(index) || cloud_enabled;
+                let focused = enabled && index == choice && menu.sync_keyboard;
                 div()
                     .id(("sync-target", index))
                     .relative()
@@ -769,13 +786,14 @@ impl LineView {
                     .gap(px(6.))
                     .border_2()
                     .border_color(with_alpha(palette.accent, if focused { 140 } else { 0 }))
-                    .when(!focused, |el| {
-                        el.hover(|style| style.bg(with_alpha(palette.accent, 22)))
+                    .when(enabled, |el| {
+                        el.when(!focused, |el| el.hover(|style| style.bg(with_alpha(palette.accent, 22))))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.run_sync_choice(id, index, cx);
+                            }))
                     })
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.run_sync_choice(id, index, cx);
-                    }))
+                    .when(!enabled, |el| el.opacity(0.65))
                     .child(icon)
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .child(detail.flex_shrink_0())
@@ -879,13 +897,18 @@ impl LineView {
             // 云端那一块只在允许的卡片上画：文件与目录卡连标题都不出现。
             if let Some(cloud) = tail.cloud {
                 let (label, color) = match dav_status.filter(|_| registered) {
+                    _ if !cloud_enabled && registered && app_state::read(cx).settings.sync.webdav_available => {
+                        (t(lang, "rope.menu.sync.cloud_nothing_pending"), rgb(0x766D68))
+                    }
+                    _ if !cloud_enabled && registered => (t(lang, "rope.menu.sync.cloud_unavailable"), rgb(0x766D68)),
                     Some(ManualDav::Queued) => (ui_kit::i18n::t(lang, "rope.menu.cloud_queued"), rgb(0xA06918)),
                     Some(ManualDav::Sending) => (ui_kit::i18n::t(lang, "rope.menu.sending"), rgb(0xA06918)),
-                    Some(ManualDav::Uploaded) => (ui_kit::i18n::t(lang, "rope.menu.uploaded"), rgb(0x4A7C59)),
+                    Some(ManualDav::Uploaded) | None if registered => (t(lang, "rope.menu.send"), rgb(0x4A7C59)),
+                    Some(ManualDav::Uploaded) => (t(lang, "rope.menu.uploaded"), rgb(0x4A7C59)),
+
                     Some(ManualDav::Failed) => {
                         (ui_kit::i18n::t(lang, "rope.menu.unconfirmed_retry"), rgb(0xAA4747))
                     }
-                    None if registered => (ui_kit::i18n::t(lang, "rope.menu.send"), rgb(0x4A7C59)),
                     None => (t(lang, "settings.sync.not_registered"), rgb(0x766D68)),
                 };
                 let label = if sent(cloud) { t(lang, "rope.menu.sync.uploaded") } else { label };

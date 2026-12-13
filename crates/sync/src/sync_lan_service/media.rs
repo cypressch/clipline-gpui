@@ -1,5 +1,7 @@
 mod disk;
 mod frame;
+mod parked;
+pub use parked::{restore_media, control_media};
 #[cfg(test)]
 mod tests;
 
@@ -97,11 +99,27 @@ impl Task {
         db_io(work)
     }
 
+    #[cfg(test)]
     fn create(&self, bytes: &[u8]) -> io::Result<()> {
+        self.create_with_paths(bytes, &[])
+    }
+
+    fn create_with_paths(&self, bytes: &[u8], paths: &[PathBuf]) -> io::Result<()> {
         let parts: Vec<_> = self.entries.iter().map(|e| store::Part {
             relative: &e.relative_path, sha256: e.sha256.as_deref(), bytes: e.bytes as i64,
         }).collect();
-        self.db(|db| store::create(db.connection(), &self.key, &self.offer.card, bytes, &parts).map_err(io::Error::other))
+        let mut sources = Vec::new();
+        for path in paths {
+            let name = path.file_name().and_then(|name| name.to_str()).ok_or_else(invalid)?;
+            let index = if image_mode(&self.entries) { Some(0) } else {
+                self.entries.iter().position(|entry| entry.relative_path == name)
+            };
+            if let Some(index) = index {
+                sources.push((index, path.to_str().ok_or_else(invalid)?.to_owned()));
+            }
+        }
+        self.db(|db| store::create_with_sources(db.connection(), &self.key, &self.offer.card, bytes, &parts, &sources)
+            .map_err(io::Error::other))
     }
 
     fn state(&self) -> io::Result<Option<String>> {
@@ -139,7 +157,9 @@ impl Task {
                 if matches!(state.as_str(), "accepted" | "running" | "interrupted") || (state == "waiting" && self.key.direction == "send") {
                     self.move_to(&state, "paused")?;
                 }
-                self.report("paused", self.water()?.iter().sum(), None);
+                if self.state()?.as_deref() == Some("paused") {
+                    self.report("paused", self.water()?.iter().sum(), None);
+                }
             }
             Action::Poll => return Err(invalid()),
         }
@@ -198,10 +218,12 @@ impl Task {
 pub(super) fn receive(wire: &mut TcpStream) -> io::Result<()> {
     let (mut ch, peer, device) = authenticate(wire, Role::Server, None)?;
     let (offer, provided) = match ch.recv()? {
+        Frame::Request(offer, request) => return parked::handle_request(&mut ch, peer, device, offer, request),
         Frame::Offer(offer, bytes) => (offer, Some(bytes)),
         Frame::Resume(offer) => (offer, None),
         _ => return Err(invalid()),
     };
+    let _active = parked::claim(device, "receive", &offer.id)?;
     let mut task = Task::new(peer, device, "receive", offer, Vec::new())?;
     let stored = task.db(|db| store::manifest(db.connection(), &task.key).map_err(io::Error::other))?;
     let (bytes, new) = match (stored, provided) {
@@ -214,14 +236,10 @@ pub(super) fn receive(wire: &mut TcpStream) -> io::Result<()> {
     if digest(&bytes) != task.offer.digest || task.entries.is_empty()
         || manual_media::validate_manifest(&task.entries, bytes.len())? != task.offer.total { return Err(invalid()); }
     if new {
-        if let Err(error) = task.create(&bytes) {
+        if let Err(error) = task.create_with_paths(&bytes, &[]) {
             eprintln!("manual media receive offer={} stage=create: {:?}: {error}", task.offer.id, error.kind());
             return Err(error);
         }
-    } else if task.state()?.as_deref() == Some("failed")
-        && task.db(|db| store::destination(db.connection(), &task.key).map_err(io::Error::other))?.is_none() {
-        // 自动重连没有接收目录可续用，保留第一次失败的原因。
-        return ch.send(Frame::Decision(Decision::Declined));
     }
     receive_task(&mut ch, &task, hooks::choose_media_folder, &data_dir())
 }
@@ -267,6 +285,11 @@ fn receive_transfer(
 ) -> io::Result<()> {
     let mut state = task.state()?.ok_or_else(invalid)?;
     if state == "complete" { return ch.send(Frame::Result(true)); }
+    if state == "failed" && task.db(|db| store::destination(db.connection(), &task.key)
+        .map_err(io::Error::other))?.is_none() {
+        task.move_to("failed", "waiting")?;
+        state = "waiting".into();
+    }
     if state == "waiting" {
         task.report("waiting", 0, None);
         if image_mode(&task.entries) {
@@ -496,11 +519,12 @@ fn send(peer: &str, offer_id: &str, card_uid: &str, paths: &[PathBuf], image: Op
     let offer = Offer { id: offer_id.into(), digest: digest(&bytes), card: card_uid.into(), total: manifest.total_bytes };
     let (device, _, _, addr, _) = db_io(|db| db.lan_trust(peer).map_err(io::Error::other))?;
     let addr = address(&addr, 0).ok_or_else(invalid)?;
+    let _active = parked::claim(device, "send", offer_id)?;
     let task = Task::new(peer.into(), device, "send", offer, manifest.entries)?;
     let resume = if let Some(state) = task.state()? {
         if state == "complete" { return Ok(()); }
         !matches!(state.as_str(), "waiting" | "paused") || task.water()?.iter().any(|&n| n > 0)
-    } else { task.create(&bytes)?; false };
+    } else { task.create_with_paths(&bytes, paths)?; false };
     let result = send_task_loop(addr, &task, paths, &bytes, resume, control);
     forget_requests(peer, offer_id);
     result
@@ -545,6 +569,7 @@ fn send_task_loop(
             task.finish_error(&error);
             return Err(error);
         }
+        if task.state()?.as_deref() == Some("paused") { return Ok(()); }
         if transferred { task.error(&error, true); }
         resume = task.state()?.as_deref().is_some_and(|s| !matches!(s, "waiting" | "paused"));
         std::thread::sleep(Duration::from_secs(1 << attempt));
@@ -627,7 +652,10 @@ fn send_task(ch: &mut Channel<'_>, task: &Task, paths: &[PathBuf], control: &imp
                 task.accepted.set(true);
                 break water;
             }
-            Frame::Decision(Decision::Declined) => { task.stopped(Action::Cancel)?; return Err(declined()); }
+            Frame::Decision(Decision::Declined) => {
+                if !task.accepted.get() { task.stopped(Action::Cancel)?; }
+                return Err(declined());
+            }
             Frame::Result(true) => return sender_complete(task),
             _ => return Err(invalid()),
         }

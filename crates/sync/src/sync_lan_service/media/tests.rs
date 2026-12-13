@@ -7,6 +7,8 @@ thread_local! {
     pub(super) static ENDPOINT: std::cell::RefCell<Option<(PathBuf, Db)>> = const { std::cell::RefCell::new(None) };
 }
 
+static AUTHENTICATED_SEND_TEST: Mutex<()> = Mutex::new(());
+
 fn sockets() -> (TcpStream, TcpStream) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -183,6 +185,110 @@ fn pause_retry_preserves_water_and_completes_without_staging() {
 }
 
 #[test]
+fn reopened_paused_transfer_continues_from_either_endpoint() {
+    use crate::sync_secret::{self, Slot};
+    let _serial = AUTHENTICATED_SEND_TEST.lock().unwrap();
+    for from_receiver in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let a = root.path().join("a");
+        let b = root.path().join("b");
+        let dest = b.join("received");
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        let identity = |root: &std::path::Path| {
+            sync_secret::save(root, Slot::LanPassphrase, b"isolated resume fixture").unwrap();
+            let key = sync_lan::load_identity(root).unwrap();
+            let public = x25519_dalek::PublicKey::from(&key).to_bytes();
+            (hex(&sync_lan::device_id(&public)), hex(&public))
+        };
+        let (a_uid, a_key) = identity(&a);
+        let (b_uid, b_key) = identity(&b);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let source = a.join("video.bin");
+        let size = if std::env::var_os("CLIPLINE_TEST_LARGE_MEDIA").is_some() {
+            400 * BLOCK
+        } else {
+            BLOCK + 19
+        };
+        let mut file = std::fs::File::create(&source).unwrap();
+        let block = vec![73; BLOCK];
+        for offset in (0..size).step_by(BLOCK) {
+            file.write_all(&block[..(size - offset).min(BLOCK)]).unwrap();
+        }
+        drop(file);
+        let paths = std::slice::from_ref(&source);
+        let (manifest, bytes) = prepare_manifest(paths, None).unwrap();
+        let offer = Offer { id: format!("restart-{from_receiver}"), card: "source-card".into(),
+            digest: digest(&bytes), total: size as u64 };
+        {
+            let mut a_db = crate::open_sync_test_db(&a.join("db")).unwrap();
+            let mut b_db = crate::open_sync_test_db(&b.join("db")).unwrap();
+            a_db.register_lan_peer(&b_uid, "B", &addr, &b_key, "stream-b").unwrap();
+            b_db.register_lan_peer(&a_uid, "A", &addr, &a_key, "stream-a").unwrap();
+            let mut sender = Task::new(b_uid.clone(), a_db.lan_trust(&b_uid).unwrap().0,
+                "send", offer.clone(), manifest.entries).unwrap();
+            let mut receiver = Task::new(a_uid.clone(), b_db.lan_trust(&a_uid).unwrap().0,
+                "receive", offer.clone(), serde_json::from_slice(&bytes).unwrap()).unwrap();
+            sender.isolated = Some(a_db);
+            receiver.isolated = Some(b_db);
+            sender.create_with_paths(&bytes, paths).unwrap();
+            receiver.create(&bytes).unwrap();
+            receiver.db(|db| disk::accept(db.connection(), &receiver.key, &dest)).unwrap();
+            let (mut client, mut server) = sockets();
+            std::thread::scope(|scope| {
+                let receiver = scope.spawn(move || receive_task(&mut channel(&mut server, Role::Server),
+                    &receiver, |_| panic!(), std::path::Path::new(".")).unwrap());
+                let polls = std::cell::Cell::new(0);
+                send_task(&mut channel(&mut client, Role::Client), &sender, paths, &|| {
+                    polls.set(polls.get() + 1);
+                    if polls.get() == 2 { MediaControl::Pause } else { MediaControl::Continue }
+                }).unwrap();
+                receiver.join().unwrap();
+            });
+        }
+        for (path, direction) in [(&a, "send"), (&b, "receive")] {
+            ENDPOINT.set(Some((path.to_owned(), Db::open_at(&path.join("db")).unwrap())));
+            let row = db_io(|db| Ok(store::parked(db.connection()).unwrap().remove(0))).unwrap();
+            crate::sync_activity::forget_media(row.key.device_row, &offer.id, direction);
+            restore_media();
+            let restored = crate::sync_activity::snapshot().manual_media.into_iter()
+                .find(|entry| entry.offer_id == offer.id && entry.direction == direction).unwrap();
+            assert_eq!((restored.phase, restored.done_bytes, restored.total_bytes), ("paused", BLOCK as u64, offer.total));
+            ENDPOINT.take();
+        }
+        let (client_root, server_root) = if from_receiver { (&b, &a) } else { (&a, &b) };
+        std::thread::scope(|scope| {
+            let server = scope.spawn(move || {
+                ENDPOINT.set(Some((server_root.to_owned(), Db::open_at(&server_root.join("db")).unwrap())));
+                let (mut wire, _) = listener.accept().unwrap();
+                prepare(&wire).unwrap();
+                let mut tag = [0; 4];
+                wire.read_exact(&mut tag).unwrap();
+                assert_eq!(&tag, b"CLM1");
+                receive(&mut wire).unwrap();
+            });
+            ENDPOINT.set(Some((client_root.to_owned(), Db::open_at(&client_root.join("db")).unwrap())));
+            let row = db_io(|db| Ok(store::parked(db.connection()).unwrap().remove(0))).unwrap();
+            parked::run(&row, MediaControl::Continue).unwrap();
+            ENDPOINT.take();
+            server.join().unwrap();
+        });
+        let mut published = std::fs::File::open(dest.join("video.bin")).unwrap();
+        let mut hash = Sha256::new();
+        assert_eq!(io::copy(&mut published, &mut hash).unwrap(), offer.total);
+        let entries: Vec<Entry> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(entries[0].sha256.as_deref(), Some(format!("{:x}", hash.finalize()).as_str()));
+        for path in [&a, &b] {
+            let db = Db::open_at(&path.join("db")).unwrap();
+            assert!(store::parked(db.connection()).unwrap().is_empty());
+            let state: String = db.connection().query_row("SELECT state FROM manual_media_task", [], |r| r.get(0)).unwrap();
+            assert_eq!(state, "complete");
+        }
+    }
+}
+
+#[test]
 fn cancellation_from_either_side_removes_rows_and_staging() {
     for receiver_cancels in [false, true] {
         let root = tempfile::tempdir().unwrap();
@@ -247,6 +353,7 @@ fn webp_bytes() -> Vec<u8> {
 #[test]
 fn image_send_and_receive_through_authenticated_tcp_entries() {
     use crate::sync_secret::{self, Slot};
+    let _serial = AUTHENTICATED_SEND_TEST.lock().unwrap();
     let sender_root = tempfile::tempdir().unwrap();
     let receiver_root = tempfile::tempdir().unwrap();
     let a = sender_root.path();

@@ -139,7 +139,8 @@ pub struct LineView {
     media_index: render::card_transfer::MediaIndex,
     sync_receipts: HashMap<usize, ::sync::sync_activity::SendReceipt>,
     sync_sent_since: Option<Instant>,
-    sync_menu_dav_registered: bool,
+    sync_menu_dav_pending: Option<Vec<u64>>,
+    sync_menu_dav_checked: Option<Instant>,
     /// 整理后的撤销提示：整理前快照 + 起始时刻 + 删除条数（几秒后自动消失）。
     undo_toast: Option<(Vec<clip_core::model::ClipItem>, Instant, usize)>,
     /// 按日期时选中的那一段（四段互斥单选，默认今日）。互斥由结构保证，不是靠遍历清空集合。
@@ -594,7 +595,8 @@ impl LineView {
             media_index: Default::default(),
             sync_receipts: HashMap::new(),
             sync_sent_since: None,
-            sync_menu_dav_registered: false,
+            sync_menu_dav_pending: None,
+            sync_menu_dav_checked: None,
             undo_toast: None,
             selected_date: Range::Today,
             date_switch_at: None,

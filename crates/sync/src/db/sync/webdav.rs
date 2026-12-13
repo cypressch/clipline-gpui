@@ -1,10 +1,6 @@
 use super::*;
 
 /// 每个云端目录和内容密钥各自保存进度，不沿用另一个目录的水位。
-pub(super) fn dav_card_seq(db: &Db, id: u64) -> Result<i64> {
-    records::item_head_sequence(db.connection(), id as i64)
-}
-
 pub(super) fn dav_sync_state(db: &Db, root: &str) -> Result<(i64, i64, String, String)> {
     records::dav_sync_state(db.connection(), root)
 }

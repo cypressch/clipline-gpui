@@ -68,6 +68,7 @@ fn save_sync_settings(settings: &Settings) -> Result<(), String> {
 }
 
 pub fn start_sync_workers(settings: &Settings) {
+    sync_lan_service::restore_media();
     sync_lan_service::wake(
         settings.sync.lan_enabled,
         settings.sync.lan_port,

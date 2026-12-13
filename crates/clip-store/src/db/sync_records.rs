@@ -577,29 +577,58 @@ pub fn has_item_history(conn: &Connection, uid: &str) -> Result<bool> {
     )
 }
 
-pub fn item_head_sequence(conn: &Connection, id: i64) -> Result<i64> {
+pub fn dav_card_sequence(conn: &Connection, id: u64) -> Result<Option<i64>> {
     conn.query_row(
         &format!(
-            "SELECT ch.seq FROM item i JOIN sync_change ch ON ch.entity = 'item'
-           AND {} WHERE i.id = ?1 AND i.deleted_at IS NULL ORDER BY ch.seq DESC LIMIT 1",
-            head_filter("item", "i.uid")
+            "SELECT CASE WHEN i.kind = 3 THEN MAX(card.seq, pic.seq) ELSE card.seq END
+             FROM item i
+             JOIN sync_change card ON card.seq = (SELECT ch.seq FROM sync_change ch
+                 WHERE entity = 'item' AND {} ORDER BY ch.seq DESC LIMIT 1)
+             LEFT JOIN sync_change pic ON i.kind = 3 AND pic.seq = (SELECT ch.seq FROM sync_change ch
+                 WHERE entity = 'image' AND {} ORDER BY ch.seq DESC LIMIT 1)
+             WHERE i.id = ?1 AND i.deleted_at IS NULL AND i.kind BETWEEN 0 AND 3
+                 AND card.op = 'put' AND (i.kind <> 3 OR pic.op = 'put')",
+            head_filter("item", "i.uid"), head_filter("image", "i.uid")
         ),
-        [id],
+        [id as i64],
         |row| row.get(0),
+    ).optional()
+}
+
+pub fn dav_card_sendable(conn: &Connection, id: u64) -> Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM item i WHERE i.id = ?1 AND i.deleted_at IS NULL
+            AND (i.kind BETWEEN 0 AND 2 OR (i.kind = 3 AND EXISTS(
+                SELECT 1 FROM item_image img
+                JOIN asset a ON a.uid = img.image_uid AND a.kind = 1 AND a.deleted_at IS NULL
+                WHERE img.item_uid = i.uid AND img.deleted_at IS NULL
+                  AND (img.thumb_uid IS NULL OR EXISTS(SELECT 1 FROM asset thumb
+                    WHERE thumb.uid = img.thumb_uid AND thumb.kind = 2 AND thumb.deleted_at IS NULL))
+            ))))",
+        [id as i64], |row| row.get(0),
     )
 }
 
-pub fn initial_snapshots_sql() -> String {
+pub fn snapshots_sql(manual: bool) -> String {
     let seed_card = |uid: &str| {
         format!(
             "({ATTACHMENTS_ON} AND NOT EXISTS(
         SELECT 1 FROM meta WHERE key = 'sync_private_attachment:' || {uid}))"
         )
     };
-    ENTITIES.iter().map(|(table, entity, uid, _, columns)| {
+    ENTITIES.iter().filter_map(|(table, entity, uid, _, columns)| {
         let payload = if *entity == "item" {
-            item_snapshot(columns, "src", &format!("CASE WHEN {SEED_NOTES} THEN
-                (SELECT uid FROM category WHERE id = src.category_id AND deleted_at IS NULL) END"),
+            let category = if manual {
+                let head = head_filter("category", "c.uid");
+                format!("CASE WHEN {SEED_NOTES} THEN (SELECT c.uid FROM category c
+                    WHERE c.id = src.category_id AND c.deleted_at IS NULL AND 'put' = (
+                        SELECT ch.op FROM sync_change ch WHERE ch.entity = 'category' AND {head}
+                        ORDER BY ch.seq DESC LIMIT 1)) END")
+            } else {
+                format!("CASE WHEN {SEED_NOTES} THEN
+                    (SELECT uid FROM category WHERE id = src.category_id AND deleted_at IS NULL) END")
+            };
+            item_snapshot(columns, "src", &category,
                 &format!("CASE WHEN {SEED_PINS} THEN src.pinned ELSE 0 END"))
         } else { snapshot(columns, "src") };
         let scope_filter = match *entity {
@@ -608,16 +637,29 @@ pub fn initial_snapshots_sql() -> String {
             _ => String::new(),
         };
         let visible = seed_card("card.uid");
-        let filter = match *entity {
-            "item" => format!("AND src.kind <> 4 AND (src.kind <> 3 OR {})", seed_card("src.uid")),
-            "asset" => format!("AND src.kind <> 0 AND EXISTS(SELECT 1 FROM item_image AS img
-                JOIN item AS card ON card.uid = img.item_uid WHERE card.deleted_at IS NULL
-                AND img.deleted_at IS NULL AND src.uid IN (img.image_uid, img.thumb_uid) AND {visible})"),
-            "image" | "note" | "top" => format!("AND NOT EXISTS(SELECT 1 FROM item AS card
-                WHERE card.uid = src.item_uid AND (card.kind = 4 OR (card.kind = 3 AND NOT {visible})))"),
-            _ => String::new(),
+        let filter = if manual {
+            let filter = match *entity {
+                "item" => "AND src.id = ?2",
+                "image" => "AND src.item_uid = (SELECT uid FROM item WHERE id = ?2)",
+                "asset" => "AND src.kind IN (1, 2) AND EXISTS(SELECT 1 FROM item_image img
+                    JOIN item card ON card.uid = img.item_uid WHERE card.id = ?2
+                    AND img.deleted_at IS NULL AND src.uid IN (img.image_uid, img.thumb_uid))",
+                _ => return None,
+            };
+            let head = head_filter(entity, &format!("src.{uid}"));
+            format!("{filter} AND NOT EXISTS(SELECT 1 FROM sync_change ch WHERE ch.entity = '{entity}' AND {head})")
+        } else {
+            match *entity {
+                "item" => format!("AND src.kind <> 4 AND (src.kind <> 3 OR {})", seed_card("src.uid")),
+                "asset" => format!("AND src.kind <> 0 AND EXISTS(SELECT 1 FROM item_image AS img
+                    JOIN item AS card ON card.uid = img.item_uid WHERE card.deleted_at IS NULL
+                    AND img.deleted_at IS NULL AND src.uid IN (img.image_uid, img.thumb_uid) AND {visible})"),
+                "image" | "note" | "top" => format!("AND NOT EXISTS(SELECT 1 FROM item AS card
+                    WHERE card.uid = src.item_uid AND (card.kind = 4 OR (card.kind = 3 AND NOT {visible})))"),
+                _ => String::new(),
+            }
         };
-        format!("SELECT '{entity}', src.{uid}, src.rev, {payload} FROM {table} AS src WHERE src.deleted_at IS NULL {filter} {scope_filter}")
+        Some(format!("SELECT '{entity}', src.{uid}, src.rev, {payload} FROM {table} AS src WHERE src.deleted_at IS NULL {filter} {scope_filter}"))
     }).collect::<Vec<_>>().join(" UNION ALL ")
 }
 

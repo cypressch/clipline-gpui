@@ -6,7 +6,7 @@
 
 use super::*;
 use ::sync::sync_activity::{self, ManualMedia};
-use ::sync::sync_lan_service::{MediaControl, request_media_accept, request_media_control};
+use ::sync::sync_lan_service::{MediaControl, control_media, request_media_accept};
 use ui_card::cards::card;
 use ui_card::clip::ClipStyle;
 use ui_card::scale::font as card_font;
@@ -292,6 +292,7 @@ fn control_row(
             .hover(|style| style.bg(rgb(0xF7EDE6)))
             .active(|style| style.bg(rgb(0xECD9CE)))
     };
+    let device = temp.device_row;
     let chip = |key: &'static str, control: MediaControl| {
         let peer = temp.peer_uid.clone();
         let offer = temp.offer_id.clone();
@@ -303,7 +304,7 @@ fn control_row(
                 }),
             )
             .on_click(cx.listener(move |_, _, _, _| {
-                request_media_control(&peer, &offer, control);
+                control_media(device, "receive", peer.clone(), offer.clone(), control);
             }))
             .child(ui_kit::i18n::t(lang, key))
     };
@@ -330,7 +331,10 @@ fn control_row(
         TransferState::Running => {
             row = row.child(chip("rope.media.pause", MediaControl::Pause));
         }
-        TransferState::Paused | TransferState::Reconnecting | TransferState::Failed => {
+        TransferState::Paused => {
+            row = row.child(chip("rope.media.resume", MediaControl::Continue));
+        }
+        TransferState::Reconnecting | TransferState::Failed => {
             row = row.child(chip("rope.media.retry", MediaControl::Continue));
         }
         _ => {}

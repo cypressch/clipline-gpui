@@ -6,7 +6,7 @@ use std::{io, net::TcpStream};
 pub const BLOCK: usize = 1024 * 1024;
 pub const MANIFEST: usize = 3_000_000;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Offer {
     pub id: String,
@@ -32,6 +32,8 @@ pub enum Frame {
     Control(Action, bool),
     Finish,
     Result(bool),
+    /// 已认证接收端请求发送方续传，或一端请求撤销对端的原任务。
+    Request(Offer, Option<bool>),
 }
 
 fn json<T: DeserializeOwned>(bytes: &[u8]) -> io::Result<T> {
@@ -47,7 +49,7 @@ impl Frame {
         let mut out = vec![match self {
             Self::Caps => 1, Self::Offer(..) => 2, Self::Decision(..) => 3,
             Self::Resume(..) => 4, Self::Data(..) => 5, Self::Ack(..) => 6,
-            Self::Control(..) => 7, Self::Finish => 8, Self::Result(..) => 9,
+            Self::Control(..) => 7, Self::Finish => 8, Self::Result(..) => 9, Self::Request(..) => 10,
         }];
         match self {
             Self::Caps => out.extend(b"\x01"),
@@ -68,6 +70,7 @@ impl Frame {
             Self::Control(action, reply) => append(&mut out, &(*action, *reply))?,
             Self::Finish => (),
             Self::Result(ok) => append(&mut out, ok)?,
+            Self::Request(offer, cancel_send) => append(&mut out, &(offer, cancel_send))?,
             _ => return Err(invalid()),
         }
         Ok(out)
@@ -92,6 +95,7 @@ impl Frame {
             7 if body.len() <= 32 => { let (action, reply) = json(body)?; Self::Control(action, reply) }
             8 if body.is_empty() => Self::Finish,
             9 if body.len() <= 5 => Self::Result(json(body)?),
+            10 if body.len() <= 1024 => { let (offer, cancel_send) = json(body)?; Self::Request(offer, cancel_send) },
             _ => return Err(invalid()),
         })
     }

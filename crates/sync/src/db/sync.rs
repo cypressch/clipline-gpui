@@ -102,7 +102,6 @@ pub trait SyncDbExt {
     ) -> Result<()>;
     fn lan_ping_key(&self, uid: &str) -> Result<String>;
     fn remove_lan_peer(&mut self, uid: &str) -> Result<bool>;
-    fn dav_card_seq(&self, id: u64) -> Result<i64>;
     fn dav_sync_state(&self, root: &str) -> Result<(i64, i64, String, String)>;
     fn select_dav_root(
         &mut self,
@@ -156,6 +155,7 @@ pub trait SyncDbExt {
 
 mod conflicts;
 mod journal;
+pub(crate) use journal::prepare_manual_cards;
 mod peers;
 mod scope;
 #[cfg(test)]
@@ -288,10 +288,6 @@ impl SyncDbExt for Db {
 
     fn remove_lan_peer(&mut self, uid: &str) -> Result<bool> {
         peers::remove_lan_peer(self, uid)
-    }
-
-    fn dav_card_seq(&self, id: u64) -> Result<i64> {
-        webdav::dav_card_seq(self, id)
     }
 
     fn dav_sync_state(&self, root: &str) -> Result<(i64, i64, String, String)> {

@@ -35,7 +35,7 @@ struct Worker {
 
 #[derive(Clone, PartialEq, Eq)]
 struct ManualRequest {
-    id: u64,
+    ids: Vec<u64>,
     namespace: String,
     retries: usize,
     ready: Instant,
@@ -46,12 +46,12 @@ fn already_uploaded(through: Option<i64>, after: i64) -> bool {
     through.is_some_and(|seq| seq <= after)
 }
 
-fn enqueue(slot: &mut Option<ManualRequest>, id: u64, namespace: String) -> bool {
+fn enqueue(slot: &mut Option<ManualRequest>, ids: Vec<u64>, namespace: String) -> bool {
     if slot.is_some() {
         return false;
     }
     *slot = Some(ManualRequest {
-        id,
+        ids,
         namespace,
         retries: 0,
         ready: Instant::now(),
@@ -60,26 +60,51 @@ fn enqueue(slot: &mut Option<ManualRequest>, id: u64, namespace: String) -> bool
     true
 }
 
-pub fn registered_for_push() -> bool {
-    load_config(&clip_store::paths::data_dir()).ok().is_some_and(|cfg| {
-        db::with(|db| db.dav_sync_state(&cfg.namespace))
-            .and_then(Result::ok)
-            .is_some_and(|state| state.3 != "pull")
-    })
+/// 返回已登记目录里仍待确认的卡片，文件卡及无效图片不在候选中。
+pub fn pending_cards(ids: &[u64]) -> Option<Vec<u64>> {
+    let cfg = load_config(&clip_store::paths::data_dir()).ok()?;
+    pending_cards_in(&cfg.namespace, ids)
 }
 
-pub fn queue_card(id: u64) -> Option<SendReceipt> {
+fn pending_cards_in(namespace: &str, ids: &[u64]) -> Option<Vec<u64>> {
+    db::with(|db| {
+        let (_, after, _, direction) = db.dav_sync_state(namespace)?;
+        if direction == "pull" {
+            return Ok(None);
+        }
+        pending_for_cursor(db, ids, after).map(Some)
+    })?.ok().flatten()
+}
+
+fn pending_for_cursor(db: &db::Db, ids: &[u64], after: i64) -> rusqlite::Result<Vec<u64>> {
+    use db::sync_records::{dav_card_sendable, dav_card_sequence};
+    let conn = db.connection();
+    let mut pending = Vec::new();
+    for &id in ids {
+        if dav_card_sendable(conn, id)? && !already_uploaded(dav_card_sequence(conn, id)?, after) {
+            pending.push(id);
+        }
+    }
+    Ok(pending)
+}
+
+pub fn queue_cards(ids: &[u64]) -> Option<SendReceipt> {
+    if ids.is_empty() || ids.len() > 100 {
+        return None;
+    }
     let cfg = load_config(&clip_store::paths::data_dir()).ok()?;
+    let ids = pending_cards_in(&cfg.namespace, ids)?;
+    if ids.is_empty() {
+        return None;
+    }
     let mut worker = WORKER.lock().ok()?;
     let worker = worker.as_mut().filter(|worker| worker.config.0)?;
-    if enqueue(&mut worker.manual, id, cfg.namespace) {
-        set_manual_dav(id, ManualDav::Queued);
+    if enqueue(&mut worker.manual, ids.clone(), cfg.namespace.clone()) {
+        set_manual_dav(&ids, ManualDav::Queued);
         worker.thread.unpark();
     }
-    worker
-        .manual
-        .as_ref()
-        .filter(|request| request.id == id)
+    worker.manual.as_ref()
+        .filter(|request| request.ids == ids && request.namespace == cfg.namespace)
         .map(|request| request.receipt.clone())
 }
 static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
@@ -320,6 +345,7 @@ pub(super) fn nudge() {
 }
 
 const PAUSED: &str = "WebDAV 已暂停，已确认进度保留";
+const INVALID_SELECTION: &str = "所选卡片已不存在或图片资源不完整";
 
 fn worker_config() -> Option<(bool, bool, SyncChunkSize)> {
     WORKER.lock().ok()?.as_ref().map(|worker| worker.config)
@@ -344,6 +370,7 @@ fn run() {
         refresh_dav_badge(&root);
     }
     let mut failures = 0usize;
+    let mut next_auto = Instant::now();
     while let Some((available, enabled, size)) = worker_config() {
         let manual = WORKER
             .lock()
@@ -365,13 +392,22 @@ fn run() {
                     .and_then(|_guard| {
                         run_round_locked(&root, Transfer::Push, Some(size), Some(&request))
                     });
+                if result == Ok(true) {
+                    failures = 0;
+                    next_auto = Instant::now() + INTERVAL;
+                }
                 finish_manual(&request, result);
             }
             continue;
         }
         if !available || !enabled || is_paused(Transport::Dav) {
             failures = 0;
+            next_auto = Instant::now();
             thread::park();
+            continue;
+        }
+        if let Some(wait) = next_auto.checked_duration_since(Instant::now()) {
+            thread::park_timeout(wait);
             continue;
         }
         let delay = match run_round(&root, Transfer::Both, None) {
@@ -389,7 +425,7 @@ fn run() {
                 Duration::from_secs(seconds)
             }
         };
-        thread::park_timeout(delay);
+        next_auto = Instant::now() + delay;
     }
 }
 
@@ -400,18 +436,18 @@ fn finish_manual(request: &ManualRequest, result: Result<bool, &'static str>) {
     };
     if result == Ok(true) {
         let _ = request.receipt.set(Instant::now());
-        set_manual_dav(request.id, ManualDav::Uploaded);
+        set_manual_dav(&request.ids, ManualDav::Uploaded);
     } else if result == Err(PAUSED) {
-        set_manual_dav(request.id, ManualDav::Queued);
+        set_manual_dav(&request.ids, ManualDav::Queued);
         return;
-    } else if worker.config.0 && request.retries < BACKOFF.len() {
+    } else if result != Err(INVALID_SELECTION) && worker.config.0 && request.retries < BACKOFF.len() {
         let next = worker.manual.as_mut().unwrap();
         next.ready = Instant::now() + Duration::from_secs(BACKOFF[request.retries]);
         next.retries += 1;
-        set_manual_dav(request.id, ManualDav::Queued);
+        set_manual_dav(&request.ids, ManualDav::Queued);
         return;
     } else {
-        set_manual_dav(request.id, ManualDav::Failed);
+        set_manual_dav(&request.ids, ManualDav::Failed);
     }
     worker.manual = None;
 }
@@ -457,7 +493,7 @@ mod tests {
         let run = Mutex::new(());
         let auto = run.lock().unwrap();
         let mut pending = None;
-        assert!(enqueue(&mut pending, 42, "folder".into()));
+        assert!(enqueue(&mut pending, vec![42], "folder".into()));
         assert!(run.try_lock().is_err());
         let mut db = crate::open_sync_test_db(Path::new(":memory:")).unwrap();
         db.select_dav_root("folder", || Ok(())).unwrap();
@@ -474,12 +510,12 @@ mod tests {
         db.insert_item(&mut card, "text").unwrap();
         db.start_sync_journal().unwrap();
         let state = db.dav_sync_state("folder").unwrap();
-        let through = db.dav_card_seq(42).unwrap();
+        let through = db::sync_records::dav_card_sequence(db.connection(), 42).unwrap().unwrap();
         assert!(!already_uploaded(Some(through), state.1));
         assert!(db.confirm_sync_push(state.0, through).unwrap());
         drop(auto);
         let _manual = run.try_lock().unwrap();
-        assert_eq!(pending.take().unwrap().id, 42);
+        assert_eq!(pending.take().unwrap().ids, [42]);
         assert!(already_uploaded(
             Some(through),
             db.dav_sync_state("folder").unwrap().1
@@ -487,12 +523,51 @@ mod tests {
     }
 
     #[test]
+    fn manual_dav_seeds_only_selected_pictures_and_confirms_their_references() {
+        use crate::{db::sync::prepare_manual_cards, sync_batch::Batch};
+        let mut db = crate::open_sync_test_db(Path::new(":memory:")).unwrap();
+        db.select_dav_root("folder", || Ok(())).unwrap();
+        db.start_sync_journal().unwrap();
+        db.set_attachment_scope(false).unwrap();
+        db.connection().execute_batch("INSERT INTO asset(uid, sha256, kind, rel_path, mime, bytes, created_at, updated_at)
+            VALUES('original', printf('%064x', 1), 1, 'images/a.png', 'image/png', 5, 1, 1),
+                  ('thumb', printf('%064x', 2), 2, 'images/b.png', 'image/png', 4, 1, 1);
+            INSERT INTO item(id, uid, kind, ts, updated_at) VALUES
+                (41, 'confirmed', 0, 1, 1), (42, 'selected', 3, 1, 1),
+                (43, 'local', 3, 1, 1), (44, 'file', 4, 1, 1), (45, 'text', 0, 1, 1);
+            INSERT INTO meta(key, value, updated_at) VALUES('sync_private_attachment:selected', '1', 1);
+            INSERT INTO item_image(item_uid, image_uid, thumb_uid, updated_at) VALUES
+                ('selected', 'original', 'thumb', 1), ('local', 'original', NULL, 1);").unwrap();
+        let (target, _, _, _) = db.dav_sync_state("folder").unwrap();
+        let confirmed = db::sync_records::dav_card_sequence(db.connection(), 41).unwrap().unwrap();
+        assert!(db.confirm_sync_push(target, confirmed).unwrap());
+        let pending = pending_for_cursor(&db, &[41, 42, 44, 45], confirmed).unwrap();
+        assert_eq!(pending, [42, 45]);
+        assert_eq!(db::sync_records::dav_card_sequence(db.connection(), 42).unwrap(), None);
+        let through = prepare_manual_cards(&db, &pending, confirmed).unwrap().unwrap();
+        let batch = Batch::read_outgoing(&db, confirmed, SyncChunkSize::Mb20)
+            .unwrap().unwrap().supported_prefix().unwrap();
+        let changes: Vec<_> = batch.changes().iter()
+            .map(|ch| (ch.entity.as_str(), ch.uid.as_str())).collect();
+        assert_eq!(changes, [
+            ("item", "text"), ("asset", "original"), ("asset", "thumb"),
+            ("item", "selected"), ("image", "selected"),
+        ]);
+        assert_eq!(through, batch.cursor());
+        assert_eq!(prepare_manual_cards(&db, &pending, confirmed).unwrap(), Some(through));
+        assert_eq!(pending_for_cursor(&db, &[42], through - 1).unwrap(), [42]);
+        assert!(db.confirm_sync_push(target, through).unwrap());
+        assert!(pending_for_cursor(&db, &[41, 42, 44, 45], through).unwrap().is_empty());
+        assert_eq!(db::sync_records::dav_card_sequence(db.connection(), 43).unwrap(), None);
+    }
+
+    #[test]
     fn repeated_clicks_do_not_replace_or_extend_the_single_dav_request() {
         let mut pending = None;
-        assert!(enqueue(&mut pending, 42, "folder".into()));
+        assert!(enqueue(&mut pending, vec![42, 43], "folder".into()));
         let first = pending.clone();
-        assert!(!enqueue(&mut pending, 42, "folder".into()));
-        assert!(!enqueue(&mut pending, 43, "folder".into()));
+        assert!(!enqueue(&mut pending, vec![42, 43], "folder".into()));
+        assert!(!enqueue(&mut pending, vec![44], "folder".into()));
         assert!(pending == first);
     }
 
@@ -651,25 +726,29 @@ fn run_round_locked(
                 return Err(rusqlite::Error::InvalidQuery);
             }
             crate::db::sync::prepare_sync_journal(db)?;
-            Some(db.dav_card_seq(request.id)?)
+            let Some(seq) = crate::db::sync::prepare_manual_cards(db, &request.ids, state.1)? else {
+                return Ok(None);
+            };
+            Some(seq)
         } else {
             None
         };
         if already_uploaded(through, state.1) {
-            return Ok((state, None, through));
+            return Ok(Some((state, None, through)));
         }
         // 恢复该目录的上次成功记录；本批次进度另由 active 发布。
         set_dav_badge(db.dav_badge(state.0)?);
         let task = db.begin_dav_round(state.0, &state.3)?;
-        Ok::<_, rusqlite::Error>((state, Some(task), through))
+        Ok::<_, rusqlite::Error>(Some((state, Some(task), through)))
     })
     .ok_or("无法打开本机数据库")?
-    .map_err(|_| "无法开始本机同步任务，请检查登记状态")?;
+    .map_err(|_| "无法开始本机同步任务，请检查登记状态")?
+    .ok_or(INVALID_SELECTION)?;
     // 自动轮次已经确认了该卡时，不连接、不重发。
     let Some(task) = task else { return Ok(true) };
     let target = state.0;
     if let Some(request) = request {
-        set_manual_dav(request.id, ManualDav::Sending);
+        set_manual_dav(&request.ids, ManualDav::Sending);
     }
     let activity = Round::begin(Transport::Dav);
     let result = (|| {

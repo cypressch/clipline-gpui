@@ -32,6 +32,11 @@ pub struct Part<'a> {
 }
 
 pub fn create(conn: &Connection, key: &Key, card_uid: &str, manifest: &[u8], parts: &[Part<'_>]) -> Result<()> {
+    create_with_sources(conn, key, card_uid, manifest, parts, &[])
+}
+
+pub fn create_with_sources(conn: &Connection, key: &Key, card_uid: &str, manifest: &[u8],
+    parts: &[Part<'_>], sources: &[(usize, String)]) -> Result<()> {
     let total = parts.iter().try_fold(0_i64, |sum, part| sum.checked_add(part.bytes))
         .ok_or(rusqlite::Error::InvalidQuery)?;
     let tx = conn.unchecked_transaction()?;
@@ -52,7 +57,44 @@ pub fn create(conn: &Connection, key: &Key, card_uid: &str, manifest: &[u8], par
             params![key.device_row,key.sha256,key.chunk_bytes,key.transport,key.direction,key.offer_id,
                 idx as i64,part.relative,if part.sha256.is_some() {"file"} else {"dir"},part.sha256,part.bytes,now])?;
     }
+    for (idx, path) in sources {
+        tx.execute(&format!("UPDATE manual_media_part SET source_path=?7 WHERE {MATCH} AND idx=?8"),
+            params_from_iter(key.values().into_iter().chain([path.clone().into(), (*idx as i64).into()])))?;
+    }
     tx.commit()
+}
+
+pub fn source_paths(conn: &Connection, key: &Key) -> Result<Vec<String>> {
+    conn.prepare(&format!("SELECT source_path FROM manual_media_part WHERE {MATCH}
+        AND source_path IS NOT NULL ORDER BY idx"))?
+        .query_map(params_from_iter(key.values()), |row| row.get(0))?.collect()
+}
+
+pub struct Parked {
+    pub key: Key,
+    pub peer: String,
+    pub card: String,
+    pub title: String,
+    pub total: u64,
+    pub done: u64,
+    pub state: String,
+    pub error: Option<String>,
+}
+
+pub fn parked(conn: &Connection) -> Result<Vec<Parked>> {
+    conn.prepare("SELECT t.device_row,t.sha256,t.chunk_bytes,t.transport,t.direction,t.offer_id,
+        COALESCE(d.device_uid,''),t.card_uid,t.total_bytes,t.state,t.error_code,
+        COALESCE(MAX(CASE WHEN p.idx=0 THEN p.rel_path END),''),COALESCE(SUM(p.done_bytes),0)
+        FROM manual_media_task t LEFT JOIN sync_device d ON d.id=t.device_row AND d.kind='lan'
+        LEFT JOIN manual_media_part p USING(device_row,sha256,chunk_bytes,transport,direction,offer_id)
+        WHERE t.transport='lan' AND t.state NOT IN ('complete','cancelled','cancelling','declined')
+        GROUP BY t.device_row,t.direction,t.offer_id ORDER BY t.created_at")?
+        .query_map([], |r| Ok(Parked {
+            key: Key {device_row:r.get(0)?,sha256:r.get(1)?,chunk_bytes:r.get(2)?,transport:r.get(3)?,
+                direction:r.get(4)?,offer_id:r.get(5)?},
+            peer:r.get(6)?,card:r.get(7)?,total:r.get::<_, i64>(8)? as u64,state:r.get(9)?,error:r.get(10)?,
+            title:r.get(11)?,done:r.get::<_, i64>(12)? as u64,
+        }))?.collect()
 }
 
 pub fn manifest(conn: &Connection, key: &Key) -> Result<Option<Vec<u8>>> {

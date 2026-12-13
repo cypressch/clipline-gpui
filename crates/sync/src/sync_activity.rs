@@ -161,7 +161,7 @@ pub struct Snapshot {
     pub recent: VecDeque<Entry>,
     pub received_revision: u64,
     pub dav_badge: Option<DavBadge>,
-    pub manual_dav: Option<(u64, ManualDav)>,
+    pub manual_dav: Option<(std::sync::Arc<[u64]>, ManualDav)>,
     // 只有主动发送卡片的 LAN 轮次有目标和选中卡片，普通同步不占菜单进度。
     pub manual_lan: Option<ManualLan>,
     pub manual_media: VecDeque<ManualMedia>,
@@ -196,8 +196,8 @@ pub(super) fn set_dav_badge(state: Option<DavBadge>) {
     ACTIVITY.lock().unwrap().dav_badge = state;
 }
 
-pub(super) fn set_manual_dav(id: u64, state: ManualDav) {
-    ACTIVITY.lock().unwrap().manual_dav = Some((id, state));
+pub(super) fn set_manual_dav(ids: &[u64], state: ManualDav) {
+    ACTIVITY.lock().unwrap().manual_dav = Some((ids.into(), state));
 }
 
 pub(super) fn record_manual_lan(uid: &str, kind: ManualLanEventKind) {

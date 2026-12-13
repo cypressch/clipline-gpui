@@ -4,7 +4,7 @@ mod media;
 mod pairing;
 
 pub use media::{MediaControl, SendFailure, classify_send_failure, dismiss_media, request_media_accept,
-    request_media_control, send_image, send_media};
+    control_media, restore_media, send_image, send_media};
 mod peers;
 mod service;
 mod transfer;

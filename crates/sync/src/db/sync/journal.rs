@@ -51,8 +51,38 @@ pub(super) fn start_sync_journal(db: &mut Db) -> Result<()> {
     if !records::enable_journal(&tx)? {
         return Ok(());
     }
-    let snapshots = records::initial_snapshots_sql();
-    tx.execute(&format!(
+    let device = records::local_sync_stream(&tx)?;
+    append_snapshots(&tx, false, &[&device])?;
+    tx.commit()
+}
+
+pub(crate) fn prepare_manual_cards(db: &Db, ids: &[u64], confirmed: i64) -> Result<Option<i64>> {
+    let tx = db.connection().unchecked_transaction()?;
+    let device = records::local_sync_stream(&tx)?;
+    let mut through = None;
+    for &id in ids {
+        if !records::dav_card_sendable(&tx, id)? {
+            return Ok(None);
+        }
+        let seq = match records::dav_card_sequence(&tx, id)? {
+            Some(seq) => seq,
+            None => {
+                append_snapshots(&tx, true, &[&device, &(id as i64)])?;
+                let Some(seq) = records::dav_card_sequence(&tx, id)? else {
+                    return Ok(None);
+                };
+                seq
+            }
+        };
+        through = Some(through.unwrap_or(confirmed).max(seq));
+    }
+    tx.commit()?;
+    Ok(through)
+}
+
+fn append_snapshots(conn: &rusqlite::Connection, manual: bool, params: &[&dyn rusqlite::ToSql]) -> Result<()> {
+    let snapshots = records::snapshots_sql(manual);
+    conn.execute(&format!(
         "WITH snapshots(entity, uid, rev, payload) AS ({snapshots}), numbered AS MATERIALIZED (
              SELECT entity, uid, rev, payload,
                     COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'sync_change'), 0)
@@ -67,6 +97,6 @@ pub(super) fn start_sync_journal(db: &mut Db) -> Result<()> {
          INSERT INTO sync_change(seq, change_id, origin_device, origin_seq, entity, uid, op, rev, at, payload)
          SELECT next_seq, device || ':' || next_seq, device, next_seq, entity, uid, 'put', rev,
                 CAST(unixepoch('subsec') * 1000 AS INTEGER), payload FROM numbered ORDER BY next_seq;",
-    ), [records::local_sync_stream(&tx)?])?;
-    tx.commit()
+    ), params)?;
+    Ok(())
 }

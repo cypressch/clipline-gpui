@@ -67,18 +67,24 @@ pub(super) fn sync_choices(peers: &[Peer], lan_available: bool, cloud: bool) -> 
 }
 
 impl LineView {
-    /// 云端行只在允许的卡片上给：选中里只要有一张文件卡就不出现。
+    /// 混合选区保留云端行，只在全是文件卡时隐藏。
     pub(super) fn cloud_row_shown(&self, id: u64) -> bool {
         let ids = self.send_ids(id);
-        !ids.is_empty()
-            && ids.iter().all(|id| {
-                self.items.iter().any(|item| item.id == *id && cloud_row_visible(item.kind))
-            })
+        self.items.iter().any(|item| ids.contains(&item.id) && cloud_row_visible(item.kind))
     }
 
     /// 渲染、键盘与点击共用的行号表。
     pub(super) fn sync_choice_rows(&self, cx: &App) -> (Vec<usize>, SyncTail) {
         let cloud = self.menu.is_some_and(|menu| self.cloud_row_shown(menu.id));
-        sync_choices(&self.sync_targets, Self::lan_menu_available(cx), cloud)
+        let (mut rows, tail) = sync_choices(&self.sync_targets, Self::lan_menu_available(cx), cloud);
+        if !self.cloud_enabled(cx) {
+            rows.retain(|row| Some(*row) != tail.cloud);
+        }
+        (rows, tail)
+    }
+
+    pub(super) fn cloud_enabled(&self, cx: &App) -> bool {
+        ui_kit::app_state::read(cx).settings.sync.webdav_available
+            && self.sync_menu_dav_pending.as_ref().is_some_and(|ids| !ids.is_empty())
     }
 }
