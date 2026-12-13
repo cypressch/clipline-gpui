@@ -22,12 +22,7 @@ impl LineView {
         self.note_original = body.clone();
         // 备注条和别的浮层互斥（菜单 / 预览 / 稿纸同屏会打架）。
         self.menu = None;
-        self.preview = None;
-        self.preview_at = None;
-        self.preview_closing = None;
-        self.preview_bounds = None;
-        self.editing = None;
-        self.editor_at = None;
+        self.close_paper(cx);
         self.note_editor
             .update(cx, |state, cx| state.set_value(body, window, cx));
         // 打开就直接聚焦输入框，省得再点一下（窗口之前会消失是另一处 bug：

@@ -60,14 +60,17 @@ fn line_window_options(app: &mut App) -> WindowOptions {
 
 /// 打开主界面的透明覆盖窗（绳子版式），根背景透明。
 /// 组件库默认会给根表面铺主题背景色，这里用 Root 的实例样式把它覆盖为全透明。
-fn open_transparent_window(options: WindowOptions, theme: theme::ThemeId, cx: &mut App) -> WindowHandle<base::Root> {
-    cx.open_window(options, |window, cx| {
+fn open_transparent_window(options: WindowOptions, theme: theme::ThemeId, cx: &mut App) -> (WindowHandle<base::Root>, Entity<ui_rope::LineView>) {
+    let mut line = None;
+    let handle = cx.open_window(options, |window, cx| {
         // 先创建内容视图。
         let view = cx.new(|cx| ui_rope::LineView::new(theme, window, cx));
+        line = Some(view.clone());
         // 再用 base::Root 包一层；实例样式优先于插件默认样式，因此透明生效。
         cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
     })
-    .expect("Failed to open window")
+    .expect("Failed to open window");
+    (handle, line.expect("绳窗未创建视图"))
 }
 
 /// 程序入口：把真正的主逻辑放到大栈线程里跑。
@@ -89,10 +92,24 @@ fn main() {
     let _ = handle.join();
 }
 
+#[cfg(test)]
+mod heartbeat_sample {
+    #[test]
+    #[ignore]
+    fn heartbeat_desktop_sample() {
+        assert!(std::env::var_os("CLIPLINE_HEARTBEAT_SANDBOX").is_some());
+        super::main();
+    }
+}
+
 /// 真正的主逻辑：DPI、单实例、创建窗口与全局钩子。
 fn run_app() {
     use ui_kit::i18n::{self, Lang};
 
+    let paper_desktop = cfg!(debug_assertions) && std::env::var_os("CLIPLINE_PAPER_DESKTOP").is_some();
+    if paper_desktop {
+        assert!(std::env::var_os("CLIPLINE_DATA_DIR").is_some_and(|path| !path.is_empty()));
+    }
     let system_lang = if clip_win::locale::system_is_chinese() { Lang::Zh } else { Lang::En };
     i18n::set_system_lang(system_lang);
     storage::register_hooks();
@@ -163,7 +180,7 @@ fn run_app() {
     // 先声明 DPI 感知，再创建窗口，否则 Windows 会按 150% 位图缩放我们的画面。
     win_frame::enable_per_monitor_dpi();
     // 单实例：已有进程在跑时直接退出，避免两个实例抢同一个全局快捷键。
-    if !single_instance::acquire() {
+    if !cfg!(test) && !paper_desktop && !single_instance::acquire() {
         eprintln!("已有 ClipLine 实例在运行，本进程退出");
         return;
     }
@@ -190,11 +207,59 @@ fn run_app() {
         shell::update::install(cx);
         storage::install_media_picker(cx);
         notify::install(cx, &settings);
+        if paper_desktop {
+            let json_mode = std::env::var("CLIPLINE_PAPER_JSON").unwrap_or_default();
+            let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .expect("fixture clock after Unix epoch").as_nanos() as u64;
+            let editor = json_mode == "edit";
+            let text = if editor || json_mode == "1" {
+                let row = r#"{"键":"中文😀","values":[true,null,-2.5]}"#;
+                format!("[{}]", vec![row; if editor { 2 } else { 80 }].join(","))
+            } else {
+                "Paper fixture 汉字 😀\nA long line for visual verification of wrap while resizing. ".repeat(24)
+            };
+            let mut item = clip_core::model::ClipItem::fresh(id, clip_core::model::Kind::Text,
+                String::new(), None, Vec::new(), clip_win::clock::now_ms(), None, None);
+            clip_store::db::with(|db| db.insert_item(&mut item, &text)).unwrap().unwrap();
+            clip_store::history::reload_from_disk();
+            let options = line_window_options(cx);
+            let (handle, line) = open_transparent_window(options, theme, cx);
+            let _ = handle.update(cx, |_, window, _| {
+                window.set_window_title("ClipLine Paper Sandbox");
+                let hwnd = win_frame::hwnd_of(window).unwrap();
+                let _ = win_frame::set_topmost(window);
+                let _ = win_frame::show_rope(hwnd);
+                win_frame::request_paint(window);
+            });
+            if std::env::var_os("CLIPLINE_PAPER_PREVIEW").is_some_and(|value| value == "1") {
+                cx.spawn(async move |cx| {
+                    let _ = line.update(cx, |line, cx| {
+                        if editor { line.open_editor(id, cx); } else { line.open_preview(id, cx); }
+                    });
+                }).detach();
+            }
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(300)).await;
+                // 夹具没有托盘，直接结束隔离进程，避免只收掉窗口后仍滞留。
+                eprintln!("PAPER_FIXTURE_EXIT");
+                std::process::exit(0);
+            }).detach();
+            return;
+        }
         // 先启动剪贴板监听并加载已有数据，再创建窗口，保证首帧就能读到已有卡片。
         clip_win::start();
         // 先按主屏尺寸算出窗口参数，再创建窗口。
         let options = line_window_options(cx);
-        let handle = open_transparent_window(options, theme, cx);
+        let (handle, _) = open_transparent_window(options, theme, cx);
+        if cfg!(debug_assertions) && std::env::var_os("CLIPLINE_HEARTBEAT_SANDBOX").is_some() {
+            // 临时采样入口：独立数据目录，不抢正在运行实例的钩子和托盘。
+            assert!(std::env::var_os("CLIPLINE_DATA_DIR").is_some());
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(35)).await;
+                let _ = cx.update(|cx| cx.quit());
+            }).detach();
+            return;
+        }
         // 记录绳子窗口句柄，并注册全局快捷键（呼出/收起）。
         if let Ok(Ok(raw)) = handle.update(cx, |_root, window, _cx| {
             win_frame::hwnd_of(window).map(|hwnd| hwnd.0 as isize)

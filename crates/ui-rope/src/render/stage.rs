@@ -72,33 +72,6 @@ impl LineView {
                         return;
                     }
                     // 编辑浮层打开时：点外面关闭（不保存），点里面保持。
-                    if this.editing.is_some() {
-                        // 范围还没算出来（刚在同一帧打开）时视为在内部，避免这次点击顺手把编辑关掉。
-                        let inside = this
-                            .editor_bounds
-                            .map(|bounds| bounds.contains(&event.position))
-                            .unwrap_or(true);
-                        this.swallow_blank = false;
-                        if !inside {
-                            this.close_editor(cx);
-                        }
-                        return;
-                    }
-                    // 预览打开时：只按「点击位置是否在预览卡片范围内」判断。
-                    // 这样卡片、按钮等会先设置 swallow_blank 的目标也不会挡住关闭；
-                    // 点在预览卡片内部则保持预览与原有交互。
-                    if this.preview.is_some() {
-                        let inside = this
-                            .preview_bounds
-                            .map(|bounds| bounds.contains(&event.position))
-                            .unwrap_or(false);
-                        // 清掉子元素在按下阶段留下的标记，避免影响下一次点击。
-                        this.swallow_blank = false;
-                        if !inside {
-                            this.close_preview(cx);
-                        }
-                        return;
-                    }
                     // 备注条开着：点外面只收条（不关绳子），点里面照旧。
                     if this.note_target.is_some() {
                         let inside = this
@@ -131,9 +104,6 @@ impl LineView {
                 cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
                     if this.swallow_blank {
                         this.swallow_blank = false;
-                        return;
-                    }
-                    if this.preview.is_some() || this.editing.is_some() {
                         return;
                     }
                     if this.menu.is_some() {
@@ -194,9 +164,7 @@ impl LineView {
                 }
                 // 浮层开着时这一层根本不做拖出：打开浮层的那一下就武装过 drag_origin，
                 // 在稿纸里框选文字时鼠标一动就会被当成拖文件，启动 OLE 模态循环 → 卡死。
-                if this.editing.is_some()
-                    || this.preview.is_some()
-                    || this.menu.is_some()
+                if this.menu.is_some()
                 {
                     this.drag_origin = None;
                     return;
@@ -245,10 +213,7 @@ impl LineView {
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
                 // 预览打开时滚轮只作用于预览正文（正文区自己吃掉滚动），不翻页；
                 // 编辑浮层同理。淡出阶段也不翻页，避免收尾时页码乱跳。
-                if this.preview.is_some()
-                    || this.preview_closing.is_some()
-                    || this.editing.is_some()
-                    || this.menu.is_some()
+                if this.menu.is_some()
                 {
                     return;
                 }

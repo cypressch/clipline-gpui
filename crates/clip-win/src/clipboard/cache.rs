@@ -123,6 +123,11 @@ pub(super) fn push_item(mut item: ClipItem, from_copy: bool, image_size: Option<
     if !removed.is_empty() {
         list.retain(|existing| !removed.contains(&existing.id));
     }
+    // 历史快照更新并解锁后再唤醒，前台收到消息即可读取新卡。
+    drop(list);
+    if saved {
+        crate::input_wake::post(crate::hotkey::line_hwnd());
+    }
 }
 
 /// 记一次粘贴（卡片被复制回剪贴板）：库里 +1，内存同步。
@@ -269,4 +274,49 @@ pub fn update_text(id: u64, text: &str) -> Option<ClipItem> {
     item.text = preview_text(text);
     item.content_hash = clip_core::model::content_hash(item.kind, text);
     Some(item.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input_wake::tests::TestWindow;
+
+    #[test]
+    fn clipboard_insert_posts_one_wake() {
+        const CHILD: &str = "CLIPLINE_CLIPBOARD_WAKE_TEST_CHILD";
+        let Some(data_dir) = std::env::var_os(CHILD) else {
+            // 独立进程隔离全局数据库、历史和窗口句柄。
+            let data = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "clipboard::cache::tests::clipboard_insert_posts_one_wake"])
+                .env(CHILD, data.path())
+                .env("CLIPLINE_DATA_DIR", data.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+            return;
+        };
+        assert_eq!(clip_store::paths::data_dir(), PathBuf::from(data_dir));
+
+        let (window, wake) = TestWindow::new();
+        crate::hotkey::set_line_hwnd(window.raw());
+        let text = "剪贴板写入唤醒回归";
+        let card = || {
+            ClipItem::fresh(next_id(), Kind::Text, text.into(), None, Vec::new(), now_ms(), None, None)
+        };
+        push_item(card(), true, None);
+        assert!(db::with(|db| db.find_duplicate(Kind::Text, text)).flatten().is_some());
+        assert_eq!(store().lock().unwrap()[0].text, text);
+        assert_eq!(window.dispatch_wakes(), 1, "新卡写入后应立即投递一次");
+        assert_eq!(wake.try_recv(), Ok(()));
+
+        push_item(card(), true, None);
+        assert_eq!(window.dispatch_wakes(), 0, "重复剪贴板内容不应唤醒");
+        crate::hotkey::set_line_hwnd(0);
+    }
 }

@@ -151,7 +151,7 @@ impl LineView {
                 this.swallow_blank = true;
                 // 浮层（稿纸/预览/菜单）盖在卡片上时，卡片自己不接鼠标：occlude 理论上
                 // 已经拦住了，这里再兜一层，绝不在浮层后面武装拖出或开编辑。
-                if this.editing.is_some() || this.preview.is_some() || this.menu.is_some() {
+                if this.menu.is_some() {
                     return;
                 }
                 // Ctrl / Shift + 点击 = 多选，不复制也不拖出。

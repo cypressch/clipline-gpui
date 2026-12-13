@@ -140,13 +140,9 @@ impl LineView {
 
     /// 打开右键菜单：预览/编辑打开时不响应（菜单会盖住它们，逻辑上也対不上）。
     pub(super) fn open_menu(&mut self, id: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.preview.is_some()
-            || self.preview_closing.is_some()
-            || self.editing.is_some()
-        {
-            return;
-        }
         self.menu = Some(CardMenu::new(id, at));
+        // 首次打开立即切到菜单节拍。
+        clip_win::input_wake::post(clip_win::hotkey::line_hwnd());
         // 同上：菜单一开就不再给这张卡记拖出。
         self.drag_origin = None;
         cx.notify();
@@ -160,7 +156,7 @@ impl LineView {
         if menu.closing.is_none() {
             menu.closing = Some(Instant::now());
         }
-        cx.notify();
+        crate::heartbeat_notify(cx);
     }
 
     /// 菜单动画收尾：关闭满 90ms 就彻底清掉；返回是否还需要继续画帧。

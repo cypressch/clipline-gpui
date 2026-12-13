@@ -5,7 +5,7 @@
 //! ropeY = 36 + 4·sag·f(1−f)，sag = min(30, W×0.018)。
 
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::*;
 
 mod actions;
@@ -42,7 +42,7 @@ mod slide;
 mod wind;
 
 use ui_card::scale;
-use ui_card::{clip, fileicon, peekimg, search};
+use ui_card::{clip, fileicon, search};
 use ui_card::cards::{item_missing, parse_hex_color, temp_text_file};
 use ui_card::clip::peg;
 use ui_card::fs;
@@ -59,7 +59,6 @@ use std::time::Instant;
 use ui_kit::app_state;
 use crate::hooks::settings;
 use ui_kit::theme::{Palette, ThemeId};
-use clip_win::timefmt;
 
 /// 绳子与卡片的主视图。
 pub struct LineView {
@@ -97,8 +96,6 @@ pub struct LineView {
     note_hovered: Option<u64>,
     /// 搜索代数：每次输入自增，晚到的旧结果丢掉，避免回滚成上个关键字的命中。
     search_epoch: u64,
-    /// 打开编辑器时的原文（全文），用于「未保存」判断。
-    editing_original: String,
     /// 只看收藏。
     favorites_only: bool,
     /// 搜索框状态与当前查询词。
@@ -130,17 +127,7 @@ pub struct LineView {
     /// 每页卡片数（渲染时按窗口宽度计算）。
     page_size: usize,
     layout_scale: u8,
-    /// 正在预览的卡片 id。
-    preview: Option<u64>,
-    /// 无边框大图（已下线）：图片卡改成独立预览窗，见 `preview/mod.rs`。
-    /// 预览/大图用的图片缓存：按显示尺寸解码，有预算、关掉就扔（见 `peekimg.rs`）。
-    images: peekimg::ImageCache,
-    /// 预览浮层在窗口内的范围，用于判断点击是否落在预览卡片内。
-    preview_bounds: Option<Bounds<Pixels>>,
-    /// 预览打开动画的起点（落回绳上 + 淡入）。
-    preview_at: Option<Instant>,
-    /// 正在淡出的预览（id + 起点）：关闭也要有 140ms 的收尾。
-    preview_closing: Option<(u64, Instant)>,
+    paper: Option<overlays::PaperWindow>,
     /// 右键菜单状态（目标卡片、位置、开合计时）。
     menu: Option<CardMenu>,
     /// 右键菜单的命中范围，用来判断这次点击是不是点在菜单里。
@@ -153,24 +140,8 @@ pub struct LineView {
     sync_receipts: HashMap<usize, ::sync::sync_activity::SendReceipt>,
     sync_sent_since: Option<Instant>,
     sync_menu_dav_registered: bool,
-    /// 正在编辑的卡片 id（双击文字卡进入）。
-    editing: Option<u64>,
-    /// 编辑浮层的多行输入状态。
-    editor: Entity<TextareaState>,
     /// 整理后的撤销提示：整理前快照 + 起始时刻 + 删除条数（几秒后自动消失）。
     undo_toast: Option<(Vec<clip_core::model::ClipItem>, Instant, usize)>,
-    /// 编辑浮层范围，与稿纸同尺寸（640×300）。
-    editor_bounds: Option<Bounds<Pixels>>,
-    /// 编辑浮层的打开动画起点（落 8px / 120ms + 90ms 淡入）。
-    editor_at: Option<Instant>,
-    /// 编辑浮层的关闭动画起点（上抬 6px / 90ms，走完才真正清掉 editing）。
-    editor_closing: Option<Instant>,
-    /// 保存成功反馈起点（「已保存 ✓」600ms 后回灰，纸面上扬 2px / 60ms）。
-    editor_saved: Option<Instant>,
-    /// 第一次按 Esc 的「再按一次丢弃修改」提示起点（3 秒后复原）。
-    editor_esc_warn: Option<Instant>,
-    /// 编辑器事件订阅：Ctrl+Enter 保存、输入变化时刷新字数与按钮态。
-    _editor_sub: Subscription,
     /// 按日期时选中的那一段（四段互斥单选，默认今日）。互斥由结构保证，不是靠遍历清空集合。
     selected_date: Range,
     /// 切段时间戳：牌子上抬一下、新那排落绳、绳结横移都按它算进度。
@@ -331,16 +302,6 @@ impl LineView {
         let search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(ui_kit::i18n::t(lang, "search.placeholder"))
         });
-        // 双击编辑用的多行输入框。
-        let editor = cx.new(|cx| TextareaState::new(window, cx));
-        // 编辑器事件：Ctrl+Enter 保存；每次输入变化都要刷新字数与「保存」按钮态。
-        let editor_sub = cx.subscribe_in(&editor, window, |this, _state, event, _window, cx| {
-            match event {
-                InputEvent::PressEnter { secondary: true, .. } => this.save_edit(cx),
-                InputEvent::Change => cx.notify(),
-                _ => {}
-            }
-        });
         let search_sub = cx.subscribe_in(&search, window, |this, state, event, _window, cx| {
             if matches!(event, InputEvent::Change) {
                 this.query = state.read(cx).value().to_string();
@@ -411,23 +372,42 @@ impl LineView {
                 _ => {}
             }
         });
-        // 定时把监听线程的列表同步到界面（300ms 一次，变化才重绘）。
+        // 输入唤醒主循环，数据变更继续由保险丝检查。
+        let wake = clip_win::input_wake::subscribe(window);
         cx.spawn(async move |this, cx| {
-            // 菜单独立用 100ms 节拍；键盘钩子直接唤醒窗口。
-            let mut wait_ms: u64 = 300;
+            let mut heartbeat = heartbeat_wait::Heartbeat::new(Instant::now());
+            let mut menu_open = false;
             let mut zoom_delta = 0;
             loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(wait_ms))
-                    .await;
+                let timer = cx.background_executor().timer(heartbeat.delay(Instant::now(), menu_open));
+                if heartbeat_wait::wait(wake.as_ref(), timer).await {
+                    break;
+                }
+                heartbeat.advance(Instant::now());
+                // OLE 拖拽是模态循环，跳拍时保留输入标志。
+                if clip_win::drag_out::is_dragging() {
+                    continue;
+                }
+                #[cfg(debug_assertions)]
+                let mut probe = heartbeat_probe::Tick::begin();
+                #[cfg(debug_assertions)]
+                if let Some(probe) = &mut probe { probe.activate(); }
                 // 托盘菜单的「设置」不能在托盘线程开 GPUI 窗口，交给界面线程处理。
-                if clip_win::tray::take_action() == Some(clip_win::tray::TrayAction::OpenSettings) {
+                let tray = clip_win::tray::take_action();
+                #[cfg(debug_assertions)]
+                if let Some(probe) = &mut probe { probe.input(tray.is_some()); }
+                if tray == Some(clip_win::tray::TrayAction::OpenSettings) {
                     let _ = this.update(cx, |_view, cx| {
                         crate::hooks::settings::open(cx);
                     });
                 }
                 // Esc：按图层从最上层关闭（预览弹窗 → 编辑浮层 → 多选 → 收起绳子）。
-                if clip_win::esc_hook::take_escape() {
+                #[cfg(debug_assertions)]
+                if let Some(probe) = &mut probe { probe.reset_mark(); }
+                let escape = clip_win::esc_hook::take_escape();
+                #[cfg(debug_assertions)]
+                if let Some(probe) = &mut probe { probe.input(escape); }
+                if escape {
                     let _ = this.update(cx, |view, cx| {
                         // 分类管理面板在最上层（画在菜单/预览之后）：先关它。
                         if view.cat_picker {
@@ -448,27 +428,6 @@ impl LineView {
                             // 备注输入条开着：Esc 只收输入条，不能把整根绳子收起来
                             // （用户 2026-11-26：按 Esc 把晾衣绳关了）。
                             view.close_note(cx);
-                        } else if view.preview.is_some() {
-                            view.close_preview(cx);
-                        } else if view.editing.is_some() {
-                            if view.editor_dirty(cx) && view.editor_esc_warn.is_none() {
-                                view.editor_esc_warn = Some(Instant::now());
-                                // 3 秒后提示自动复原（期间用户继续改东西也不影响）。
-                                cx.spawn(async move |this, cx| {
-                                    cx.background_executor()
-                                        .timer(std::time::Duration::from_secs(3))
-                                        .await;
-                                    let _ = this.update(cx, |view, cx| {
-                                        if view.editor_esc_warn.is_some() {
-                                            view.editor_esc_warn = None;
-                                            cx.notify();
-                                        }
-                                    });
-                                })
-                                .detach();
-                            } else {
-                                view.close_editor(cx);
-                            }
                         } else if view.search_focused || !view.query.is_empty() || !view.search.read(cx).value().is_empty() {
                             view.clear_search_pending = true;
                         } else if !view.selected.is_empty() {
@@ -479,10 +438,15 @@ impl LineView {
                         } else {
                             clip_win::esc_hook::hide_rope();
                         }
-                        cx.notify();
+                        heartbeat_notify(cx);
                     });
                 }
-                zoom_delta += clip_win::global_click::take_card_wheel();
+                #[cfg(debug_assertions)]
+                if let Some(probe) = &mut probe { probe.reset_mark(); }
+                let wheel = clip_win::global_click::take_card_wheel();
+                #[cfg(debug_assertions)]
+                if let Some(probe) = &mut probe { probe.input(wheel != 0); }
+                zoom_delta += wheel;
                 let steps = zoom_delta / 120;
                 zoom_delta %= 120;
                 if steps != 0 {
@@ -495,39 +459,56 @@ impl LineView {
                         }
                     });
                 }
+                #[cfg(debug_assertions)]
+                if let Some(probe) = &mut probe { probe.reset_mark(); }
                 let hit_step = clip_win::esc_hook::take_hit_steps();
+                #[cfg(debug_assertions)]
+                if let Some(probe) = &mut probe { probe.input(hit_step != 0); }
                 if hit_step != 0 {
                     let _ = this.update(cx, |view, cx| {
                         view.hit_step = hit_step;
-                        cx.notify();
+                        heartbeat_notify(cx);
                     });
                 }
                 // 空格预览：钩子线程置位，这里打开/关闭预览弹窗。
-                if clip_win::esc_hook::take_space_preview() {
+                #[cfg(debug_assertions)]
+                if let Some(probe) = &mut probe { probe.reset_mark(); }
+                let preview = clip_win::esc_hook::take_space_preview();
+                #[cfg(debug_assertions)]
+                if let Some(probe) = &mut probe { probe.input(preview); }
+                if preview {
                     let _ = this.update(cx, |view, cx| {
                         if view.search_focused {
                             view.search_focused = false;
                             clip_win::esc_hook::set_search_focused(false);
                         }
-                        if view.preview.is_some() {
-                            view.close_preview(cx);
+                        if view.paper.as_ref().is_some_and(|paper| paper.preview && paper.alive(cx)) {
+                            view.close_paper(cx);
                         } else if let Some(id) = view
                             .hovered
                             .or_else(|| view.items.first().map(|item| item.id))
                         {
                             view.open_preview(id, cx);
                         }
-                        cx.notify();
+                        heartbeat_notify(cx);
                     });
                 }
-                // OLE 拖拽是模态循环，期间任何实体更新都会互锁，直接跳过这一拍。
-                if clip_win::drag_out::is_dragging() {
-                    continue;
-                }
+
                 let updated = this.update(cx, |view, cx| {
+                    #[cfg(debug_assertions)]
+                    if let Some(probe) = &mut probe { probe.reset_mark(); }
                     view.refresh_sync_badges(cx);
+                    #[cfg(debug_assertions)]
+                    if let Some(probe) = &mut probe { probe.segment(1); }
                     view.refresh_sync_menu(cx);
-                    if view.media_index.refresh() { cx.notify(); }
+                    #[cfg(debug_assertions)]
+                    if let Some(probe) = &mut probe { probe.segment(2); }
+                    if view.media_index.refresh() { heartbeat_notify(cx); }
+                    #[cfg(debug_assertions)]
+                    if let Some(probe) = &mut probe { probe.segment(3); }
+                    if clip_win::esc_hook::menu_key_pending() {
+                        heartbeat_notify(cx);
+                    }
                     let history = clip_store::history::store().lock().unwrap();
                     // 图片卡正文恒空、指纹恒同，换过落盘文件只能靠代数发现。
                     let epoch = clip_store::history::asset_epoch();
@@ -547,9 +528,11 @@ impl LineView {
                             view.selected.retain(|id| snapshot.iter().any(|item| item.id == *id));
                         }
                         view.items = snapshot;
-                        cx.notify();
+                        heartbeat_notify(cx);
                     }
-                    wait_ms = if view.menu.is_some() { 100 } else if view.search_focused || !view.query.is_empty() { 30 } else { 300 };
+                    #[cfg(debug_assertions)]
+                    if let Some(probe) = &mut probe { probe.segment(4); }
+                    menu_open = view.menu.is_some();
                 });
                 if updated.is_err() {
                     break;
@@ -585,7 +568,6 @@ impl LineView {
             note_hovered: None,
             search_epoch: 0,
             asset_epoch: clip_store::history::asset_epoch(),
-            editing_original: String::new(),
             favorites_only: false,
             search,
             query: String::new(),
@@ -602,11 +584,7 @@ impl LineView {
             scroll_accum: 0.0,
             page_size: 8,
             layout_scale: card_scale::percent(),
-            preview: None,
-            images: peekimg::ImageCache::new(clip_store::IMAGE_CACHE_BUDGET),
-            preview_bounds: None,
-            preview_at: None,
-            preview_closing: None,
+            paper: None,
             menu: None,
             menu_bounds: None,
             sync_targets: Vec::new(),
@@ -617,15 +595,7 @@ impl LineView {
             sync_receipts: HashMap::new(),
             sync_sent_since: None,
             sync_menu_dav_registered: false,
-            editing: None,
-            editor,
-            editor_at: None,
-            editor_closing: None,
-            editor_saved: None,
-            editor_esc_warn: None,
-            _editor_sub: editor_sub,
             undo_toast: None,
-            editor_bounds: None,
             selected_date: Range::Today,
             date_switch_at: None,
             knot_x: 0.0,
@@ -692,6 +662,18 @@ impl LineView {
         }
     }
 
+}
+
+#[cfg(debug_assertions)]
+mod heartbeat_probe;
+mod heartbeat_wait;
+
+#[inline(always)]
+fn heartbeat_notify(cx: &mut Context<LineView>) {
+    #[cfg(debug_assertions)]
+    heartbeat_probe::notify(cx);
+    #[cfg(not(debug_assertions))]
+    cx.notify();
 }
 
 const ROPE_END_Y: f32 = 78.;

@@ -23,6 +23,10 @@ use ui_kit::overlay::PreviewTarget;
 use ui_kit::app_state;
 
 mod view;
+pub mod window;
+pub mod info;
+pub mod body;
+pub mod json;
 
 /// 当前开着的预览窗口句柄（0 = 没开）。给 Esc 链与「点外面收绳子」的豁免用。
 static PREVIEW_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -35,6 +39,7 @@ pub fn queue_pan(event: PanEvent) {
     if let Ok(mut queue) = PAN_QUEUE.lock() {
         queue.push(event);
     }
+    clip_win::input_wake::post(open_hwnd().unwrap_or_default());
 }
 
 /// 取走积累的平移事件。
@@ -49,7 +54,7 @@ fn take_pan() -> Vec<PanEvent> {
 ///
 /// 为什么不在窗口里等 WM_MOUSEWHEEL：Windows 只把滚轮发给**焦点窗**，
 /// 预览卡没拿到焦点时一条都收不到（与绳窗收不到滚轮同一个坑，见 16.32）。
-/// 所以由低级鼠标钩子截住、丢进这个队列，窗口这边每 60ms 取一次。
+/// 低级鼠标钩子截住滚轮，入队后投递原生唤醒。
 static WHEEL_QUEUE: std::sync::Mutex<Vec<(f32, bool)>> = std::sync::Mutex::new(Vec::new());
 
 /// 低级鼠标钩子线程调用：把一次滚轮交给预览卡。
@@ -57,6 +62,7 @@ pub fn queue_wheel(delta: f32, ctrl: bool) {
     if let Ok(mut queue) = WHEEL_QUEUE.lock() {
         queue.push((delta, ctrl));
     }
+    clip_win::input_wake::post(open_hwnd().unwrap_or_default());
 }
 
 /// 取走积累的滚轮事件。
@@ -223,38 +229,35 @@ impl PreviewCard {
             .unwrap_or_else(|| "—".to_string());
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        // 取滚轮队列：窗口活着的时候每 60ms 看一次（钩子线程写、这里取），
-        // 窗口一关 this.update 失败，循环自己结束。
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(60))
-                .await;
-            let pending = take_wheel();
-            // 键盘缩放也在这里取：预览窗不一定有焦点，键是低级键盘钩子截下来的。
-            let key = clip_win::esc_hook::take_preview_key();
-            // 拖拽平移同样来自钩子（窗口自己的 on_mouse_down 在没焦点时根本不来）。
-            let pans = take_pan();
-            if pending.is_empty() && key.is_none() && pans.is_empty() {
-                continue;
-            }
-            let alive = this
-                .update(cx, |view, cx| {
-                    for (delta, ctrl) in pending {
-                        view.on_wheel(delta, ctrl, cx);
+        // 只在原生窗口收到输入唤醒时取队列。销毁窗口会关闭通道。
+        let wake = clip_win::input_wake::subscribe(window);
+        let raw = clip_win::win_frame::hwnd_of(window).map_or(0, |hwnd| hwnd.0 as isize);
+        if let Some(wake) = wake {
+            cx.spawn(async move |this, cx| {
+                while wake.recv().await.is_ok() && open_hwnd() == Some(raw) {
+                    let pending = take_wheel();
+                    let key = clip_win::esc_hook::take_preview_key();
+                    let pans = take_pan();
+                    if pending.is_empty() && key.is_none() && pans.is_empty() {
+                        continue;
                     }
-                    if let Some(vk) = key {
-                        view.on_zoom_vk(vk, cx);
+                    if this.update(cx, |view, cx| {
+                        for (delta, ctrl) in pending {
+                            view.on_wheel(delta, ctrl, cx);
+                        }
+                        if let Some(vk) = key {
+                            view.on_zoom_vk(vk, cx);
+                        }
+                        for event in pans {
+                            view.on_pan_event(event, cx);
+                        }
+                    }).is_err() {
+                        break;
                     }
-                    for event in pans {
-                        view.on_pan_event(event, cx);
-                    }
-                })
-                .is_ok();
-            if !alive {
-                break;
-            }
-        })
-        .detach();
+                }
+                let _ = PREVIEW_HWND.compare_exchange(raw, 0, Ordering::Relaxed, Ordering::Relaxed);
+            }).detach();
+        }
         // 首帧画好 1.5s 后露一次缩放提示：用一次定时器起头，淡出本身走帧（静态零重绘）。
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -484,6 +487,10 @@ impl PreviewCard {
 /// 打开无边框预览卡（同一时刻只留一扇：已开着就先关掉）。
 pub fn open(target: PreviewTarget, cx: &mut App) {
     close();
+    // 新窗不接收旧窗关闭时留下的输入。
+    take_wheel();
+    take_pan();
+    clip_win::esc_hook::take_preview_key();
     // 只读文件头算初始尺寸，窗口一出来就是对的（不在左上角先闪一下再跳）。
     let (width, height) = image::image_dimensions(&target.path).unwrap_or((0, 0));
     let (card_w, card_h) = card_size(

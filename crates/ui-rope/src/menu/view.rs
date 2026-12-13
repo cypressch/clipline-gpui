@@ -203,7 +203,7 @@ impl LineView {
             queued,
         };
         if update_if_changed(&mut self.sync_menu_activity, Some(next)) {
-            cx.notify();
+            crate::heartbeat_notify(cx);
         }
     }
 

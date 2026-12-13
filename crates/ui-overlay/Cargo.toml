@@ -14,6 +14,7 @@ ui-card = { path = "../ui-card" }
 ui-kit = { path = "../ui-kit" }
 async-channel.workspace = true
 gpui-kit.workspace = true
+serde_json.workspace = true
 image.workspace = true
 rodio.workspace = true
 url.workspace = true

@@ -1025,8 +1025,10 @@ dependencies = [
 name = "clip-win"
 version = "0.4.0"
 dependencies = [
+ "async-channel",
  "clip-core",
  "clip-store",
+ "gpui-kit",
  "image",
  "raw-window-handle",
  "rusqlite",
@@ -7689,6 +7691,7 @@ dependencies = [
  "image",
  "migrate",
  "rodio",
+ "serde_json",
  "ui-card",
  "ui-kit",
  "url",
@@ -7699,13 +7702,17 @@ dependencies = [
 name = "ui-rope"
 version = "0.4.0"
 dependencies = [
+ "async-channel",
  "clip-core",
  "clip-store",
  "clip-win",
  "gpui-kit",
+ "serde_json",
  "sync",
+ "tempfile",
  "ui-card",
  "ui-kit",
+ "ui-overlay",
 ]
 
 [[package]]

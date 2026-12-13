@@ -117,6 +117,7 @@ fn show_menu(hwnd: HWND) {
                 if let Ok(mut pending) = PENDING.lock() {
                     pending.push(TrayAction::OpenSettings);
                 }
+                crate::input_wake::post(crate::hotkey::line_hwnd());
             }
             ID_OPEN_DATA => open_data_dir(),
             ID_QUIT => std::process::exit(0),

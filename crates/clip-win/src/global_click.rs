@@ -169,6 +169,7 @@ fn handle_wheel(info: &MSLLHOOKSTRUCT) -> bool {
     let hwnd = HWND(hotkey::line_hwnd() as *mut core::ffi::c_void);
     if ctrl && unsafe { !hwnd.0.is_null() && IsWindowVisible(hwnd).as_bool() && WindowFromPoint(info.pt) == hwnd } {
         CARD_WHEEL.fetch_add(delta, std::sync::atomic::Ordering::Relaxed);
+        crate::input_wake::post(hotkey::line_hwnd());
         return true;
     }
     false

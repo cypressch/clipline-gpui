@@ -79,6 +79,8 @@ mod slot_tests {
 
 impl Render for LineView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(debug_assertions)]
+        crate::heartbeat_probe::frame();
         let frame = self.prepare_frame(window, cx);
         let layer = self.render_stage_root(cx);
         let scroll = self.prepare_card_scroll(&frame, window, cx);
@@ -133,7 +135,7 @@ impl LineView {
         }
         let needle = self.query.trim().to_owned();
         let amber = rgb(0xC08A2E);
-        clip_win::esc_hook::set_search_active(!needle.is_empty() && self.editing.is_none()
+        clip_win::esc_hook::set_search_active(!needle.is_empty()
             && self.note_target.is_none() && !self.cat_manager && self.cat_pick.is_none());
         // 胶囊/设置按钮的透明度由设置页控制（60–100%）。
         let dock_alpha = ((app_state::read(cx).settings.dock_opacity.clamp(60, 100) as u32) * 255 / 100) as u32;
@@ -144,10 +146,8 @@ impl LineView {
         }
         let animating = self.scroll_animating
             | (self.jolt.active() && self.settle_jolt())
-            | self.settle_preview_anim()
             | self.settle_note_anim()
-            | self.settle_menu_anim()
-            | self.settle_editor_anim();
+            | self.settle_menu_anim();
         if animating {
             self.frames.request(window, cx, crate::hooks::window_hz);
         }

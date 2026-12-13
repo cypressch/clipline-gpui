@@ -605,10 +605,7 @@ impl LineView {
         if let Some(family) = theme::ui_font_family(&prefs) {
             layer = layer.font_family(family);
         }
-        for overlay in self.render_overlays(lang, palette, width, window.viewport_size().height, window, cx) {
-            layer = layer.child(overlay);
-        }
-        // 右键菜单最后画：压在卡片与底栏之上（预览开着时不会出现，不会互相遮挡）。
+        // 右键菜单最后画，压在卡片与底栏之上。
         for element in self.render_menu(lang, palette, width, window.viewport_size().height, window, cx) {
             layer = layer.child(element);
         }

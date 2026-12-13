@@ -267,7 +267,7 @@ impl LineView {
     pub(super) fn refresh_sync_badges(&mut self, cx: &mut Context<Self>) {
         let next = SyncBadges::current(cx);
         if update_if_changed(&mut self.sync_badges, next) {
-            cx.notify();
+            crate::heartbeat_notify(cx);
         }
     }
 

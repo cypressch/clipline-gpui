@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+gpui-kit.workspace = true
+async-channel.workspace = true
 clip-core = { path = "../clip-core" }
 clip-store = { path = "../clip-store" }
 image.workspace = true

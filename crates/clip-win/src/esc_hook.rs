@@ -5,7 +5,7 @@
 //! 覆盖层永远不获得焦点，窗口内收不到键盘事件，所以用 WH_KEYBOARD_LL 低级键盘钩子。
 //! 只在绳子可见时生效，收起后吞掉这次 Esc，避免同一个按键再去影响前台程序。
 
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -14,7 +14,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_OEM_PLUS, VK_OEM_MINUS, VK_ADD, VK_SUBTRACT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetCursorPos, GetMessageW, IsWindowVisible, SetWindowsHookExW,
+    CallNextHookEx, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, IsWindowVisible, SetWindowsHookExW,
     TranslateMessage, WindowFromPoint, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL,
     WM_KEYDOWN, WM_KEYUP,
 };
@@ -27,6 +27,21 @@ static SPACE_PREVIEW: AtomicBool = AtomicBool::new(false);
 /// Esc 请求：钩子线程只置位，由界面线程按图层从最上层开始关闭。
 static ESCAPE_PRESSED: AtomicBool = AtomicBool::new(false);
 static ESCAPE_HELD: AtomicBool = AtomicBool::new(false);
+static PAPER_HWND: AtomicIsize = AtomicIsize::new(0);
+static PAPER_INTERACTING: AtomicBool = AtomicBool::new(false);
+
+pub fn register_paper(hwnd: isize) {
+    PAPER_INTERACTING.store(false, Ordering::Relaxed);
+    PAPER_HWND.store(hwnd, Ordering::Relaxed);
+}
+
+pub fn unregister_paper(hwnd: isize) {
+    let _ = PAPER_HWND.compare_exchange(hwnd, 0, Ordering::Relaxed, Ordering::Relaxed);
+}
+
+pub fn paper_interacting(interacting: bool) {
+    PAPER_INTERACTING.store(interacting, Ordering::Relaxed);
+}
 /// 搜索框是否处于聚焦状态（由界面线程同步），聚焦时空格正常输入，不触发预览。
 static SEARCH_FOCUSED: AtomicBool = AtomicBool::new(false);
 static SEARCH_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -59,6 +74,10 @@ pub fn set_menu_open(open: bool) {
 }
 
 /// 取走一次菜单按键（虚拟键码）；没有就返回 None。
+pub fn menu_key_pending() -> bool {
+    MENU_KEY.load(Ordering::Relaxed) != 0
+}
+
 pub fn take_menu_key() -> Option<i32> {
     let key = MENU_KEY.swap(0, Ordering::Relaxed);
     (key != 0).then_some(key)
@@ -135,6 +154,18 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
     }
     if code >= 0 && wparam.0 as u32 == WM_KEYDOWN {
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+        let paper = PAPER_HWND.load(Ordering::Relaxed);
+        if paper != 0 && GetForegroundWindow().0 as isize == paper {
+            if info.vkCode == VK_ESCAPE.0 as u32 {
+                if ESCAPE_HELD.load(Ordering::Relaxed) || PAPER_INTERACTING.load(Ordering::Relaxed) {
+                    ESCAPE_HELD.store(true, Ordering::Relaxed);
+                    return LRESULT(1);
+                }
+                // 向 GPUI 交付一次原始按键，键盘自动重复不触发第二次放弃。
+                ESCAPE_HELD.store(true, Ordering::Relaxed);
+            }
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
         if info.vkCode == VK_ESCAPE.0 as u32 {
             // 每次物理按下只关一层；不把同一个 Esc 交给输入框或前台程序。
             let hwnd = HWND(hotkey::line_hwnd() as *mut core::ffi::c_void);
@@ -146,6 +177,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             {
                 ESCAPE_HELD.store(true, Ordering::Relaxed);
                 ESCAPE_PRESSED.store(true, Ordering::Relaxed);
+                crate::input_wake::post(hwnd.0 as isize);
                 return LRESULT(1);
             }
         }
@@ -161,6 +193,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                         && !SEARCH_FOCUSED.load(Ordering::Relaxed)
                     {
                         SPACE_PREVIEW.store(true, Ordering::Relaxed);
+                        crate::input_wake::post(raw);
                         return LRESULT(1);
                     }
                 }
@@ -186,6 +219,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             || vk == VK_DOWN.0 as u32
         {
             PREVIEW_KEY.store(vk as i32, Ordering::Relaxed);
+            crate::input_wake::post(crate::hooks::preview::open_hwnd().unwrap_or_default());
             return LRESULT(1);
         }
     }
@@ -202,10 +236,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             || vk == VK_DELETE.0 as u32
         {
             MENU_KEY.store(vk as i32, Ordering::Relaxed);
-            let raw = hotkey::line_hwnd();
-            if raw != 0 {
-                crate::win_frame::post_paint(HWND(raw as *mut core::ffi::c_void));
-            }
+            crate::input_wake::post(hotkey::line_hwnd());
             return LRESULT(1);
         }
     }
@@ -220,6 +251,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             && GetAsyncKeyState(VK_MENU.0.into()) >= 0
         {
             HIT_STEPS.fetch_add(if vk == VK_UP.0 as u32 { -1 } else { 1 }, Ordering::Relaxed);
+            crate::input_wake::post(hwnd.0 as isize);
             return LRESULT(1);
         }
     }

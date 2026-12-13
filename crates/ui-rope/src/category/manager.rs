@@ -84,9 +84,7 @@ impl LineView {
         self.cat_row_drag = None;
         self.cat_picker = false;
         // 管理面板是浮层：别的浮层先收（和预览/菜单互斥）。
-        self.preview = None;
-        self.preview_at = None;
-        self.preview_closing = None;
+        self.close_paper(cx);
         self.menu = None;
         self.cat_pick = None;
         self.cat_pick_bounds = None;
