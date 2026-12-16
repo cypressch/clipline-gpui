@@ -154,9 +154,12 @@ impl Endpoint {
 
     /// 只从服务器响应中取设备名，实际 GET 始终重新构造固定根路径。
     pub(super) fn list_heads(&self, credentials: (&str, &str)) -> Result<Vec<String>, Error> {
-        let path = ["heads"];
-        let collection = self.target(&path, true)?;
-        match self.request_bounded(Method::List, &path, credentials, &[], LIST_LIMIT) {
+        self.list_stream_heads(credentials, &["heads"])
+    }
+
+    pub(super) fn list_stream_heads(&self, credentials: (&str, &str), path: &[&str]) -> Result<Vec<String>, Error> {
+        let collection = self.target(path, true)?;
+        match self.request_bounded(Method::List, path, credentials, &[], LIST_LIMIT) {
             Ok(xml) => parse_heads(&collection, &xml),
             Err(Error::Http(404)) => Ok(Vec::new()),
             Err(error) => Err(error),
@@ -411,6 +414,21 @@ fn parse_heads(collection: &Url, body: &[u8]) -> Result<Vec<String>, Error> {
         }
     }
     Ok(devices.into_iter().collect())
+}
+
+#[cfg(test)]
+#[test]
+fn versioned_code_metadata_heads_are_invisible_to_body_listing() {
+    let body = Url::parse("https://example.test/sync/heads/").unwrap();
+    let meta = Url::parse("https://example.test/sync/code-meta-v1/heads/").unwrap();
+    let xml = br#"<d:multistatus xmlns:d="DAV:">
+        <d:response><d:href>/sync/heads/body-device.head.enc</d:href>
+        <d:propstat><d:prop><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+        <d:response><d:href>/sync/code-meta-v1/heads/meta-device.head.enc</d:href>
+        <d:propstat><d:prop><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+    </d:multistatus>"#;
+    assert_eq!(parse_heads(&body, xml).unwrap(), ["body-device"]);
+    assert_eq!(parse_heads(&meta, xml).unwrap(), ["meta-device"]);
 }
 
 #[derive(Clone, Copy)]

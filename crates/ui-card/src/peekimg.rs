@@ -215,6 +215,13 @@ impl ImageCache {
         std::mem::take(&mut self.dropped)
     }
 
+    /// 把淘汰或清空的纹理交还给当前窗口的 atlas。
+    pub fn flush_dropped(&mut self, window: &mut Window) {
+        for data in self.take_dropped() {
+            let _ = window.drop_image(data);
+        }
+    }
+
     /// 渲染时调用：命中就返回；没命中就派一次后台解码，好了给视图发一次重绘。
     ///
     /// `cache_of` 是「从视图里拿到这份缓存」的取值函数（函数指针，可以进 `'static` 的协程），

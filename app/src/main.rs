@@ -73,6 +73,28 @@ fn open_transparent_window(options: WindowOptions, theme: theme::ThemeId, cx: &m
     (handle, line.expect("绳窗未创建视图"))
 }
 
+/// 销毁主窗并释放缓存；`remove_window` 走完当前更新后再整理工作集。
+fn destroy_main_window(
+    cx: &mut App,
+    main_window: &std::rc::Rc<std::cell::RefCell<Option<WindowHandle<base::Root>>>>,
+) {
+    let handle = main_window.borrow_mut().take();
+    hotkey::set_line_hwnd(0);
+    if let Some(handle) = handle {
+        let _ = handle.update(cx, |_root, window, _| window.remove_window());
+    }
+    clip_store::history::clear_text_cache();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_millis(180)).await;
+        let _ = cx.update(|_| {
+            if clip_win::hotkey::line_hwnd() == 0 {
+                clip_win::memory::trim_working_set();
+            }
+        });
+    })
+    .detach();
+}
+
 /// 程序入口：把真正的主逻辑放到大栈线程里跑。
 ///
 /// debug 构建下 line.rs 的 render 栈帧很大，Windows 默认 1MB 主线程栈会 stack overflow。
@@ -189,6 +211,8 @@ fn run_app() {
     application().with_assets(assets::Assets).run(move |cx| {
         // 初始化 Kit 各层（主题、组件、资源）。
         init(cx);
+        // 托盘常驻应用由自身控制退出；主窗收起销毁时不能跟着关闭整个进程。
+        cx.set_quit_mode(QuitMode::Explicit);
         // 读取设置（首次运行会写入默认 settings.json）。
         let (settings, warning) = storage::load_startup_settings();
         if let Some(warning) = warning {
@@ -246,63 +270,144 @@ fn run_app() {
             }).detach();
             return;
         }
-        // 先启动剪贴板监听并加载已有数据，再创建窗口，保证首帧就能读到已有卡片。
+        // 主窗按需创建：启动阶段只拉起剪贴板监听、托盘与后台同步，不加载 GPUI 渲染窗与图片缓存。
         clip_win::start();
-        // 先按主屏尺寸算出窗口参数，再创建窗口。
-        let options = line_window_options(cx);
-        let (handle, _) = open_transparent_window(options, theme, cx);
         if cfg!(debug_assertions) && std::env::var_os("CLIPLINE_HEARTBEAT_SANDBOX").is_some() {
             // 临时采样入口：独立数据目录，不抢正在运行实例的钩子和托盘。
             assert!(std::env::var_os("CLIPLINE_DATA_DIR").is_some());
+            let options = line_window_options(cx);
+            let (_handle, _) = open_transparent_window(options, theme, cx);
             cx.spawn(async move |cx| {
                 cx.background_executor().timer(std::time::Duration::from_secs(35)).await;
                 let _ = cx.update(|cx| cx.quit());
             }).detach();
             return;
         }
-        // 记录绳子窗口句柄，并注册全局快捷键（呼出/收起）。
-        if let Ok(Ok(raw)) = handle.update(cx, |_root, window, _cx| {
-            win_frame::hwnd_of(window).map(|hwnd| hwnd.0 as isize)
-        }) {
-            hotkey::set_line_hwnd(raw);
-            // 全局点击监听：点到绳子窗口外时也收起绳子。
-            global_click::install();
-            // 全局 Esc：绳子放下时按 Esc 收起。
-            esc_hook::install();
-            hotkey::configure_quick(&settings);
-            if let Err(err) = hotkey::spawn(&settings.hotkey_clip) {
-                eprintln!("{err}");
-                notify::notice(notify::Class::Error, "app.notify.hotkey_error", err);
-            }
-        }
-        // 窗口/任务栏图标（构建时嵌入的 icon.ico）。
-        let _ = handle.update(cx, |_root, window, _cx| {
-            let _ = clip_win::app_icon::set_window_icon(window);
-            // 透明覆盖层不该带系统窗口阴影/圆角/边框（用户反馈「边缘像有阴影」）。
-            let _ = win_frame::disable_window_edge_shadow(window);
-        });
-        // 覆盖层需要做像素级对齐。
-        match handle.update(cx, |_root, window, _cx| {
-            win_frame::fit_client_to_monitor(window, clip_core::scale::window_height())
-        }) {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) => eprintln!("窗口对齐失败：{err}"),
-            Err(err) => eprintln!("更新窗口失败：{err}"),
-        }
-        if settings_mode {
-            settings::open(cx);
+        // 原生线程先装上事件通道，随后启动的快捷键/托盘才能把呼出交给界面线程。
+        let rope_events = clip_win::rope::install();
+        global_click::install();
+        esc_hook::install();
+        hotkey::configure_quick(&settings);
+        if let Err(err) = hotkey::spawn(&settings.hotkey_clip) {
+            eprintln!("{err}");
+            notify::notice(notify::Class::Error, "app.notify.hotkey_error", err);
         }
         // 托盘图标：左键显示/隐藏绳子，右键菜单可开设置或退出。
         tray::install(ui_kit::i18n::t(
             ui_kit::i18n::resolve(&settings.lang),
             "settings.about.product_name",
         ));
-        notify::startup();
+        if settings_mode {
+            settings::open(cx);
+        }
         storage::start_sync_workers(&settings);
         // P-05：首次发现旧版数据时弹迁移提示；关掉启动检测或选过「不再提示」就不弹。
-        // 放在窗口对齐之后：对齐会把绳子窗口重新提到 topmost，提示窗必须最后打开才能在上面。
-        if settings.detect_legacy && migrate::has_pending() && !migrate::prompt_skipped() {
+        let migration_opened = settings.detect_legacy && migrate::has_pending() && !migrate::prompt_skipped();
+        if migration_opened {
             migrate_view::open(cx, shell::install_settings);
+        }
+        // 绳子窗口生命周期：呼出时创建并落下，收起动画结束后销毁窗口、清缓存并整理工作集。
+        let main_window: std::rc::Rc<std::cell::RefCell<Option<WindowHandle<base::Root>>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(None));
+        let cleanup_generation = std::rc::Rc::new(std::cell::Cell::new(0u64));
+        let startup_notice_sent = std::rc::Rc::new(std::cell::Cell::new(false));
+        cx.spawn(async move |cx| {
+            while let Ok(event) = rope_events.recv().await {
+                let _ = cx.update(|cx| match event {
+                    clip_win::rope::RopeEvent::OpenSettings => settings::open(cx),
+                    clip_win::rope::RopeEvent::Hidden => {
+                        let minutes = ui_kit::app_state::read(cx).settings.memory_saver_delay_minutes();
+                        let generation = cleanup_generation.get().wrapping_add(1);
+                        cleanup_generation.set(generation);
+                        if minutes == 0 {
+                            destroy_main_window(cx, &main_window);
+                        } else {
+                            // 延迟销毁：短时间内再次呼出会取消这次清理，保留已建好的窗口。
+                            let main_window = main_window.clone();
+                            let cleanup_generation = cleanup_generation.clone();
+                            cx.spawn(async move |cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_secs(minutes * 60))
+                                    .await;
+                                let _ = cx.update(|cx| {
+                                    if cleanup_generation.get() == generation
+                                        && !clip_win::win_frame::rope_intent_shown()
+                                    {
+                                        destroy_main_window(cx, &main_window);
+                                    }
+                                });
+                            }).detach();
+                        }
+                    }
+                    clip_win::rope::RopeEvent::Toggle => {
+                        cleanup_generation.set(cleanup_generation.get().wrapping_add(1));
+                        let raw = clip_win::hotkey::line_hwnd();
+                        if clip_win::win_frame::rope_intent_shown() && raw != 0 {
+                            let hwnd = windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void);
+                            clip_win::win_frame::hide_rope(hwnd);
+                            return;
+                        }
+                        let mut slot = main_window.borrow_mut();
+                        if slot.is_none() {
+                            let settings = ui_kit::app_state::read(cx).settings.clone();
+                            let theme = theme::ThemeId::from_key(&settings.theme);
+                            let options = line_window_options(cx);
+                            let (handle, _) = open_transparent_window(options, theme, cx);
+                            let raw = handle.update(cx, |_root, window, _cx| {
+                                let _ = clip_win::app_icon::set_window_icon(window);
+                                let _ = win_frame::disable_window_edge_shadow(window);
+                                win_frame::hwnd_of(window).map(|hwnd| hwnd.0 as isize)
+                            });
+                            match raw {
+                                Ok(Ok(raw)) => {
+                                    let hwnd = windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void);
+                                    clip_win::hotkey::set_line_hwnd(raw);
+                                    let height = clip_core::scale::window_height();
+                                    let placed = if settings.line_display == "cursor" {
+                                        win_frame::place_on_cursor_monitor(hwnd, height)
+                                    } else {
+                                        handle.update(cx, |_root, window, _| {
+                                            win_frame::fit_client_to_monitor(window, height)
+                                        }).map_err(|err| format!("更新窗口失败：{err}")).and_then(|res| res)
+                                    };
+                                    if let Err(err) = placed {
+                                        eprintln!("窗口对齐失败：{err}");
+                                    }
+                                    let _ = handle.update(cx, |_root, window, _| win_frame::request_paint(window));
+                                    *slot = Some(handle);
+                                    drop(slot);
+                                    clip_win::win_frame::show_rope(hwnd);
+                                    clip_win::start_backfill();
+                                    shell::update::start(cx);
+                                    if !startup_notice_sent.replace(true) {
+                                        notify::startup();
+                                    }
+                                }
+                                Ok(Err(err)) => {
+                                    eprintln!("主窗口句柄不可用：{err}");
+                                    let _ = handle.update(cx, |_root, window, _| window.remove_window());
+                                }
+                                Err(err) => eprintln!("主窗口未就绪：{err}"),
+                            }
+                        } else if raw != 0 {
+                            let hwnd = windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void);
+                            clip_win::win_frame::show_rope(hwnd);
+                            clip_win::start_backfill();
+                        }
+                    }
+                });
+            }
+        }).detach();
+        // 启动后没有绳子窗口时整理一次工作集：托盘常驻阶段只留最小驻留集。
+        if !settings_mode && !migration_opened {
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
+                let _ = cx.update(|cx| {
+                    if clip_win::hotkey::line_hwnd() == 0 && cx.windows().is_empty() {
+                        clip_win::memory::trim_working_set();
+                    }
+                });
+            }).detach();
         }
     });
 }

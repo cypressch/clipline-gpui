@@ -273,6 +273,7 @@ pub fn update_text(id: u64, text: &str) -> Option<ClipItem> {
     cache_text(id, text);
     item.text = preview_text(text);
     item.content_hash = clip_core::model::content_hash(item.kind, text);
+    item.code_language = db::with(|db| db.code_language(id).ok()).flatten().flatten();
     Some(item.clone())
 }
 

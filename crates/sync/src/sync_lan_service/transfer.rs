@@ -31,6 +31,7 @@ pub static TRANSFER: Mutex<()> = Mutex::new(());
 
 pub(super) enum Transfer {
     Sync { pull_only: bool },
+    CodeMarks { pull_only: bool },
     Cards { cards: Vec<SentCard>, ids: Vec<u64>, extended: bool },
 }
 
@@ -113,7 +114,21 @@ fn connect_transfer(uid: &str, mode: Transfer) -> io::Result<()> {
     let mut wire = TcpStream::connect_timeout(&addr.into(), IO_TIMEOUT)?;
     prepare(&wire)?;
     wire.write_all(b"CLT1")?;
-    transfer_connection(&mut wire, Role::Client, Some(uid), mode)
+    let code_mode = match &mode { Transfer::Sync { pull_only } => Some(*pull_only), _ => None };
+    transfer_connection(&mut wire, Role::Client, Some(uid), mode)?;
+    if let Some(pull_only) = code_mode {
+        drop(wire);
+        let result = (|| {
+            let mut wire = TcpStream::connect_timeout(&addr.into(), IO_TIMEOUT)?;
+            prepare(&wire)?;
+            wire.write_all(b"CLC1")?;
+            transfer_connection(&mut wire, Role::Client, Some(uid), Transfer::CodeMarks { pull_only })
+        })();
+        if let Err(error) = result {
+            if error.kind() != io::ErrorKind::Unsupported { return Err(error); }
+        }
+    }
+    Ok(())
 }
 
 fn check_paused(paused: bool) -> io::Result<()> {
@@ -136,6 +151,14 @@ pub(super) fn transfer_connection(
     let activity = Round::begin(Transport::Lan);
     let root = clip_store::paths::data_dir();
     let identity = sync_lan::load_identity(&root)?;
+    if matches!((&mode, role), (Transfer::CodeMarks { .. }, Role::Client)) {
+        let mut ack = [0; 4];
+        match wire.read_exact(&mut ack) {
+            Ok(()) if &ack == b"CLC1" => {},
+            Err(err) if !matches!(err.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset) => return Err(err),
+            _ => return Err(io::Error::new(io::ErrorKind::Unsupported, "No LAN code-mark v1 support")),
+        }
+    }
     let session = sync_lan::exchange_pairing(wire, role, &identity)?;
     let (uid, key) = session.identity();
     let uid = hex(&uid);
@@ -163,6 +186,25 @@ pub(super) fn transfer_connection(
     if channel.receive()?.as_slice() != verifier {
         return Err(invalid());
     }
+    if let Transfer::CodeMarks { pull_only } = mode {
+        let result = match role {
+            Role::Client => {
+                channel.send(&[u8::from(!pull_only)])?;
+                if !pull_only { send_code_marks(&mut channel, &activity)?; }
+                receive_code_marks(&mut channel, &uid, &remote, &activity)
+            }
+            Role::Server => {
+                match channel.receive()?.as_slice() {
+                    [0] => {},
+                    [1] => receive_code_marks(&mut channel, &uid, &remote, &activity)?,
+                    _ => return Err(invalid()),
+                }
+                send_code_marks(&mut channel, &activity)
+            }
+        };
+        if result.is_ok() { activity.complete(); }
+        return result.map_err(|err| io::Error::new(err.kind(), format!("LAN code marks: {err}")));
+    }
     let round = Lane {
         root: &root,
         keys: &keys,
@@ -173,6 +215,7 @@ pub(super) fn transfer_connection(
         isolated: None,
     };
     match (role, mode) {
+        (Role::Client, Transfer::CodeMarks { .. }) => unreachable!(),
         (Role::Client, Transfer::Cards { cards, ids, extended }) => {
             activity.manual_lan(&uid, ids);
             round.send_cards(&mut channel, &cards, extended)?;
@@ -202,6 +245,113 @@ pub(super) fn transfer_connection(
     publish_peers();
     activity.complete();
     Ok(())
+}
+
+const CODE_STEPS: usize = 32;
+const CODE_LIMIT: usize = 4096;
+
+fn send_code_marks(channel: &mut Channel<'_>, activity: &Round) -> io::Result<()> {
+    send_code_marks_with(channel, || check_paused(activity.stop_requested()), |after| database(|db| db.code_mark_after(after)))
+}
+
+fn send_code_marks_with(
+    channel: &mut Channel<'_>,
+    check: impl Fn() -> io::Result<()>,
+    next: impl Fn(i64) -> io::Result<Option<(i64, clip_store::db::code_marks::CodeMark)>>,
+) -> io::Result<()> {
+    let cursor = channel.input.receive_limited(&mut *channel.wire, 8)?;
+    let mut after = i64::from_be_bytes(cursor.as_slice().try_into().map_err(|_| invalid())?);
+    if after < 0 { return Err(invalid()); }
+    for _ in 0..CODE_STEPS {
+        check()?;
+        let Some((seq, mark)) = next(after)? else { break };
+        let bytes = serde_json::to_vec(&(seq, mark)).map_err(io::Error::other)?;
+        if bytes.len() > CODE_LIMIT { return Err(invalid()); }
+        channel.send(&bytes)?;
+        if channel.input.receive_limited(&mut *channel.wire, 8)?.as_slice() != seq.to_be_bytes() { return Err(invalid()); }
+        after = seq;
+    }
+    channel.send(&[])
+}
+
+fn receive_code_marks(channel: &mut Channel<'_>, uid: &str, remote: &str, activity: &Round) -> io::Result<()> {
+    let stream = format!("lan/{uid}/{remote}");
+    let after = database(|db| db.code_mark_cursor(&stream))?;
+    let mut changed = false;
+    let result = receive_code_marks_with(channel, after, || check_paused(activity.stop_requested()), |seq, mark| {
+        changed |= database(|db| db.receive_code_mark(&stream, seq, mark))?;
+        Ok(())
+    });
+    if changed { clip_store::hooks::reload_from_disk(); }
+    result
+}
+
+fn receive_code_marks_with(
+    channel: &mut Channel<'_>, after: i64, check: impl Fn() -> io::Result<()>,
+    mut apply: impl FnMut(i64, &clip_store::db::code_marks::CodeMark) -> io::Result<()>,
+) -> io::Result<()> {
+    channel.send(&after.to_be_bytes())?;
+    for index in 0..=CODE_STEPS {
+        check()?;
+        let bytes = channel.input.receive_limited(&mut *channel.wire, CODE_LIMIT)?;
+        if bytes.is_empty() { return Ok(()); }
+        if index == CODE_STEPS { return Err(invalid()); }
+        let (seq, mark) = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        apply(seq, &mark)?;
+        channel.send(&seq.to_be_bytes())?;
+    }
+    Err(invalid())
+}
+
+#[test]
+fn code_marks_resume_on_a_new_lan_connection() {
+    use clip_store::db::code_marks::CodeChoice;
+    use clip_core::model::{ClipItem, Kind};
+    use std::net::TcpListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut sender = db::Db::open_at(&dir.path().join("sender.db")).unwrap();
+    let mut receiver = db::Db::open_at(&dir.path().join("receiver.db")).unwrap();
+    let body = "fn demo() {\r\n\tprintln!(\"中文🧪\");\r\n}\r\n";
+    let mut item = ClipItem::fresh(1, Kind::Text, body.into(), None, vec![], 0, None, None);
+    sender.insert_item(&mut item, body).unwrap();
+    receiver.insert_item(&mut item, body).unwrap();
+    sender.set_code_choice(1, body, CodeChoice::Code(Some("python".into()))).unwrap();
+    sender.set_code_choice(1, body, CodeChoice::Text).unwrap();
+    let exchange = |interrupt: bool| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let after = receiver.code_mark_cursor("test").unwrap();
+        let sender_path = dir.path().join("sender.db");
+        std::thread::scope(|scope| {
+            let client = scope.spawn(move || {
+                let sender = db::Db::open_at(&sender_path).unwrap();
+                let mut wire = TcpStream::connect(addr).unwrap();
+                prepare(&wire).unwrap();
+                let (out, input) = FrameCodec::pair(&Zeroizing::new([7; 64]), Role::Client);
+                send_code_marks_with(&mut Channel { wire: &mut wire, out, input }, || Ok(()),
+                    |after| sender.code_mark_after(after).map_err(io::Error::other))
+            });
+            let (mut wire, _) = listener.accept().unwrap();
+            prepare(&wire).unwrap();
+            let (out, input) = FrameCodec::pair(&Zeroizing::new([7; 64]), Role::Server);
+            let result = receive_code_marks_with(&mut Channel { wire: &mut wire, out, input }, after, || Ok(()), |seq, mark| {
+                if interrupt && seq > 1 { return Err(io::ErrorKind::Interrupted.into()); }
+                receiver.receive_code_mark("test", seq, mark).map_err(io::Error::other)?;
+                Ok(())
+            });
+            drop(wire);
+            assert_eq!(result.is_err(), interrupt);
+            assert_eq!(client.join().unwrap().is_err(), interrupt);
+        });
+    };
+    exchange(true);
+    assert_eq!(receiver.code_mark_cursor("test").unwrap(), 1);
+    assert_eq!(receiver.code_language(1).unwrap().as_deref(), Some("python"));
+    exchange(false);
+    assert_eq!(receiver.code_mark_cursor("test").unwrap(), 2);
+    assert_eq!(receiver.code_choice(1).unwrap(), Some(CodeChoice::Text));
+    assert_eq!(receiver.text_of(1).as_deref(), Some(body));
 }
 
 const SIZE: SyncChunkSize = SyncChunkSize::Mb8;

@@ -117,12 +117,12 @@ fn available(
                 && valid_asset_url(&a.browser_download_url)
         })
         .map(|a| a.browser_download_url.clone());
+    // 完整保留更新条目，校验值单独处理，不列入更新说明。
     let notes = body
         .lines()
         .map(|s| s.trim().trim_start_matches(['#', '-', '*', ' ']))
         .filter(|s| !s.is_empty() && !s.starts_with("SHA256:"))
-        .take(3)
-        .map(|s| s.chars().take(160).collect())
+        .map(str::to_owned)
         .collect();
     Ok(Some(Available {
         version: version.to_string(),
@@ -517,6 +517,24 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn available_keeps_all_release_notes_without_truncating_long_lines() {
+        let long_note = "较长的更新说明".repeat(32);
+        let hash = "a".repeat(64);
+        let release = Release {
+            tag_name: "v2.0.1".into(),
+            body: Some(format!(
+                "## 新增\r\n- {long_note}\r\n\r\n## 修复\r\n- 最后一条更新说明\r\nSHA256: {hash}"
+            )),
+            published_at: None,
+            assets: vec![],
+        };
+
+        let update = available(release, "2.0.0", "", true).unwrap().unwrap();
+        assert_eq!(update.notes, ["新增", &long_note, "修复", "最后一条更新说明"]);
+        assert_eq!(update.digest.as_deref(), Some(hash.as_str()));
     }
 
     #[test]

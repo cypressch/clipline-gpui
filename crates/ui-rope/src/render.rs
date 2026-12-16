@@ -6,6 +6,7 @@ use ui_kit::i18n::Lang;
 
 mod cards;
 pub(super) mod card_transfer;
+mod conflict_tag;
 mod dock;
 mod stage;
 

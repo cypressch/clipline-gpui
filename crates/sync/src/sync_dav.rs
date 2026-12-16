@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 mod client;
+mod code_marks;
 mod objects;
 mod pull;
 mod push;

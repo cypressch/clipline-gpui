@@ -54,6 +54,9 @@ fn wide(text: &str) -> Vec<u16> {
 
 /// 显示 / 隐藏绳子窗口。
 fn toggle_rope() {
+    if crate::rope::send(crate::rope::RopeEvent::Toggle) {
+        return;
+    }
     let raw = hotkey::line_hwnd();
     if raw == 0 {
         return;
@@ -114,10 +117,12 @@ fn show_menu(hwnd: HWND) {
         match command.0 as usize {
             ID_TOGGLE => toggle_rope(),
             ID_SETTINGS => {
-                if let Ok(mut pending) = PENDING.lock() {
-                    pending.push(TrayAction::OpenSettings);
+                if !crate::rope::send(crate::rope::RopeEvent::OpenSettings) {
+                    if let Ok(mut pending) = PENDING.lock() {
+                        pending.push(TrayAction::OpenSettings);
+                    }
+                    crate::input_wake::post(crate::hotkey::line_hwnd());
                 }
-                crate::input_wake::post(crate::hotkey::line_hwnd());
             }
             ID_OPEN_DATA => open_data_dir(),
             ID_QUIT => std::process::exit(0),

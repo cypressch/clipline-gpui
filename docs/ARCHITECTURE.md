@@ -8,11 +8,11 @@
 
 | 包 | 主要路径 | 职责 |
 |---|---|---|
-| `clipline-gpui` | `app/src/main.rs`、`app/src/motion.rs`、`app/src/shell/mod.rs`、`app/src/shell/update.rs`、`app/src/shell/settings_hooks.rs`、`app/src/storage/` | `main.rs` 按启动顺序组装 DPI、单实例、设置、回调、窗口、托盘与热键。`shell` 保留更新状态和设置回调。`storage` 保留存储回调、DPAPI 与跨同步通道的维护协调。`motion.rs` 保留动效入口的接线。 |
+| `clipline-gpui` | `app/src/main.rs`、`app/src/motion.rs`、`app/src/shell/mod.rs`、`app/src/shell/update.rs`、`app/src/shell/settings_hooks.rs`、`app/src/storage/` | `main.rs` 按启动顺序组装 DPI、单实例、设置、回调、托盘、热键与主窗生命周期：启动不创建绳窗，呼出时创建，收起动画结束后销毁并整理工作集。`shell` 保留更新状态和设置回调。`storage` 保留存储回调、DPAPI 与跨同步通道的维护协调。`motion.rs` 保留动效入口的接线。 |
 | `clip-core` | `crates/clip-core/src/model.rs`、`crates/clip-core/src/time.rs`、`crates/clip-core/src/cadence.rs`、`crates/clip-core/src/scale.rs`、`crates/clip-core/src/version.rs` | 基础模型、指纹、日期、帧率、缩放数值和版本常量。 |
 | `clip-store` | `crates/clip-store/src/db/`、`crates/clip-store/src/history.rs`、`crates/clip-store/src/paths.rs`、`crates/clip-store/src/settings.rs`、`crates/clip-store/src/compress.rs`、`crates/clip-store/src/repack.rs`、`crates/clip-store/src/maintenance.rs` | SQLite 连接、建表与升级、通用表读写、历史快照、全文缓存、数据目录与设置、压缩与维护。 |
 | `sync` | `crates/sync/src/db/sync.rs`、`crates/sync/src/db/sync/incoming/`、`crates/sync/src/sync_dav/`、`crates/sync/src/sync_worker.rs`、`crates/sync/src/sync_lan.rs`、`crates/sync/src/sync_lan_service/`、`crates/sync/src/sync_crypto.rs`、`crates/sync/src/sync_activity.rs` | 同步表读写、入站裁决、加密、WebDAV、LAN、后台轮次与状态快照。 |
-| `clip-win` | `crates/clip-win/src/clipboard/`、`crates/clip-win/src/win_frame.rs`、`crates/clip-win/src/hotkey.rs`、`crates/clip-win/src/global_click.rs`、`crates/clip-win/src/esc_hook.rs`、`crates/clip-win/src/tray.rs`、`crates/clip-win/src/update.rs` | 剪贴板采集与写回、窗口与 DPI、系统钩子、热键、托盘和更新安装。 |
+| `clip-win` | `crates/clip-win/src/clipboard/`、`crates/clip-win/src/win_frame.rs`、`crates/clip-win/src/rope.rs`、`crates/clip-win/src/memory.rs`、`crates/clip-win/src/hotkey.rs`、`crates/clip-win/src/global_click.rs`、`crates/clip-win/src/esc_hook.rs`、`crates/clip-win/src/tray.rs`、`crates/clip-win/src/update.rs` | 剪贴板采集与写回、窗口与 DPI、绳窗生命周期事件与工作集整理、系统钩子、热键、托盘和更新安装。 |
 | `migrate` | `crates/migrate/src/plan.rs`、`crates/migrate/src/map.rs`、`crates/migrate/src/import.rs`、`crates/migrate/src/fs.rs`、`crates/migrate/src/legacy_json.rs` | 旧库检测、映射、导入与资源读取。Tauri 源数据只读。 |
 | `ui-kit` | `crates/ui-kit/src/app_state.rs`、`crates/ui-kit/src/theme.rs`、`crates/ui-kit/src/widgets.rs`、`crates/ui-kit/src/motion.rs`、`crates/ui-kit/src/overlay.rs`、`crates/ui-kit/src/i18n.rs`、`crates/ui-kit/src/i18n/zh-CN.json`、`crates/ui-kit/src/i18n/en-US.json`、`crates/ui-kit/build.rs` | 设置与主题共享状态、基础控件、动效调度、跨窗类型和双语词表。构建脚本校验语言表键集合。 |
 | `ui-card` | `crates/ui-card/src/cards.rs`、`crates/ui-card/src/clip.rs`、`crates/ui-card/src/fileicon.rs`、`crates/ui-card/src/dye.rs`、`crates/ui-card/src/note.rs`、`crates/ui-card/src/peekimg.rs`、`crates/ui-card/src/search.rs` | 卡片、木夹、图标、染色、备注绘制、图片解码与纹理缓存、搜索高亮。 |
@@ -58,7 +58,7 @@ Rust 单文件上限为 1000 行。800 至 1000 行的文件在提交说明或�
 ## 4. 按功能拆分原则
 
 - 卡片外观和缓存归 `ui-card`，舞台内的点击、拖拽、筛选与选中状态归 `ui-rope`。绘制消费快照，搜索全文按需读取，渲染期间不查询数据库。
-- 图片落盘前由 `clip_store::compress` 按档位重编码，`sha256` 按落盘字节计算。超过 16,777,216 像素保留原字节。显示端由 `ui_card::peekimg` 按显示尺寸解码并管理缓存预算。
+- 图片落盘前由 `clip_store::compress` 按档位重编码，`sha256` 按落盘字节计算。超过 16,777,216 像素保留原字节。显示端由 `ui_card::peekimg` 按显示尺寸解码并管理缓存预算；绳窗卡片缩略图与独立预览窗各用一份 12 MB 缓存，淘汰和清空时通过 `Window::drop_image` 释放纹理。
 - 图片失效检查只读文件头魔数。换图后通过 `asset_epoch` 与 `refresh_asset_paths` 刷新内存路径，回收前通过 `blob_in_use` 检查引用，启动后由 `sweep_orphans` 清理孤儿。
 - 数据管理阈值由 `clip_store::maintenance::MEMORY_BUDGET` 提供，当前目标为 50MB。`retention_days` 和 `max_items` 的 `0` 表示不限制。数据清理先计数再执行，清空与重置采用两级确认，重置不留 `.bak`。
 - 数据目录按 `CLIPLINE_DATA_DIR`、`%LOCALAPPDATA%\ClipLine\data-dir.txt` 指针、EXE 同级、`LOCALAPPDATA` 顺序解析。迁移只复制，重启后生效。
@@ -103,7 +103,7 @@ Rust 单文件上限为 1000 行。800 至 1000 行的文件在提交说明或�
 
 - 构建检查与测试通过 `scripts\build.bat check` 和 `scripts\build.bat test` 执行。桌面验收使用独立 `CLIPLINE_DATA_DIR`。
 - 新增代码遵守库依赖方向、文件行数上限和中文注释约定。结构变化同步更新本文与实施记录，未验事项记录在 [BACKLOG.md](BACKLOG.md) 或对应阶段文档。
-- 滚动目标为至少 55 fps，常驻内存目标低于 50MB，空闲 CPU 低于 1%，冷启动低于 800ms，首帧低于 100ms，静态状态不重绘。上述数值为指标，不是本次拆分的实测成绩。
+- 滚动目标为至少 55 fps，常驻内存目标低于 50MB，空闲 CPU 低于 1%，冷启动低于 800ms，首帧低于 100ms，静态状态不重绘。托盘常驻阶段不创建绳窗；呼出时创建主窗，收起动画结束后销毁并整理工作集。上述数值为指标，不是本次拆分的实测成绩。
 - 界面验收对照同尺寸、同状态的设计稿，覆盖悬停、按下、焦点、开关和弹窗反馈。长文字按可用宽度截断，不挤压图标和按钮。
 
 ## 10. 适用范围与限制

@@ -79,15 +79,18 @@ impl LineView {
         let prefs = &frame.prefs;
         // 底部胶囊栏：类型筛选 + 只看收藏。
         let mut bar_buttons = div().flex().items_center().gap_1().min_w(px(0.));
-        for (value, label) in [
-            (None, ui_kit::i18n::t(lang, "rope.dock.all")),
-            (Some(clip_core::model::Kind::Text), ui_kit::i18n::t(lang, "card.text")),
-            (Some(clip_core::model::Kind::Link), ui_kit::i18n::t(lang, "rope.menu.link")),
-            (Some(clip_core::model::Kind::Color), ui_kit::i18n::t(lang, "card.color")),
-            (Some(clip_core::model::Kind::Image), ui_kit::i18n::t(lang, "rope.menu.image")),
-            (Some(clip_core::model::Kind::File), ui_kit::i18n::t(lang, "rope.menu.file")),
+        use clip_core::model::Kind;
+        for (value, code, key) in [
+            (None, false, "rope.dock.all"),
+            (Some(Kind::Text), false, "card.text"),
+            (Some(Kind::Link), false, "rope.menu.link"),
+            (Some(Kind::Color), false, "card.color"),
+            (Some(Kind::Text), true, "card.code"),
+            (Some(Kind::Image), false, "rope.menu.image"),
+            (Some(Kind::File), false, "rope.menu.file"),
         ] {
-            let selected = filter == value;
+            let label = ui_kit::i18n::t(lang, key);
+            let selected = filter == value && self.code_only == code;
             bar_buttons = bar_buttons.child(
                 div()
                     .id(ElementId::Name(format!("filter-{label}").into()))
@@ -110,6 +113,7 @@ impl LineView {
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.filter = value;
+                        this.code_only = code;
                         this.page = 0;
                         this.scroll_offset = 0.0;
                         this.scroll_target = 0.0;

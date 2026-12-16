@@ -195,14 +195,6 @@ pub fn start() {
     if !loaded.is_empty() {
         *store().lock().unwrap() = loaded;
     }
-    // 老库里的图片还没有缩略图：后台补一批（不挡首帧），补完让界面重取一次列表。
-    std::thread::spawn(|| {
-        let filled = backfill_thumbs(200);
-        if filled > 0 {
-            eprintln!("已补 {filled} 张缩略图");
-            reload_from_disk();
-        }
-    });
     std::thread::spawn(|| {
         if run_listener() {
             return;
@@ -213,6 +205,30 @@ pub fn start() {
             watcher.poll_once();
             std::thread::sleep(std::time::Duration::from_millis(400));
         }
+    });
+}
+
+/// 老库里缺少缩略图的图片：首次呼出后再后台补，收起时停在当前这一小批。
+pub fn start_backfill() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    if RUNNING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let mut total = 0usize;
+        while total < 200 && crate::win_frame::rope_intent_shown() {
+            let filled = backfill_thumbs(4);
+            if filled == 0 {
+                break;
+            }
+            total += filled;
+        }
+        if total > 0 {
+            eprintln!("已补 {total} 张缩略图");
+            reload_from_disk();
+        }
+        RUNNING.store(false, Ordering::Release);
     });
 }
 

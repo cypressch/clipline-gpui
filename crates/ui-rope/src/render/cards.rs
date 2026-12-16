@@ -8,12 +8,32 @@ use clip_store::item_file_invalid as item_invalid;
 use gpui_kit::prelude::FluentBuilder;
 use ui_kit::theme::with_alpha;
 
+/// 同步冲突标签悬停动效的节拍：30fps 足够呼吸/抬升，别跟着高刷屏空烧。
+fn conflict_pulse_hz(_: &gpui_kit::Window) -> Option<u32> {
+    Some(30)
+}
+
+/// 卡面缩略图的解码目标：按当前卡片缩放取显示尺寸 ×2，量化到 64px 以便复用缓存。
+fn card_thumb_target() -> (u32, u32) {
+    let (width, height) = clip_core::scale::dimensions(clip_core::scale::percent());
+    let bucket = |value: f32| ((value * 2.0) / 64.0).ceil().max(1.0) as u32 * 64;
+    (bucket(width), bucket(height))
+}
+
 impl LineView {
     pub(super) fn render_cards(
         &mut self, frame: &Frame, scroll: CardScroll, window: &mut Window, cx: &mut Context<Self>,
     ) -> CardElements {
         let CardScroll { page, flash, offset, first } = scroll;
         let Frame { width, max_cards, stage_w, pitch, switching, lang, palette, clip_style, exiting, stack, amber, transition, exit_time, exit_count, .. } = *frame;
+        // 卡面缩略图不再走 GPUI 的路径资源缓存（全局只增不减）；统一进本视图的预算缓存。
+        let epoch = clip_store::history::asset_epoch();
+        if self.images_epoch != epoch {
+            self.images_epoch = epoch;
+            self.images.clear();
+        }
+        self.images.flush_dropped(window);
+        let (thumb_w, thumb_h) = card_thumb_target();
         let prefs = &frame.prefs;
         // 手动媒体：一帧只读一份同步快照，卡片只拿整理好的进度，渲染期不查库不扫盘。
         let media = &self.media_index;
@@ -35,6 +55,9 @@ impl LineView {
         });
         if self.drop_in.is_some() && drop_in.is_none() {
             self.drop_in = None;
+        }
+        if !window.is_window_hovered() {
+            self.conflict_hover = None;
         }
         let mut card_centers: HashMap<u64, Point<Pixels>> = HashMap::new();
         // 一页卡片实际占宽（n 张卡 + n−1 个间隙）。
@@ -147,6 +170,16 @@ impl LineView {
                     size: size(cs(180.), cs(204.)),
                 },
             );
+            let conflict_hover = self.conflict_hover.filter(|(id, _)| *id == item.id);
+            if conflict_hover.is_some() {
+                self.frames.request(window, cx, conflict_pulse_hz);
+            }
+            let conflict_phase = conflict_hover.map(|(_, at)| {
+                let elapsed = at.elapsed().as_secs_f32();
+                let eased = 1. - (1. - (elapsed / 0.16).min(1.)).powi(3);
+                let pulse = (elapsed * std::f32::consts::TAU / 1.05).sin() * 0.5 + 0.5;
+                (eased, pulse)
+            });
             let press_item = (*item).clone();
             let on_press = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                 this.swallow_blank = true;
@@ -381,10 +414,66 @@ impl LineView {
             // 多选没有四角操作按钮，左上角的云朵不需要为悬停让位。
             let dav_badge = (dav_badge_slot && !show_actions && !menu_target && !drag_target)
                 .then_some(item.dav_synced);
+            let code_badge_text = item.code_language.as_deref().map(|language| {
+                if language.is_empty() {
+                    ui_kit::i18n::t(lang, "card.code").to_string()
+                } else {
+                    clip_core::code::language_label(language)
+                        .unwrap_or(language)
+                        .to_string()
+                }
+            });
             // 悬停只换角标，不让正文跟着跳动；纸内标签不随卡片缩放。
             let label_in_card = !webdav_available && prefs.category_card_style == "label";
-            let body_top = if label_in_card { cs(30.).max(px(30.)) }
-                else if dav_badge_slot { cs(30.) } else { cs(14.) };
+            let body_top = if label_in_card && code_badge_text.is_some() {
+                cs(50.)
+            } else if label_in_card {
+                cs(30.).max(px(30.))
+            } else if dav_badge_slot || code_badge_text.is_some() {
+                cs(30.)
+            } else {
+                cs(14.)
+            };
+            // 代码语言标签：有云朵角标时排在它右侧，否则留在左上角；悬停让位给预览按钮。
+            let language_badge = code_badge_text.map(|label| {
+                let left = if dav_badge_slot {
+                    cs(32.)
+                } else if show_actions {
+                    cs(8.) + cs(24.) * corner_push
+                } else {
+                    cs(8.)
+                };
+                let top = if label_in_card { cs(29.) } else { cs(7.) };
+                let max_w = if dav_badge_slot { cs(46.) } else { cs(72.) };
+                div()
+                    .id(ElementId::Name(format!("card-language-{}", item.id).into()))
+                    .absolute()
+                    .left(left)
+                    .top(top)
+                    .h(cs(18.))
+                    .max_w(max_w)
+                    .px(cs(6.))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .rounded(rs(9.))
+                    .bg(palette.card)
+                    .border_1()
+                    .border_color(with_alpha(palette.ink_soft, 55))
+                    .text_size(card_font(9.))
+                    .text_color(palette.ink_soft)
+                    .overflow_hidden()
+                    .child(div().flex_shrink_0().size(px(4.)).rounded(rs(2.)).bg(palette.accent))
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(label),
+                    )
+                    .into_any_element()
+            });
             let active_hit = self.hit_focus.filter(|(id, _)| *id == item.id).map(|(_, hit)| hit);
             let body_text = self.search_deep.get(&item.id).and_then(Option::as_deref).unwrap_or(&item.text);
             let spans = search::ranges(body_text, &needle);
@@ -512,22 +601,27 @@ impl LineView {
                         // 圆角必须画在 img 自己身上：gpui 的 overflow_hidden 只按矩形裁，
                         // 子元素不会跟着父级圆角走，只给容器圆角的话整张图还是方角。
                         match item.thumb_path.clone().or_else(|| item.image_path.clone()) {
-                            Some(path) => div()
-                                .absolute()
-                                .inset_0()
-                                .overflow_hidden()
-                                .rounded_tl(rs(10.))
-                                .rounded_tr(rs(10.))
-                                .rounded_bl(rs(10.))
-                                .rounded_br(rs(10.))
-                                .child(
-                                    img(path)
-                                        .w_full()
-                                        .h_full()
-                                        .object_fit(ObjectFit::Cover)
-                                        .rounded(rs(10.)),
-                                )
-                                .into_any_element(),
+                            Some(path) => {
+                                let data = self.images.render_get((path, thumb_w, thumb_h), |view: &mut LineView| &mut view.images, cx);
+                                let cover = div()
+                                    .absolute()
+                                    .inset_0()
+                                    .overflow_hidden()
+                                    .rounded_tl(rs(10.))
+                                    .rounded_tr(rs(10.))
+                                    .rounded_bl(rs(10.))
+                                    .rounded_br(rs(10.));
+                                match data {
+                                    Some(data) => cover.child(
+                                        img(data)
+                                            .w_full()
+                                            .h_full()
+                                            .object_fit(ObjectFit::Cover)
+                                            .rounded(rs(10.)),
+                                    ).into_any_element(),
+                                    None => cover.into_any_element(),
+                                }
+                            }
                             None => div().into_any_element(),
                         }
                     }
@@ -544,22 +638,27 @@ impl LineView {
                         item.thumb_path.clone().or_else(|| item.image_path.clone())
                     };
                     match thumb {
-                        Some(path) => div()
-                            .absolute()
-                            .inset_0()
-                            .overflow_hidden()
-                            .rounded_tl(rs(10.))
-                            .rounded_tr(rs(10.))
-                            .rounded_bl(rs(10.))
-                            .rounded_br(rs(10.))
-                            .child(
-                                img(path)
-                                    .w_full()
-                                    .h_full()
-                                    .object_fit(ObjectFit::Cover)
-                                    .rounded(rs(10.)),
-                            )
-                            .into_any_element(),
+                        Some(path) => {
+                            let data = self.images.render_get((path, thumb_w, thumb_h), |view: &mut LineView| &mut view.images, cx);
+                            let cover = div()
+                                .absolute()
+                                .inset_0()
+                                .overflow_hidden()
+                                .rounded_tl(rs(10.))
+                                .rounded_tr(rs(10.))
+                                .rounded_bl(rs(10.))
+                                .rounded_br(rs(10.));
+                            match data {
+                                Some(data) => cover.child(
+                                    img(data)
+                                        .w_full()
+                                        .h_full()
+                                        .object_fit(ObjectFit::Cover)
+                                        .rounded(rs(10.)),
+                                ).into_any_element(),
+                                None => cover.into_any_element(),
+                            }
+                        }
                         None => {
                             // 图标：拿第一项的路径判族（目录优先于扩展名）。
                             let first = item.files.first();
@@ -835,20 +934,11 @@ impl LineView {
                 category_mark,
                 note_mark: note_mark_for_card,
                 dav_badge,
+                language_badge,
                 conflict_tag: item.sync_conflict.then(|| {
-                    let uid = item.uid.clone();
-                    div().id("card-conflict").px(cs(9.)).py(cs(4.)).rounded(rs(6.))
-                        .bg(palette.panel).border_1().border_color(amber).shadow_sm()
-                        .text_color(palette.ink).text_size(card_font(11.)).cursor_pointer().occlude()
-                        .hover(move |style| style.bg(palette.card))
-                        .active(|style| style.opacity(0.8))
-                        .child(ui_kit::i18n::t(lang, "rope.card.conflict"))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            ui_overlay::conflict::open(Some(uid.clone()), cx);
-                        }).into_any_element()
+                    super::conflict_tag::render(
+                        item.uid.clone(), item.id, conflict_phase, amber, palette, lang, cx,
+                    )
                 }),
                 transfer: media.for_card(item.id, &item.uid),
             });
@@ -879,6 +969,12 @@ impl LineView {
         self.card_slides.retain(|id, _| self.card_bounds.contains_key(id));
         if self.hovered.is_some_and(|id| !self.card_bounds.contains_key(&id)) {
             self.hovered = None;
+        }
+        if let Some((id, _)) = self.conflict_hover
+            && (!self.card_bounds.contains_key(&id)
+                || !self.items.iter().any(|item| item.id == id && item.sync_conflict))
+        {
+            self.conflict_hover = None;
         }
         CardElements { surface: cards_surface, centers: card_centers, slide_now, sliding_controls, page_hit_count }
     }

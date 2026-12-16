@@ -26,7 +26,7 @@
 ### 1.2 未验证
 
 - `StyledText::with_highlights` 在 GPUI 0.3.15 的可用性：源码已核对（`gpui-pre-0.3.15/src/elements/text.rs:367-420`、`style.rs:580-600`，`HighlightStyle` 有 `background_color`/`color`/`font_weight`），也确认它用 `window.text_style()` 继承外层字号；**但未实机渲染**，尤其是它和 `overflow_hidden`、行高、`text_ellipsis` 一起用时会不会改折行。
-- 全文缓存命中率：`TEXT_CACHE_CAP = 64`（`clipboard/text.rs:18`）。搜索后当前页 ≤14 张，正常都命中缓存；冷启动后第一次搜索会有 ≤14 次读库，按 `text_of` 单条 SQL 估算可接受，**未压测 1w 条库**。
+- 全文缓存命中率：`TEXT_CACHE_CAP = 64`（`crates/clip-store/src/history/text.rs`），另有 4 MB 总字节上限。搜索后当前页 ≤14 张，正常都命中缓存；冷启动后第一次搜索会有 ≤14 次读库，按 `text_of` 单条 SQL 估算可接受，**未压测 1w 条库**。
 - 备注在列表里是否随卡片一次读出（`render.rs:1130` 用了 `item.note`，按代码看是随列表加载的）；超大备注（几万字）的内存占用没量。
 
 ## 2. 交互口径（决定）
@@ -111,7 +111,7 @@
    ```
 
 3. 什么时候算：搜索命中集到达时、翻页时、卡片缩放变化时，各算一次**当前页**（≤14 张）。滚动、悬停、动效期间一律不重算（静态零重绘）。
-4. 全文只在「摘要和备注都没命中」时才取：`clipboard::full_text(id)`（64 条 FIFO 缓存），一次最多 14 条，走后台线程，算完推回 UI。**禁止**在渲染函数里读库。
+4. 全文只在「摘要和备注都没命中」时才取：`clip_store::history::full_text(id)`（64 条、4 MB 总字节上限的 FIFO 缓存），一次最多 14 条，走后台线程，算完推回 UI。**禁止**在渲染函数里读库。
 5. 片段函数（纯函数，好写单测）：
 
    ```text

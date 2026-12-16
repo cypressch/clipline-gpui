@@ -28,6 +28,7 @@ pub struct Updates {
     viewing: bool,
     last_attempt: Option<Instant>,
     progress: Option<Arc<AtomicU64>>,
+    timed: bool,
 }
 impl Global for Updates {}
 
@@ -46,11 +47,25 @@ pub fn install(cx: &mut App) {
         viewing: false,
         last_attempt: None,
         progress: None,
+        timed: false,
     });
+}
+
+/// 首次呼出后再启动定时检查，启动与托盘常驻阶段不提前加载网络栈。
+pub fn start(cx: &mut App) {
+    if cx.global_mut::<Updates>().timed {
+        return;
+    }
+    cx.global_mut::<Updates>().timed = true;
     cx.spawn(async move |cx| {
         let mut delay = Duration::from_secs(12);
         loop {
             cx.background_executor().timer(delay).await;
+            // 绳子收起时不做自动检查，避免托盘常驻阶段拉入网络栈与证书缓存。
+            if clip_win::hotkey::line_hwnd() == 0 {
+                delay = Duration::from_secs(60);
+                continue;
+            }
             let _ = cx.update(|cx| check(cx, false));
             delay = Duration::from_secs(6 * 3600);
         }

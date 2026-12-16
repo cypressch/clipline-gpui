@@ -28,6 +28,7 @@ impl Db {
         let assets = self.asset_paths();
         let apps = self.source_apps();
 
+        let code_language = crate::db::code_marks::LANGUAGE_SQL;
         let card_head = crate::db::journal::head_filter("item", "i.uid");
         let image_head = crate::db::journal::head_filter("image", "i.uid");
         let Ok(mut statement) = self.conn.prepare(
@@ -62,7 +63,7 @@ impl Db {
                             WHERE peer.kind = 'webdav' AND peer.device_uid = dav.device_uid || ':' || ch.origin_device
                               AND peer.path = dav.device_uid AND receipt.pull_seq >= ch.origin_seq))
                             FROM sync_change ch WHERE ch.entity = 'image' AND {image_head}
-                            ORDER BY ch.seq DESC LIMIT 1), 0)))
+                            ORDER BY ch.seq DESC LIMIT 1), 0))), {code_language}
              FROM item i LEFT JOIN item_top t ON t.item_uid = i.uid AND t.deleted_at IS NULL
              WHERE i.deleted_at IS NULL ORDER BY (t.topped_at IS NULL), t.topped_at, i.ts DESC, i.id DESC"),
         ) else {
@@ -89,6 +90,7 @@ impl Db {
                 row.get::<_, i64>(13)?.max(0) as usize,
                 row.get::<_, bool>(14)?,
                 uid,
+                row.get::<_, Option<String>>(15)?.filter(|s| s != "!"),
             ))
         });
         let Ok(rows) = rows else {
@@ -114,6 +116,7 @@ impl Db {
                 file_count,
                 dav_synced,
                 item_uid,
+                code_language,
             ) = row;
             // 图片引用在 1:1 侧表里（只有图片卡才有行），路径再用 asset map 还原。
             let (image_uid, thumb_uid) = images.get(&item_uid).cloned().unwrap_or_default();
@@ -136,6 +139,7 @@ impl Db {
                 None => (None, None),
             };
             items.push(ClipItem {
+                code_language,
                 content_hash,
                 category_id,
                 thumb_uid,

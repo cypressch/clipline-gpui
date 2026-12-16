@@ -74,11 +74,17 @@ impl Endpoint {
                         .collect()
                 })
             };
-        Ok(SyncRound { pushed, pulled })
+        let code_marks = if through.is_none() && !activity.stop_requested() {
+            self.sync_code_marks(credentials, keys, &root, &device,
+                direction != "pull" && operation != Transfer::Pull,
+                direction != "push" && operation != Transfer::Push, activity)
+        } else { Ok(()) };
+        Ok(SyncRound { pushed, pulled, code_marks })
     }
 }
 
 pub(crate) struct SyncRound {
+    pub code_marks: Result<(), LogError>,
     pub pushed: Result<bool, LogError>,
     pub pulled: Result<Vec<(String, Result<i64, LogError>)>, Error>,
 }

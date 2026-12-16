@@ -48,6 +48,7 @@ impl Db {
         // 指纹按全文算（摘要会变短，用它算会让长文本互撞）。
         let hash = content_hash(item.kind, full_text) as i64;
         item.content_hash = hash as u64;
+        item.code_language = clip_core::code::detect_language(item.kind, full_text);
         // 内存里只留摘要：库里存全文，界面与列表都用摘要。
         item.text = preview(full_text, PREVIEW_CHARS);
         self.conn.execute(
@@ -137,10 +138,21 @@ impl Db {
     /// 去重换行：旧卡与置顶关系在新卡写入成功前不能丢。
     pub fn replace_duplicate(&mut self, old: u64, item: &mut ClipItem, full: &str) -> Result<()> {
         self.conn.execute_batch("SAVEPOINT duplicate_item")?;
-        let result = self
-            .delete_rows(&[old])
-            .and_then(|()| self.insert_item(item, full))
-            .and_then(|()| self.conn.execute_batch("RELEASE duplicate_item"));
+        let result = (|| {
+            let inherited = match self.code_body(old)? {
+                Some((uid, body)) if item.kind == Kind::Text && body == full => {
+                    self.code_choice_for(&uid, full)?
+                }
+                _ => None,
+            };
+            self.delete_rows(&[old])?;
+            self.insert_item(item, full)?;
+            if let Some(choice) = inherited {
+                self.record_code_choice(item.uid.clone(), full, choice)?;
+                item.code_language = self.code_language(item.id)?;
+            }
+            self.conn.execute_batch("RELEASE duplicate_item")
+        })();
         if result.is_err() {
             let _ = self
                 .conn

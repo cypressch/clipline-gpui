@@ -816,7 +816,12 @@ fn run_round_locked(
                 }
                 Err("同步未完成，已确认进度保留")
             } else {
-                Ok(round.pushed.unwrap_or(false))
+                if let Err(error) = &round.code_marks {
+                    record_failure(&activity, ("同步代码标记", "Sync code marks"), error);
+                    Err("代码标记同步未完成，正文进度已保留")
+                } else {
+                    Ok(round.pushed.unwrap_or(false))
+                }
             };
             let Some(through) = through else { break result };
             if !result? {

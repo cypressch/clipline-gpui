@@ -211,6 +211,8 @@ fn slide_window(
                     SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
                 );
             }
+            // 收起动画结束后通知界面线程销毁窗口，释放 D3D 渲染器和纹理。
+            crate::rope::send(crate::rope::RopeEvent::Hidden);
         }
     });
 }
@@ -267,6 +269,7 @@ pub fn hide_rope(hwnd: HWND) {
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
+        crate::rope::send(crate::rope::RopeEvent::Hidden);
         return;
     };
     let height = current.bottom - current.top;

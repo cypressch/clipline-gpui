@@ -15,7 +15,7 @@ ui-kit = { path = "../ui-kit" }
 sync = { path = "../sync" }
 similar = "2.7"
 async-channel.workspace = true
-gpui-kit.workspace = true
+gpui-kit = { workspace = true, features = ["syntect"] }
 serde_json.workspace = true
 image.workspace = true
 rodio.workspace = true

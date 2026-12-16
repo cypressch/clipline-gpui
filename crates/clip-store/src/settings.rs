@@ -219,6 +219,9 @@ pub struct Settings {
     /// 启动时自动检测旧版数据（默认开）。关掉就不再弹迁移窗，只在数据管理页留手动入口。
     #[serde(default = "default_detect_legacy")]
     pub detect_legacy: bool,
+    /// 收绳后多久销毁主窗并清理缓存；0 = 立即，单位分钟，默认 5。
+    #[serde(default = "default_memory_saver_delay")]
+    pub memory_saver_delay: u8,
     /// 通知总闸同时控制票和音效；单项偏好不随总闸重置。
     pub notify_enabled: bool,
     pub notify_position: String,
@@ -259,6 +262,11 @@ fn default_max_items() -> u32 {
 /// `detect_legacy` 的默认值：开。
 fn default_detect_legacy() -> bool {
     true
+}
+
+/// 最小化后节约内存的默认延迟：5 分钟。
+fn default_memory_saver_delay() -> u8 {
+    5
 }
 
 /// `show_source` 的默认值：开（老 settings.json 没这个键也要能看见徽标）。
@@ -306,6 +314,14 @@ fn quick_keys() -> [String; 9] {
 }
 
 impl Settings {
+    /// 收绳后延迟销毁主窗的分钟数；只认设置页提供的五档，旧值或异常值回落 5 分钟。
+    pub fn memory_saver_delay_minutes(&self) -> u64 {
+        match self.memory_saver_delay {
+            0 | 1 | 5 | 10 | 30 => u64::from(self.memory_saver_delay),
+            _ => 5,
+        }
+    }
+
     pub fn quick_bindings(&self) -> [String; 9] {
         if self.quick_paste_mode == "custom" {
             return self.quick_keys.clone();
@@ -358,6 +374,7 @@ impl Default for Settings {
             clip_style: default_clip_style(),
             image_compress: default_image_compress(),
             detect_legacy: default_detect_legacy(),
+            memory_saver_delay: default_memory_saver_delay(),
             notify_enabled: true,
             notify_position: "top-right".into(),
             notify_duration_ms: 3000,
@@ -581,5 +598,22 @@ mod storage_tests {
         let settings: Settings = serde_json::from_str(json).unwrap();
         assert_eq!(settings.max_items, 0);
         assert_eq!(settings.retention_days, 90);
+    }
+
+    /// 延迟释放内存默认 5 分钟，旧配置缺键回落到 5，异常值按 5 分钟处理。
+    #[test]
+    fn memory_saver_delay_defaults_and_falls_back() {
+        let defaults = Settings::default();
+        assert_eq!(defaults.memory_saver_delay, 5);
+        assert_eq!(defaults.memory_saver_delay_minutes(), 5);
+        let old: Settings = serde_json::from_str(r#"{"theme":"pink"}"#).unwrap();
+        assert_eq!(old.memory_saver_delay, 5);
+        let mut settings = Settings::default();
+        settings.memory_saver_delay = 99;
+        assert_eq!(settings.memory_saver_delay_minutes(), 5);
+        for minutes in [0, 1, 5, 10, 30] {
+            settings.memory_saver_delay = minutes;
+            assert_eq!(settings.memory_saver_delay_minutes(), u64::from(minutes));
+        }
     }
 }

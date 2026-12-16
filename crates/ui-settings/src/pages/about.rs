@@ -570,8 +570,9 @@ pub(in crate::settings) fn render(
                 .text_size(px(12.))
                 .line_height(px(20.))
                 .text_color(p.ink_soft)
-                .child("•")
-                .child(div().min_w(px(0.)).child(note.clone()))
+                .child(div().flex_shrink_0().child("•"))
+                // 正文按条目剩余宽度换行，长说明沿用设置页的纵向滚动。
+                .child(div().flex_1().min_w_0().child(note.clone()))
         }));
         updates = updates.child(release_card
             .children((!r.notes.is_empty()).then_some(notes))

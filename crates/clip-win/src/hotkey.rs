@@ -144,6 +144,10 @@ fn parse(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
 
 /// 切换绳子窗口的显示状态：可见就隐藏，隐藏就按置顶显示且不抢焦点。
 fn toggle_line() {
+    // 正常运行时由界面线程统一创建/收起窗口；没有事件通道的测试场景回退到直连 HWND。
+    if crate::rope::send(crate::rope::RopeEvent::Toggle) {
+        return;
+    }
     let raw = LINE_HWND.load(Ordering::Relaxed);
     if raw == 0 {
         return;

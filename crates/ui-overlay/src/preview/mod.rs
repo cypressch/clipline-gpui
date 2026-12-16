@@ -27,6 +27,7 @@ pub mod window;
 pub mod info;
 pub mod body;
 pub mod json;
+mod code;
 
 /// 当前开着的预览窗口句柄（0 = 没开）。给 Esc 链与「点外面收绳子」的豁免用。
 static PREVIEW_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -86,7 +87,8 @@ pub fn open_hwnd() -> Option<isize> {
 
 /// 关掉预览窗口（Esc 链 / 右键菜单等外部入口）。
 ///
-/// 走 `WM_CLOSE` 而不是 `DestroyWindow`：让 GPUI 按正常流程收窗口、把图片缓存一起释放。
+/// 走 `WM_CLOSE`，由窗口的 should_close 回调转成 GPUI 的 `remove_window`；
+/// 直接让 DefWindowProc 销毁原生窗会把 OLE drop target 和整窗渲染资源留在进程里。
 pub fn close() {
     let raw = PREVIEW_HWND.swap(0, Ordering::Relaxed);
     if raw != 0 {
@@ -186,6 +188,8 @@ pub struct PreviewCard {
     hint_at: Option<Instant>,
     /// 键盘焦点（Esc 与缩放键要它）。
     focus: FocusHandle,
+    /// 本窗口的原生句柄（关闭时只在仍是当前预览窗口时才清全局句柄）。
+    hwnd: isize,
 }
 
 impl PreviewCard {
@@ -232,6 +236,12 @@ impl PreviewCard {
         // 只在原生窗口收到输入唤醒时取队列。销毁窗口会关闭通道。
         let wake = clip_win::input_wake::subscribe(window);
         let raw = clip_win::win_frame::hwnd_of(window).map_or(0, |hwnd| hwnd.0 as isize);
+        // 系统关闭（Alt+F4 / WM_CLOSE）也走 GPUI 的 remove_window，保留有效 HWND 让
+        // WindowsWindow 释放 OLE drop target 与渲染器；直接 DefWindowProc 销毁会漏整窗资源。
+        window.on_window_should_close(cx, {
+            let view = cx.entity().downgrade();
+            move |window, cx| view.update(cx, |card, cx| card.close(window, cx)).is_err()
+        });
         if let Some(wake) = wake {
             cx.spawn(async move |this, cx| {
                 while wake.recv().await.is_ok() && open_hwnd() == Some(raw) {
@@ -289,6 +299,7 @@ impl PreviewCard {
             opened_at: Instant::now(),
             hint_at: None,
             focus,
+            hwnd: raw,
         }
     }
 
@@ -355,8 +366,9 @@ impl PreviewCard {
 
     /// 找「用系统看图器打开」时要离开应用：先记下句柄状态由外部处理。
     fn close(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
-        PREVIEW_HWND.store(0, Ordering::Relaxed);
+        let _ = PREVIEW_HWND.compare_exchange(self.hwnd, 0, Ordering::Relaxed, Ordering::Relaxed);
         self.images.clear();
+        self.images.flush_dropped(window);
         window.remove_window();
     }
 }

@@ -74,6 +74,24 @@ impl SettingsView {
             },
         );
         let autostart_on = self.autostart_enabled;
+        let memory_saver = segmented(
+            "memory-saver-delay",
+            [
+                (0u8, "settings.general.memory_saver_now"),
+                (1, "settings.general.memory_saver_1m"),
+                (5, "settings.general.memory_saver_5m"),
+                (10, "settings.general.memory_saver_10m"),
+                (30, "settings.general.memory_saver_30m"),
+            ]
+            .map(|(value, key)| (value, i18n::t(lang, key).to_owned())),
+            settings.memory_saver_delay,
+            |value, _, cx| {
+                let updated = app_state::update(cx, |s| s.memory_saver_delay = value);
+                if let Err(err) = clip_store::settings::save_settings(&updated) {
+                    eprintln!("保存最小化内存延迟失败：{err}");
+                }
+            },
+        );
         let opacity = rope_slider(
             "dock-opacity",
             settings.dock_opacity,
@@ -137,6 +155,11 @@ impl SettingsView {
                 ui_kit::i18n::t(lang, "settings.general.capsule_opacity"),
                 ui_kit::i18n::t(lang, "settings.general.opacity_of_the_bottom_capsule_and"),
                 opacity,
+            ))
+            .child(row_desc(
+                i18n::t(lang, "settings.general.memory_saver"),
+                i18n::t(lang, "settings.general.memory_saver_desc"),
+                memory_saver,
             ))
             .child(row_desc(
                 i18n::t(lang, "settings.general.autostart"),

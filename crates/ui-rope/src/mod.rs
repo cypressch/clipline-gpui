@@ -30,8 +30,8 @@ fn update_if_changed<T: PartialEq>(current: &mut T, next: T) -> bool {
 
 fn history_differs(a: &[clip_core::model::ClipItem], b: &[clip_core::model::ClipItem]) -> bool {
     a.len() != b.len() || a.iter().zip(b).any(|(a, b)| {
-        (a.id, a.content_hash, a.topped_at, a.ts, a.sync_conflict, a.dav_synced)
-            != (b.id, b.content_hash, b.topped_at, b.ts, b.sync_conflict, b.dav_synced)
+        (a.id, a.content_hash, a.topped_at, a.ts, a.sync_conflict, a.dav_synced, &a.code_language)
+            != (b.id, b.content_hash, b.topped_at, b.ts, b.sync_conflict, b.dav_synced, &b.code_language)
             || a.image_path != b.image_path || a.thumb_path != b.thumb_path
             || a.files != b.files || a.pending_files != b.pending_files
     })
@@ -45,7 +45,7 @@ use ui_card::scale;
 use ui_card::{clip, fileicon, search};
 use ui_card::cards::{item_missing, parse_hex_color, temp_text_file};
 use ui_card::clip::peg;
-use ui_card::fs;
+use ui_card::{fs, peekimg};
 use ui_kit::theme::rs;
 use menu::{CardMenu, MenuAction};
 use wind::{slots_for, Wind};
@@ -85,8 +85,13 @@ pub struct LineView {
     dragged: bool,
     /// 类型筛选；None 表示全部。
     filter: Option<clip_core::model::Kind>,
+    code_only: bool,
     /// 图片路径代数（`clip_store::history::asset_epoch`）：重压换过文件就跟着重解路径。
     asset_epoch: u64,
+    /// 绳上卡面缩略图的解码缓存；预算与预览窗分开，超预算立即交还 atlas。
+    images: peekimg::ImageCache,
+    /// 缓存对应的图片路径代数；变化时整块清空，避免留着旧文件纹理。
+    images_epoch: u64,
     /// 全文搜索命中的卡片 id（库里全文扫出来的；None = 还没算出来，先在摘要上过滤）。
     search_hits: Option<std::collections::HashSet<u64>>,
     search_deep: HashMap<u64, Option<String>>,
@@ -232,6 +237,8 @@ pub struct LineView {
     toolbar_slide: Option<slide::Slide>,
     toolbar_top_count: usize,
     card_slides: HashMap<u64, slide::CardSlides>,
+    /// 悬停在同步冲突标签上的卡片 id 与起始时刻，驱动标签的呼吸/抬升动效。
+    conflict_hover: Option<(u64, Instant)>,
     jump_pending: Option<u64>,
     top_flash: Option<(u64, Instant, bool)>,
     /// 新卡片落绳动画：卡片 id 与起始时刻。
@@ -561,6 +568,7 @@ impl LineView {
             drag_origin: None,
             dragged: false,
             filter: None,
+            code_only: false,
             search_hits: None,
             search_deep: HashMap::new(),
             hit_focus: None,
@@ -569,6 +577,8 @@ impl LineView {
             note_hovered: None,
             search_epoch: 0,
             asset_epoch: clip_store::history::asset_epoch(),
+            images: peekimg::ImageCache::new(clip_store::IMAGE_CACHE_BUDGET),
+            images_epoch: clip_store::history::asset_epoch(),
             favorites_only: false,
             search,
             query: String::new(),
@@ -651,6 +661,7 @@ impl LineView {
             toolbar_slide: None,
             toolbar_top_count: 0,
             card_slides: HashMap::new(),
+            conflict_hover: None,
             jump_pending: None,
             top_flash: None,
             drop_in: None,

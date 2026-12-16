@@ -177,6 +177,32 @@ fn duplicate_lookup_matches_kind_and_text() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn duplicate_text_replaces_uid_without_changing_body() {
+    let mut db = Db::open_at(std::path::Path::new(":memory:")).unwrap();
+    let body = "fn demo() {\r\n\tprintln!(\"中文🧪\");\r\n}\r\n";
+    let mut original = text_item(1, body, 1);
+    db.insert_item(&mut original, body).unwrap();
+    use crate::db::code_marks::CodeChoice;
+    let choice = CodeChoice::Code(Some("python".into()));
+    assert!(db.set_code_choice(1, body, choice.clone()).unwrap());
+    let mut replacement = text_item(2, body, 2);
+    db.replace_duplicate(1, &mut replacement, body).unwrap();
+    assert_eq!(replacement.code_language.as_deref(), Some("python"));
+    assert_eq!(db.code_choice(2).unwrap(), Some(choice.clone()));
+    let (_, first) = db.code_mark_after(0).unwrap().unwrap();
+    let (_, second) = db.code_mark_after(1).unwrap().unwrap();
+    assert_eq!(second.uid, replacement.uid);
+    assert_eq!(first.digest, second.digest);
+    assert_eq!(second.choice, choice);
+    // 重复采集会分配新 UID；仅按旧 UID 保存标记不足以继承人工选择。
+    assert_ne!(original.uid, replacement.uid);
+    assert_eq!(original.content_hash, replacement.content_hash);
+    assert_eq!(db.find_duplicate(Kind::Text, body), Some((2, false, None)));
+    let saved: String = db.conn.query_row("SELECT text FROM item WHERE id=2", [], |row| row.get(0)).unwrap();
+    assert_eq!(saved, body);
+}
+
 /// 上限淘汰：先删最旧的未收藏卡，收藏卡留下来。
 #[test]
 fn trim_keeps_pinned() {

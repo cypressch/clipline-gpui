@@ -52,13 +52,13 @@ pub struct Stats {
     pub thumb_bytes: u64,
     /// 数据目录里其它文件字节。
     pub other_bytes: u64,
-    /// 进程工作集字节。
-    pub mem_working_set: u64,
-    /// 进程私用字节。
+    /// 进程专用工作集字节（PrivateWorkingSetSize，不含共享页）。
+    pub mem_private_working_set: u64,
+    /// 进程私用提交字节（PrivateUsage）。
     pub mem_private: u64,
     /// 图片解码缓存当前字节。
     pub cache_bytes: usize,
-    /// 图片解码缓存预算字节。
+    /// 图片解码缓存合计预算字节。
     pub cache_budget: usize,
 }
 
@@ -68,9 +68,9 @@ impl Stats {
         self.db_bytes + self.wal_bytes + self.image_bytes + self.thumb_bytes + self.other_bytes
     }
 
-    /// 工作集是否已经超过硬指标（看板要把超出的数字变色）。
+    /// 专用工作集是否已经超过硬指标（看板要把超出的数字变色）。
     pub fn over_budget(&self) -> bool {
-        self.mem_working_set > MEMORY_BUDGET
+        self.mem_private_working_set > MEMORY_BUDGET
     }
 }
 
@@ -144,11 +144,11 @@ pub fn collect() -> Stats {
     stats.thumb_bytes = sizes.3;
     stats.other_bytes = sizes.4;
 
-    let (working_set, private) = hooks::get().process_memory.map_or((0, 0), |read| read());
-    stats.mem_working_set = working_set;
+    let (private_working_set, private) = hooks::get().process_memory.map_or((0, 0), |read| read());
+    stats.mem_private_working_set = private_working_set;
     stats.mem_private = private;
     stats.cache_bytes = hooks::get().cache_bytes.map_or(0, |read| read());
-    stats.cache_budget = crate::IMAGE_CACHE_BUDGET;
+    stats.cache_budget = crate::IMAGE_CACHE_TOTAL_BUDGET;
     stats
 }
 

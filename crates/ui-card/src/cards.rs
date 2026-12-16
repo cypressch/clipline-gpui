@@ -175,6 +175,8 @@ pub fn card(
     // 卡下票根先于卡片绘制（见 render.rs），不从这里进来。
     note_mark: Option<AnyElement>,
     dav_badge: Option<bool>,
+    // 左上角的语言标签：由调用方决定位置，卡片只负责画在动作层下面。
+    language_badge: Option<AnyElement>,
     conflict_tag: Option<AnyElement>,
     // 手动媒体传输快照：底边 3px 进度条。只读这份数据，渲染期不查库不扫盘。
     transfer: Option<crate::transfer::CardTransferUi>,
@@ -244,6 +246,9 @@ pub fn card(
     }
     if let Some(synced) = dav_badge {
         element = element.child(dav_status(palette, synced));
+    }
+    if let Some(badge) = language_badge {
+        element = element.child(badge);
     }
     element = element.child(actions);
     // 便签条贴在纸面上，要盖在正文之上，所以留在卡片子层里。

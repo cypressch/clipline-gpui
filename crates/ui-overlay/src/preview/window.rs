@@ -84,6 +84,8 @@ pub trait Paper: 'static + Sized {
     fn focus(&self) -> Option<FocusHandle> { None }
     fn escape(&mut self, _cx: &mut Context<Shell<Self>>) -> bool { true }
     fn zoom(&mut self, _by: f32, _cx: &mut Context<Shell<Self>>) {}
+    /// 关窗前清掉只属于这张纸的临时资源（例如图片解码纹理）。
+    fn closing(&mut self, _window: &mut Window, _cx: &mut App) {}
 }
 
 pub struct Shell<P> {
@@ -101,8 +103,9 @@ impl<P> Drop for Shell<P> {
 }
 
 impl<P: Paper> Shell<P> {
-    pub fn close(&self, window: &mut Window, cx: &mut App) {
+    pub fn close(&mut self, window: &mut Window, cx: &mut App) {
         remember(window, cx);
+        self.paper.closing(window, cx);
         window.remove_window();
     }
 
@@ -138,14 +141,12 @@ impl<P: Paper> Render for Shell<P> {
             .child(div().absolute().inset_0().top(px(PAPER_TOP)).overflow_hidden().bg(surface_color).rounded(radius)
                 .child(div().id(DRAG_GROUP).group(DRAG_GROUP).relative().w_full().h(px(DRAG_HEIGHT))
                     .overflow_hidden().pl(px(14.)).flex().items_center().cursor(CursorStyle::OpenHand)
-                    .text_size(px(10.)).text_color(rgb(0x786E68))
-                    .hover(|s| s.text_color(rgb(0x624A36)))
-                    .active(|s| s.text_color(rgb(0x624A36)))
-                    // 顶栏只显示高亮的上段，避免 GPUI 按栏高的一半缩小上圆角。
+                    .text_size(px(10.)).text_color(rgb(0x624A36))
+                    // 顶栏只显示高亮的上段，避免 GPUI 按栏高的一半缩小上圆角；常态即高亮。
                     .child(div().id("paper-drag-highlight").absolute().top_0().left_0().right_0()
                         .h(px(DRAG_HEIGHT).max(radius * 2.))
                         .rounded_tl(radius).rounded_tr(radius)
-                        .group_hover(DRAG_GROUP, |s| s.bg(rgb(0xF3E5D3)))
+                        .bg(rgb(0xF3E5D3))
                         .group_active(DRAG_GROUP, |s| s.bg(rgb(0xEAD7BE))))
                     .child(div().child(i18n::t(lang, "preview.drag")))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
@@ -251,7 +252,10 @@ pub fn open<P: Paper>(default: (f32, f32), cx: &mut App, make: impl FnOnce(&mut 
         if cfg!(debug_assertions) && std::env::var_os("CLIPLINE_PAPER_DESKTOP").is_some() {
             window.set_window_title("ClipLine Paper Popup");
         }
-        window.on_window_should_close(cx, |window, cx| { remember(window, cx); true });
+        window.on_window_should_close(cx, {
+            let view = entity.downgrade();
+            move |window, cx| view.update(cx, |shell, cx| shell.close(window, cx)).is_err()
+        });
         window.focus(&focus, cx);
         Some(raw)
     }).ok().flatten()?;

@@ -254,6 +254,7 @@ fn human_size(bytes: u64) -> String {
 
 impl Render for PreviewCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.images.flush_dropped(window);
         let palette = ui_kit::theme::palette_with_accent(
             ui_kit::theme::ThemeId::from_key(&app_state::read(cx).settings.theme),
             &app_state::read(cx).settings.accent,

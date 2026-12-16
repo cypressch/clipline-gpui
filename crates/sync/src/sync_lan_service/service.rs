@@ -323,11 +323,12 @@ fn listen(port: u16) {
         return;
     }
     // 同步轮次可能很长；监听器仍要及时应答短心跳。
-    let (transfer_tx, transfer_rx) = mpsc::sync_channel::<TcpStream>(0);
+    let (transfer_tx, transfer_rx) = mpsc::sync_channel::<(TcpStream, bool)>(0);
     if thread::Builder::new().name("clipline-lan-receive".into()).spawn(move || {
-        while let Ok(mut wire) = transfer_rx.recv() {
+        while let Ok((mut wire, code_marks)) = transfer_rx.recv() {
             if let Ok(_guard) = TRANSFER.try_lock() {
-                let _ = transfer_connection(&mut wire, Role::Server, None, Transfer::Sync { pull_only: false });
+                let mode = if code_marks { Transfer::CodeMarks { pull_only: false } } else { Transfer::Sync { pull_only: false } };
+                let _ = transfer_connection(&mut wire, Role::Server, None, mode);
             }
         }
     }).is_err() {
@@ -360,7 +361,13 @@ fn listen(port: u16) {
                     }
                 }
                 b"CLT1" => {
-                    let _ = transfer_tx.try_send(wire);
+                    let _ = transfer_tx.try_send((wire, false));
+                }
+                b"CLC1" => {
+                    // 即使同步线程还在收尾，也让新版客户端区分忙与旧端不支持。
+                    if wire.write_all(b"CLC1").is_ok() {
+                        let _ = transfer_tx.try_send((wire, true));
+                    }
                 }
                 b"CLM1" => {
                     let _ = media_tx.try_send(wire);

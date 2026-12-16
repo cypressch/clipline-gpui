@@ -7,7 +7,8 @@ pub mod autostart;
 mod clipboard;
 pub use clipboard::{
     add_files, copy_files, copy_image, copy_text, record_copy, remove_item, remove_items,
-    replace_items, set_topped_many, start, submit_selection, summon_target, toggle_pin, update_text,
+    replace_items, set_topped_many, start, start_backfill, submit_selection, summon_target,
+    toggle_pin, update_text,
 };
 pub mod clock;
 pub mod drag_out;
@@ -15,7 +16,9 @@ pub mod esc_hook;
 pub mod fonts;
 mod ghost;
 mod hooks;
+pub mod memory;
 pub mod motion;
+pub mod rope;
 pub mod timefmt;
 pub use hooks::{Hooks, NotifyClass, PanEvent, register_hooks};
 pub mod global_click;

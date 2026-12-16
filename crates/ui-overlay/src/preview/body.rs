@@ -4,7 +4,8 @@ use clip_win::timefmt;
 use gpui_kit::*;
 use ui_card::{cards::parse_hex_color, fileicon, peekimg};
 use ui_kit::{app_state, i18n::self, overlay::PreviewTarget, theme::{Palette, ThemeId, rs}};
-use super::{info::{self, ContentStats}, json, window::{Paper, Shell}};
+use ui_kit::widgets::{ActionTone, paper_action};
+use super::{code, info::{self, ContentStats}, json, window::{Paper, Shell}};
 
 #[derive(Clone, Copy)]
 enum CopyFormat {
@@ -19,6 +20,9 @@ pub struct PreviewPaper {
     body: SharedString,
     json: Option<json::Snapshot>,
     json_expanded: bool,
+    code_picker: bool,
+    code_key: Option<(String, bool)>,
+    code_styles: Vec<(std::ops::Range<usize>, HighlightStyle)>,
     stats: ContentStats,
     times: info::CardTimes,
     category: Option<(String, u32)>,
@@ -36,11 +40,34 @@ impl PreviewPaper {
         let stats = ContentStats::new(&item, &body);
         let json = json::Snapshot::new(item.kind, &body);
         let times = info::CardTimes::new(&item, updated_at);
-        Self { item, body: body.into(), json, json_expanded: false, stats, times, category, images: peekimg::ImageCache::new(clip_store::IMAGE_CACHE_BUDGET), font_size: 14., on_copy: Box::new(on_copy) }
+        Self { item, body: body.into(), json, json_expanded: false, code_picker: false, code_key: None, code_styles: Vec::new(), stats, times, category, images: peekimg::ImageCache::new(clip_store::IMAGE_CACHE_BUDGET), font_size: 14., on_copy: Box::new(on_copy) }
     }
 
     pub fn json_line_count(&self) -> Option<usize> {
         self.json.as_ref().map(json::Snapshot::line_count)
+    }
+
+    /// 保存语言选择。回调本身已经在 Shell 的更新闭包里，必须直接改 `shell`，
+    /// 不能再用 `cx.entity().update/read` 二次借用同一个实体（GPUI 会 double lease panic）。
+    fn choose_code(
+        shell: &mut Shell<Self>,
+        choice: clip_store::db::code_marks::CodeChoice,
+        cx: &mut Context<Shell<Self>>,
+    ) {
+        let id = shell.paper.item.id;
+        let body = shell.paper.body.clone();
+        let result = clip_store::db::with(|db| {
+            if db.set_code_choice(id, &body, choice)? { db.code_language(id).map(Some) } else { Ok(None) }
+        });
+        let Some(Ok(Some(language))) = result else {
+            super::super::notify::notice(super::super::notify::Class::Error, "preview.code_save_failed", "");
+            return;
+        };
+        clip_store::history::reload_from_disk();
+        clip_win::input_wake::post(clip_win::hotkey::line_hwnd());
+        shell.paper.item.code_language = language;
+        shell.paper.code_picker = false;
+        cx.notify();
     }
 
     fn copy(&mut self, format: CopyFormat, cx: &mut Context<Shell<Self>>) {
@@ -74,18 +101,42 @@ impl PreviewPaper {
 }
 
 impl Paper for PreviewPaper {
+    fn closing(&mut self, window: &mut Window, _cx: &mut App) {
+        self.images.clear();
+        self.images.flush_dropped(window);
+    }
+
     fn zoom(&mut self, delta: f32, cx: &mut Context<Shell<Self>>) {
         let next = (self.font_size + delta.signum()).clamp(10., 32.);
         if delta != 0. && self.font_size != next { self.font_size = next; cx.notify(); }
     }
 
     fn content(&mut self, size: Size<Pixels>, window: &mut Window, cx: &mut Context<Shell<Self>>) -> AnyElement {
-        for data in self.images.take_dropped() { let _ = window.drop_image(data); }
+        self.images.flush_dropped(window);
         let prefs = &app_state::read(cx).settings;
         let lang = i18n::resolve(&prefs.lang);
         let palette = ui_kit::theme::palette_with_accent(ThemeId::from_key(&prefs.theme), &prefs.accent);
         let item = self.item.clone();
         let body = self.body.clone();
+        let key = item.code_language.clone().filter(|_| self.json.is_none())
+            .map(|lang| (lang, prefs.theme == "graphite"));
+        if key != self.code_key {
+            self.code_key = key.clone();
+            self.code_styles.clear();
+            if let Some((language, dark)) = key.filter(|(language, _)| !language.is_empty()) {
+                let body = body.clone();
+                cx.spawn(async move |this, cx| {
+                    let key = (language.clone(), dark);
+                    let styles = cx.background_executor().spawn(async move { code::styles(body, language, dark) }).await;
+                    let _ = this.update(cx, |shell, cx| {
+                        if shell.paper.code_key.as_ref() == Some(&key) {
+                            shell.paper.code_styles = styles;
+                            cx.notify();
+                        }
+                    });
+                }).detach();
+            }
+        }
         let multi = item.kind == clip_core::model::Kind::File && item.files.len() > 1;
                 let multi_images = multi && (item.thumb_path.is_some() || item.image_path.is_some());
                 let all_dirs = item.kind == clip_core::model::Kind::File
@@ -93,6 +144,7 @@ impl Paper for PreviewPaper {
                     && item.dir_count() == item.files.len();
                 let type_label = match item.kind {
                     Kind::Text if self.json.is_some() => "JSON",
+                    Kind::Text if item.code_language.is_some() => i18n::t(lang, "card.code"),
                     clip_core::model::Kind::Text => ui_kit::i18n::t(lang, "card.text"),
                     clip_core::model::Kind::Link => ui_kit::i18n::t(lang, "rope.menu.link"),
                     clip_core::model::Kind::Color => ui_kit::i18n::t(lang, "card.color"),
@@ -103,6 +155,10 @@ impl Paper for PreviewPaper {
                     clip_core::model::Kind::File => ui_kit::i18n::t(lang, "rope.menu.file"),
                 };
                 let content: AnyElement = match item.kind {
+                    Kind::Text if self.json.is_none() && item.code_language.is_some() => div()
+                        .font_family("Consolas").whitespace_nowrap().text_size(px(self.font_size)).text_color(palette.ink)
+                        .child(StyledText::new(body.clone()).with_highlights(self.code_styles.iter().cloned()))
+                        .into_any_element(),
                     clip_core::model::Kind::Text => div()
                         .text_size(px(self.font_size))
                         .text_color(palette.ink)
@@ -213,6 +269,58 @@ impl Paper for PreviewPaper {
                 cx.notify();
             })))
             .child(div().flex_1());
+        if item.kind == Kind::Text && self.json.is_none() {
+            let label = match item.code_language.as_deref() {
+                None => i18n::t(lang, "preview.mark_as_code").to_string(),
+                Some("") => i18n::t(lang, "preview.code_language").to_string(),
+                Some(name) => clip_core::code::language_label(name)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| name.to_string()),
+            };
+            let tone = if self.code_picker { ActionTone::Selected } else { ActionTone::Paper };
+            foot = foot.child(paper_action("preview-code-picker", palette, tone, true)
+                .child(label)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.paper.code_picker = !this.paper.code_picker;
+                    cx.notify();
+                })));
+        }
+        let main = if self.code_picker && self.json.is_none() {
+            use clip_store::db::code_marks::CodeChoice;
+            let current = item.code_language.as_deref();
+            let mut options: Vec<(String, String, CodeChoice, bool)> = vec![
+                ("code-text".into(), i18n::t(lang, "preview.code_text").into(), CodeChoice::Text, current.is_none()),
+                ("code-unknown".into(), i18n::t(lang, "preview.code_unknown").into(), CodeChoice::Code(None), current == Some("")),
+            ];
+            for info in clip_core::code::languages() {
+                options.push((
+                    format!("code-lang-{}", info.id),
+                    info.label.clone(),
+                    CodeChoice::Code(Some(info.id.clone())),
+                    current == Some(info.id.as_str()),
+                ));
+            }
+            let mut picker = div().id("preview-code-picker-list").w_full().flex().flex_wrap().gap_1()
+                .p_1().max_h(px(176.)).overflow_scroll().flex_shrink_0();
+            for (id, label, selection, selected) in options {
+                let pill = div().id(ElementId::Name(id.into()))
+                    .h(px(24.)).px(px(8.)).flex().items_center()
+                    .rounded(rs(12.))
+                    .border_1()
+                    .border_color(if selected { palette.accent } else { ui_kit::theme::with_alpha(palette.ink_soft, 55) })
+                    .bg(if selected { ui_kit::theme::with_alpha(palette.accent, 30) } else { palette.card })
+                    .text_size(px(11.5))
+                    .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                    .text_color(if selected { palette.accent } else { palette.ink_soft })
+                    .cursor_pointer()
+                    .hover(move |s| s.border_color(palette.accent).text_color(palette.ink))
+                    .active(|s| s.opacity(0.78))
+                    .child(label)
+                    .on_click(cx.listener(move |shell, _, _, cx| Self::choose_code(shell, selection.clone(), cx)));
+                picker = picker.child(pill);
+            }
+            div().flex_1().min_h(px(0.)).flex().flex_col().gap_1().child(main).child(picker)
+        } else { main };
         if multi {
             if all_dirs {
                 let target = item.files.first().cloned();
@@ -250,8 +358,8 @@ impl Paper for PreviewPaper {
     }
 }
 
-fn button(id: &'static str, label: impl Into<SharedString>, palette: Palette) -> Stateful<Div> {
-    div().id(id).h(px(28.)).px_2().flex().items_center().rounded(rs(14.)).text_xs()
+fn button(id: impl Into<SharedString>, label: impl Into<SharedString>, palette: Palette) -> Stateful<Div> {
+    div().id(ElementId::Name(id.into())).h(px(28.)).px_2().flex().items_center().rounded(rs(14.)).text_xs()
         .text_color(palette.ink_soft).hover(|s| s.opacity(0.78)).cursor_pointer().child(label.into())
 }
 

@@ -13,13 +13,17 @@ static TEXT_CACHE: OnceLock<Mutex<TextCache>> = OnceLock::new();
 
 /// 缓存容量：64 条足够覆盖「连续复制同一张卡 / 预览来回切」。
 const TEXT_CACHE_CAP: usize = 64;
+/// 全文缓存总字节上限；大段代码反复预览也不能越攒越多。
+const TEXT_CACHE_BYTES: usize = 4 * 1024 * 1024;
 
-/// 极简 FIFO 缓存（插入顺序淘汰），比引 LRU 依赖省事。
+/// 极简 FIFO 缓存（插入顺序淘汰），条数与字节双上限，比引 LRU 依赖省事。
 struct TextCache {
     /// id → 全文。
     map: std::collections::HashMap<u64, String>,
     /// 插入顺序（淘汰最旧）。
     order: std::collections::VecDeque<u64>,
+    /// 当前缓存正文的字节总数。
+    bytes: usize,
 }
 
 impl TextCache {
@@ -28,19 +32,57 @@ impl TextCache {
         Self {
             map: std::collections::HashMap::new(),
             order: std::collections::VecDeque::new(),
+            bytes: 0,
         }
     }
 
-    /// 放一条；超出容量就丢掉最旧的。
+    /// 放一条；单条超过总预算就不驻留，条数或字节超限都从最旧的开始丢。
     fn put(&mut self, id: u64, text: &str) {
-        if self.map.insert(id, text.to_string()).is_none() {
-            self.order.push_back(id);
+        if text.len() > TEXT_CACHE_BYTES {
+            self.remove(id);
+            return;
         }
-        while self.order.len() > TEXT_CACHE_CAP {
-            if let Some(old) = self.order.pop_front() {
-                self.map.remove(&old);
+        if let Some(old) = self.map.get_mut(&id) {
+            self.bytes = self.bytes.saturating_sub(old.len());
+            old.clear();
+            old.push_str(text);
+            self.bytes += old.len();
+        } else {
+            self.map.insert(id, text.to_string());
+            self.order.push_back(id);
+            self.bytes += text.len();
+        }
+        while self.order.len() > TEXT_CACHE_CAP || self.bytes > TEXT_CACHE_BYTES {
+            let Some(oldest) = self.order.pop_front() else { break };
+            if let Some(old) = self.map.remove(&oldest) {
+                self.bytes = self.bytes.saturating_sub(old.len());
             }
         }
+    }
+
+    fn remove(&mut self, id: u64) {
+        if let Some(old) = self.map.remove(&id) {
+            self.bytes = self.bytes.saturating_sub(old.len());
+            self.order.retain(|entry| *entry != id);
+        }
+    }
+
+    /// 清空全部缓存正文并归零记账。
+    fn clear(&mut self) {
+        self.map.clear();
+        self.order.clear();
+        self.bytes = 0;
+    }
+}
+
+/// 清空全文缓存：绳子收起、没有预览窗需要保活时释放最多 4MB 正文。
+///
+/// 只丢缓存，不丢库里的正文；下次复制、搜索或预览会按需重读。
+pub fn clear_text_cache() {
+    if let Some(cache) = TEXT_CACHE.get()
+        && let Ok(mut guard) = cache.lock()
+    {
+        guard.clear();
     }
 }
 
@@ -63,6 +105,47 @@ pub fn full_text(id: u64) -> Option<String> {
     let text = db::with(|db| db.text_of(id)).flatten()?;
     cache_text(id, &text);
     Some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TextCache, TEXT_CACHE_BYTES, TEXT_CACHE_CAP};
+
+    #[test]
+    fn clear_drops_all_cached_text_and_bytes() {
+        let mut cache = TextCache::new();
+        cache.put(1, "alpha");
+        cache.put(2, "beta");
+        assert!(cache.bytes > 0);
+        cache.clear();
+        assert!(cache.map.is_empty());
+        assert!(cache.order.is_empty());
+        assert_eq!(cache.bytes, 0);
+    }
+
+    #[test]
+    fn text_cache_stays_within_count_and_byte_budgets() {
+        let mut cache = TextCache::new();
+        for id in 0..100 {
+            cache.put(id, "small");
+        }
+        assert_eq!(cache.map.len(), TEXT_CACHE_CAP);
+        assert!(!cache.map.contains_key(&0));
+
+        let megabyte = "x".repeat(1024 * 1024);
+        let mut cache = TextCache::new();
+        for id in 0..8 {
+            cache.put(id, &megabyte);
+        }
+        assert!(cache.bytes <= TEXT_CACHE_BYTES);
+        assert_eq!(cache.map.len(), TEXT_CACHE_BYTES / megabyte.len());
+        assert!(!cache.map.contains_key(&0));
+
+        let oversized = "y".repeat(TEXT_CACHE_BYTES + 1);
+        cache.put(99, &oversized);
+        assert!(!cache.map.contains_key(&99));
+        assert!(cache.bytes <= TEXT_CACHE_BYTES);
+    }
 }
 
 /// 把全文压成列表用的摘要（≤160 字）。

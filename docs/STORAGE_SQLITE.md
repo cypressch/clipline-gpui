@@ -83,10 +83,10 @@
   PRAGMA foreign_keys = OFF;      -- 本方案不用外键，打开只是白付检查开销
   PRAGMA busy_timeout = 3000;     -- 写锁排队 3s，不直接报 SQLITE_BUSY
   PRAGMA temp_store = MEMORY;
-  PRAGMA cache_size = -16384;     -- 页缓存 16MB（算进 50MB 预算）
-  PRAGMA mmap_size = 67108864;    -- 64MB 映射（U 盘上设不进去就算了，不影响正确性）
+  PRAGMA cache_size = -4096;      -- 页缓存 4MB（算进 50MB 预算）
+  PRAGMA mmap_size = 16777216;    -- 16MB 映射（U 盘上设不进去就算了，不影响正确性）
   ```
-- 内存账：页缓存 16MB + 索引层 ~3MB（1w）+ 图片解码缓存 ≤12MB + 基础运行，硬指标 **50MB**（`maintenance::MEMORY_BUDGET`）。实测空库工作集 74–86MB，看板超出时会自己标出超出量。
+- 内存账：页缓存 4MB + 索引层 ~3MB（1w）+ 图片解码缓存 ≤24MB（绳窗与独立预览窗各 12MB）+ 基础运行，硬指标 **50MB**（`maintenance::MEMORY_BUDGET`）。启动时不创建主窗，空闲时工作集与专用工作集由系统回收；数据管理页按专用工作集统计，超出硬指标时自己标出超出量。
 - 落盘节奏：一次剪贴板事件 = 一个事务（插 `item` + `item_file` + `asset` 引用计数），不做全库重写。
 - 位置：`app/src/storage/db/`（`mod.rs` 连接与 PRAGMA，`schema.sql` 用 `include_str!`，`item.rs`/`category.rs`/`asset.rs`/`sync.rs` 分表）。`clipboard` 只调 `storage::db::*`，不直接见 `rusqlite` 类型。
 

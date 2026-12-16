@@ -5,7 +5,7 @@ resolver = "3"
 members = ["app", "crates/*"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
@@ -13,6 +13,9 @@ license = "Apache-2.0"
 [workspace.dependencies]
 # 锁定与 gpui-pre 0.3.15 配套的组件库版本（见 FEASIBILITY.md 6.2 / P-08）
 gpui-kit = "0.12.0"
+# 正则式高亮：约 200 种语法只占几 MB，替代体积数十 MB 的 tree-sitter 全语言包。
+syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
+two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 svgtypes = "0.16"

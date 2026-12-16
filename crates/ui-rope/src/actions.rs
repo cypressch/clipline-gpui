@@ -95,6 +95,8 @@ impl LineView {
     /// 渲染与「空列表不播动效」的判断共用这一个口径，避免两处筛选条件写歪。
     pub(super) fn card_passes_filters(&self, item: &clip_core::model::ClipItem) -> bool {
         matches_filter(item, self.filter, self.favorites_only)
+            && (self.filter != Some(clip_core::model::Kind::Text)
+                || item.code_language.is_some() == self.code_only)
             && self.query_matches(item)
             && self
                 .category_filter

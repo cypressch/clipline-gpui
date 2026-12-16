@@ -416,7 +416,7 @@ fn category_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
     ))
 }
 
-/// 内存占用块：工作集 / 私用 / 解码缓存 / 硬指标（50MB，超出时工作集变色）。
+/// 内存占用块：专用工作集 / 私用提交 / 解码缓存 / 硬指标（50MB，超出时专用工作集变色）。
 fn memory_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
     let over = stats.over_budget();
     let mut block = div()
@@ -425,7 +425,7 @@ fn memory_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
         .gap_2()
         .child(card_title(
             i18n::t(lang, "settings.data.overview.mem_board"),
-            maintenance::human_bytes(stats.mem_working_set),
+            maintenance::human_bytes(stats.mem_private_working_set),
             palette,
         ))
         .child(
@@ -434,7 +434,7 @@ fn memory_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
                 .gap_3()
                 .child(stat_cell(
                     i18n::t(lang, "settings.data.overview.mem_workset"),
-                    maintenance::human_bytes(stats.mem_working_set),
+                    maintenance::human_bytes(stats.mem_private_working_set),
                     None,
                     palette,
                 ))
@@ -461,7 +461,7 @@ fn memory_block(stats: &Stats, lang: Lang, palette: Palette) -> Div {
                 )),
         );
     if over {
-        let over_by = stats.mem_working_set - maintenance::MEMORY_BUDGET;
+        let over_by = stats.mem_private_working_set - maintenance::MEMORY_BUDGET;
         block = block.child(div().text_size(px(11.)).text_color(palette.accent).child(
             ui_kit::i18n::t(lang, "settings.data.working_set_is_0_over_the").replace("{0}", &(maintenance::human_bytes(over_by)).to_string()),
         ));

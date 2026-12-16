@@ -266,6 +266,43 @@ fn legacy_file_changes_are_skipped_without_rewriting_either_cursor() {
 }
 
 #[test]
+fn separate_code_metadata_does_not_block_legacy_body_cursor() {
+    use crate::sync_crypto::Kind;
+    let mut source = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+    let mut receiver = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+    let stream = sender(&source);
+    let target = add_peer(&receiver, &stream);
+    let keys = Keys::expand(&[41; 32]).unwrap();
+    let size = SyncChunkSize::Mb20;
+    source.start_sync_journal().unwrap();
+    receiver.start_sync_journal().unwrap();
+    source.connection().execute(
+        "INSERT INTO item(uid,kind,text,ts,updated_at) VALUES('card',0,?1,1,1)",
+        ["\t中文🧪\r\n"],
+    ).unwrap();
+    let original = receive(&source, &stream, 0);
+    receiver.apply_sync_batch(target, &stream, &original).unwrap();
+    let context = format!("clipline/code-meta/v1/{stream}/0");
+    let metadata = br#"{"v":1,"card":"card","clock":1,"mark":{"code":"rust"}}"#;
+    let wire = keys.seal(Kind::Manifest, context.as_bytes(), metadata, 4096).unwrap();
+    assert_eq!(keys.open(Kind::Manifest, context.as_bytes(), &wire, 4096).unwrap(), metadata);
+    assert!(Batch::open(&keys, &stream, 0, size, &wire).is_err());
+    assert!(keys.open(Kind::Manifest, b"clipline/code-meta/v1/other/0", &wire, 4096).is_err());
+    let original_wire = original.seal(&keys, &stream, size).unwrap();
+    assert!(keys.open(Kind::Manifest, context.as_bytes(), &original_wire, 4096).is_err());
+    let edited = "\t下一条🧪\r\n";
+    source.connection().execute(
+        "UPDATE item SET text=?1, rev=rev+1, updated_at=2 WHERE uid='card'",
+        [edited],
+    ).unwrap();
+    let next = receive(&source, &stream, original.cursor());
+    assert_eq!(next.changes().len(), 1);
+    receiver.apply_sync_batch(target, &stream, &next).unwrap();
+    assert_eq!(receiver.sync_pull_cursor(target, &stream).unwrap(), next.cursor());
+    assert_eq!(text(&receiver), edited);
+}
+
+#[test]
 fn failed_batch_rolls_back_writes_and_cursor_and_keeps_journaling() {
     let mut a = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
     let mut b = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();

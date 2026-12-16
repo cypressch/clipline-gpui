@@ -8,6 +8,7 @@
 
 pub mod asset;
 pub mod category;
+pub mod code_marks;
 pub mod item;
 pub mod journal;
 pub mod manual_media;
@@ -32,8 +33,8 @@ const INDEX_MARKER: &str = "\n-- @indexes\n";
 /// 当前 schema 版本；升级脚本按这个值做分支。
 pub const SCHEMA_VERSION: i64 = 6;
 
-/// 页缓存 16MB，计入 250MB 内存预算。
-const CACHE_KB: i64 = -16384;
+/// 页缓存 4MB，计入 50MB 内存预算；常驻托盘时留得越小越好。
+const CACHE_KB: i64 = -4096;
 
 /// 一个库连接。所有表操作都是它的方法（`item.rs` / `asset.rs` 里各自 impl）。
 pub struct Db {
@@ -84,8 +85,8 @@ impl Db {
         conn.busy_timeout(std::time::Duration::from_millis(3000))?;
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         conn.pragma_update(None, "cache_size", CACHE_KB)?;
-        // 映射失败（老文件系统）不影响正确性，忽略返回值。
-        let _ = conn.pragma_update(None, "mmap_size", 67_108_864i64);
+        // 映射失败（老文件系统）不影响正确性，忽略返回值；只映射 16MB 文件页。
+        let _ = conn.pragma_update(None, "mmap_size", 16_777_216i64);
 
         let (tables, indexes) = split_schema();
         conn.execute_batch(tables)?;
@@ -100,6 +101,7 @@ impl Db {
             "CREATE INDEX IF NOT EXISTS idx_asset_content ON asset(sha256, kind, width);
                                DROP INDEX IF EXISTS idx_asset_sha;",
         )?;
+        code_marks::install(&db.conn)?;
         journal::install(&db.conn, &db.root, recover)?;
         db.init_meta()?;
         if let Some(cleanup) = crate::hooks::get().recover_manual_media {

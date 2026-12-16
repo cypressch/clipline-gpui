@@ -90,6 +90,9 @@ pub struct ClipItem {
     /// 去重指纹（`content_hash(kind, text)`），前端判重用，省一次全表比正文。
     #[serde(default)]
     pub content_hash: u64,
+    /// 本机列表摘要：None 是非代码，空串是未知语言。正文协议不序列化此字段。
+    #[serde(skip)]
+    pub code_language: Option<String>,
     /// 图片卡：落盘后的 PNG 绝对路径（原图，预览与复制用）。
     pub image_path: Option<PathBuf>,
     /// 图片卡：缩略图（宽 ≤300）绝对路径；卡片渲染只读这张，省纹理内存。
@@ -165,6 +168,7 @@ impl ClipItem {
             uid: String::new(),
             kind,
             content_hash: content_hash(kind, &text),
+            code_language: crate::code::detect_language(kind, &text),
             text,
             image_path,
             thumb_path: None,
