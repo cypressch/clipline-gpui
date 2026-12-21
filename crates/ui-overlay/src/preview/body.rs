@@ -2,6 +2,7 @@
 use clip_core::model::{ClipItem, Kind};
 use clip_win::timefmt;
 use gpui_kit::*;
+use gpui_kit::base::{Scrollbar, ScrollbarHandle, ScrollbarMode};
 use ui_card::{cards::parse_hex_color, fileicon, peekimg};
 use ui_kit::{app_state, i18n::self, overlay::PreviewTarget, theme::{Palette, ThemeId, rs}};
 use ui_kit::widgets::{ActionTone, paper_action};
@@ -21,8 +22,9 @@ pub struct PreviewPaper {
     json: Option<json::Snapshot>,
     json_expanded: bool,
     code_picker: bool,
-    code_key: Option<(String, bool)>,
-    code_styles: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    code_colors: code::PreviewColors,
+    body_scroll: ScrollHandle,
+    json_scroll: UniformListScrollHandle,
     stats: ContentStats,
     times: info::CardTimes,
     category: Option<(String, u32)>,
@@ -40,7 +42,7 @@ impl PreviewPaper {
         let stats = ContentStats::new(&item, &body);
         let json = json::Snapshot::new(item.kind, &body);
         let times = info::CardTimes::new(&item, updated_at);
-        Self { item, body: body.into(), json, json_expanded: false, code_picker: false, code_key: None, code_styles: Vec::new(), stats, times, category, images: peekimg::ImageCache::new(clip_store::IMAGE_CACHE_BUDGET), font_size: 14., on_copy: Box::new(on_copy) }
+        Self { item, body: body.into(), json, json_expanded: false, code_picker: false, code_colors: code::PreviewColors::default(), body_scroll: ScrollHandle::new(), json_scroll: UniformListScrollHandle::new(), stats, times, category, images: peekimg::ImageCache::new(clip_store::IMAGE_CACHE_BUDGET), font_size: 14., on_copy: Box::new(on_copy) }
     }
 
     pub fn json_line_count(&self) -> Option<usize> {
@@ -65,7 +67,10 @@ impl PreviewPaper {
         };
         clip_store::history::reload_from_disk();
         clip_win::input_wake::post(clip_win::hotkey::line_hwnd());
-        shell.paper.item.code_language = language;
+        if shell.paper.item.code_language != language {
+            shell.paper.code_colors.clear();
+            shell.paper.item.code_language = language;
+        }
         shell.paper.code_picker = false;
         cx.notify();
     }
@@ -102,6 +107,7 @@ impl PreviewPaper {
 
 impl Paper for PreviewPaper {
     fn closing(&mut self, window: &mut Window, _cx: &mut App) {
+        self.code_colors.clear();
         self.images.clear();
         self.images.flush_dropped(window);
     }
@@ -118,25 +124,15 @@ impl Paper for PreviewPaper {
         let palette = ui_kit::theme::palette_with_accent(ThemeId::from_key(&prefs.theme), &prefs.accent);
         let item = self.item.clone();
         let body = self.body.clone();
-        let key = item.code_language.clone().filter(|_| self.json.is_none())
-            .map(|lang| (lang, prefs.theme == "graphite"));
-        if key != self.code_key {
-            self.code_key = key.clone();
-            self.code_styles.clear();
-            if let Some((language, dark)) = key.filter(|(language, _)| !language.is_empty()) {
-                let body = body.clone();
-                cx.spawn(async move |this, cx| {
-                    let key = (language.clone(), dark);
-                    let styles = cx.background_executor().spawn(async move { code::styles(body, language, dark) }).await;
-                    let _ = this.update(cx, |shell, cx| {
-                        if shell.paper.code_key.as_ref() == Some(&key) {
-                            shell.paper.code_styles = styles;
-                            cx.notify();
-                        }
-                    });
-                }).detach();
-            }
-        }
+        let dark = prefs.theme == "graphite";
+        let language = item.code_language.as_deref().filter(|_| self.json.is_none());
+        let view = cx.entity().downgrade();
+        self.code_colors.update_language(language, &body, move |spans, cx| {
+            let _ = view.update(cx, |shell, cx| {
+                shell.paper.code_colors.complete(spans);
+                cx.notify();
+            });
+        }, cx);
         let multi = item.kind == clip_core::model::Kind::File && item.files.len() > 1;
                 let multi_images = multi && (item.thumb_path.is_some() || item.image_path.is_some());
                 let all_dirs = item.kind == clip_core::model::Kind::File
@@ -156,13 +152,12 @@ impl Paper for PreviewPaper {
                 };
                 let content: AnyElement = match item.kind {
                     Kind::Text if self.json.is_none() && item.code_language.is_some() => div()
-                        .font_family("Consolas").whitespace_nowrap().text_size(px(self.font_size)).text_color(palette.ink)
-                        .child(StyledText::new(body.clone()).with_highlights(self.code_styles.iter().cloned()))
+                        .font_family("Consolas").text_size(px(self.font_size)).text_color(palette.ink)
+                        .child(StyledText::new(body.clone()).with_highlights(self.code_colors.styles(dark).iter().cloned()))
                         .into_any_element(),
                     clip_core::model::Kind::Text => div()
                         .text_size(px(self.font_size))
                         .text_color(palette.ink)
-                        .overflow_hidden()
                         .child(body.clone())
                         .into_any_element(),
                     clip_core::model::Kind::Link => {
@@ -176,7 +171,6 @@ impl Paper for PreviewPaper {
                                 div()
                                     .text_size(px(self.font_size))
                                     .text_color(rgb(0x2B6CB0))
-                                    .overflow_hidden()
                                     .child(body.clone()),
                             );
                         panel.into_any_element()
@@ -238,11 +232,23 @@ impl Paper for PreviewPaper {
         let narrow = size.width < px(620.);
         let info = info::render(&item, &self.stats, &self.times, lang, palette, narrow);
         let scroll = match &self.json {
-            Some(snapshot) => snapshot.render(self.json_expanded, self.font_size, lang, cx.listener(|this, _, _, cx| {
-                this.paper.json_expanded = !this.paper.json_expanded;
-                cx.notify();
-            })).into_any_element(),
-            None => div().id("preview-body").flex_1().min_w(px(0.)).min_h(px(0.)).overflow_scroll().child(content).into_any_element(),
+            Some(snapshot) => {
+                let list = snapshot.render(self.json_expanded, self.font_size, lang, cx.listener(|this, _, _, cx| {
+                    this.paper.json_expanded = !this.paper.json_expanded;
+                    cx.notify();
+                })).track_scroll(&self.json_scroll)
+                    .on_scroll(scroll_body(self.json_scroll.0.borrow().base_handle.clone()));
+                preview_viewport(list, &self.json_scroll, palette)
+            }
+            None => {
+                let handle = &self.body_scroll;
+                let body = div().id("preview-body").size_full().flex().items_start()
+                    .pr(px(10.)).pb(px(10.)).overflow_hidden().track_scroll(handle)
+                    .on_scroll(scroll_body(handle.clone()))
+                    // 正文按自然宽度布局，窄内容仍铺满纸面。
+                    .child(div().flex_none().min_w_full().whitespace_nowrap().child(content));
+                preview_viewport(body, handle, palette)
+            }
         };
         let main = div().flex_1().min_h(px(0.)).flex().gap(px(12.)).child(scroll).child(info);
         let main = if narrow { main.flex_col() } else { main };
@@ -356,6 +362,42 @@ impl Paper for PreviewPaper {
                     .text_color(palette.ink).child(if note.chars().nth(90).is_some() { format!("{text}…") } else { text })
             })).child(foot).into_any_element()
     }
+}
+
+fn scroll_body(handle: ScrollHandle) -> impl Fn(&ScrollEvent, &mut Window, &mut App) {
+    move |event, window, cx| {
+        // Ctrl 滚轮交给纸窗缩放，Shift 滚轮平移长行。
+        if event.modifiers.control {
+            return;
+        }
+        let mut delta = event.delta.pixel_delta(window.line_height());
+        if event.modifiers.shift && delta.x == px(0.) {
+            delta = point(delta.y, px(0.));
+        }
+        let before = handle.offset();
+        let max = handle.max_offset();
+        let after = point(
+            (before.x + delta.x).clamp(-max.x, px(0.)),
+            (before.y + delta.y).clamp(-max.y, px(0.)),
+        );
+        if before != after {
+            handle.set_offset(after);
+            window.refresh();
+            cx.stop_propagation();
+        }
+    }
+}
+
+fn preview_viewport(body: impl IntoElement, handle: &(impl ScrollbarHandle + Clone), palette: Palette) -> Div {
+    div().relative().flex().flex_1().min_w_0().min_h_0()
+        .child(body)
+        .child(Scrollbar::new(handle).mode(ScrollbarMode::Always).styles(|styles| {
+            styles
+                .track(|s| s.width(px(10.)).bg(ui_kit::theme::with_alpha(palette.rope, 32).into()))
+                .thumb(|s| s.width(px(6.)).inset(px(2.)).radius(rs(3.)).min_length(px(22.)).bg(palette.rope))
+                .thumb_hover(|s| s.bg(palette.peg_bottom))
+                .thumb_active(|s| s.bg(palette.accent))
+        }))
 }
 
 fn button(id: impl Into<SharedString>, label: impl Into<SharedString>, palette: Palette) -> Stateful<Div> {
@@ -538,12 +580,8 @@ fn preview_rows(
                 .child(
                     div()
                         .flex_1()
-                        .min_w(px(0.))
                         .text_sm()
                         .text_color(palette.ink)
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
                         .child(name),
                 )
                 .child(
@@ -553,14 +591,11 @@ fn preview_rows(
                         .child(kind_label),
                 )
                 .child(
-                    // 目录靠右：中段省略、靠尾对齐，长路径不会把名称挤没。
+                    // 保留完整目录，超出纸面后从底部滑块查看。
                     div()
-                        .w(px(180.))
+                        .min_w(px(180.))
                         .text_size(px(10.))
                         .text_color(rgb(0xA79E99))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
                         .child(parent),
                 )
                 // 行分隔：稿里每行 32 高含 1px 底线（之前那个 0 宽占位什么都画不出来）。

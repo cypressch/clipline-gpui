@@ -64,6 +64,8 @@ use ui_kit::theme::{Palette, ThemeId};
 pub struct LineView {
     frames: ui_kit::motion::FrameClock,
     sync_badges: multi::SyncBadges,
+    /// 左上角专用工作集内存纸签。
+    memory_badge: multi::MemoryBadge,
     /// 当前主题调色板。
     palette: Palette,
     /// 本次按下是否落在卡片/按钮上；是的话不触发「点空白关闭」。
@@ -299,6 +301,7 @@ impl LineView {
             let state = app_state::read(cx);
             this.palette = ui_kit::theme::palette_with_accent(state.theme, &state.settings.accent);
             this.refresh_sync_badges(cx);
+            this.refresh_memory_badge(cx);
             cx.notify();
         });
         let items = clip_store::history::store().lock().unwrap().clone();
@@ -506,6 +509,7 @@ impl LineView {
                     #[cfg(debug_assertions)]
                     if let Some(probe) = &mut probe { probe.reset_mark(); }
                     view.refresh_sync_badges(cx);
+                    view.refresh_memory_badge(cx);
                     #[cfg(debug_assertions)]
                     if let Some(probe) = &mut probe { probe.segment(1); }
                     view.refresh_sync_menu(cx);
@@ -551,6 +555,7 @@ impl LineView {
         Self {
             frames: Default::default(),
             sync_badges: multi::SyncBadges::current(cx),
+            memory_badge: multi::MemoryBadge::current(cx),
             palette: ui_kit::theme::palette_with_accent(
                 theme,
                 &app_state::read(cx).settings.accent,

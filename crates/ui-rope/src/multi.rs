@@ -7,7 +7,7 @@ use ::sync::sync_activity::Transport;
 use ::sync::sync_lan_service::Peer;
 use ::sync::sync_lan_service::Presence;
 use clip_win::timefmt;
-use std::{sync::Arc, time::Duration};
+use std::{sync::Arc, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BadgeTone {
@@ -103,6 +103,53 @@ impl SyncBadges {
                 (tone, active.and_then(|progress| progress.chunks), failure)
             });
         Self { lan, dav }
+    }
+}
+
+/// 左上角专用工作集纸签；按设置间隔读取，关闭时彻底隐藏且不占位。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct MemoryBadge {
+    shown: bool,
+    bytes: u64,
+    sampled_at: Option<Instant>,
+    interval_secs: u8,
+}
+
+impl MemoryBadge {
+    pub(super) fn current(cx: &App) -> Self {
+        let settings = &app_state::read(cx).settings;
+        let show = settings.show_memory_badge;
+        let interval = settings.memory_badge_refresh_seconds() as u8;
+        let mut badge = Self {
+            interval_secs: interval,
+            ..Default::default()
+        };
+        badge.refresh(show, interval, Instant::now());
+        badge
+    }
+
+    /// 开关、首次显示或到刷新点时重新读取；返回显示内容是否变化。
+    pub(super) fn refresh(&mut self, show: bool, interval_secs: u8, now: Instant) -> bool {
+        if !show {
+            let changed = self.shown;
+            self.shown = false;
+            self.bytes = 0;
+            self.sampled_at = None;
+            return changed;
+        }
+        let due = self.sampled_at.is_none_or(|at| {
+            now.saturating_duration_since(at) >= Duration::from_secs(u64::from(interval_secs))
+        });
+        if self.shown && !due {
+            return false;
+        }
+        let bytes = clip_win::memory::process_memory().0;
+        let changed = !self.shown || bytes != self.bytes || self.interval_secs != interval_secs;
+        self.shown = true;
+        self.bytes = bytes;
+        self.sampled_at = Some(now);
+        self.interval_secs = interval_secs;
+        changed
     }
 }
 
@@ -267,6 +314,16 @@ impl LineView {
     pub(super) fn refresh_sync_badges(&mut self, cx: &mut Context<Self>) {
         let next = SyncBadges::current(cx);
         if update_if_changed(&mut self.sync_badges, next) {
+            crate::heartbeat_notify(cx);
+        }
+    }
+
+    pub(super) fn refresh_memory_badge(&mut self, cx: &mut Context<Self>) {
+        let (show, interval) = {
+            let settings = &app_state::read(cx).settings;
+            (settings.show_memory_badge, settings.memory_badge_refresh_seconds() as u8)
+        };
+        if self.memory_badge.refresh(show, interval, Instant::now()) {
             crate::heartbeat_notify(cx);
         }
     }
@@ -562,6 +619,64 @@ impl LineView {
                     .into_any_element(),
             );
         }
+        if self.memory_badge.shown {
+            let value = clip_store::maintenance::human_bytes(self.memory_badge.bytes);
+            let seconds = app_state::read(cx).settings.memory_badge_refresh_seconds();
+            let hint = t(lang, "rope.dock.private_working_set_hint")
+                .replace("{value}", &value)
+                .replace("{seconds}", &seconds.to_string());
+            // 木夹纸签：和同步纸签同一水平线，顶部露出一小截木夹呼应晾衣绳。
+            badges.push(
+                div()
+                    .id("rope-memory-badge")
+                    .relative()
+                    .h(px(24.))
+                    .px(px(9.))
+                    .gap(px(5.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .rounded(rs(12.))
+                    .border_1()
+                    .border_color(ui_kit::theme::with_alpha(p.rope, 140))
+                    .bg(p.card)
+                    .shadow_sm()
+                    .text_size(px(11.))
+                    .text_color(p.ink_soft)
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(-4.))
+                            .left(px(8.))
+                            .w(px(9.))
+                            .h(px(7.))
+                            .rounded(rs(2.))
+                            .bg(p.peg_top)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(1.))
+                                    .right(px(1.))
+                                    .bottom(px(1.))
+                                    .h(px(2.5))
+                                    .rounded(rs(1.))
+                                    .bg(p.peg_bottom),
+                            ),
+                    )
+                    .child(div().w(px(12.)).flex().justify_center().text_color(p.rope).child("▤"))
+                    .child(t(lang, "rope.dock.private_working_set"))
+                    .child(
+                        div()
+                            .font_family("Consolas")
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.ink)
+                            .child(value),
+                    )
+                    .tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into())
+                    .into_any_element(),
+            );
+        }
         badges
     }
 }
@@ -569,8 +684,10 @@ impl LineView {
 #[cfg(test)]
 mod badge_tests {
     use super::{
-        BadgeTone, Peer, SyncBadges, SyncSettings, count_text, overflow_count, sync_activity,
+        BadgeTone, MemoryBadge, Peer, SyncBadges, SyncSettings, count_text, overflow_count,
+        sync_activity,
     };
+    use std::time::{Duration, Instant};
 
     #[test]
     fn badges_require_enabled_channels_and_registered_devices_or_success() {
@@ -603,5 +720,28 @@ mod badge_tests {
         assert_eq!(overflow_count(4, 3), Some(1));
         assert_eq!(overflow_count(8, 5), Some(3));
         assert_eq!(count_text(usize::MAX), "999+");
+    }
+
+    #[test]
+    fn memory_badge_respects_visibility_and_refresh_interval() {
+        let mut badge = MemoryBadge::default();
+        let now = Instant::now();
+        assert!(badge.refresh(true, 5, now));
+        assert!(badge.shown && badge.bytes > 0);
+        assert_eq!(badge.sampled_at, Some(now));
+        // 未到 5 秒不重读、不请求重绘。
+        assert!(!badge.refresh(true, 5, now + Duration::from_secs(4)));
+        assert_eq!(badge.sampled_at, Some(now));
+        // 到点后重新取样。
+        let due = now + Duration::from_secs(5);
+        let _ = badge.refresh(true, 5, due);
+        assert_eq!(badge.sampled_at, Some(due));
+        // 关闭即隐藏并清空读数，重新开启会立刻取样。
+        assert!(badge.refresh(false, 5, due + Duration::from_secs(1)));
+        assert!(!badge.shown);
+        assert_eq!(badge.bytes, 0);
+        assert!(!badge.refresh(false, 5, due + Duration::from_secs(2)));
+        assert!(badge.refresh(true, 10, due + Duration::from_secs(3)));
+        assert_eq!(badge.interval_secs, 10);
     }
 }

@@ -12,6 +12,7 @@ use syntect::util::LinesWithEndings;
 
 use crate::model::Kind;
 use super::languages::resolve_syntax;
+use super::syntax_cache::syntax_set;
 
 /// 只检测较短的完整输入；超过后保留原文与既有类型，交手动标记。
 pub const MAX_DETECT_BYTES: usize = 16 * 1024;
@@ -197,9 +198,10 @@ fn detect_config(features: &Features<'_>) -> Option<(&'static str, usize)> {
 }
 
 fn verify(language: &str, text: &str) -> Option<SyntaxScore> {
-    let syntax = resolve_syntax(language)?;
+    let syntaxes = syntax_set();
+    let syntax = resolve_syntax(&syntaxes, language)?;
     let sample = verify_prefix(text);
-    Some(score_syntax(syntax, sample))
+    Some(score_syntax(&syntaxes, syntax, sample))
 }
 
 fn verify_prefix(text: &str) -> &str {
@@ -236,8 +238,7 @@ impl SyntaxScore {
     }
 }
 
-fn score_syntax(syntax: &syntect::parsing::SyntaxReference, text: &str) -> SyntaxScore {
-    let syntaxes = &*super::languages::SYNTAXES;
+fn score_syntax(syntaxes: &syntect::parsing::SyntaxSet, syntax: &syntect::parsing::SyntaxReference, text: &str) -> SyntaxScore {
     let markup = matches!(
         syntax.name.as_str(),
         "XML" | "HTML" | "HTML (Rails)" | "HTML (Jinja2)" | "HTML (Twig)" | "Vue Component" | "Svelte"

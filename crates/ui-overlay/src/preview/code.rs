@@ -1,18 +1,143 @@
 use gpui_kit::component::highlighter::HighlightTheme;
-use gpui_kit::{HighlightStyle, SharedString};
+use clip_core::code::{HighlightSpan, MAX_HIGHLIGHT_BYTES, highlight_until_cancelled};
+use gpui_kit::{App, HighlightStyle, SharedString};
+use std::cell::RefCell;
 use std::ops::Range;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
-/// 解析语言 ID 对应的语义着色区间并套上 GPUI 主题色。
-///
-/// 着色本身走 `clip_core::code::highlight`（syntect 正则/scope），
-/// 这里只负责把语义名（keyword/string/comment…）换成当前明暗主题的颜色。
-pub(super) fn styles(body: SharedString, language: String, dark: bool) -> Vec<(Range<usize>, HighlightStyle)> {
+type Styles = Vec<(Range<usize>, HighlightStyle)>;
+type Apply = Box<dyn FnOnce(Vec<HighlightSpan>, &mut App)>;
+
+#[derive(Default)]
+pub(super) struct PreviewColors {
+    language: Option<String>,
+    request: Option<Request>,
+    spans: Vec<HighlightSpan>,
+    styles: Styles,
+    dark: Option<bool>,
+}
+
+impl PreviewColors {
+    pub(super) fn update_language(
+        &mut self,
+        language: Option<&str>,
+        body: &SharedString,
+        apply: impl FnOnce(Vec<HighlightSpan>, &mut App) + 'static,
+        cx: &mut App,
+    ) {
+        if self.language.as_deref() == language {
+            return;
+        }
+        self.clear();
+        self.language = language.map(str::to_owned);
+        if let Some(language) = language.filter(|lang| !lang.is_empty())
+            && body.len() <= MAX_HIGHLIGHT_BYTES
+        {
+            self.request = Some(submit(body.clone(), language.into(), Box::new(apply), cx));
+        }
+    }
+
+    pub(super) fn complete(&mut self, spans: Vec<HighlightSpan>) {
+        self.request = None;
+        self.spans = spans;
+        self.dark = None;
+    }
+
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(super) fn styles(&mut self, dark: bool) -> &[(Range<usize>, HighlightStyle)] {
+        if self.dark != Some(dark) {
+            self.styles = themed_styles(&self.spans, dark);
+            self.dark = Some(dark);
+        }
+        &self.styles
+    }
+}
+
+struct Request(Arc<AtomicBool>);
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+        let _ = QUEUE.try_with(|queue| queue.borrow_mut().discard(&self.0));
+    }
+}
+
+struct Job {
+    body: SharedString,
+    language: String,
+    cancelled: Arc<AtomicBool>,
+    apply: Apply,
+}
+
+#[derive(Default)]
+struct Queue {
+    running: bool,
+    pending: Option<Job>,
+}
+
+impl Queue {
+    fn enqueue(&mut self, job: Job) -> bool {
+        self.pending = Some(job);
+        let start = !self.running;
+        self.running = true;
+        start
+    }
+
+    fn next(&mut self) -> Option<Job> {
+        let job = self.pending.take();
+        self.running = job.is_some();
+        job
+    }
+
+    fn discard(&mut self, cancelled: &Arc<AtomicBool>) {
+        if self.pending.as_ref().is_some_and(|job| Arc::ptr_eq(&job.cancelled, cancelled)) {
+            self.pending = None;
+        }
+    }
+}
+
+// 队列只在界面线程访问。解析任务不持有窗口，整个进程最多一项执行、一项排队。
+thread_local! {
+    static QUEUE: RefCell<Queue> = RefCell::default();
+}
+
+fn submit(body: SharedString, language: String, apply: Apply, cx: &mut App) -> Request {
+    let request = Request(Arc::new(AtomicBool::new(false)));
+    let job = Job { body, language, cancelled: request.0.clone(), apply };
+    let start = QUEUE.with_borrow_mut(|queue| queue.enqueue(job));
+    if start {
+        cx.spawn(async move |cx| {
+            while let Some(job) = QUEUE.with_borrow_mut(Queue::next) {
+                let Job { body, language, cancelled, apply } = job;
+                if cancelled.load(Ordering::Relaxed) {
+                    continue;
+                }
+                let worker_cancelled = cancelled.clone();
+                let spans = cx.background_executor().spawn(async move {
+                    highlight_until_cancelled(&language, &body, || worker_cancelled.load(Ordering::Relaxed))
+                }).await;
+                if !cancelled.load(Ordering::Relaxed) {
+                    let _ = cx.update(|cx| apply(spans, cx));
+                }
+            }
+        }).detach();
+    }
+    request
+}
+
+fn themed_styles(spans: &[HighlightSpan], dark: bool) -> Styles {
+    if spans.is_empty() {
+        return Vec::new();
+    }
     let theme = if dark { HighlightTheme::default_dark() } else { HighlightTheme::default_light() };
-    clip_core::code::highlight(&language, &body)
-        .into_iter()
+    spans
+        .iter()
         .filter_map(|(range, name)| {
             let style = theme.style(name)?;
-            (style.color.is_some() && range.start < range.end).then_some((range, style))
+            style.color.is_some().then(|| (range.clone(), style))
         })
         .collect()
 }
@@ -20,6 +145,36 @@ pub(super) fn styles(body: SharedString, language: String, dark: bool) -> Vec<(R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_round_trip_keeps_only_the_latest_request() {
+        fn request(language: &str) -> (Request, Job) {
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let job = Job { body: "fn test() {}".into(), language: language.into(),
+                cancelled: cancelled.clone(), apply: Box::new(|_, _| {}) };
+            (Request(cancelled), job)
+        }
+        let (first, rust) = request("rust");
+        assert!(QUEUE.with_borrow_mut(|queue| queue.enqueue(rust)));
+        let running = QUEUE.with_borrow_mut(Queue::next).unwrap();
+        drop(first);
+        assert!(running.cancelled.load(Ordering::Relaxed));
+        let (second, python) = request("python");
+        let (latest, rust) = request("rust");
+        assert!(!QUEUE.with_borrow_mut(|queue| queue.enqueue(python)));
+        assert!(!QUEUE.with_borrow_mut(|queue| queue.enqueue(rust)));
+        drop(second);
+        let pending = QUEUE.with_borrow_mut(Queue::next).unwrap();
+        assert_eq!(pending.language, running.language);
+        assert!(Arc::ptr_eq(&pending.cancelled, &latest.0));
+        assert!(!pending.cancelled.load(Ordering::Relaxed));
+        let (closed, job) = request("java");
+        assert!(!QUEUE.with_borrow_mut(|queue| queue.enqueue(job)));
+        drop(closed);
+        assert!(QUEUE.with_borrow_mut(Queue::next).is_none());
+        drop(latest);
+        assert!(pending.cancelled.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn code_preview_produces_colors_for_highlighted_languages() {
@@ -60,7 +215,8 @@ mod tests {
         ];
         for (id, sample) in samples {
             for dark in [false, true] {
-                assert!(!styles(sample.into(), id.into(), dark).is_empty(), "{id}: dark={dark}");
+                let spans = clip_core::code::highlight(id, sample);
+                assert!(!themed_styles(&spans, dark).is_empty(), "{id}: dark={dark}");
             }
         }
     }

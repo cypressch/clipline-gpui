@@ -144,7 +144,7 @@ impl Snapshot {
         font_size: f32,
         lang: Lang,
         toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> impl IntoElement {
+    ) -> UniformList {
         let lines = self.lines.clone();
         let hidden = hidden_lines(lines.len());
         let folded = hidden > 0 && !expanded;
@@ -183,6 +183,7 @@ impl Snapshot {
         })
         .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
         .with_width_from_item(Some(measured))
+        .overflow_hidden().pr(px(10.)).pb(px(10.))
         .flex_1().min_w(px(0.)).min_h(px(0.))
         .bg(rgb(0xFFFDFB)).font_family("Consolas").text_size(px(font_size)).whitespace_nowrap()
     }

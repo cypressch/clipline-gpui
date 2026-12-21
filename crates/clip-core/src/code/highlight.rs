@@ -6,52 +6,76 @@ use std::ops::Range;
 use syntect::parsing::{ParseState, Scope, ScopeStack};
 use syntect::util::LinesWithEndings;
 
-use super::languages::{SYNTAXES, resolve_syntax};
+use super::{languages::resolve_syntax, syntax_cache::syntax_set};
 
 /// 预览正文的着色上限；超过后走等宽纯文本，保证原文仍可完整复制。
 pub const MAX_HIGHLIGHT_BYTES: usize = 64 * 1024;
+const MAX_SPAN_BYTES: usize = 256 * 1024;
+
+pub type HighlightSpan = (Range<usize>, &'static str);
 
 /// 返回按字节排序、互不重叠的语义高亮区间；未知语言或超限返回空。
-pub fn highlight(language: &str, text: &str) -> Vec<(Range<usize>, &'static str)> {
-    if text.len() > MAX_HIGHLIGHT_BYTES {
+pub fn highlight(language: &str, text: &str) -> Vec<HighlightSpan> {
+    highlight_until_cancelled(language, text, || false)
+}
+
+/// 逐行检查取消状态。取消或超过区间预算时放弃整份着色。
+pub fn highlight_until_cancelled(
+    language: &str,
+    text: &str,
+    cancelled: impl Fn() -> bool,
+) -> Vec<HighlightSpan> {
+    if text.len() > MAX_HIGHLIGHT_BYTES || cancelled() {
         return Vec::new();
     }
-    let Some(syntax) = resolve_syntax(language) else {
+    let syntaxes = syntax_set();
+    let Some(syntax) = resolve_syntax(&syntaxes, language) else {
         return Vec::new();
     };
-    let syntaxes = &*SYNTAXES;
     let mut parser = ParseState::new(syntax);
     let mut stack = ScopeStack::new();
     let mut names = HashMap::<Scope, Option<&'static str>>::new();
-    let mut highlights: Vec<(Range<usize>, &'static str)> = Vec::new();
+    let mut highlights: Vec<HighlightSpan> = Vec::new();
     let mut offset = 0usize;
 
-    let mut push = |range: Range<usize>, stack: &ScopeStack, out: &mut Vec<(Range<usize>, &'static str)>| {
+    let max_spans = MAX_SPAN_BYTES / size_of::<HighlightSpan>();
+    let mut push = |range: Range<usize>, stack: &ScopeStack, out: &mut Vec<HighlightSpan>| {
         if range.is_empty() || range.end > text.len() {
-            return;
+            return true;
         }
         if !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end) {
-            return;
+            return true;
         }
         let name = stack
             .scopes
             .iter()
             .rev()
             .find_map(|scope| *names.entry(*scope).or_insert_with(|| semantic_name(*scope)));
-        let Some(name) = name else { return };
+        let Some(name) = name else { return true };
         // 相邻同色区间合并，减少 StyledText 的区间数量。
         if let Some((last, last_name)) = out.last_mut()
             && last.end == range.start
             && *last_name == name
         {
             last.end = range.end;
-            return;
+            return true;
+        }
+        if out.len() == out.capacity() {
+            if out.len() >= max_spans {
+                return false;
+            }
+            let next = (out.capacity() * 2).clamp(64, max_spans);
+            out.reserve_exact(next - out.len());
         }
         out.push((range, name));
+        true
     };
 
     for line in LinesWithEndings::from(text) {
-        let Ok(operations) = parser.parse_line(line, syntaxes) else {
+        if cancelled() {
+            return Vec::new();
+        }
+        let Ok(operations) = parser.parse_line(line, &syntaxes) else {
             offset += line.len();
             continue;
         };
@@ -61,13 +85,15 @@ pub fn highlight(language: &str, text: &str) -> Vec<(Range<usize>, &'static str)
                 continue;
             }
             if index > cursor {
-                push(offset + cursor..offset + index, &stack, &mut highlights);
+                if !push(offset + cursor..offset + index, &stack, &mut highlights) {
+                    return Vec::new();
+                }
                 cursor = index;
             }
             let _ = stack.apply(&operation);
         }
-        if cursor < line.len() {
-            push(offset + cursor..offset + line.len(), &stack, &mut highlights);
+        if cursor < line.len() && !push(offset + cursor..offset + line.len(), &stack, &mut highlights) {
+            return Vec::new();
         }
         offset += line.len();
     }
@@ -276,5 +302,20 @@ mod tests {
             assert!(sample.is_char_boundary(range.start));
             assert!(sample.is_char_boundary(range.end));
         }
+    }
+
+    #[test]
+    fn dense_highlight_and_cancelled_highlight_fall_back_to_plain() {
+        let dense = "let x=1;\n".repeat(4000);
+        assert!(dense.len() < MAX_HIGHLIGHT_BYTES);
+        assert!(highlight("rust", &dense).is_empty());
+        assert!(highlight("rust", "let x=1;\n").capacity() * size_of::<HighlightSpan>() <= MAX_SPAN_BYTES);
+        let checks = std::cell::Cell::new(0);
+        let result = highlight_until_cancelled("rust", "let x=1;\nlet y=2;\n", || {
+            checks.set(checks.get() + 1);
+            checks.get() >= 3
+        });
+        assert!(result.is_empty());
+        assert_eq!(checks.get(), 3);
     }
 }

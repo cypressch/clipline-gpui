@@ -222,6 +222,12 @@ pub struct Settings {
     /// 收绳后多久销毁主窗并清理缓存；0 = 立即，单位分钟，默认 5。
     #[serde(default = "default_memory_saver_delay")]
     pub memory_saver_delay: u8,
+    /// 晾衣绳左上角是否显示内存占用纸签（默认开）。
+    #[serde(default = "default_show_memory_badge")]
+    pub show_memory_badge: bool,
+    /// 内存占用纸签刷新间隔（秒）：1 / 3 / 5 / 10，默认 3。
+    #[serde(default = "default_memory_badge_refresh")]
+    pub memory_badge_refresh: u8,
     /// 通知总闸同时控制票和音效；单项偏好不随总闸重置。
     pub notify_enabled: bool,
     pub notify_position: String,
@@ -267,6 +273,14 @@ fn default_detect_legacy() -> bool {
 /// 最小化后节约内存的默认延迟：5 分钟。
 fn default_memory_saver_delay() -> u8 {
     5
+}
+
+fn default_show_memory_badge() -> bool {
+    true
+}
+
+fn default_memory_badge_refresh() -> u8 {
+    3
 }
 
 /// `show_source` 的默认值：开（老 settings.json 没这个键也要能看见徽标）。
@@ -319,6 +333,14 @@ impl Settings {
         match self.memory_saver_delay {
             0 | 1 | 5 | 10 | 30 => u64::from(self.memory_saver_delay),
             _ => 5,
+        }
+    }
+
+    /// 内存占用纸签刷新间隔（秒），不支持的档位使用默认值。
+    pub fn memory_badge_refresh_seconds(&self) -> u64 {
+        match self.memory_badge_refresh {
+            1 | 3 | 5 | 10 => u64::from(self.memory_badge_refresh),
+            _ => u64::from(default_memory_badge_refresh()),
         }
     }
 
@@ -375,6 +397,8 @@ impl Default for Settings {
             image_compress: default_image_compress(),
             detect_legacy: default_detect_legacy(),
             memory_saver_delay: default_memory_saver_delay(),
+            show_memory_badge: default_show_memory_badge(),
+            memory_badge_refresh: default_memory_badge_refresh(),
             notify_enabled: true,
             notify_position: "top-right".into(),
             notify_duration_ms: 3000,
@@ -606,14 +630,27 @@ mod storage_tests {
         let defaults = Settings::default();
         assert_eq!(defaults.memory_saver_delay, 5);
         assert_eq!(defaults.memory_saver_delay_minutes(), 5);
+        assert!(defaults.show_memory_badge);
+        assert_eq!(defaults.memory_badge_refresh, 3);
+        assert_eq!(defaults.memory_badge_refresh_seconds(), 3);
         let old: Settings = serde_json::from_str(r#"{"theme":"pink"}"#).unwrap();
         assert_eq!(old.memory_saver_delay, 5);
+        assert!(old.show_memory_badge);
+        assert_eq!(old.memory_badge_refresh_seconds(), 3);
         let mut settings = Settings::default();
         settings.memory_saver_delay = 99;
         assert_eq!(settings.memory_saver_delay_minutes(), 5);
         for minutes in [0, 1, 5, 10, 30] {
             settings.memory_saver_delay = minutes;
             assert_eq!(settings.memory_saver_delay_minutes(), u64::from(minutes));
+        }
+        for seconds in [30, 99] {
+            settings.memory_badge_refresh = seconds;
+            assert_eq!(settings.memory_badge_refresh_seconds(), 3);
+        }
+        for seconds in [1, 3, 5, 10] {
+            settings.memory_badge_refresh = seconds;
+            assert_eq!(settings.memory_badge_refresh_seconds(), u64::from(seconds));
         }
     }
 }

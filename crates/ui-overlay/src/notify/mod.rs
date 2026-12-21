@@ -358,5 +358,20 @@ fn remove(handle: WindowHandle<Ticket>, cx: &mut App) {
     let mut tickets = cx.update_global::<Tickets, _>(|t, _| std::mem::take(&mut t.0));
     tickets.retain(|(h, _)| h.window_id() != handle.window_id());
     layout(&tickets, cx);
+    let last_closed = tickets.is_empty();
     cx.update_global::<Tickets, _>(|t, _| t.0 = tickets);
+    // 启动票关闭后若绳子仍未出现，补一次工作集整理，避免启动提示窗口抬高常驻内存。
+    if last_closed && clip_win::hotkey::line_hwnd() == 0 {
+        cx.spawn(async move |cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
+            let _ = cx.update(|_| {
+                if clip_win::hotkey::line_hwnd() == 0 {
+                    clip_win::memory::trim_working_set();
+                }
+            });
+        })
+        .detach();
+    }
 }

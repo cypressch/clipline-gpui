@@ -1,0 +1,178 @@
+bash	Bourne Again Shell (bash)
+c	C
+cpp	C++
+csharp	C#
+css	CSS
+diff	Diff
+dockerfile	Dockerfile
+elixir	Elixir
+erb	HTML (Rails)
+go	Go
+graphql	GraphQL
+html	HTML
+java	Java
+javascript	JavaScript
+json	JSON
+kotlin	Kotlin
+lua	Lua
+make	Makefile
+markdown	Markdown
+php	PHP
+python	Python
+ruby	Ruby
+rust	Rust
+scala	Scala
+sql	SQL
+svelte	Svelte
+swift	Swift
+toml	TOML
+typescript	TypeScript
+tsx	TypeScriptReact
+vue	Vue Component
+xml	XML
+yaml	YAML
+zig	Zig
+cmake	CMake
+dart	Dart
+r	R
+perl	Perl
+haskell	Haskell
+protobuf	Protocol Buffer
+clojure	Clojure
+erlang	Erlang
+fortran	Fortran (Modern)
+julia	Julia
+latex	LaTeX
+nim	Nim
+nix	Nix
+ocaml	OCaml
+pascal	Pascal
+scss	SCSS
+sass	Sass
+solidity	Solidity
+terraform	Terraform
+groovy	Groovy
+ini	INI
+awk	AWK
+ada	Ada
+d	D
+fsharp	GLSL
+assembly	Assembly (x86_64)
+matlab	MATLAB
+qml	QML
+puppet	Puppet
+rego	Rego
+robot	Robot Framework
+sml	SML
+tcl	Tcl
+textile	Textile
+verilog	Verilog
+systemverilog	SystemVerilog
+wgsl	WGSL
+nginx	nginx
+vim	VimL
+actionscript	ActionScript
+apache-conf	Apache Conf
+applescript	AppleScript
+asciidoc-asciidoctor	AsciiDoc (Asciidoctor)
+asp	ASP
+authorized-keys	Authorized Keys
+batch-file	Batch File
+bibtex	BibTeX
+cabal	Cabal
+camlp4	camlp4
+cfml	CFML
+cmake-c-header	CMake C Header
+cmake-c-header-2	CMake C++ Header
+cmakecache	CMakeCache
+cmakecommands	CMakeCommands
+coffeescript	CoffeeScript
+comma-separated-values	Comma Separated Values
+commands-builtin-shell-bash	commands-builtin-shell-bash
+crontab	Crontab
+crystal	Crystal
+dockerfile-with-bash	Dockerfile (with bash)
+dotenv	DotENV
+elm	Elm
+elm-documentation	Elm Documentation
+email	Email
+f	F#
+fish	Fish
+fortran-fixed-form	Fortran (Fixed Form)
+fortran-namelist	Fortran Namelist
+fstab	fstab
+git-attributes	Git Attributes
+git-commit	Git Commit
+git-config	Git Config
+git-ignore	Git Ignore
+git-link	Git Link
+git-log	Git Log
+git-mailmap	Git Mailmap
+git-rebase-todo	Git Rebase Todo
+gnuplot	gnuplot
+graphviz-dot	Graphviz (DOT)
+groff-troff	Groff/troff
+group	group
+hosts	hosts
+html-asp	HTML (ASP)
+html-eex	HTML (EEx)
+html-erlang	HTML (Erlang)
+html-jinja2	HTML (Jinja2)
+html-tcl	HTML (Tcl)
+html-twig	HTML (Twig)
+http-request-and-response	HTTP Request and Response
+java-properties	Java Properties
+java-server-page-jsp	Java Server Page (JSP)
+javadoc	Javadoc
+javascript-rails	JavaScript (Rails)
+jinja2	Jinja2
+jq	JQ
+json-terraform	JSON (Terraform)
+jsonnet	jsonnet
+known-hosts	Known Hosts
+lean	Lean
+less	Less
+lisp	Lisp
+literate-haskell	Literate Haskell
+livescript	LiveScript
+llvm	LLVM
+log	log
+manpage	Manpage
+mediawiki	MediaWiki
+multimarkdown	MultiMarkdown
+nant-build-file	NAnt Build File
+ninja	Ninja
+nsis	NSIS
+objective-c	Objective-C
+objective-c-2	Objective-C++
+ocamllex	OCamllex
+ocamlyacc	OCamlyacc
+openmp-fortran	OpenMP (Fortran)
+orgmode	orgmode
+passwd	passwd
+php-source	PHP Source
+private-key	Private Key
+protocol-buffer-text	Protocol Buffer (TEXT)
+purescript	PureScript
+racket	Racket
+rd-r-documentation	Rd (R Documentation)
+regular-expression	Regular Expression
+regular-expressions-javascript	Regular Expressions (Javascript)
+regular-expressions-php	Regular Expressions (PHP)
+regular-expressions-python	Regular Expressions (Python)
+requirements-txt	Requirements.txt
+resolv	resolv
+restructuredtext	reStructuredText
+ruby-haml	Ruby Haml
+ruby-on-rails	Ruby on Rails
+ruby-slim	Ruby Slim
+shell-unix-generic	Shell-Unix-Generic
+sql-rails	SQL (Rails)
+ssh-config	SSH Config
+sshd-config	SSHD Config
+stylus	Stylus
+syslog	syslog
+tex	TeX
+todo-txt	Todo.txt
+varlink	varlink
+vyper	Vyper

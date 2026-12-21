@@ -92,6 +92,34 @@ impl SettingsView {
                 }
             },
         );
+        let memory_badge = switch(
+            "memory-badge",
+            settings.show_memory_badge,
+            palette,
+            |_, _, cx| {
+                let updated = app_state::update(cx, |s| s.show_memory_badge = !s.show_memory_badge);
+                if let Err(err) = clip_store::settings::save_settings(&updated) {
+                    eprintln!("保存内存纸签开关失败：{err}");
+                }
+            },
+        );
+        let memory_refresh = segmented(
+            "memory-badge-refresh",
+            [
+                (1u8, "settings.general.memory_badge_1s"),
+                (3, "settings.general.memory_badge_3s"),
+                (5, "settings.general.memory_badge_5s"),
+                (10, "settings.general.memory_badge_10s"),
+            ]
+            .map(|(value, key)| (value, i18n::t(lang, key).to_owned())),
+            settings.memory_badge_refresh_seconds() as u8,
+            |value, _, cx| {
+                let updated = app_state::update(cx, |s| s.memory_badge_refresh = value);
+                if let Err(err) = clip_store::settings::save_settings(&updated) {
+                    eprintln!("保存内存纸签刷新间隔失败：{err}");
+                }
+            },
+        );
         let opacity = rope_slider(
             "dock-opacity",
             settings.dock_opacity,
@@ -160,6 +188,16 @@ impl SettingsView {
                 i18n::t(lang, "settings.general.memory_saver"),
                 i18n::t(lang, "settings.general.memory_saver_desc"),
                 memory_saver,
+            ))
+            .child(row_desc(
+                i18n::t(lang, "settings.general.memory_badge"),
+                i18n::t(lang, "settings.general.memory_badge_desc"),
+                memory_badge,
+            ))
+            .child(row_desc(
+                i18n::t(lang, "settings.general.memory_badge_refresh"),
+                i18n::t(lang, "settings.general.memory_badge_refresh_desc"),
+                memory_refresh,
             ))
             .child(row_desc(
                 i18n::t(lang, "settings.general.autostart"),

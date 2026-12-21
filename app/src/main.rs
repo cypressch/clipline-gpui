@@ -297,6 +297,8 @@ fn run_app() {
             ui_kit::i18n::resolve(&settings.lang),
             "settings.about.product_name",
         ));
+        // 启动提示立即发出，不等绳子首次呼出，避免误以为程序未启动。
+        notify::startup();
         if settings_mode {
             settings::open(cx);
         }
@@ -310,7 +312,6 @@ fn run_app() {
         let main_window: std::rc::Rc<std::cell::RefCell<Option<WindowHandle<base::Root>>>> =
             std::rc::Rc::new(std::cell::RefCell::new(None));
         let cleanup_generation = std::rc::Rc::new(std::cell::Cell::new(0u64));
-        let startup_notice_sent = std::rc::Rc::new(std::cell::Cell::new(false));
         cx.spawn(async move |cx| {
             while let Ok(event) = rope_events.recv().await {
                 let _ = cx.update(|cx| match event {
@@ -379,9 +380,6 @@ fn run_app() {
                                     clip_win::win_frame::show_rope(hwnd);
                                     clip_win::start_backfill();
                                     shell::update::start(cx);
-                                    if !startup_notice_sent.replace(true) {
-                                        notify::startup();
-                                    }
                                 }
                                 Ok(Err(err)) => {
                                     eprintln!("主窗口句柄不可用：{err}");

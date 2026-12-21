@@ -3,7 +3,8 @@
 mod detect;
 mod highlight;
 mod languages;
+mod syntax_cache;
 
 pub use detect::{Detection, MAX_DETECT_BYTES, detect, detect_language};
-pub use highlight::{MAX_HIGHLIGHT_BYTES, highlight};
+pub use highlight::{HighlightSpan, MAX_HIGHLIGHT_BYTES, highlight, highlight_until_cancelled};
 pub use languages::{LanguageInfo, language_label, languages};

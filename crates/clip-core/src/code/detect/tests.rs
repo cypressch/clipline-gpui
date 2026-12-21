@@ -46,8 +46,9 @@ use super::rules::RULES;
 
     #[test]
     fn broader_languages_and_rules_resolve() {
+        let syntaxes = syntax_set();
         for id in RULES.iter().map(|rule| rule.id).chain(["yaml", "toml", "ini", "make", "dockerfile"]) {
-            assert!(resolve_syntax(id).is_some(), "规则语言 {id} 没有对应语法");
+            assert!(resolve_syntax(&syntaxes, id).is_some(), "规则语言 {id} 没有对应语法");
         }
         assert_lang("def total(values)\n  values.sum\nend\n", "ruby");
         assert_lang("-- note\nlocal x = 1\nif x then print(x) end\n", "lua");

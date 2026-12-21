@@ -1,13 +1,16 @@
 //! Syntect 语法清单：产品里可手动选择、可着色、可自动识别的语言共用同一份真源。
 
+#[cfg(test)]
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 
-pub(super) static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
+#[cfg(test)]
+use super::syntax_cache::syntax_set;
 
 /// 手动选择器里排在前面、也有稳定 ID 的常用语言。旧版存下的 ID 通过别名继续可用。
+#[cfg(test)]
 const CURATED: &[(&str, &str)] = &[
     ("bash", "bash"),
     ("c", "c"),
@@ -113,6 +116,7 @@ const ALIASES: &[(&str, &str)] = &[
 ];
 
 /// 输出态、结果态等不是语言，避免把 199 个语法全部塞进语言选择器。
+#[cfg(test)]
 const NOT_LANGUAGES: &[&str] = &[
     "Plain Text",
     "Cargo Build Results",
@@ -147,8 +151,24 @@ pub struct LanguageInfo {
     syntax_name: String,
 }
 
+// 清单由锁定的 two-face 语法集生成，测试检查顺序、ID 和名称。
 static LANGUAGES: LazyLock<Vec<LanguageInfo>> = LazyLock::new(|| {
-    let syntaxes = &*SYNTAXES;
+    include_str!("language-catalog.tsv")
+        .lines()
+        .map(|line| {
+            let (id, name) = line.split_once('\t').expect("语言清单需包含 ID 和名称");
+            LanguageInfo {
+                id: id.into(),
+                label: name.into(),
+                syntax_name: name.into(),
+            }
+        })
+        .collect()
+});
+
+#[cfg(test)]
+fn generate_catalog() -> Vec<LanguageInfo> {
+    let syntaxes = syntax_set();
     let mut entries = Vec::new();
     let mut included = HashSet::new();
     for &(id, token) in CURATED {
@@ -189,8 +209,9 @@ static LANGUAGES: LazyLock<Vec<LanguageInfo>> = LazyLock::new(|| {
         });
     }
     entries
-});
+}
 
+#[cfg(test)]
 fn slug(name: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
@@ -226,8 +247,7 @@ pub fn language_label(id: &str) -> Option<&'static str> {
 }
 
 /// 按存储 ID 或旧别名找到 syntect 语法；未知/纯文本返回 None。
-pub(super) fn resolve_syntax(id: &str) -> Option<&'static SyntaxReference> {
-    let syntaxes = &*SYNTAXES;
+pub(super) fn resolve_syntax<'a>(syntaxes: &'a SyntaxSet, id: &str) -> Option<&'a SyntaxReference> {
     if let Some(entry) = LANGUAGES.iter().find(|entry| entry.id == id) {
         return syntaxes.find_syntax_by_name(&entry.syntax_name);
     }
@@ -245,25 +265,27 @@ mod tests {
 
     #[test]
     fn language_list_is_unique_and_resolves_every_entry() {
+        let syntaxes = syntax_set();
         let list = languages();
-        assert!(list.len() > 100, "syntect 应提供约 200 种语法，实际 {}", list.len());
+        assert_eq!(list, generate_catalog());
         let mut ids = HashSet::new();
         for entry in list {
             assert!(ids.insert(entry.id.as_str()), "重复语言 ID: {}", entry.id);
-            assert!(resolve_syntax(&entry.id).is_some(), "{} 无法解析", entry.id);
+            assert!(resolve_syntax(&syntaxes, &entry.id).is_some(), "{} 无法解析", entry.id);
             assert!(!entry.label.is_empty());
         }
     }
 
     #[test]
     fn legacy_language_ids_still_resolve() {
+        let syntaxes = syntax_set();
         for id in [
             "astro", "ejs", "jsdoc", "csharp", "c++", "cs", "sh", "py", "js", "ts", "yml", "md", "rs", "kt",
             "xml", "rust", "cpp", "java", "python", "typescript", "bash", "toml", "yaml", "sql", "css", "html",
         ] {
-            assert!(resolve_syntax(id).is_some(), "旧 ID {id} 应仍可着色");
+            assert!(resolve_syntax(&syntaxes, id).is_some(), "旧 ID {id} 应仍可着色");
         }
-        assert!(resolve_syntax("no-such-language").is_none());
-        assert!(resolve_syntax("text").is_none());
+        assert!(resolve_syntax(&syntaxes, "no-such-language").is_none());
+        assert!(resolve_syntax(&syntaxes, "text").is_none());
     }
 }
