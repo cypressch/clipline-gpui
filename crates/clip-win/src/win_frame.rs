@@ -16,8 +16,7 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow,
-    PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST,
-    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE,
+    PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE,
     SW_SHOW, SW_SHOWNOACTIVATE, WM_CLOSE,
 };
 
@@ -99,7 +98,7 @@ fn fit_hwnd_to_monitor(hwnd: HWND, monitor: HMONITOR, client_height: f32) -> Res
         let y = info.rcWork.top - frame_dy;
         let w = monitor_w + frame_w;
         let h = client_h + frame_h;
-        SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE)
+        SetWindowPos(hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER)
             .map_err(|e| format!("设置窗口位置失败：{e}"))?;
     }
     Ok(())
@@ -195,6 +194,9 @@ fn slide_window(
                 tick += period;
             }
         }
+        if !hide_at_end && SLIDE_GEN.load(Ordering::Relaxed) == generation {
+            raise_rope_layers(hwnd);
+        }
         if hide_at_end && SLIDE_GEN.load(Ordering::Relaxed) == generation {
             unsafe {
                 let _ = ShowWindow(hwnd, SW_HIDE);
@@ -226,6 +228,7 @@ pub fn show_rope(hwnd: HWND) {
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
+        raise_rope_layers(hwnd);
         return;
     };
     let height = home.bottom - home.top;
@@ -242,6 +245,7 @@ pub fn show_rope(hwnd: HWND) {
         );
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
+    raise_rope_layers(hwnd);
     slide_window(
         hwnd.0 as usize,
         home.top - height,
@@ -253,11 +257,6 @@ pub fn show_rope(hwnd: HWND) {
         false,
         home.top,
     );
-    // 预览卡开着时，绳子上来不能盖住它：两个都是置顶窗，谁后抬谁在上，
-    // 这里把预览再抬一次（用户点开的那张图应当压住绳子）。
-    if let Some(raw) = crate::hooks::preview::open_hwnd() {
-        set_topmost_raw(raw);
-    }
 }
 
 /// 收起绳子：整窗往上滑出屏幕，滑完才真正隐藏并把位置还原。
@@ -680,60 +679,26 @@ fn configure_borderless_frame(
 }
 
 
-/// 找到进程内除 skip 之外面积最大的顶层窗口（晾衣绳主窗）。
-fn find_main_window(skip: HWND) -> Option<HWND> {
-    use windows::Win32::System::Threading::GetCurrentProcessId;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
-    };
+/// 设置窗句柄由窗口创建和关闭路径登记，避免按面积误识别其他浮窗。
+static SETTINGS_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
-    struct Search {
-        pid: u32,
-        skip: HWND,
-        best: HWND,
-        best_area: i64,
-    }
-    extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
-        unsafe {
-            let state = &mut *(lparam.0 as *mut Search);
-            if hwnd == state.skip || !IsWindowVisible(hwnd).as_bool() {
-                return windows::core::BOOL(1);
-            }
-            let mut pid = 0u32;
-            let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid != state.pid {
-                return windows::core::BOOL(1);
-            }
-            let mut rc = RECT::default();
-            if GetClientRect(hwnd, &mut rc).is_ok() {
-                let area = (rc.right - rc.left) as i64 * (rc.bottom - rc.top) as i64;
-                if area > state.best_area {
-                    state.best_area = area;
-                    state.best = hwnd;
-                }
-            }
-            windows::core::BOOL(1)
-        }
-    }
-
-    let mut state = Search {
-        pid: unsafe { GetCurrentProcessId() },
-        skip,
-        best: HWND::default(),
-        best_area: 0,
-    };
-    unsafe {
-        let _ = EnumWindows(Some(visit), LPARAM(&mut state as *mut Search as isize));
-    }
-    if state.best.is_invalid() { None } else { Some(state.best) }
+pub fn settings_hwnd() -> isize {
+    SETTINGS_HWND.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// 打开设置窗时把主窗降为普通层级，保证设置窗（置顶）一定盖在绳子之上。
-pub fn demote_main_window() {
-    if let Some(main) = find_main_window(HWND::default()) {
-        unsafe {
-            let _ = SetWindowPos(main, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
+pub fn set_settings_hwnd(raw: isize) {
+    SETTINGS_HWND.store(raw, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 同层按绳窗、预览、设置的顺序抬升，保持前台窗口焦点。
+fn raise_rope_layers(hwnd: HWND) {
+    set_topmost_raw(hwnd.0 as isize);
+    if let Some(raw) = crate::hooks::preview::open_hwnd() {
+        set_topmost_raw(raw);
+    }
+    let settings = settings_hwnd();
+    if is_own_window_alive(settings) && !unsafe { IsIconic(HWND(settings as _)).as_bool() } {
+        set_topmost_raw(settings);
     }
 }
 
@@ -754,17 +719,6 @@ pub fn close_window(raw: isize) {
         );
     }
 }
-
-/// 设置窗关闭后把主窗恢复置顶。
-pub fn restore_main_window(settings_window: &(impl HasWindowHandle + ?Sized)) {
-    let Ok(settings_hwnd) = hwnd_of(settings_window) else { return; };
-    if let Some(main) = find_main_window(settings_hwnd) {
-        unsafe {
-            let _ = SetWindowPos(main, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        }
-    }
-}
-
 
 /// 判断这个原生句柄是否仍指向「本进程」的活窗口。
 ///

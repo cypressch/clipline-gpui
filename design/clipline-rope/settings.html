@@ -840,6 +840,31 @@
   .rebind.waiting { cursor: default; }
   .danger.armed:not(:disabled):hover { background: color-mix(in srgb, var(--primary) 48%, var(--surface)); }
   .qp-mod { font-family: var(--mono); }
+  .action-shortcuts { display: grid; gap: 10px; margin-top: 8px; }
+  .action-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
+  .action-span { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-top: 8px; }
+  .action-span::before { content: ""; position: absolute; inset: 4px 0 auto; height: 2px; background: var(--rope); }
+  .action-shortcut {
+    position: relative; padding-top: 11px; border: 1px solid var(--line-strong);
+    border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-soft); font-size: 12px;
+  }
+  .action-shortcut::before {
+    content: ""; position: absolute; top: -12px; left: 10px; width: 12px; height: 20px; border-radius: 5px;
+    background: linear-gradient(#DE856A, #A23923); box-shadow: inset 0 -8px 0 -6px #FFFDFB;
+    transition: transform .18s ease;
+  }
+  .action-shortcut:has(.waiting)::before { transform: translateY(-3px); }
+  @media (prefers-reduced-motion: reduce) { .action-shortcut::before { transition: none; } }
+  .action-shortcut > span { display: block; padding: 0 10px 7px; }
+  .action-shortcut-keys {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 6px 9px;
+    border-top: 1px dashed var(--line-strong);
+  }
+  .action-shortcut-keys button { margin-left: auto; }
+  .action-shortcut-keys kbd {
+    padding: 3px 5px; border: 1px solid var(--line-strong);
+    border-radius: 6px; font-family: var(--mono); font-size: 11px;
+  }
   /* ── 快捷粘贴（呼出与快捷键页新增段）─────────────── */
   .qp { margin-top: 22px; padding-top: 18px; border-top: 1px dashed rgba(217, 212, 208, .9); }
   .qp-body { transition: opacity .16s ease; }
@@ -1514,6 +1539,38 @@
         <div class="status" id="status" role="status" aria-live="polite">
           <span class="status-dot" id="statusDot" hidden></span>
           <span id="statusText"></span>
+        </div>
+
+        <div class="action-shortcuts">
+          <div class="action-heading"><div class="row-title">绳窗快捷键</div><div class="row-desc">晾衣绳呼出时可用</div></div>
+          <div class="action-span">
+            <div class="action-shortcut">
+              <span>切换多选</span>
+              <div class="action-shortcut-keys">
+                <kbd>Ctrl</kbd><kbd>M</kbd><button class="rebind" type="button">改键</button>
+              </div>
+            </div>
+            <div class="action-shortcut">
+              <span>快速搜索</span>
+              <div class="action-shortcut-keys">
+                <kbd>Ctrl</kbd><kbd>F</kbd><button class="rebind" type="button">改键</button>
+              </div>
+            </div>
+          </div>
+          <div class="action-span">
+            <div class="action-shortcut">
+              <span>打开设置</span>
+              <div class="action-shortcut-keys">
+                <kbd>Ctrl</kbd><kbd>K</kbd><button class="rebind" type="button">改键</button>
+              </div>
+            </div>
+            <div class="action-shortcut">
+              <span>展开或收起置顶</span>
+              <div class="action-shortcut-keys">
+                <kbd>Ctrl</kbd><kbd>P</kbd><button class="rebind" type="button">改键</button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- 快捷粘贴：绳上前九张各挂一颗热键 -->
@@ -2777,6 +2834,46 @@
     };
 
     rebind.addEventListener('click', startCapture);
+
+    const actionButtons = [...document.querySelectorAll('.action-shortcut-keys button')];
+    let actionCapture = null;
+    actionButtons.forEach(button => {
+      button.addEventListener('click', () => {
+        if (actionCapture || state === 'capturing') return;
+        actionCapture = button;
+        button.classList.add('waiting');
+        button.textContent = '按新键 · Esc 取消';
+        rebind.disabled = true;
+        actionButtons.forEach(other => { other.disabled = other !== button; });
+      });
+    });
+
+    document.addEventListener('keydown', event => {
+      if (!actionCapture) return;
+      const key = normKey(event);
+      const mods = modsOf(event);
+      if (event.key !== 'Escape' && (!key || !mods.length)) return;
+      event.preventDefault();
+      const keys = [...mods, key];
+      const wrap = actionCapture.parentElement;
+      const duplicate = [current.join('+'), ...actionButtons
+        .filter(button => button !== actionCapture)
+        .map(button => [...button.parentElement.querySelectorAll('kbd')].map(cap => cap.textContent).join('+'))]
+        .includes(keys.join('+'));
+      if (event.key !== 'Escape' && !duplicate) {
+        wrap.querySelectorAll('kbd').forEach(cap => cap.remove());
+        keys.forEach(value => {
+          const cap = document.createElement('kbd');
+          cap.textContent = value;
+          wrap.insertBefore(cap, actionCapture);
+        });
+      }
+      actionCapture.classList.remove('waiting');
+      actionCapture.textContent = event.key !== 'Escape' && duplicate ? '组合键重复 · 改键' : '改键';
+      actionCapture = null;
+      rebind.disabled = false;
+      actionButtons.forEach(button => { button.disabled = false; });
+    });
 
     // 键帽：只是展示件，但 hover / 按下都要有真实反馈（不进 Tab 序）
     lineup.addEventListener('pointerdown', (e) => {

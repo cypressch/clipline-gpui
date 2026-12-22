@@ -11,7 +11,7 @@ pub(super) use ui_card::cards::AMBER;
 use ui_card::cards::stripe;
 
 impl LineView {
-    pub(super) fn toggle_top_collapse(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle_top_collapse(&mut self, cx: &mut Context<Self>) {
         self.set_top_collapsed(!self.top_collapsed, cx);
         let collapsed = self.top_collapsed;
         let updated = app_state::update(cx, |settings| settings.top_collapsed = collapsed);

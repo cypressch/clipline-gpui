@@ -8,7 +8,7 @@
 
 | 包 | 主要路径 | 职责 |
 |---|---|---|
-| `clipline-gpui` | `app/src/main.rs`、`app/src/motion.rs`、`app/src/shell/mod.rs`、`app/src/shell/update.rs`、`app/src/shell/settings_hooks.rs`、`app/src/storage/` | `main.rs` 按启动顺序组装 DPI、单实例、设置、回调、托盘、热键与主窗生命周期：启动不创建绳窗，呼出时创建，收起动画结束后销毁并整理工作集。`shell` 保留更新状态和设置回调。`storage` 保留存储回调、DPAPI 与跨同步通道的维护协调。`motion.rs` 保留动效入口的接线。 |
+| `clipline-gpui` | `app/src/main.rs`、`app/src/tray_menu.rs`、`app/src/motion.rs`、`app/src/shell/mod.rs`、`app/src/shell/update.rs`、`app/src/shell/settings_hooks.rs`、`app/src/storage/` | `main.rs` 按启动顺序组装 DPI、单实例、设置、回调、托盘、热键与主窗生命周期：启动不创建绳窗，呼出时创建，收起动画结束后销毁并整理工作集。`shell` 保留更新状态和设置回调。`storage` 保留存储回调、DPAPI 与跨同步通道的维护协调。`motion.rs` 保留动效入口的接线。 |
 | `clip-core` | `crates/clip-core/src/model.rs`、`crates/clip-core/src/time.rs`、`crates/clip-core/src/cadence.rs`、`crates/clip-core/src/scale.rs`、`crates/clip-core/src/version.rs` | 基础模型、指纹、日期、帧率、缩放数值和版本常量。 |
 | `clip-store` | `crates/clip-store/src/db/`、`crates/clip-store/src/history.rs`、`crates/clip-store/src/paths.rs`、`crates/clip-store/src/settings.rs`、`crates/clip-store/src/compress.rs`、`crates/clip-store/src/repack.rs`、`crates/clip-store/src/maintenance.rs` | SQLite 连接、建表与升级、通用表读写、历史快照、全文缓存、数据目录与设置、压缩与维护。 |
 | `sync` | `crates/sync/src/db/sync.rs`、`crates/sync/src/db/sync/incoming/`、`crates/sync/src/sync_dav/`、`crates/sync/src/sync_worker.rs`、`crates/sync/src/sync_lan.rs`、`crates/sync/src/sync_lan_service/`、`crates/sync/src/sync_crypto.rs`、`crates/sync/src/sync_activity.rs` | 同步表读写、入站裁决、加密、WebDAV、LAN、后台轮次与状态快照。 |
@@ -63,6 +63,8 @@ Rust 单文件上限为 1000 行。800 至 1000 行的文件在提交说明或�
 - 数据管理阈值由 `clip_store::maintenance::MEMORY_BUDGET` 提供，当前目标为 50MB。`retention_days` 和 `max_items` 的 `0` 表示不限制。数据清理先计数再执行，清空与重置采用两级确认，重置不留 `.bak`。
 - 数据目录按 `CLIPLINE_DATA_DIR`、`%LOCALAPPDATA%\ClipLine\data-dir.txt` 指针、EXE 同级、`LOCALAPPDATA` 顺序解析。迁移只复制，重启后生效。
 - 预览滚轮、平移、缩放键走 `clip_win::global_click` 与 `clip_win::esc_hook`。设置窗独立占用任务栏入口，最大化采用当前屏幕 `rcWork`，取消还原设置快照，已经确认的数据操作不撤销。
+- 托盘右键从原生线程投递屏幕坐标，由 `app/src/tray_menu.rs` 绘制主题菜单。监听偏好由设置持久化，采集入口暂停读取并在恢复时跳过当前剪贴板序号。绳窗每次显示时重排置顶窗口，设置窗按登记句柄排在预览与绳窗之上。[托盘菜单设计](design/tray-menu.md)
+- 呼出与快捷粘贴经 `RegisterHotKey` 注册。多选、搜索、设置和置顶四项由 `esc_hook` 在绳窗显示时匹配，通过绳窗事件通道交给应用界面线程。同一按压只触发一次，绳窗收起后按键继续传给前台。
 - `ui-rope` 维护置顶封套、多选和快捷槽位，封套不占快捷槽。`clip-win` 逐槽注册快捷键并执行剪贴板写回，目标窗口不合格时只复制。复制计数和时间不改同步修订号。
 - 卡片缩放数值归 `clip_core::scale`，GPUI 单位换算归 `ui_card::scale`。纯帧率换算归 `clip_core::cadence`，窗口刷新率查询归 `clip_win::motion`，动效调度归 `ui_kit::motion`。输入事件和首帧不受动效限帧。
 - 根 `Cargo.toml` 的 `workspace.package.version` 是版本真源。`app/src/shell/update.rs` 管检查频率与界面状态，`crates/clip-win/src/update.rs` 管发行资产检查、下载验证和替换。

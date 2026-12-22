@@ -201,7 +201,7 @@ impl Render for SettingsView {
                             }))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(|_, window, _| {
-                                clip_win::win_frame::restore_main_window(window);
+                                clip_win::win_frame::set_settings_hwnd(0);
                                 window.remove_window();
                             }),
                     )
@@ -323,7 +323,7 @@ impl Render for SettingsView {
                     cx.notify();
                     return;
                 }
-                clip_win::win_frame::restore_main_window(window);
+                clip_win::win_frame::set_settings_hwnd(0);
                 window.remove_window();
             }));
         let save_btn = paper_action("save-settings", palette, ActionTone::Primary, true)
@@ -336,7 +336,7 @@ impl Render for SettingsView {
                     cx.notify();
                     return;
                 }
-                clip_win::win_frame::restore_main_window(window);
+                clip_win::win_frame::set_settings_hwnd(0);
                 window.remove_window();
             }));
         let footer = div()

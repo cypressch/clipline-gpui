@@ -254,6 +254,17 @@ pub(super) const ACTIONS: [(Action, &str, &str); 5] = [
 pub(super) use ui_card::cards::Hint;
 
 impl LineView {
+    /// 多选按钮与快捷键共用切换和清理逻辑。
+    pub fn toggle_multi(&mut self, cx: &mut Context<Self>) {
+        self.multi = !self.multi;
+        if !self.multi {
+            self.selected.clear();
+            self.selection_anchor = None;
+        }
+        self.pending_copy.clear();
+        cx.notify();
+    }
+
     pub(super) fn select_card(&mut self, id: u64, shift: bool) {
         if shift {
             let position = |id| self.visible_ids.iter().position(|&visible| visible == id);
@@ -377,15 +388,7 @@ impl LineView {
                 .id("multi-mode")
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, swallow())
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.multi = !view.multi;
-                    if !view.multi {
-                        view.selected.clear();
-                        view.selection_anchor = None;
-                    }
-                    view.pending_copy.clear();
-                    cx.notify();
-                })),
+                .on_click(cx.listener(|view, _, _, cx| view.toggle_multi(cx))),
             );
         if self.multi {
             controls = controls.child(

@@ -181,6 +181,9 @@ pub struct Settings {
     pub update_skipped: String,
     /// 呼出快捷键。
     pub hotkey_clip: String,
+    #[serde(default)]
+    pub action_hotkeys: ActionHotkeys,
+    pub clipboard_listening: bool,
     #[serde(default = "quick_enabled")]
     pub quick_paste: bool,
     #[serde(default = "quick_mode")]
@@ -357,6 +360,64 @@ impl Settings {
     }
 }
 
+/// 呼出与绳窗操作，呼出键沿用旧版设置字段。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    Summon,
+    Multi,
+    Search,
+    Settings,
+    Pinned,
+}
+
+impl Shortcut {
+    pub const LOCAL: [Self; 4] = [Self::Multi, Self::Search, Self::Settings, Self::Pinned];
+    pub const ALL: [Self; 5] = [Self::Summon, Self::Multi, Self::Search, Self::Settings, Self::Pinned];
+
+    /// 读取操作当前的绑定。
+    pub fn binding(self, settings: &Settings) -> &str {
+        match self {
+            Self::Summon => &settings.hotkey_clip,
+            Self::Multi => &settings.action_hotkeys.multi,
+            Self::Search => &settings.action_hotkeys.search,
+            Self::Settings => &settings.action_hotkeys.settings,
+            Self::Pinned => &settings.action_hotkeys.pinned,
+        }
+    }
+
+    /// 修改操作的绑定。
+    pub fn set(self, settings: &mut Settings, spec: String) {
+        match self {
+            Self::Summon => settings.hotkey_clip = spec,
+            Self::Multi => settings.action_hotkeys.multi = spec,
+            Self::Search => settings.action_hotkeys.search = spec,
+            Self::Settings => settings.action_hotkeys.settings = spec,
+            Self::Pinned => settings.action_hotkeys.pinned = spec,
+        }
+    }
+}
+
+/// 新操作的绑定，旧设置缺少字段时自动补齐。
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct ActionHotkeys {
+    multi: String,
+    search: String,
+    settings: String,
+    pinned: String,
+}
+
+impl Default for ActionHotkeys {
+    fn default() -> Self {
+        Self {
+            multi: "Ctrl+M".into(),
+            search: "Ctrl+F".into(),
+            settings: "Ctrl+K".into(),
+            pinned: "Ctrl+P".into(),
+        }
+    }
+}
+
 impl Default for Settings {
     /// 默认值：粉色主题、平滑滚动、保留 30 天、条数不限制、Ctrl+Alt+F9 呼出。
     fn default() -> Self {
@@ -379,6 +440,8 @@ impl Default for Settings {
             update_last_check: 0,
             update_skipped: String::new(),
             hotkey_clip: "Ctrl+Alt+F9".to_string(),
+            action_hotkeys: ActionHotkeys::default(),
+            clipboard_listening: true,
             quick_paste: quick_enabled(),
             quick_paste_mode: quick_mode(),
             quick_mods: quick_mods(),
@@ -622,6 +685,12 @@ mod storage_tests {
         let settings: Settings = serde_json::from_str(json).unwrap();
         assert_eq!(settings.max_items, 0);
         assert_eq!(settings.retention_days, 90);
+        assert!(settings.clipboard_listening);
+        assert_eq!(Shortcut::Summon.binding(&settings), "Alt+V");
+        let defaults = Settings::default();
+        for action in Shortcut::ALL.into_iter().skip(1) {
+            assert_eq!(action.binding(&settings), action.binding(&defaults));
+        }
     }
 
     /// 延迟释放内存默认 5 分钟，旧配置缺键回落到 5，异常值按 5 分钟处理。

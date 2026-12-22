@@ -1,25 +1,96 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
-//! 全局 Esc 监听：绳子放下时按 Esc 收起。
+//! 绳窗按键监听：处理 Esc、预览和绳窗快捷键。
 //!
-//! 覆盖层永远不获得焦点，窗口内收不到键盘事件，所以用 WH_KEYBOARD_LL 低级键盘钩子。
+//! 覆盖层默认不抢焦点，通过现有 WH_KEYBOARD_LL 键盘钩子处理绳窗按键。
 //! 只在绳子可见时生效，收起后吞掉这次 Esc，避免同一个按键再去影响前台程序。
 
+use clip_store::settings::{Settings, Shortcut};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_CONTROL, VK_INSERT, VK_MENU, VK_SHIFT, VK_V,
+    GetAsyncKeyState, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, VK_LWIN, VK_RWIN, VK_CONTROL, VK_INSERT, VK_MENU, VK_SHIFT, VK_V,
     VK_DELETE, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
     VK_OEM_PLUS, VK_OEM_MINUS, VK_ADD, VK_SUBTRACT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, IsWindowVisible, SetWindowsHookExW,
     TranslateMessage, WindowFromPoint, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL,
-    WM_KEYDOWN, WM_KEYUP,
+    WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
-use crate::hotkey;
+use crate::{hotkey, rope::{self, RopeEvent}};
+
+type LocalBinding = Option<(u32, u32)>;
+static SHORTCUTS: Mutex<[LocalBinding; Shortcut::LOCAL.len()]> = Mutex::new([None; Shortcut::LOCAL.len()]);
+static SHORTCUT_HELD: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
+
+/// 设置更新后一次编译组合键，钩子只比较虚拟键码和修饰位。
+pub fn configure_shortcuts(settings: &Settings) {
+    *SHORTCUTS.lock().unwrap() = Shortcut::LOCAL.map(|action| {
+        let spec = action.binding(settings);
+        if !validate_shortcut(action, spec, settings) {
+            return None;
+        }
+        hotkey::parse(spec).map(|(mods, key)| (mods.0, key))
+    });
+}
+
+/// 检查绳窗操作与呼出键、其他操作及当前粘贴槽位的重复绑定。
+pub fn validate_shortcut(action: Shortcut, spec: &str, settings: &Settings) -> bool {
+    let Some(binding) = hotkey::parse(spec) else { return false; };
+    binding.0.0 != 0
+        && binding.0.0.count_ones() as usize + 1 == spec.split('+').count()
+        && Shortcut::ALL.iter().all(|other| *other == action || hotkey::parse(other.binding(settings)) != Some(binding))
+        && (!settings.quick_paste || settings.quick_bindings().iter().all(|key| hotkey::parse(key) != Some(binding)))
+}
+
+/// 绳窗不抢前台。复用已有键盘钩子，在绳窗显示期间才接管匹配的组合键。
+fn handle_rope_shortcut(key: u32, message: u32) -> bool {
+    let Some(held) = SHORTCUT_HELD.get(key as usize) else { return false; };
+    if matches!(message, WM_KEYUP | WM_SYSKEYUP) {
+        return held.swap(false, Ordering::Relaxed);
+    }
+    if held.load(Ordering::Relaxed) {
+        return true;
+    }
+    if !crate::win_frame::rope_intent_shown() || crate::hotkey_capture::is_capturing()
+        || crate::hooks::preview::is_open() || MENU_OPEN.load(Ordering::Relaxed)
+    {
+        return false;
+    }
+    let raw = hotkey::line_hwnd();
+    let foreground = unsafe { GetForegroundWindow().0 as isize };
+    if raw == 0 || !unsafe { IsWindowVisible(HWND(raw as _)).as_bool() }
+        || (foreground != raw && crate::win_frame::is_own_window_alive(foreground))
+    {
+        return false;
+    }
+    let down = |vk: u16| unsafe { GetAsyncKeyState(vk.into()) < 0 };
+    let mut mods = 0;
+    for (pressed, flag) in [
+        (down(VK_CONTROL.0), MOD_CONTROL),
+        (down(VK_SHIFT.0), MOD_SHIFT),
+        (down(VK_MENU.0), MOD_ALT),
+        (down(VK_LWIN.0) || down(VK_RWIN.0), MOD_WIN),
+    ] {
+        if pressed {
+            mods |= flag.0;
+        }
+    }
+    if mods == 0 {
+        return false;
+    }
+    let Ok(bindings) = SHORTCUTS.try_lock() else { return false; };
+    let Some(index) = bindings.iter().position(|binding| *binding == Some((mods, key))) else { return false; };
+    if rope::send(RopeEvent::Shortcut(Shortcut::LOCAL[index])) {
+        held.store(true, Ordering::Relaxed);
+        return true;
+    }
+    false
+}
 
 /// 空格预览请求：钩子线程置位，界面线程 300ms 轮询消费。
 static PASTE_HELD: AtomicBool = AtomicBool::new(false);
@@ -131,8 +202,15 @@ fn hide_rope_if_visible() -> bool {
     }
 }
 
-/// 低级键盘钩子：只处理 Esc 按下，其余放行。
+/// 按图层和窗口状态分发匹配的按键，其余放行。
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let message = wparam.0 as u32;
+    if code >= 0 && matches!(message, WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP) {
+        let key = (*(lparam.0 as *const KBDLLHOOKSTRUCT)).vkCode;
+        if handle_rope_shortcut(key, message) {
+            return LRESULT(1);
+        }
+    }
     if code >= 0 && matches!(wparam.0 as u32, WM_KEYDOWN | WM_KEYUP) {
         let key = (*(lparam.0 as *const KBDLLHOOKSTRUCT)).vkCode;
         if key == u32::from(VK_ESCAPE.0) && wparam.0 as u32 == WM_KEYUP
@@ -153,6 +231,9 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         }
     }
     if code >= 0 && wparam.0 as u32 == WM_KEYDOWN {
+        if crate::tray::menu_has_focus() {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         let paper = PAPER_HWND.load(Ordering::Relaxed);
         if paper != 0 && GetForegroundWindow().0 as isize == paper {

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClipLine 托盘菜单</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; min-height:100vh; display:grid; place-items:center; background:#ece5e2; font:13px system-ui,sans-serif; color:#382a28 }
+.tray { width:252px; min-height:235px; display:grid; gap:4px; padding:10px; border-radius:10px; border:1px solid #b48783; background:#fff8f5 }
+header { height:27px; padding:0 3px; display:flex; align-items:center; justify-content:space-between }
+small { display:flex; align-items:center; gap:5px; color:#68514d }
+small::before { content:""; width:6px; height:6px; border-radius:50%; background:#b74878 }
+.rope { height:2px; background:#b48783 }
+button { display:flex; align-items:center; gap:8px; height:30px; padding:0 9px; border-radius:4px; border:1px solid #b48783; background:#fffdfb; color:inherit; font:inherit; text-align:left }
+button::before { content:""; width:7px; height:12px; border:1px solid #b48783; border-radius:2px; background:linear-gradient(#cd8875 46%,#996951 47% 54%,#cd8875 55%) }
+button:hover,button:focus-visible { background:#fae7ef; border-color:#b74878 }
+button:active { background:#ecc6d6 }
+button:last-child { border-color:#b74878 }
+</style>
+<main class="tray">
+  <header><strong>ClipLine</strong><small>监听中</small></header>
+  <div class="rope"></div>
+  <button>放下晾衣绳</button>
+  <button>停用监听</button>
+  <button>打开设置</button>
+  <button>打开数据目录</button>
+  <button>退出 ClipLine</button>
+</main>
+</html>

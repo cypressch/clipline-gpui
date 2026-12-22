@@ -12,7 +12,7 @@ pub use cache::{
     add_files, record_copy, remove_item, remove_items, replace_items, set_topped_many, toggle_pin,
     update_text,
 };
-pub use listener::{start, start_backfill};
+pub use listener::{set_clipboard_listening, start, start_backfill};
 pub(crate) use selection::{paste_target, remember_target};
 pub use selection::{submit_selection, summon_target};
 pub use write::{copy_files, copy_image, copy_text};

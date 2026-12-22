@@ -2,6 +2,7 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use clip_core::model::{ClipItem, Kind};
 use clip_store::db::{
@@ -10,7 +11,7 @@ use clip_store::db::{
 };
 use clip_store::history::{backfill_thumbs, load_items, reload_from_disk, store};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::DataExchange::AddClipboardFormatListener;
+use windows::Win32::System::DataExchange::{AddClipboardFormatListener, GetClipboardSequenceNumber};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG,
@@ -29,6 +30,20 @@ fn wide(text: &str) -> Vec<u16> {
 
 /// 剪贴板内容变化的消息号（WM_CLIPBOARDUPDATE）。
 const WM_CLIPBOARDUPDATE: u32 = 0x031D;
+
+static LISTENING: AtomicBool = AtomicBool::new(true);
+static RESUME_SEQUENCE: AtomicU32 = AtomicU32::new(0);
+
+/// 恢复监听后等待下一次变化，跳过暂停期间留在剪贴板的内容。
+pub fn set_clipboard_listening(enabled: bool) {
+    if enabled == LISTENING.load(Ordering::Acquire) {
+        return;
+    }
+    if enabled {
+        RESUME_SEQUENCE.store(unsafe { GetClipboardSequenceNumber() }, Ordering::Relaxed);
+    }
+    LISTENING.store(enabled, Ordering::Release);
+}
 
 /// 监听状态：记录上一次处理过的内容，用于去重。
 struct Watcher {
@@ -49,6 +64,13 @@ impl Watcher {
 
     /// 读一次剪贴板并按需上绳；事件驱动与轮询兜底都调用它。
     fn poll_once(&mut self) {
+        if !LISTENING.load(Ordering::Acquire) {
+            return;
+        }
+        let baseline = RESUME_SEQUENCE.load(Ordering::Relaxed);
+        if baseline != 0 && unsafe { GetClipboardSequenceNumber() } == baseline {
+            return;
+        }
         if let Some(files) = read_files() {
             // 文件列表：路径串相同即视为重复。
             let signature = files
@@ -66,6 +88,7 @@ impl Watcher {
                 // 单选图片 → 图片卡（老行为不变）；多选时首项是图片就取首张当缩略图，
                 // 卡片仍是文件卡（要留全部路径与计数），渲染时「首张铺满 + 堆叠」。
                 let first_image = read_image_file(&files[..1]);
+                if !LISTENING.load(Ordering::Acquire) { return; }
                 let (source, source_icon, icon_uid) = source_for_item();
                 if let (1, Some((payload, width, height, sig))) = (files.len(), first_image.clone())
                 {
@@ -117,6 +140,7 @@ impl Watcher {
                 if consume_suppressed(&format!("txt:{text}")) {
                     self.last_text = text;
                 } else if text != self.last_text {
+                    if !LISTENING.load(Ordering::Acquire) { return; }
                     self.last_text = text.clone();
                     let (source, source_icon, icon_uid) = source_for_item();
                     let mut item = ClipItem::fresh(
@@ -142,6 +166,7 @@ impl Watcher {
     /// 这样它能参与现有的 `instr(lower(text))` 搜索。图片去重只看像素哈希，
     /// 不看 text（见 `push_item` 里的 `kind != Kind::Image` 分支），所以改 text 不影响去重。
     fn hang_image(&mut self, payload: RawImage, width: u32, height: u32, sig: u64) {
+        if !LISTENING.load(Ordering::Acquire) { return; }
         self.last_image_sig = sig;
         let (source, source_icon, icon_uid) = source_for_item();
         let mut item = ClipItem::fresh(

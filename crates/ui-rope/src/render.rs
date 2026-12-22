@@ -126,13 +126,7 @@ impl LineView {
         }
         let pitch = card_scale::pitch();
         if std::mem::take(&mut self.clear_search_pending) {
-            // 程序设置 Input 值不保证发出 Change；搜索状态在这里同步清掉。
-            self.query.clear();
-            self.reset_search_results();
-            self.search.update(cx, |state, cx| state.set_value("", window, cx));
-            self.search_focused = false;
-            clip_win::esc_hook::set_search_focused(false);
-            window.blur(cx);
+            self.cancel_search(window, cx);
         }
         let needle = self.query.trim().to_owned();
         let amber = rgb(0xC08A2E);

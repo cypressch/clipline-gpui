@@ -67,6 +67,7 @@ pub struct SettingsView {
     /// 是否正在等用户按新的组合键。
     capturing: bool,
     quick_capture: Option<usize>,
+    action_capture: clip_store::settings::Shortcut,
     /// 操作结果提示（改键成功 / 自启动失败等）。
     status: Option<String>,
     /// 提示是否为成功态（决定提示用绿色还是强调色）。
@@ -139,6 +140,7 @@ impl SettingsView {
             page: Page::General,
             capturing: false,
             quick_capture: None,
+            action_capture: clip_store::settings::Shortcut::Summon,
             status: None,
             status_ok: false,
             rejected: None,
@@ -195,7 +197,15 @@ impl SettingsView {
 
     /// 开始抓取新的组合键，并用定时任务轮询结果。
     fn begin_capture(&mut self, cx: &mut Context<Self>) {
-        self.capture_for(None, cx);
+        self.capture_action(clip_store::settings::Shortcut::Summon, cx);
+    }
+
+    /// 复用同一录制钩子，改写指定操作。
+    fn capture_action(&mut self, action: clip_store::settings::Shortcut, cx: &mut Context<Self>) {
+        if !self.capturing {
+            self.action_capture = action;
+            self.capture_for(None, cx);
+        }
     }
 
     fn capture_for(&mut self, slot: Option<usize>, cx: &mut Context<Self>) {
@@ -227,7 +237,7 @@ impl SettingsView {
                                     view.status_ok = false;
                                 }
                             } else {
-                                view.apply_hotkey(&spec, cx);
+                                view.apply_hotkey(view.action_capture, &spec, cx);
                             }
                             cx.notify();
                             false
@@ -279,21 +289,23 @@ impl SettingsView {
         let live = &app_state::read(cx).settings;
         // 设置窗口的取消只撤销该窗口能改动的项目。
         snapshot.top_collapsed = live.top_collapsed;
+        snapshot.clipboard_listening = live.clipboard_listening;
         snapshot.sync = live.sync.clone();
         snapshot.update_check = live.update_check;
         snapshot.update_last_check = live.update_last_check;
         snapshot.update_skipped = live.update_skipped.clone();
-        let live_hotkey = live.hotkey_clip.clone();
+        let live = live.clone();
         if self.autostart_enabled != self.autostart_at_open {
             autostart::set(self.autostart_at_open)?;
             self.autostart_enabled = self.autostart_at_open;
         }
-        if live_hotkey != snapshot.hotkey_clip {
+        let changed = live.hotkey_clip != snapshot.hotkey_clip;
+        if changed {
             clip_win::hotkey::rebind(&snapshot.hotkey_clip)?;
         }
         if let Err(err) = clip_store::settings::save_settings(&snapshot) {
-            if live_hotkey != snapshot.hotkey_clip {
-                clip_win::hotkey::rebind(&live_hotkey)
+            if changed {
+                clip_win::hotkey::rebind(&live.hotkey_clip)
                     .map_err(|restore_err| format!("{err}; {restore_err}"))?;
             }
             return Err(err);
@@ -308,33 +320,45 @@ impl SettingsView {
         Ok(())
     }
 
-    /// 保存新快捷键并立即重注册全局热键。
-    fn apply_hotkey(&mut self, spec: &str, cx: &mut Context<Self>) {
-        let lang = i18n::resolve(&app_state::read(cx).settings.lang);
-        match clip_win::hotkey::rebind(spec) {
-            Ok(()) => {
-                let updated = app_state::update(cx, |settings| {
-                    settings.hotkey_clip = spec.to_string();
-                });
-                let lang = i18n::resolve(&updated.lang);
-                match clip_store::settings::save_settings(&updated) {
-                    Ok(()) => {
-                        self.status = Some(format!("{} {}", i18n::t(lang, "app.rebound"), spec));
-                        self.status_ok = true;
-                        self.key_motion = Some(std::time::Instant::now());
-                        self.rejected = None;
-                    }
-                    Err(err) => {
-                        self.status = Some(format!("{}：{err}", i18n::t(lang, "app.save_failed")));
-                        self.status_ok = false;
-                    }
+    /// 保存新绑定，只有呼出键需要向系统重注册。
+    fn apply_hotkey(&mut self, action: clip_store::settings::Shortcut, spec: &str, cx: &mut Context<Self>) {
+        let live = app_state::read(cx).settings.clone();
+        let lang = i18n::resolve(&live.lang);
+        let mut updated = live.clone();
+        action.set(&mut updated, spec.to_owned());
+        let summon = action == clip_store::settings::Shortcut::Summon;
+        let result = if !clip_win::esc_hook::validate_shortcut(action, spec, &live) {
+            Err(format!("组合键重复或无效：{spec}"))
+        } else if summon {
+            clip_win::hotkey::rebind(spec)
+        } else {
+            Ok(())
+        };
+        match result {
+            Ok(()) => match clip_store::settings::save_settings(&updated) {
+                Ok(()) => {
+                    crate::hooks::install_settings(cx, updated);
+                    self.status = Some(format!("{} {}", i18n::t(lang, "app.rebound"), spec));
+                    self.status_ok = true;
+                    self.key_motion = Some(std::time::Instant::now());
+                    self.rejected = None;
                 }
-            }
+                Err(err) => {
+                    if summon && let Err(restore_err) = clip_win::hotkey::rebind(&live.hotkey_clip) {
+                        eprintln!("恢复快捷键失败：{restore_err}");
+                    }
+                    self.status = Some(format!("{}：{err}", i18n::t(lang, "app.save_failed")));
+                    self.status_ok = false;
+                }
+            },
             Err(err) => {
                 // 详细原因只进日志；界面给用户一句能看懂、能行动的话。
                 eprintln!("改键失败：{err}");
                 self.status = Some(i18n::t(lang, "settings.invoke.invalid_hotkey").to_string());
                 self.status_ok = false;
+                if action != clip_store::settings::Shortcut::Summon {
+                    return;
+                }
                 // 先把被拒的组合键挂在绳上，2.4s 后回落旧值，只留红色提示。
                 self.rejected = Some(spec.to_string());
                 self.key_motion = Some(std::time::Instant::now());
@@ -356,12 +380,6 @@ impl SettingsView {
     }
 }
 
-/// 当前设置窗的原生句柄（0 表示还没开过或已关闭）。
-///
-/// 黄点把窗口最小化后窗口仍然存在，托盘「设置…」和绳子上的齿轮都要把这扇窗口
-/// 还原出来，而不是再开一个新的；否则每点一次就多一个设置窗，各自持一份没保存的修改。
-static SETTINGS_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
-
 // 弱引用不延长设置窗寿命，也能更新已打开或最小化的那一扇。
 struct SettingsInstance(WeakEntity<SettingsView>);
 impl Global for SettingsInstance {}
@@ -381,6 +399,9 @@ pub fn open_sync_pairing(cx: &mut App) {
 fn select_sync(view: &mut SettingsView, tab: SyncTab, pairing: bool, cx: &mut Context<SettingsView>) {
     view.page = Page::Sync;
     view.font_menu_open = false;
+    if view.capturing {
+        clip_win::hotkey_capture::cancel();
+    }
     view.capturing = false;
     view.quick_capture = None;
     view.sync.show_tab(tab);
@@ -392,9 +413,10 @@ fn select_sync(view: &mut SettingsView, tab: SyncTab, pairing: bool, cx: &mut Co
 /// 打开设置窗口：独立面板，居中、置顶、无系统标题栏（自绘 Mac 交通灯）。
 fn open_at(cx: &mut App, tab: Option<SyncTab>, pairing: bool) {
     // 已经有一扇活着（可能被最小化了）：还原置前，不再开第二个。
-    let existing = SETTINGS_HWND.load(std::sync::atomic::Ordering::Relaxed);
+    let existing = clip_win::win_frame::settings_hwnd();
     if existing != 0 {
         if clip_win::win_frame::restore_window(existing).is_ok() {
+            clip_win::win_frame::set_topmost_raw(existing);
             if let Some(tab) = tab
                 && let Some(view) = cx.try_global::<SettingsInstance>().and_then(|entry| entry.0.upgrade())
             {
@@ -406,7 +428,7 @@ fn open_at(cx: &mut App, tab: Option<SyncTab>, pairing: bool) {
             return;
         }
         // 窗口已经被红点关掉了，句柄作废，按新开处理。
-        SETTINGS_HWND.store(0, std::sync::atomic::Ordering::Relaxed);
+        clip_win::win_frame::set_settings_hwnd(0);
     }
     // 创建前先算好居中位置，避免窗口先在左上角落一下再跳到中间。
     let (ox, oy) = clip_win::win_frame::centered_origin(920.0, 640.0);
@@ -445,8 +467,8 @@ fn open_at(cx: &mut App, tab: Option<SyncTab>, pairing: bool) {
         Ok(handle) => {
             let _ = handle.update(cx, |_root, window, cx| {
                 window.set_window_title("ClipLine Settings");
-                window.on_window_should_close(cx, |window, _| {
-                    clip_win::win_frame::restore_main_window(window);
+                window.on_window_should_close(cx, |_, _| {
+                    clip_win::win_frame::set_settings_hwnd(0);
                     true
                 });
                 if let Err(err) = clip_win::win_frame::configure_settings_frame(window) {
@@ -454,11 +476,10 @@ fn open_at(cx: &mut App, tab: Option<SyncTab>, pairing: bool) {
                 }
                 // 记下句柄：最小化后靠它把同一扇窗口还原回来。
                 if let Ok(hwnd) = clip_win::win_frame::hwnd_of(window) {
-                    SETTINGS_HWND.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
+                    clip_win::win_frame::set_settings_hwnd(hwnd.0 as isize);
                 }
                 let _ = clip_win::win_frame::center_on_monitor(window, 920.0, 640.0);
-                // 主窗降级 + 设置窗置顶：设置窗始终盖在晾衣绳之上。
-                clip_win::win_frame::demote_main_window();
+                // 设置窗进入置顶层，绳窗仍保留自己的置顶层级。
                 let _ = clip_win::win_frame::set_topmost(window);
                 let _ = clip_win::app_icon::set_window_icon(window);
                 // on_next_frame 在绘制前执行，再交还一轮 UI 任务后才显示。

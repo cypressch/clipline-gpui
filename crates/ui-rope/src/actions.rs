@@ -384,6 +384,35 @@ pub(crate) fn ease_out(p: f32) -> f32 {
 }
 
 impl LineView {
+    /// 快捷键聚焦搜索框，再按一次清词并退出输入。
+    pub fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cat_manager || self.cat_pick.is_some() || self.note_target.is_some()
+            || self.menu.is_some() || crate::hooks::preview::is_open()
+        {
+            return;
+        }
+        if self.search_focused && window.is_window_active() {
+            self.cancel_search(window, cx);
+        } else {
+            window.activate_window();
+            self.search.read(cx).focus_handle(cx).focus(window, cx);
+            self.search_focused = true;
+            clip_win::esc_hook::set_search_focused(true);
+        }
+        cx.notify();
+    }
+
+    /// 同时清掉输入、异步搜索结果与焦点。
+    pub(super) fn cancel_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_search_pending = false;
+        self.query.clear();
+        self.reset_search_results();
+        self.search.update(cx, |state, cx| state.set_value("", window, cx));
+        self.search_focused = false;
+        clip_win::esc_hook::set_search_focused(false);
+        window.blur(cx);
+    }
+
     pub(super) fn reset_search_results(&mut self) {
         self.page = 0;
         self.scroll_offset = 0.0;

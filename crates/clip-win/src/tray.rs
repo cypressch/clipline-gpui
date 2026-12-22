@@ -3,23 +3,19 @@
 //! 托盘图标与右键菜单。
 //!
 //! 独立线程 + 隐藏窗口 + Shell_NotifyIcon：左键显示/隐藏绳子，右键弹菜单。
-//! 「设置」不能在托盘线程直接开 GPUI 窗口，改为登记动作，由界面线程轮询处理。
-
-use std::sync::Mutex;
+//! 右键坐标提交给界面线程，在光标所在显示器打开主题菜单。
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, ShellExecuteW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
     NIM_MODIFY,
     NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    GetCursorPos, GetMessageW, LoadIconW, RegisterClassW, SetForegroundWindow,
-    TrackPopupMenu, TranslateMessage, IDI_APPLICATION, MF_STRING, TPM_NONOTIFY, TPM_RETURNCMD,
-    WM_APP, WM_COMMAND, WM_LBUTTONUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW,
+    RegisterClassW, TranslateMessage, IDI_APPLICATION, WM_APP, WM_LBUTTONUP,
     WM_RBUTTONUP, WNDCLASSW,
 };
 
@@ -27,26 +23,6 @@ use crate::hotkey;
 
 /// 托盘回调消息号。
 const WM_TRAY: u32 = WM_APP + 1;
-/// 菜单项 id。
-const ID_TOGGLE: usize = 1;
-const ID_SETTINGS: usize = 2;
-const ID_OPEN_DATA: usize = 3;
-const ID_QUIT: usize = 4;
-/// 界面线程要处理的托盘动作。
-static PENDING: Mutex<Vec<TrayAction>> = Mutex::new(Vec::new());
-
-/// 托盘动作。
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum TrayAction {
-    /// 打开设置窗口。
-    OpenSettings,
-}
-
-/// 取出一个待处理动作；界面线程每 300ms 轮询一次。
-pub fn take_action() -> Option<TrayAction> {
-    PENDING.lock().ok()?.pop()
-}
-
 /// 把字符串转成以 NUL 结尾的 UTF-16。
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -69,68 +45,6 @@ fn toggle_rope() {
     }
 }
 
-/// 打开数据目录。
-fn open_data_dir() {
-    let dir = clip_store::paths::data_dir();
-    let operation = wide("open");
-    let path = wide(&dir.display().to_string());
-    unsafe {
-        ShellExecuteW(
-            None,
-            PCWSTR(operation.as_ptr()),
-            PCWSTR(path.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-        );
-    }
-}
-
-/// 弹右键菜单并执行选中项。
-fn show_menu(hwnd: HWND) {
-    unsafe {
-        let Ok(menu) = CreatePopupMenu() else {
-            return;
-        };
-        let toggle_text = wide("显示 / 隐藏绳子");
-        let settings_text = wide("设置…");
-        let open_text = wide("打开数据目录");
-        let quit_text = wide("退出");
-        let _ = AppendMenuW(menu, MF_STRING, ID_TOGGLE, PCWSTR(toggle_text.as_ptr()));
-        let _ = AppendMenuW(menu, MF_STRING, ID_SETTINGS, PCWSTR(settings_text.as_ptr()));
-        let _ = AppendMenuW(menu, MF_STRING, ID_OPEN_DATA, PCWSTR(open_text.as_ptr()));
-        let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, PCWSTR(quit_text.as_ptr()));
-        let mut cursor = POINT::default();
-        let _ = GetCursorPos(&mut cursor);
-        // 先把自己设成前台，否则点菜单外面菜单不会消失。
-        let _ = SetForegroundWindow(hwnd);
-        let command = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_NONOTIFY,
-            cursor.x,
-            cursor.y,
-            Some(0),
-            hwnd,
-            None,
-        );
-        let _ = DestroyMenu(menu);
-        match command.0 as usize {
-            ID_TOGGLE => toggle_rope(),
-            ID_SETTINGS => {
-                if !crate::rope::send(crate::rope::RopeEvent::OpenSettings) {
-                    if let Ok(mut pending) = PENDING.lock() {
-                        pending.push(TrayAction::OpenSettings);
-                    }
-                    crate::input_wake::post(crate::hotkey::line_hwnd());
-                }
-            }
-            ID_OPEN_DATA => open_data_dir(),
-            ID_QUIT => std::process::exit(0),
-            _ => {}
-        }
-    }
-}
-
 /// 托盘窗口过程：左键切绳子，右键弹菜单。
 unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
@@ -138,14 +52,14 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             // 右键弹菜单，左键直接切换绳子。
             let event = lparam.0 as u32;
             if event == WM_RBUTTONUP {
-                show_menu(hwnd);
+                let mut cursor = POINT::default();
+                if GetCursorPos(&mut cursor).is_ok() {
+                    crate::rope::send(crate::rope::RopeEvent::TrayMenu(cursor.x, cursor.y));
+                }
             } else if event == WM_LBUTTONUP {
                 toggle_rope();
             }
             LRESULT(0)
-        }
-        WM_COMMAND => {
-            DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
@@ -212,6 +126,20 @@ pub fn install(tip: &str) {
         }
         let _ = Shell_NotifyIconW(NIM_DELETE, &data);
     });
+}
+
+/// 可见菜单的句柄，用于让键盘钩子优先放行菜单输入。
+static MENU_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+pub fn set_menu_hwnd(raw: isize) {
+    MENU_HWND.store(raw, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn menu_has_focus() -> bool {
+    let raw = MENU_HWND.load(std::sync::atomic::Ordering::Relaxed);
+    raw != 0 && unsafe {
+        windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize == raw
+    }
 }
 
 /// 托盘窗口句柄：用于设置里切换强调色后刷新图标。

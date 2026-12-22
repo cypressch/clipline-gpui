@@ -13,6 +13,7 @@
 mod shell;
 mod motion;
 mod storage;
+mod tray_menu;
 
 use gpui_kit::*;
 
@@ -73,14 +74,16 @@ fn open_transparent_window(options: WindowOptions, theme: theme::ThemeId, cx: &m
     (handle, line.expect("绳窗未创建视图"))
 }
 
+type RopeWindow = (WindowHandle<base::Root>, Entity<ui_rope::LineView>);
+
 /// 销毁主窗并释放缓存；`remove_window` 走完当前更新后再整理工作集。
 fn destroy_main_window(
     cx: &mut App,
-    main_window: &std::rc::Rc<std::cell::RefCell<Option<WindowHandle<base::Root>>>>,
+    main_window: &std::rc::Rc<std::cell::RefCell<Option<RopeWindow>>>,
 ) {
     let handle = main_window.borrow_mut().take();
     hotkey::set_line_hwnd(0);
-    if let Some(handle) = handle {
+    if let Some((handle, _)) = handle {
         let _ = handle.update(cx, |_root, window, _| window.remove_window());
     }
     clip_store::history::clear_text_cache();
@@ -120,6 +123,14 @@ mod heartbeat_sample {
     #[ignore]
     fn heartbeat_desktop_sample() {
         assert!(std::env::var_os("CLIPLINE_HEARTBEAT_SANDBOX").is_some());
+        super::main();
+    }
+
+    /// 隔离数据目录中的全局快捷键桌面验收入口。
+    #[test]
+    #[ignore]
+    fn shortcuts_desktop_sample() {
+        assert!(std::env::var_os("CLIPLINE_DATA_DIR").is_some_and(|path| !path.is_empty()));
         super::main();
     }
 }
@@ -309,14 +320,16 @@ fn run_app() {
             migrate_view::open(cx, shell::install_settings);
         }
         // 绳子窗口生命周期：呼出时创建并落下，收起动画结束后销毁窗口、清缓存并整理工作集。
-        let main_window: std::rc::Rc<std::cell::RefCell<Option<WindowHandle<base::Root>>>> =
+        let main_window: std::rc::Rc<std::cell::RefCell<Option<RopeWindow>>> =
             std::rc::Rc::new(std::cell::RefCell::new(None));
         let cleanup_generation = std::rc::Rc::new(std::cell::Cell::new(0u64));
         cx.spawn(async move |cx| {
             while let Ok(event) = rope_events.recv().await {
+                use clip_win::rope::RopeEvent;
                 let _ = cx.update(|cx| match event {
-                    clip_win::rope::RopeEvent::OpenSettings => settings::open(cx),
+                    RopeEvent::TrayMenu(x, y) => tray_menu::open((x, y), cx),
                     clip_win::rope::RopeEvent::Hidden => {
+                        if win_frame::rope_intent_shown() { return; }
                         let minutes = ui_kit::app_state::read(cx).settings.memory_saver_delay_minutes();
                         let generation = cleanup_generation.get().wrapping_add(1);
                         cleanup_generation.set(generation);
@@ -340,10 +353,31 @@ fn run_app() {
                             }).detach();
                         }
                     }
-                    clip_win::rope::RopeEvent::Toggle => {
+                    RopeEvent::Shortcut(action) => {
+                        use clip_store::settings::Shortcut;
+                        if !win_frame::rope_intent_shown() {
+                            return;
+                        }
+                        if action == Shortcut::Settings {
+                            settings::open(cx);
+                            return;
+                        }
+                        if let Some((handle, view)) = main_window.borrow().as_ref() {
+                            let _ = handle.update(cx, |_, window, cx| {
+                                view.update(cx, |view, cx| match action {
+                                    Shortcut::Multi => view.toggle_multi(cx),
+                                    Shortcut::Search => view.toggle_search(window, cx),
+                                    Shortcut::Pinned => view.toggle_top_collapse(cx),
+                                    _ => {}
+                                });
+                            });
+                        }
+                    }
+                    RopeEvent::Toggle => {
+                        let was_shown = win_frame::rope_intent_shown();
                         cleanup_generation.set(cleanup_generation.get().wrapping_add(1));
                         let raw = clip_win::hotkey::line_hwnd();
-                        if clip_win::win_frame::rope_intent_shown() && raw != 0 {
+                        if was_shown && raw != 0 {
                             let hwnd = windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void);
                             clip_win::win_frame::hide_rope(hwnd);
                             return;
@@ -353,7 +387,7 @@ fn run_app() {
                             let settings = ui_kit::app_state::read(cx).settings.clone();
                             let theme = theme::ThemeId::from_key(&settings.theme);
                             let options = line_window_options(cx);
-                            let (handle, _) = open_transparent_window(options, theme, cx);
+                            let (handle, view) = open_transparent_window(options, theme, cx);
                             let raw = handle.update(cx, |_root, window, _cx| {
                                 let _ = clip_win::app_icon::set_window_icon(window);
                                 let _ = win_frame::disable_window_edge_shadow(window);
@@ -375,8 +409,7 @@ fn run_app() {
                                         eprintln!("窗口对齐失败：{err}");
                                     }
                                     let _ = handle.update(cx, |_root, window, _| win_frame::request_paint(window));
-                                    *slot = Some(handle);
-                                    drop(slot);
+                                    *slot = Some((handle, view));
                                     clip_win::win_frame::show_rope(hwnd);
                                     clip_win::start_backfill();
                                     shell::update::start(cx);
@@ -387,8 +420,11 @@ fn run_app() {
                                 }
                                 Err(err) => eprintln!("主窗口未就绪：{err}"),
                             }
-                        } else if raw != 0 {
+                        } else if raw != 0 && !was_shown {
                             let hwnd = windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void);
+                            if ui_kit::app_state::read(cx).settings.line_display == "cursor" {
+                                let _ = win_frame::place_on_cursor_monitor(hwnd, clip_core::scale::window_height());
+                            }
                             clip_win::win_frame::show_rope(hwnd);
                             clip_win::start_backfill();
                         }
@@ -396,6 +432,17 @@ fn run_app() {
                 });
             }
         }).detach();
+        #[cfg(test)]
+        if std::env::var_os("CLIPLINE_TRAY_SAMPLE").is_some() {
+            assert!(std::env::var_os("CLIPLINE_DATA_DIR").is_some());
+            if let Ok(cursor) = win_frame::cursor_screen_pos() {
+                tray_menu::open(cursor, cx);
+            }
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(100)).await;
+                let _ = cx.update(|cx| cx.quit());
+            }).detach();
+        }
         // 启动后没有绳子窗口时整理一次工作集：托盘常驻阶段只留最小驻留集。
         if !settings_mode && !migration_opened {
             cx.spawn(async move |cx| {

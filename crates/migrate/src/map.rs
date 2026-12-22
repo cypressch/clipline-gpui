@@ -139,6 +139,8 @@ pub(super) fn merge_settings(current: &Settings, old: &Settings) -> Settings {
         category_card_style: current.category_card_style.clone(),
         note_card_style: current.note_card_style.clone(),
         top_collapsed: current.top_collapsed,
+        action_hotkeys: current.action_hotkeys.clone(),
+        clipboard_listening: current.clipboard_listening,
         hotkey_clip: pick(&current.hotkey_clip, &old.hotkey_clip, &defaults.hotkey_clip),
         lang: pick(&current.lang, &old.lang, &defaults.lang),
         line_display: pick(

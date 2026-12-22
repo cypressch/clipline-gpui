@@ -403,15 +403,6 @@ impl LineView {
                 let mut probe = heartbeat_probe::Tick::begin();
                 #[cfg(debug_assertions)]
                 if let Some(probe) = &mut probe { probe.activate(); }
-                // 托盘菜单的「设置」不能在托盘线程开 GPUI 窗口，交给界面线程处理。
-                let tray = clip_win::tray::take_action();
-                #[cfg(debug_assertions)]
-                if let Some(probe) = &mut probe { probe.input(tray.is_some()); }
-                if tray == Some(clip_win::tray::TrayAction::OpenSettings) {
-                    let _ = this.update(cx, |_view, cx| {
-                        crate::hooks::settings::open(cx);
-                    });
-                }
                 // Esc：按图层从最上层关闭（预览弹窗 → 编辑浮层 → 多选 → 收起绳子）。
                 #[cfg(debug_assertions)]
                 if let Some(probe) = &mut probe { probe.reset_mark(); }

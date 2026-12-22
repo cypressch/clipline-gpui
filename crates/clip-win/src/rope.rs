@@ -10,8 +10,9 @@ pub enum RopeEvent {
     Toggle,
     /// 收起动画结束，窗口已经隐藏，可以销毁窗口并释放渲染资源。
     Hidden,
-    /// 托盘菜单打开设置窗口。
-    OpenSettings,
+    /// 托盘右键锚点，单位为物理像素。
+    TrayMenu(i32, i32),
+    Shortcut(clip_store::settings::Shortcut),
 }
 
 static EVENTS: OnceLock<(Sender<RopeEvent>, Receiver<RopeEvent>)> = OnceLock::new();

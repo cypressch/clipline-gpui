@@ -80,7 +80,7 @@ fn parse_quick(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
 
 pub fn validate_quick(spec: &str, slot: usize, settings: &clip_store::settings::Settings) -> bool {
     let Some(binding) = parse_quick(spec) else { return false; };
-    parse(&settings.hotkey_clip) != Some(binding) && settings.quick_keys.iter().enumerate().all(|(i, key)| i == slot || parse_quick(key) != Some(binding))
+    clip_store::settings::Shortcut::ALL.iter().all(|action| parse(action.binding(settings)) != Some(binding)) && settings.quick_keys.iter().enumerate().all(|(i, key)| i == slot || parse_quick(key) != Some(binding))
 }
 
 /// 记录绳子窗口句柄，供快捷键线程显示/隐藏。
@@ -107,7 +107,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 /// 解析 "Ctrl+Alt+C" 这类组合键，返回修饰键与虚拟键码。
-fn parse(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
+pub(crate) fn parse(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
     let mut modifiers = HOT_KEY_MODIFIERS(0);
     let mut key_code: Option<u32> = None;
     for part in spec.split('+').map(|piece| piece.trim()) {

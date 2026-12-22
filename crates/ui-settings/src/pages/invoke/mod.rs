@@ -14,7 +14,7 @@ use ui_kit::i18n::{self, Lang};
 use crate::settings::SettingsView;
 use ui_kit::widgets;
 use ui_kit::theme::{self, Palette};
-use clip_store::settings::Settings;
+use clip_store::settings::{Settings, Shortcut};
 
 use keycap::caps_row;
 use rope::{breathing, dropping, rope, shaking};
@@ -66,8 +66,8 @@ impl SettingsView {
             .rejected
             .clone()
             .unwrap_or_else(|| current_hotkey.clone());
-        let capturing = self.capturing && self.quick_capture.is_none();
-        let status = self.status.clone().or_else(|| {
+        let capturing = self.capturing && self.quick_capture.is_none() && self.action_capture == Shortcut::Summon;
+        let status = self.status.clone().filter(|_| self.action_capture == Shortcut::Summon).or_else(|| {
             clip_win::hotkey::startup_error()
                 .map(|_| i18n::t(lang, "settings.invoke.hotkey_taken").to_string())
         });
@@ -109,11 +109,74 @@ impl SettingsView {
                 motion,
                 rebind_button,
             ))
+            .child(self.action_shortcuts(settings, lang, palette, window, cx))
             .child(self.quick_section(settings, lang, palette, cx))
     }
 }
 
 impl SettingsView {
+    /// 四张操作票挂在两段短绳上，夹住票根，改键时松开木夹。
+    fn action_shortcuts(&mut self, settings: &Settings, lang: Lang, palette: Palette, window: &Window, cx: &mut Context<Self>) -> Div {
+        let t = |key| i18n::t(lang, key);
+        let mut section = div().flex().flex_col().gap(px(10.)).mt(px(8.))
+            .child(div().flex().flex_wrap().items_center().gap(px(10.))
+                .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(t("settings.invoke.local")))
+                .child(div().text_size(px(11.)).text_color(palette.ink_soft).child(t("settings.invoke.local_hint"))));
+        let edge = theme::with_alpha(palette.ink_soft, 55);
+        for row in [
+            [(Shortcut::Multi, "settings.invoke.multi"), (Shortcut::Search, "settings.invoke.search")],
+            [(Shortcut::Settings, "settings.invoke.settings"), (Shortcut::Pinned, "settings.invoke.pinned")],
+        ] {
+            let mut span = div().relative().flex().gap(px(10.)).pt(px(8.))
+                .child(div().absolute().left_0().right_0().top(px(4.)).h(px(2.)).bg(palette.rope));
+            for (action, label) in row {
+                let selected = self.action_capture == action && self.quick_capture.is_none();
+                let waiting = selected && self.capturing;
+                let status = if waiting {
+                    Some(t("settings.invoke.esc_cancels"))
+                } else {
+                    self.status.as_deref().filter(|_| selected).or_else(|| {
+                        (!clip_win::esc_hook::validate_shortcut(action, action.binding(settings), settings))
+                            .then(|| t("settings.invoke.invalid_hotkey"))
+                    })
+                };
+                let shifted = if selected && !settings.reduced_motion {
+                    let progress = self.key_motion.map_or(1., |at| (at.elapsed().as_secs_f32() / 0.18).min(1.));
+                    if waiting && progress < 1. {
+                        self.frames.request(window, cx, clip_win::motion::window_hz);
+                    }
+                    if waiting { -3. * progress } else { 0. }
+                } else { 0. };
+                let mut caps = div().flex().flex_wrap().items_center().gap(px(4.));
+                if waiting {
+                    caps = caps.child(div().text_size(px(11.)).text_color(palette.ink_soft).child(t("settings.invoke.press")));
+                } else {
+                    for key in action.binding(settings).split('+') {
+                        caps = caps.child(quick_cap(key, palette, true, false));
+                    }
+                }
+                let button = widgets::paper_action(
+                    ("action-hotkey", action as usize), palette,
+                    if waiting { widgets::ActionTone::Selected } else { widgets::ActionTone::Paper },
+                    !self.capturing,
+                )
+                .child(t(if waiting { "settings.invoke.waiting" } else { "settings.invoke.rebind" }))
+                .when(!self.capturing, |d| d.on_click(cx.listener(move |this, _, _, cx| this.capture_action(action, cx))));
+                let ticket = div().relative().flex_1().min_w_0().pt(px(11.)).rounded(rs(8.))
+                    .border_1().border_color(if waiting { palette.accent } else { edge }).bg(palette.card).shadow_sm()
+                    .child(div().absolute().left(px(10.)).top(px(-12. + shifted)).child(keycap::peg(palette, waiting, false)))
+                    .child(div().px(px(10.)).pb(px(7.)).text_size(px(12.)).child(t(label)))
+                    .child(div().border_t_1().border_dashed().border_color(edge).px(px(9.)).py(px(6.))
+                        .flex().flex_wrap().items_center().justify_between().gap(px(5.)).child(caps).child(button))
+                    .when_some(status, |d, note| d.child(div().px(px(9.)).pb(px(5.)).text_size(px(11.))
+                        .text_color(if waiting || self.status_ok { palette.ink_soft } else { palette.accent }).child(note.to_owned())));
+                span = span.child(ticket);
+            }
+            section = section.child(span);
+        }
+        section
+    }
+
     fn quick_section(
         &self,
         settings: &Settings,
