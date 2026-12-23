@@ -653,7 +653,7 @@ impl Payload {
             }
             Self::Delete("item_image", _) => {
                 // 实际删图由删卡事件完成，防止两条日志分批或删卡留档时产生空卡。
-                if records::has_live_picture_card(tx, uid)? {
+                if records::has_live_picture_card(tx, uid)? || records::is_local_trash(tx, uid)? {
                     return Ok(false);
                 }
                 update_image_refs(tx, uid, None, now)?;
@@ -681,11 +681,6 @@ impl Payload {
                 )?
             }
             Self::Delete("item", _) => {
-                if !records::is_local_trash(tx, uid)? {
-                    update_image_refs(tx, uid, None, now)?;
-                    records::remove_picture_link(tx, uid)?;
-                    records::remove_file_links(tx, uid)?;
-                }
                 records::tombstone_item(tx, uid, now)?
             }
             Self::Delete("category", _) => {

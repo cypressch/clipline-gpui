@@ -1,3 +1,38 @@
+#[test]
+fn remote_delete_only_marks_existing_card_and_can_restore_from_trash() {
+    use super::*;
+    let path = std::path::Path::new(":memory:");
+    let mut a = crate::open_sync_test_db(path).unwrap();
+    let mut b = crate::open_sync_test_db(path).unwrap();
+    let sender_id = sender(&a);
+    let target = add_peer(&b, &sender_id);
+    a.start_sync_journal().unwrap();
+    b.start_sync_journal().unwrap();
+    a.connection().execute(
+        "INSERT INTO item(uid, kind, text, ts, updated_at) VALUES('card', 0, 'first', 1, 1)",
+        [],
+    ).unwrap();
+    let first = receive(&a, &sender_id, 0);
+    b.apply_sync_batch(target, &sender_id, &first).unwrap();
+    a.connection().execute("DELETE FROM item WHERE uid = 'card'", []).unwrap();
+    // A standalone tombstone has no matching local item.
+    a.connection().execute(
+        "INSERT INTO sync_change(change_id, origin_device, origin_seq, entity, uid, op, rev, at, payload)
+         SELECT ?1 || ':' || (MAX(seq) + 1), ?1, MAX(seq) + 1, 'item', 'unknown', 'del', 1, 1, 'null'
+         FROM sync_change",
+        [&sender_id],
+    ).unwrap();
+    let deletion = receive(&a, &sender_id, first.cursor());
+    b.apply_sync_batch(target, &sender_id, &deletion).unwrap();
+    let count: i64 = b.connection().query_row("SELECT COUNT(*) FROM item", [], |r| r.get(0)).unwrap();
+    assert_eq!(count, 1);
+    let cards = b.trash_cards().unwrap();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].title, "first");
+    assert!(b.finish_trash_items(&[(cards[0].id, cards[0].revision)], true).unwrap());
+    assert_eq!(text(&b), "first");
+}
+
 use super::*;
 use clip_core::model::{Kind, content_hash};
 

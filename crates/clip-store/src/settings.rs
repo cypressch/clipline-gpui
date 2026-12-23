@@ -43,8 +43,9 @@ pub struct SyncSettings {
     pub lan_port: u16,
     pub lan_discovery: bool,
     pub webdav_available: bool,
-    /// 已开启 WebDAV 时，是否自动轮询。
+    /// 已开启 WebDAV 时，是否启用定时和变更后同步。
     pub webdav_enabled: bool,
+    pub webdav_interval_minutes: u16,
     pub chunk_kib: u16,
     pub sync_allowed_settings: bool,
     pub publish_attachments: bool,
@@ -100,6 +101,18 @@ impl SyncChunkSize {
     }
 }
 
+impl SyncSettings {
+    pub const WEBDAV_INTERVALS: [u16; 5] = [1, 5, 10, 30, 60];
+
+    pub fn webdav_interval(&self) -> u16 {
+        if Self::WEBDAV_INTERVALS.contains(&self.webdav_interval_minutes) {
+            self.webdav_interval_minutes
+        } else {
+            Self::default().webdav_interval_minutes
+        }
+    }
+}
+
 impl Default for SyncSettings {
     fn default() -> Self {
         Self {
@@ -111,6 +124,7 @@ impl Default for SyncSettings {
             // 保留旧版手动收发和登记入口；自动轮询仍默认关闭。
             webdav_available: true,
             webdav_enabled: false,
+            webdav_interval_minutes: 10,
             chunk_kib: SyncChunkSize::KIB_PER_MIB,
             sync_allowed_settings: true,
             publish_attachments: true,

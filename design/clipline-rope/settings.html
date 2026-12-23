@@ -2307,10 +2307,19 @@
 
           <div class="sync-sec">
             <div class="sync-row" style="margin-top:0">
-              <div class="lab">自动同步 <span class="sync-note">约每分钟一轮，上次正常结束才开始下一轮</span></div>
+              <div class="lab">自动同步</div>
               <button class="toggle" type="button" role="switch" aria-label="WebDAV 自动同步" aria-checked="true"></button>
             </div>
-            <div class="sync-note">关闭后只在你点「立即上传一批 / 拉取云端」时动云端。</div>
+            <div class="sync-row">
+              <div class="lab">自动同步间隔</div>
+              <div class="segmented" id="davInterval" role="group" aria-label="自动同步间隔">
+                <button type="button" class="seg tight" aria-pressed="false">1 分钟</button>
+                <button type="button" class="seg tight" aria-pressed="false">5 分钟</button>
+                <button type="button" class="seg tight active" aria-pressed="true">10 分钟</button>
+                <button type="button" class="seg tight" aria-pressed="false">30 分钟</button>
+                <button type="button" class="seg tight" aria-pressed="false">1 小时</button>
+              </div>
+            </div>
           </div>
 
           <div class="sync-sec">
@@ -3198,6 +3207,14 @@
     setUpdateState("available");
 
     // 数据同步：两栏标签页 + 同步范围弹窗（仅演示）
+    const davIntervals = Array.from(document.querySelectorAll('#davInterval button'));
+    davIntervals.forEach((button) => button.addEventListener('click', () => {
+        davIntervals.forEach((option) => {
+            option.classList.toggle('active', option === button);
+            option.setAttribute('aria-pressed', String(option === button));
+        });
+    }));
+
     const syncTabs = Array.from(document.querySelectorAll('.sync-tab'));
     const syncPanels = { lan: document.getElementById('panelLan'), dav: document.getElementById('panelDav') };
     syncTabs.forEach((tab) => {

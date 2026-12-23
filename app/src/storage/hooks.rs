@@ -13,6 +13,7 @@ pub(super) fn register() {
         cache_bytes: Some(ui_card::peekimg::cached_bytes),
         process_memory: Some(clip_win::memory::process_memory),
         backup_stamp: Some(clip_win::timefmt::day_and_time),
+        local_sync_change: Some(::sync::sync_worker::local_change),
         save_settings: Some(super::save_sync_settings),
         settings_saved: Some(super::start_sync_workers),
         recover: Some(::sync::db::sync::recover),

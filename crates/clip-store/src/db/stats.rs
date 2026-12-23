@@ -129,7 +129,7 @@ impl Db {
                  DELETE FROM sync_conflict; DELETE FROM sync_object; DELETE FROM sync_chunk;
                  DELETE FROM sync_log; UPDATE sync_device SET enabled = 0, last_sync = NULL WHERE kind = 'webdav';
                  UPDATE sync_device SET enabled = 0 WHERE kind <> 'webdav';
-                 DELETE FROM meta WHERE key = 'sync_journal_active' OR key GLOB 'local_trash:*';",
+                 DELETE FROM meta WHERE key IN ('sync_journal_active', 'sync_pending_settings') OR key GLOB 'local_trash:*';",
             )?;
             tx.commit()
         })();

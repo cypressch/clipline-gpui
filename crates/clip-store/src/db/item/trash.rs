@@ -1,4 +1,4 @@
-//! 本机收纳袋只展示主动移入的卡片，远端墓碑沿用同步生命周期。
+//! 收纳袋展示仍有本机原卡、且删除版本与标记一致的条目。
 
 use rusqlite::{OptionalExtension, Result, params};
 
@@ -38,19 +38,16 @@ impl Db {
         let now = now_ms();
         let mut moved = Vec::new();
         for &id in ids {
-            let row: Option<(String, i64)> = tx
+            let row: Option<String> = tx
                 .query_row(
                     "UPDATE item SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
-                 WHERE id = ?1 AND deleted_at IS NULL RETURNING uid, rev",
+                 WHERE id = ?1 AND deleted_at IS NULL RETURNING uid",
                     params![id as i64, now],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| row.get(0),
                 )
                 .optional()?;
-            if let Some((uid, revision)) = row {
-                tx.execute(
-                    "INSERT OR REPLACE INTO meta(key, value, updated_at) VALUES ('local_trash:' || ?1, ?2, ?3)",
-                    params![uid, revision.to_string(), now],
-                )?;
+            if let Some(uid) = row {
+                mark(&tx, &uid, now)?;
                 moved.push(id);
             }
         }
@@ -85,7 +82,7 @@ impl Db {
             let mut restore_card = tx.prepare(
                 "UPDATE item SET deleted_at = NULL, rev = rev + 1, updated_at = ?2 WHERE id = ?1",
             )?;
-            // 远端收到删卡会解除图片引用；恢复时重新发布当前图片关系。
+            // 恢复时重新发布图片关系，兼容收到删卡后解除引用的旧设备。
             let mut restore_image = tx.prepare("UPDATE item_image SET rev = rev + 1, updated_at = ?2 WHERE item_uid = ?1 AND deleted_at IS NULL")?;
             let mut clear_marker =
                 tx.prepare("DELETE FROM meta WHERE key = 'local_trash:' || ?1")?;
@@ -101,6 +98,15 @@ impl Db {
         tx.commit()?;
         Ok(true)
     }
+}
+
+pub(crate) fn mark(conn: &rusqlite::Connection, uid: &str, now: i64) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO meta(key, value, updated_at)
+         SELECT 'local_trash:' || uid, CAST(rev AS TEXT), ?2 FROM item WHERE uid = ?1",
+        params![uid, now],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn is_local_trash(conn: &rusqlite::Connection, uid: &str) -> Result<bool> {

@@ -40,6 +40,7 @@ const CACHE_KB: i64 = -4096;
 pub struct Db {
     /// 唯一连接；单写者模型，靠它顺序化所有写入。
     conn: Connection,
+    local_sync_seq: i64,
     root: std::path::PathBuf,
 }
 
@@ -92,6 +93,7 @@ impl Db {
         conn.execute_batch(tables)?;
         let mut db = Self {
             conn,
+            local_sync_seq: 0,
             root: path.parent().unwrap_or(Path::new("")).to_path_buf(),
         };
         db.upgrade(path)?;
@@ -107,6 +109,7 @@ impl Db {
         if let Some(cleanup) = crate::hooks::get().recover_manual_media {
             cleanup(&db);
         }
+        db.local_sync_seq = sync_records::latest_local_sync_seq(&db.conn).unwrap_or(0);
         Ok(db)
     }
 
@@ -398,7 +401,21 @@ pub fn with<R>(work: impl FnOnce(&mut Db) -> R) -> Option<R> {
             poisoned.into_inner()
         }
     };
-    Some(work(&mut guard))
+    let notify = crate::hooks::get().local_sync_change;
+    let before = guard.conn.total_changes();
+    let result = work(&mut guard);
+    if let Some(notify) = notify
+        && before != guard.conn.total_changes()
+        && let Ok(seq) = sync_records::latest_local_sync_seq(&guard.conn)
+        && seq != guard.local_sync_seq
+    {
+        let appended = seq > guard.local_sync_seq;
+        guard.local_sync_seq = seq;
+        if appended {
+            notify();
+        }
+    }
+    Some(result)
 }
 
 /// 当前 Unix 毫秒时间戳。

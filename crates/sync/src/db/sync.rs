@@ -406,6 +406,18 @@ pub fn recover(tx: &rusqlite::Transaction<'_>, root: &std::path::Path) -> rusqli
     incoming::recover_imported_pictures(tx)
 }
 
+pub fn stage_settings(
+    db: &Db,
+    before: &clip_store::settings::Settings,
+    after: &clip_store::settings::Settings,
+) -> Result<bool> {
+    scope::stage_settings(db, before, after)
+}
+
+pub fn flush_settings(db: &Db, force: bool) -> Result<Option<std::time::Duration>> {
+    scope::flush_settings(db, force)
+}
+
 /// 按本机设置启用同步日志并写入初始快照。
 pub(crate) fn prepare_sync_journal(db: &mut Db) -> rusqlite::Result<()> {
     let (settings, warning) = clip_store::settings::read_settings_file();
@@ -415,5 +427,6 @@ pub(crate) fn prepare_sync_journal(db: &mut Db) -> rusqlite::Result<()> {
     }
     db.set_source_scope(&settings.sync)?;
     db.start_sync_journal()?;
+    scope::flush_settings(db, false)?;
     db.journal_settings(&clip_store::settings::Settings::default(), &settings, true)
 }

@@ -28,12 +28,16 @@ pub fn remove_picture_link(conn: &Connection, uid: &str) -> Result<usize> {
     conn.execute("DELETE FROM item_image WHERE item_uid = ?1", [uid])
 }
 
-pub fn remove_file_links(conn: &Connection, uid: &str) -> Result<usize> {
-    conn.execute("DELETE FROM item_file WHERE item_uid = ?1", [uid])
-}
-
 pub fn tombstone_item(conn: &Connection, uid: &str, now: i64) -> Result<usize> {
-    conn.execute("UPDATE item SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE uid = ?1 AND deleted_at IS NULL", params![uid, now])
+    let changed = conn.execute(
+        "UPDATE item SET deleted_at = ?2, updated_at = ?2, rev = rev + 1
+         WHERE uid = ?1 AND deleted_at IS NULL",
+        params![uid, now],
+    )?;
+    if changed != 0 {
+        super::item::trash::mark(conn, uid, now)?;
+    }
+    Ok(changed)
 }
 
 pub fn is_local_trash(conn: &Connection, uid: &str) -> Result<bool> {
@@ -304,6 +308,27 @@ pub fn tombstone_related(
     conn.execute(&format!("UPDATE {table} SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE {key} = ?1 AND deleted_at IS NULL"), params![uid, now])
 }
 
+pub fn pending_settings(conn: &Connection) -> Result<Option<(String, i64)>> {
+    conn.query_row(
+        "SELECT value, updated_at FROM meta WHERE key = 'sync_pending_settings'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()
+}
+
+pub fn save_pending_settings(conn: &Connection, payload: &str, now: i64) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO meta(key, value, updated_at) VALUES ('sync_pending_settings', ?1, ?2)",
+        params![payload, now],
+    )?;
+    Ok(())
+}
+
+pub fn clear_pending_settings(conn: &Connection) -> Result<()> {
+    conn.execute("DELETE FROM meta WHERE key = 'sync_pending_settings'", [])?;
+    Ok(())
+}
+
 pub fn set_attachment_scope(conn: &Connection, enabled: bool) -> Result<()> {
     if enabled {
         conn.execute("DELETE FROM meta WHERE key = 'sync_attachments_off'", [])?;
@@ -375,6 +400,15 @@ pub fn mark_settings_scope_boundary(conn: &Connection) -> Result<()> {
 
 pub fn can_publish_attachments(conn: &Connection) -> Result<bool> {
     conn.query_row(&format!("SELECT {ATTACHMENTS_ON}"), [], |row| row.get(0))
+}
+
+pub(super) fn latest_local_sync_seq(conn: &Connection) -> Result<i64> {
+    conn.query_row(
+        "SELECT COALESCE(MAX(origin_seq), 0) FROM sync_change
+         WHERE origin_device = (SELECT value FROM meta WHERE key = 'device_id')",
+        [],
+        |row| row.get(0),
+    )
 }
 
 pub fn local_sync_stream(conn: &Connection) -> Result<String> {

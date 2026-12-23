@@ -631,9 +631,10 @@ fn image_card_deletion_keeps_original_and_thumbnail_until_card_is_resolved() {
         b.resolve_sync_conflict(pick.id, choice).unwrap();
         let result = receive(&b, &b_id, 0).supported_prefix().unwrap();
         a.apply_sync_batch(in_a, &b_id, &result).unwrap();
-        for db in [&a, &b] {
+        for (db, received_delete) in [(&a, false), (&b, true)] {
             let cards = db.load_items_in(dir.path());
             assert_eq!(cards.len(), usize::from(keep));
+            assert_eq!(db.trash_cards().unwrap().len(), usize::from(!keep && received_delete));
             if keep {
                 assert!(cards[0].pinned);
                 assert!(cards[0].image_path.as_ref().unwrap().is_file());
@@ -651,7 +652,7 @@ fn image_card_deletion_keeps_original_and_thumbnail_until_card_is_resolved() {
                     .query_row("SELECT sum(ref_count) FROM asset", [], |r| r
                         .get::<_, i64>(0))
                     .unwrap(),
-                if keep {
+                if keep || received_delete {
                     2 - i64::from(replace_thumbnail)
                 } else {
                     0

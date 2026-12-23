@@ -7,7 +7,7 @@ use ::sync::{
 };
 use clip_store::settings::{SyncChunkSize, SyncSettings};
 use gpui_kit::{component::input::{Input, InputEvent, InputState}, prelude::FluentBuilder, *};
-use ui_kit::{app_state, i18n::Lang, overlay::SyncTab, theme::{self, Palette}, widgets::{ActionTone, paper_action, rope_slider_labeled, switch_track}};
+use ui_kit::{app_state, i18n::Lang, overlay::SyncTab, theme::{self, Palette}, widgets::{ActionTone, paper_action, rope_slider_labeled, segmented, switch_track}};
 use zeroize::Zeroizing;
 
 use super::{actions::{Action, pending_conflicts}, label};
@@ -328,6 +328,28 @@ impl SettingsView {
             next.webdav_enabled = !next.webdav_enabled;
             view.save_sync_options(next, lang, cx);
         }));
+        let weak = cx.entity().downgrade();
+        let interval = cloud_editable.then(|| segmented(
+            "dav-interval",
+            SyncSettings::WEBDAV_INTERVALS.map(|minutes| {
+                let label = if minutes == 60 {
+                    ui_kit::i18n::t(lang, "settings.sync.one_hour").to_owned()
+                } else {
+                    ui_kit::i18n::t(lang, "settings.sync.minutes").replace("{n}", &minutes.to_string())
+                };
+                (minutes, label)
+            }),
+            settings.webdav_interval(),
+            move |minutes, _, cx| {
+                let _ = weak.update(cx, |view, cx| {
+                    let mut next = app_state::read(cx).settings.sync.clone();
+                    if !view.sync.busy && next.webdav_available && next.webdav_interval() != minutes {
+                        next.webdav_interval_minutes = minutes;
+                        view.save_sync_options(next, lang, cx);
+                    }
+                });
+            },
+        ));
         let mib = SyncChunkSize::dav_mib(settings.chunk_kib);
         let weak = cx.entity().downgrade();
         let chunks = cloud_editable.then(|| {
@@ -507,6 +529,9 @@ impl SettingsView {
                 .children(confirm_passphrase)
                 .child(controls().justify_between().child(controls().child(register).child(upload).child(pull))
                     .child(controls().child(note(p, ui_kit::i18n::t(lang, "settings.sync.automatic_sync"))).child(toggle)))
+                .when_some(interval, |el, interval| el.child(controls().justify_between()
+                    .child(note(p, ui_kit::i18n::t(lang, "settings.sync.automatic_interval")))
+                    .child(interval)))
                 .children(registered)
                 .child(note(p, status).text_color(if ok { p.ink_soft } else { p.accent }));
         let (selected_transport, status_title) = match tab {

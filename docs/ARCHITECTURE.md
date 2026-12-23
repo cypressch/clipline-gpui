@@ -26,7 +26,7 @@
 |---|---|---|
 | 数据 | `crates/clip-store/src/db/sync.sql`、`crates/sync/src/db/sync.rs`、`crates/sync/src/db/sync/incoming/` | 建表与触发器由 `clip-store` 管理。同步表读写、入站事务和冲突裁决归 `sync`。 |
 | 密码与对象 | `crates/sync/src/sync_crypto.rs`、`crates/sync/src/sync_secret.rs`、`crates/sync/src/sync_object.rs`、`crates/sync/src/sync_cache.rs`、`crates/sync/src/sync_batch.rs` | 口令派生、分块加解密、密文对象库、缓存回收和变更批次。应用通过 `app/src/storage/sync_dpapi.rs` 注入 DPAPI。 |
-| 传输 | `crates/sync/src/sync_dav.rs`、`crates/sync/src/sync_worker.rs`、`crates/sync/src/sync_lan.rs`、`crates/sync/src/sync_lan_service.rs`、`crates/sync/src/sync_files.rs` | WebDAV 单通道轮次与手动队列。LAN 负责发现、握手、心跳、整轮收发与正文副本。 |
+| 传输 | `crates/sync/src/sync_dav.rs`、`crates/sync/src/sync_worker.rs`、`crates/sync/src/sync_lan.rs`、`crates/sync/src/sync_lan_service.rs`、`crates/sync/src/sync_files.rs` | WebDAV 单通道轮次、手动队列与可配置周期。本机日志提交时通知 WebDAV 刷新 30 秒延迟同步。LAN 负责发现、握手、心跳、整轮收发与正文副本。 |
 | 状态与界面 | `crates/sync/src/sync_activity.rs`、`crates/ui-settings/src/pages/sync.rs`、`crates/ui-rope/src/menu/`、`crates/ui-rope/src/multi.rs` | 同步活动提供只读快照，设置页、二级菜单与晾衣绳纸签消费快照。 |
 
 同步协议与裁决口径见[数据同步设计](design/sync.md)。

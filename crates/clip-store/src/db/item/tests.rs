@@ -419,13 +419,16 @@ fn delete_releases_asset_refs() {
 
 /// 批量操作只处理本机收纳项，任何过期版本都不能让清空部分成功。
 #[test]
-fn trash_batch_leaves_remote_tombstones_and_rejects_stale_confirmation() {
+fn trash_batch_leaves_unmarked_tombstones_and_rejects_stale_confirmation() {
     let (root, mut db) = temp_db("trash-batch");
     for id in 1..=3 {
         db.insert_item(&mut text_item(id, &format!("card-{id}"), id as i64), &format!("card-{id}")).unwrap();
     }
     let remote = db.load_items_in(&root).into_iter().find(|card| card.id == 3).unwrap();
-    crate::db::sync_records::tombstone_item(db.connection(), &remote.uid, now_ms()).unwrap();
+    db.connection().execute(
+        "UPDATE item SET deleted_at = ?2 WHERE uid = ?1",
+        rusqlite::params![remote.uid, now_ms()],
+    ).unwrap();
     db.trash_items(&[1, 2]).unwrap();
     let keys = |db: &Db| db.trash_cards().unwrap().into_iter()
         .map(|card| (card.id, card.revision)).collect::<Vec<_>>();

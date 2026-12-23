@@ -1,6 +1,9 @@
 //! WebDAV 后台轮询：只连接已登记的目录，实际断点由同步游标和密文块保存。
 
+mod schedule;
+
 use crate::db::sync::SyncDbExt as _;
+use schedule::{CHANGE_QUIET, auto_deadline};
 use std::{
     path::Path,
     sync::Mutex,
@@ -29,7 +32,9 @@ use super::sync_secret::Slot;
 
 struct Worker {
     thread: thread::Thread,
-    config: (bool, bool, SyncChunkSize),
+    config: (bool, bool, SyncChunkSize, Duration),
+    pending_change: Option<Instant>,
+    last_success: Option<Instant>,
     manual: Option<ManualRequest>,
 }
 
@@ -108,7 +113,6 @@ pub fn queue_cards(ids: &[u64]) -> Option<SendReceipt> {
         .map(|request| request.receipt.clone())
 }
 static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
-const INTERVAL: Duration = Duration::from_secs(60);
 const BACKOFF: [u64; 3] = [60, 120, 300];
 
 #[derive(Deserialize)]
@@ -308,13 +312,17 @@ pub fn configure(
     Ok(())
 }
 
-pub fn wake(available: bool, enabled: bool, size: SyncChunkSize) {
-    let config = (available, enabled, size);
+pub fn wake(available: bool, enabled: bool, size: SyncChunkSize, minutes: u16) {
+    let config = (available, enabled, size, Duration::from_secs(u64::from(minutes) * 60));
     let Ok(mut worker) = WORKER.lock() else {
         return;
     };
     if let Some(worker) = worker.as_mut() {
         if worker.config != config {
+            if !available || !enabled {
+                worker.pending_change = None;
+                worker.last_success = None;
+            }
             worker.config = config;
             worker.thread.unpark();
         }
@@ -329,6 +337,8 @@ pub fn wake(available: bool, enabled: bool, size: SyncChunkSize) {
                     thread: handle.thread().clone(),
                     config,
                     manual: None,
+                    pending_change: None,
+                    last_success: None,
                 })
             }
             Err(_) => eprintln!("无法启动 WebDAV 后台同步"),
@@ -347,7 +357,25 @@ pub(super) fn nudge() {
 const PAUSED: &str = "WebDAV 已暂停，已确认进度保留";
 const INVALID_SELECTION: &str = "所选卡片已不存在或图片资源不完整";
 
-fn worker_config() -> Option<(bool, bool, SyncChunkSize)> {
+pub fn local_change() {
+    if let Ok(mut slot) = WORKER.lock()
+        && let Some(worker) = slot.as_mut().filter(|worker| worker.config.0 && worker.config.1)
+    {
+        worker.pending_change = Some(Instant::now() + CHANGE_QUIET);
+        worker.thread.unpark();
+    }
+}
+
+fn record_success() {
+    if let Ok(mut slot) = WORKER.lock()
+        && let Some(worker) = slot.as_mut().filter(|worker| worker.config.0 && worker.config.1)
+    {
+        worker.last_success = Some(Instant::now());
+        worker.thread.unpark();
+    }
+}
+
+fn worker_config() -> Option<(bool, bool, SyncChunkSize, Duration)> {
     WORKER.lock().ok()?.as_ref().map(|worker| worker.config)
 }
 
@@ -370,8 +398,8 @@ fn run() {
         refresh_dav_badge(&root);
     }
     let mut failures = 0usize;
-    let mut next_auto = Instant::now();
-    while let Some((available, enabled, size)) = worker_config() {
+    let mut retry = None;
+    while let Some((available, enabled, size, _)) = worker_config() {
         let manual = WORKER
             .lock()
             .unwrap()
@@ -394,7 +422,8 @@ fn run() {
                     });
                 if result == Ok(true) {
                     failures = 0;
-                    next_auto = Instant::now() + INTERVAL;
+                    retry = None;
+                    record_success();
                 }
                 finish_manual(&request, result);
             }
@@ -402,30 +431,47 @@ fn run() {
         }
         if !available || !enabled || is_paused(Transport::Dav) {
             failures = 0;
-            next_auto = Instant::now();
+            retry = None;
             thread::park();
             continue;
         }
-        if let Some(wait) = next_auto.checked_duration_since(Instant::now()) {
+        let wait = {
+            let mut slot = WORKER.lock().unwrap();
+            let worker = slot.as_mut().unwrap();
+            if !worker.config.0 || !worker.config.1 || worker.manual.is_some() {
+                continue;
+            }
+            let now = Instant::now();
+            let deadline = auto_deadline(
+                worker.pending_change, worker.last_success, worker.config.3, retry, now,
+            );
+            if deadline > now {
+                Some(deadline - now)
+            } else {
+                worker.pending_change = None;
+                None
+            }
+        };
+        if let Some(wait) = wait {
             thread::park_timeout(wait);
             continue;
         }
-        let delay = match run_round(&root, Transfer::Both, None) {
+        match run_round(&root, Transfer::Both, None) {
             Ok(_) => {
                 failures = 0;
-                INTERVAL
+                retry = None;
+                record_success();
             }
-            Err(PAUSED) => INTERVAL,
+            Err(PAUSED) => {}
             Err(_) => {
                 if failures == 0 {
                     eprintln!("WebDAV 后台同步未完成，将自动重试");
                 }
                 let seconds = BACKOFF[failures];
                 failures = (failures + 1).min(BACKOFF.len() - 1);
-                Duration::from_secs(seconds)
+                retry = Some(Instant::now() + Duration::from_secs(seconds));
             }
-        };
-        next_auto = Instant::now() + delay;
+        }
     }
 }
 
@@ -453,7 +499,11 @@ fn finish_manual(request: &ManualRequest, result: Result<bool, &'static str>) {
 }
 
 pub fn transfer(operation: Transfer, size: SyncChunkSize) -> Result<bool, &'static str> {
-    run_round(&clip_store::paths::data_dir(), operation, Some(size))
+    let result = run_round(&clip_store::paths::data_dir(), operation, Some(size));
+    if result == Ok(true) {
+        record_success();
+    }
+    result
 }
 
 #[derive(Clone, Copy)]
@@ -705,7 +755,7 @@ fn run_round_locked(
     // 清空历史会停用目录。停用、缺凭据或换错目录，都不允许后台自行建立目标。
     let Some(size) = manual_size.or_else(|| {
         worker_config()
-            .and_then(|(available, enabled, size)| (available && enabled).then_some(size))
+            .and_then(|(available, enabled, size, _)| (available && enabled).then_some(size))
     }) else {
         return Ok(false);
     };
