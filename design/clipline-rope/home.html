@@ -401,21 +401,52 @@
   .dock-inner .ghost { height: 24px; padding: 0 6px; }
   .dock-inner .divider { height: 14px; margin: 0 4px; }
   .dock-inner .icon-only { width: 24px; height: 24px; }
-  /* 设置单独常驻右下角，与胶囊隔离 */
-  .settings-fab {
-    position: absolute;
-    right: 19px;
-    top: 0;
-    width: 28px; height: 28px;
-    display: grid; place-items: center;
-    background: rgba(255, 255, 255, .82);
-    backdrop-filter: blur(10px);
-    border-radius: 50%;
-    box-shadow: var(--shadow-float);
-    color: var(--ink-2);
-    cursor: pointer;
+  .rope-pocket { position: absolute; z-index: 5; right: 14px; top: 14px; }
+  .settings-tab { width: 36px; height: 36px; display: grid; place-items: center;
+    border-radius: 50%; border: 1px solid var(--rope); background: var(--surface);
+    color: var(--ink); box-shadow: var(--shadow-soft); cursor: pointer; }
+  .settings-tab:hover, .settings-tab:focus-visible { border-color: var(--primary); }
+  .pocket-icon { width: 17px; height: 13px; border: 1px solid #996951; border-radius: 4px;
+    background: linear-gradient(#996951,#996951) center 3px / 11px 1px no-repeat; position: relative; }
+  .pocket-icon::after { content: ""; position: absolute; top: 2px; right: 3px;
+    width: 4px; height: 4px; border-radius: 50%; background: var(--primary); }
+  .cloud-log { position: absolute; z-index: 6; top: 14px; left: 88px; }
+  .cloud-log > button { height: 24px; padding: 0 8px; border: 0; border-radius: 12px;
+    background: var(--surface); box-shadow: var(--shadow-soft); color: var(--ink); cursor: pointer; }
+  .pocket-paper, .cloud-paper {
+    position: absolute; border: 1px solid var(--rope); border-radius: 13px;
+    background: var(--surface); box-shadow: var(--shadow-soft); font-size: 11px;
+    max-height: 0; opacity: 0; visibility: hidden; overflow: hidden;
+    transition: max-height .16s ease-out, opacity .16s ease-out, visibility .16s;
   }
-  .settings-fab:hover { color: var(--primary); }
+  .pocket-paper { bottom: 44px; right: 0; width: 362px; }
+  .rope-pocket::before { content: ""; position: absolute; bottom: 36px; right: 0; width: 36px; height: 8px; }
+  .cloud-paper { left: 0; top: 27px; width: 402px; }
+  .rope-pocket:has(.pocket-row):is(:hover,:focus-within) .pocket-paper,
+  .cloud-log:is(:hover,:focus-within) .cloud-paper { max-height: 260px; opacity: 1; visibility: visible; }
+  .pocket-head, .cloud-paper strong { display: block; padding: 9px 10px;
+    border-bottom: 1px dashed var(--rope); font-size: 12px; }
+  .pocket-head { display: flex; align-items: center; gap: 5px; }
+  .pocket-head strong { margin-right: auto; }
+  .pocket-list { max-height: 195px; overflow-y: auto; padding: 5px 9px 9px; scrollbar-color: var(--rope) transparent; }
+  .pocket-group { display: flex; align-items: center; gap: 6px; padding: 6px 0 4px; }
+  .pocket-group::before { content: ""; width: 7px; height: 11px; border-radius: 2px;
+    background: var(--rope); border-bottom: 2px solid #996951; }
+  .pocket-group.invalid::before { background: #d9bca5; }
+  .pocket-group::after { content: ""; flex: 1; height: 1px; background: var(--rope); }
+  .pocket-row, .cloud-paper li { min-height: 29px; display: flex; align-items: center; gap: 6px; padding: 3px 5px; }
+  .pocket-row > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; flex: 1; }
+  .pocket-row { border-radius: 5px; border: 1px solid #e8e1df; background: #f6f1ef; }
+  .pocket-row:has(button):hover { background: #efe7e4; border-color: var(--rope); }
+  .pocket-paper button { border: 1px solid var(--rope); border-radius: 4px; padding: 3px 6px; background: #fbf8f7; cursor: pointer; }
+  .pocket-paper button:hover { background: #eee4df; }
+  .pocket-paper .purge { border-color: var(--primary); }
+  .pocket-paper .purge:hover { background: var(--primary-soft); }
+  .cloud-paper ul { padding: 0 6px; margin: 0; }
+  .cloud-paper time { color: var(--ink-soft); }
+  @media (prefers-reduced-motion: reduce) {
+    .pocket-paper, .cloud-paper { transition: none; }
+  }
 
   /* 非图片卡预览：同款弹窗，纸片内容按类型换，不带绳子/夹子 */
   /* 预览打开时不再铺一层浅白雾：只留透明背板接「点外面关闭」，
@@ -782,10 +813,26 @@
       <span class="stat">共 134 条</span>
       <span class="grow"></span>
     </div>
-    <button class="settings-fab" aria-label="设置">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.35a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.65 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.65 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.65a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.65a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.35 9a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.03z" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    </button>
+    <div class="rope-pocket">
+      <button class="settings-tab" aria-label="设置与收纳袋" title="设置"><span class="pocket-icon" aria-hidden="true"></span></button>
+      <section class="pocket-paper" aria-label="绳尾收纳袋">
+        <div class="pocket-head"><strong>绳尾收纳袋</strong><button>恢复收纳袋</button><button class="purge">清空收纳袋</button></div>
+        <div class="pocket-list">
+          <div class="pocket-group">删除的卡片 · 1</div>
+          <div class="pocket-row"><span>文字 · 窗口布局记录</span><button>恢复</button><button class="purge">彻底删除</button></div>
+          <div class="pocket-group invalid">失效卡片 · 1</div>
+          <div class="pocket-row"><span>文件 · 已移动的素材.zip</span></div>
+        </div>
+      </section>
+    </div>
   </footer>
+  <div class="cloud-log">
+    <button aria-label="云端">☁ 云端</button>
+    <section class="cloud-paper" aria-label="最近同步记录">
+      <strong>最近同步记录</strong>
+      <ul><li><time>12-23 11:02</time> WebDAV 同步完成</li><li><time>12-23 11:01</time> 开始 WebDAV 同步</li></ul>
+    </section>
+  </div>
 </div>
   <div class="note-overlay" id="noteOverlay" aria-hidden="true">
     <div class="note-panel">

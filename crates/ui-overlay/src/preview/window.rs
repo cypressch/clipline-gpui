@@ -138,16 +138,16 @@ impl<P: Paper> Render for Shell<P> {
                 }
             }))
             // 顶栏和关闭按钮以纸顶为共同基准，纸顶上方只留给木夹。
-            .child(div().absolute().inset_0().top(px(PAPER_TOP)).overflow_hidden().bg(surface_color).rounded(radius)
+            .child(div().absolute().inset_0().top(px(PAPER_TOP)).overflow_hidden()
+                .child(ui_kit::corners::paper_face(radius, surface_color, None))
                 .child(div().id(DRAG_GROUP).group(DRAG_GROUP).relative().w_full().h(px(DRAG_HEIGHT))
                     .overflow_hidden().pl(px(14.)).flex().items_center().cursor(CursorStyle::OpenHand)
                     .text_size(px(10.)).text_color(rgb(0x624A36))
                     // 顶栏只显示高亮的上段，避免 GPUI 按栏高的一半缩小上圆角；常态即高亮。
                     .child(div().id("paper-drag-highlight").absolute().top_0().left_0().right_0()
-                        .h(px(DRAG_HEIGHT).max(radius * 2.))
-                        .rounded_tl(radius).rounded_tr(radius)
-                        .bg(rgb(0xF3E5D3))
-                        .group_active(DRAG_GROUP, |s| s.bg(rgb(0xEAD7BE))))
+                        .h((px(DRAG_HEIGHT) + radius * 1.23).max(radius * 2.46))
+                        .child(ui_kit::corners::paper_face(radius, rgb(0xF3E5D3), None))
+                        .group_active(DRAG_GROUP, |s| s.opacity(0.78)))
                     .child(div().child(i18n::t(lang, "preview.drag")))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                         if !this.moving && this.resize.is_none() && win_frame::begin_window_drag(window).is_ok() {

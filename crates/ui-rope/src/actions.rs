@@ -311,7 +311,10 @@ impl LineView {
                 }
             }
             MenuAction::Delete => {
-                clip_win::remove_item(id);
+                if !clip_win::remove_item(id) {
+                    self.close_menu(cx);
+                    return;
+                }
                 self.items.retain(|item| item.id != id);
                 self.selected.remove(&id);
                 if self.hovered == Some(id) {

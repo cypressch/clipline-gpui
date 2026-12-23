@@ -4,7 +4,6 @@
 //! 几何沿用现有实现：卡片 170×150，间距 18（ptch 188），绳子
 //! ropeY = 36 + 4·sag·f(1−f)，sag = min(30, W×0.018)。
 
-use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::*;
 
@@ -149,7 +148,6 @@ pub struct LineView {
     sync_menu_dav_pending: Option<Vec<u64>>,
     sync_menu_dav_checked: Option<Instant>,
     /// 整理后的撤销提示：整理前快照 + 起始时刻 + 删除条数（几秒后自动消失）。
-    undo_toast: Option<(Vec<clip_core::model::ClipItem>, Instant, usize)>,
     /// 按日期时选中的那一段（四段互斥单选，默认今日）。互斥由结构保证，不是靠遍历清空集合。
     selected_date: Range,
     /// 切段时间戳：牌子上抬一下、新那排落绳、绳结横移都按它算进度。
@@ -237,6 +235,8 @@ pub struct LineView {
     top_collapsed: bool,
     top_transition: Option<Instant>,
     toolbar_slide: Option<slide::Slide>,
+    pocket: render::rope_pocket::RopePocket,
+    cloud_log: multi::CloudLog,
     toolbar_top_count: usize,
     card_slides: HashMap<u64, slide::CardSlides>,
     /// 悬停在同步冲突标签上的卡片 id 与起始时刻，驱动标签的呼吸/抬升动效。
@@ -603,7 +603,6 @@ impl LineView {
             sync_sent_since: None,
             sync_menu_dav_pending: None,
             sync_menu_dav_checked: None,
-            undo_toast: None,
             selected_date: Range::Today,
             date_switch_at: None,
             knot_x: 0.0,
@@ -655,6 +654,8 @@ impl LineView {
             top_collapsed: app_state::read(cx).settings.top_collapsed,
             top_transition: None,
             toolbar_slide: None,
+            pocket: Default::default(),
+            cloud_log: Default::default(),
             toolbar_top_count: 0,
             card_slides: HashMap::new(),
             conflict_hover: None,

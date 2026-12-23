@@ -36,6 +36,10 @@ pub fn tombstone_item(conn: &Connection, uid: &str, now: i64) -> Result<usize> {
     conn.execute("UPDATE item SET deleted_at = ?2, updated_at = ?2, rev = rev + 1 WHERE uid = ?1 AND deleted_at IS NULL", params![uid, now])
 }
 
+pub fn is_local_trash(conn: &Connection, uid: &str) -> Result<bool> {
+    super::item::trash::is_local_trash(conn, uid)
+}
+
 pub fn put_picture_link(
     conn: &Connection,
     uid: &str,

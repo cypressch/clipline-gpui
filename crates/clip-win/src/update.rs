@@ -455,18 +455,24 @@ mod tests {
 
     #[test]
     fn frequencies_and_old_settings() {
-        let day = 86_400_000;
-        for (frequency, days) in [
-            (Frequency::Daily, 1),
-            (Frequency::Three, 3),
-            (Frequency::Weekly, 7),
+        let hour = 3_600_000;
+        let day = 24 * hour;
+        for (frequency, hours) in [
+            (Frequency::Daily, 24),
+            (Frequency::Hourly, 1),
+            (Frequency::ThreeHours, 3),
         ] {
-            assert!(!frequency.due(day, day * (days + 1) - 1));
-            assert!(frequency.due(day, day * (days + 1)));
+            assert!(!frequency.due(day, (day + hour * hours) - 1));
+            assert!(frequency.due(day, day + hour * hours));
         }
         assert!(!Frequency::Never.due(0, u64::MAX));
         let old: clip_store::settings::Settings = serde_json::from_str("{}").unwrap();
-        assert_eq!(old.update_check, Frequency::Weekly);
+        assert_eq!(old.update_check, Frequency::Daily);
+        for (legacy, frequency) in [("three", Frequency::Hourly), ("weekly", Frequency::ThreeHours)] {
+            let old: clip_store::settings::Settings =
+                serde_json::from_value(serde_json::json!({ "update_check": legacy })).unwrap();
+            assert_eq!(old.update_check, frequency);
+        }
         let saved = clip_store::settings::Settings {
             update_check: Frequency::Never,
             update_last_check: day,

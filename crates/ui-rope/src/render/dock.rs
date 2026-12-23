@@ -1,7 +1,6 @@
 //! 底栏、操作条与盖在舞台上的浮层。
 
 use super::*;
-use clip_store::item_file_invalid as item_invalid;
 use gpui_kit::component::Sizable;
 use gpui_kit::prelude::FluentBuilder;
 use ui_kit::theme::{self, with_alpha};
@@ -419,58 +418,6 @@ impl LineView {
                     cx.notify();
                 })),
         );
-        // 整理：只在有失效卡片时出现；点一下把它们删掉，按钮随即消失，弹出几秒的撤销提示。
-        let has_invalid = self.items.iter().any(item_invalid);
-        if has_invalid {
-            bar_buttons = bar_buttons.child(
-                div()
-                    .id(ElementId::Name("tidy".into()))
-                    .h(px(24.))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .rounded(rs(12.))
-                    .bg(palette.panel)
-                    .text_size(fs(11.))
-                    .text_color(palette.accent)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0xF3F0EE)))
-                    .child(ui_kit::i18n::t(lang, "rope.dock.tidy"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                    let invalid_ids: Vec<u64> = this
-                        .items
-                        .iter()
-                        .filter(|item| item_invalid(item))
-                        .map(|item| item.id)
-                        .collect();
-                    if !invalid_ids.is_empty() {
-                        let before = this.items.clone();
-                        let removed = invalid_ids.len();
-                        crate::hooks::notify::count(crate::hooks::notify::Class::Warning, "app.notify.invalid", removed);
-                        clip_win::remove_items(&invalid_ids);
-                        crate::hooks::notify::count(crate::hooks::notify::Class::Result, "app.notify.organized", removed);
-                        this.items.retain(|item| !invalid_ids.contains(&item.id));
-                        // 选中的失效卡片一并从选择集里清掉。
-                        this.selected.retain(|id| !invalid_ids.contains(id));
-                        let started = Instant::now();
-                        this.undo_toast = Some((before, started, removed));
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
-                            let _ = this.update(cx, |view, cx| {
-                                if view.undo_toast.as_ref().is_some_and(|(_, at, _)| *at == started) {
-                                    view.undo_toast = None;
-                                    cx.notify();
-                                }
-                            });
-                        }).detach();
-                        this.page = 0;
-                        this.scroll_offset = 0.0;
-                        this.scroll_target = 0.0;
-                    }
-                    cx.notify();
-                })),
-            );
-        }
         // 显示当前筛选与日期段的总数，不受分页影响。
         let count = self.rows_total;
         let count_text = ui_kit::i18n::t(lang, "rope.dock.count_items").replace("{count}", &count.to_string());
@@ -496,7 +443,7 @@ impl LineView {
                 .child(
                     div()
                         .h(px(35.))
-                        .max_w(width - px(2. * 55.))
+                        .max_w(width - px(2. * 118.))
                         .flex()
                         .items_center()
                         .gap_1()
@@ -507,104 +454,7 @@ impl LineView {
                         .child(bar_buttons),
                 ),
         );
-        // 独立设置按钮：右下角圆形，与胶囊隔离。
-        layer = layer.child(
-            div()
-                .absolute()
-                .right(px(19.))
-                .bottom(px(10.))
-                .id(ElementId::Name("open-settings-fab".into()))
-                .w(px(28.))
-                .h(px(28.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(dock_bg)
-                .rounded_tl(rs(14.))
-                .rounded_tr(rs(14.))
-                .rounded_bl(rs(14.))
-                .rounded_br(rs(14.))
-                .shadow_lg()
-                .text_color(palette.ink_soft)
-                .hover(|s| {
-                    s.bg(ui_kit::theme::with_alpha(palette.accent, 30))
-                        .text_color(palette.accent)
-                        .shadow_lg()
-                })
-                .cursor_pointer()
-                .text_size(fs(12.))
-                // 按钮保持绝对定位，红点以按钮自身为坐标原点。
-                .child("⚙")
-                .children(cx.global::<crate::UpdateBadge>().0.then(|| {
-                    div()
-                        .absolute()
-                        .top(px(3.))
-                        .right(px(3.))
-                        .size(px(6.))
-                        .rounded(rs(3.))
-                        .bg(rgb(0xd7643e))
-                }))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _event, _window, _cx| {
-                        this.swallow_blank = true;
-                    }),
-                )
-                .on_click(|_, _, cx| {
-                    settings::open(cx);
-                }),
-        );
-        // 整理后的撤销提示：5 秒内可撤回，超时自动消失。
-        if let Some((snapshot, started, removed)) = self.undo_toast.clone() {
-            if started.elapsed().as_secs_f32() >= 5.0 {
-                self.undo_toast = None;
-            } else {
-                let text = ui_kit::i18n::t(lang, "rope.dock.removed_removed_invalid_cards").replace("{removed}", &removed.to_string());
-                let restore = snapshot.clone();
-                layer = layer.child(
-                    div()
-                        .absolute()
-                        .left(px(0.))
-                        .right(px(0.))
-                        .bottom(px(53.))
-                        .flex()
-                        .justify_center()
-                        // 提示条自己也吞掉按下事件，别把绳子收起来。
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _event, _window, _cx| {
-                                this.swallow_blank = true;
-                            }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .px_3()
-                                .py_1()
-                                .bg(palette.panel)
-                                .rounded(rs(10.))
-                                .shadow_md()
-                                .child(div().text_sm().text_color(palette.ink).child(text))
-                                .child(Button::new("toast-undo").label(ui_kit::i18n::t(lang, "app.undo")).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        clip_win::replace_items(restore.clone());
-                                        crate::hooks::notify::notice(crate::hooks::notify::Class::Result, "app.notify.undo", "");
-                                        this.items = restore.clone();
-                                        this.undo_toast = None;
-                                        this.selected.clear();
-                                        this.page = 0;
-                                        this.scroll_offset = 0.0;
-                                        this.scroll_target = 0.0;
-                                        cx.notify();
-                                    }),
-                                )),
-                        ),
-                );
-                // 提示到期由创建它的定时器唤醒，不持续重绘。
-            }
-        }
+        layer = layer.child(self.render_rope_pocket(frame, window, cx));
         // 字体族：设置项只做几档预设，跟随系统时不动。
         if let Some(family) = theme::ui_font_family(&prefs) {
             layer = layer.font_family(family);

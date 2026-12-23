@@ -847,6 +847,8 @@ fn run_round_locked(
     db::with(|db| {
         db.finish_dav_round(task, result.is_err())?;
         set_dav_badge(db.dav_badge(target)?);
+        let _ = db.dav_log(if result.is_ok() { "info" } else { "error" },
+            if result.is_ok() { "WebDAV 同步完成" } else { "WebDAV 同步未完成" });
         Ok::<_, rusqlite::Error>(())
     })
     .ok_or("无法打开本机数据库")?

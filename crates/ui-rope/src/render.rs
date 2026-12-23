@@ -8,6 +8,7 @@ mod cards;
 pub(super) mod card_transfer;
 mod conflict_tag;
 mod dock;
+pub(super) mod rope_pocket;
 mod stage;
 
 use stage::hanging_card_y;

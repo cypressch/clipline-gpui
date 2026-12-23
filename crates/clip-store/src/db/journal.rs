@@ -264,7 +264,7 @@ pub(super) fn install(
         }
     }
     for (table, entity, uid, fields, columns) in ENTITIES {
-        let changed = fields
+        let mut changed = fields
             .split_ascii_whitespace()
             .chain(["deleted_at"])
             .map(|field| {
@@ -279,6 +279,10 @@ pub(super) fn install(
             })
             .collect::<Vec<_>>()
             .join(" OR ");
+        if entity == "image" {
+            changed.push_str(" OR (OLD.rev <> NEW.rev AND EXISTS (SELECT 1 FROM meta
+                WHERE key = 'local_trash:' || NEW.item_uid))");
+        }
         for (event, row, condition, op, rev) in [
             (
                 "INSERT",
@@ -382,7 +386,9 @@ pub(super) fn install(
                 let category = match event {
                     "INSERT" => format!("CASE WHEN {NOTES_ON} THEN {published} END"),
                     "UPDATE" => format!(
-                        "CASE WHEN {NOTES_ON} AND OLD.category_id IS NOT NEW.category_id
+                        "CASE WHEN OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS NULL
+                        THEN CASE WHEN {NOTES_ON} THEN {published} END
+                        WHEN {NOTES_ON} AND OLD.category_id IS NOT NEW.category_id
                         AND (NEW.category_id IS NULL OR {published} IS NOT NULL) THEN {published}
                         ELSE {head} ->> '$.category_uid' END"
                     ),
@@ -391,7 +397,9 @@ pub(super) fn install(
                 let favorite = match event {
                     "INSERT" => format!("CASE WHEN {PINS_ON} THEN NEW.pinned ELSE 0 END"),
                     "UPDATE" => format!(
-                        "CASE WHEN {PINS_ON} AND OLD.pinned IS NOT NEW.pinned
+                        "CASE WHEN OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS NULL
+                        THEN CASE WHEN {PINS_ON} THEN NEW.pinned ELSE 0 END
+                        WHEN {PINS_ON} AND OLD.pinned IS NOT NEW.pinned
                         THEN NEW.pinned ELSE COALESCE({head} ->> '$.pinned', 0) END"
                     ),
                     _ => "0".into(),

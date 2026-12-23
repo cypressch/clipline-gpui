@@ -28,7 +28,7 @@ pub struct Updates {
     viewing: bool,
     last_attempt: Option<Instant>,
     progress: Option<Arc<AtomicU64>>,
-    timed: bool,
+    prompted_version: Option<String>,
 }
 impl Global for Updates {}
 
@@ -47,30 +47,30 @@ pub fn install(cx: &mut App) {
         viewing: false,
         last_attempt: None,
         progress: None,
-        timed: false,
+        prompted_version: None,
     });
 }
 
-/// 首次呼出后再启动定时检查，启动与托盘常驻阶段不提前加载网络栈。
+/// 启动延迟与间隔检查共用同一条请求通道。
 pub fn start(cx: &mut App) {
-    if cx.global_mut::<Updates>().timed {
-        return;
-    }
-    cx.global_mut::<Updates>().timed = true;
     cx.spawn(async move |cx| {
+        let mut trigger = Trigger::Startup;
         let mut delay = Duration::from_secs(12);
         loop {
             cx.background_executor().timer(delay).await;
-            // 绳子收起时不做自动检查，避免托盘常驻阶段拉入网络栈与证书缓存。
-            if clip_win::hotkey::line_hwnd() == 0 {
-                delay = Duration::from_secs(60);
-                continue;
-            }
-            let _ = cx.update(|cx| check(cx, false));
-            delay = Duration::from_secs(6 * 3600);
+            cx.update(|cx| check_with_trigger(cx, trigger));
+            trigger = Trigger::Scheduled;
+            delay = Duration::from_secs(60);
         }
     })
     .detach();
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trigger {
+    Startup,
+    Scheduled,
+    Manual,
 }
 
 pub fn read(cx: &App) -> &Updates {
@@ -121,12 +121,20 @@ pub fn frequency(cx: &mut App, frequency: clip_store::settings::Frequency) {
             State::Checking | State::Downloading(..) | State::Ready(..) | State::Restarting
         )
     {
+        crate::update_window::close_current(cx);
         set(cx, State::Idle);
         badge(cx, false);
     }
 }
 
 pub fn check(cx: &mut App, manual: bool) {
+    check_with_trigger(cx, if manual { Trigger::Manual } else { Trigger::Scheduled });
+}
+
+fn check_with_trigger(cx: &mut App, trigger: Trigger) {
+    use clip_store::settings::Frequency;
+
+    let manual = trigger == Trigger::Manual;
     let update = read(cx);
     if matches!(
         update.state,
@@ -139,10 +147,19 @@ pub fn check(cx: &mut App, manual: bool) {
     }
     let settings = &app_state::read(cx).settings;
     let now = now();
-    if !manual && !settings.update_check.due(settings.update_last_check, now) {
+    let eligible = match trigger {
+        Trigger::Startup => settings.update_check != Frequency::Never && update.last_attempt.is_none(),
+        Trigger::Scheduled => settings.update_check.due(settings.update_last_check, now)
+            && !crate::update_window::is_open(cx),
+        Trigger::Manual => true,
+    };
+    if !eligible {
         return;
     }
     let skipped = settings.update_skipped.clone();
+    if manual {
+        crate::update_window::close_current(cx);
+    }
     let update = cx.global_mut::<Updates>();
     update.last_attempt = Some(Instant::now());
     update.state = State::Checking;
@@ -159,6 +176,14 @@ pub fn check(cx: &mut App, manual: bool) {
                 set(cx, State::Idle);
                 return;
             }
+            let popup = match &result {
+                Ok(Some(release)) if manual
+                    || read(cx).prompted_version.as_deref() != Some(release.version.as_str()) =>
+                {
+                    Some(release.clone())
+                }
+                _ => None,
+            };
             let unseen = matches!(result, Ok(Some(_))) && !read(cx).viewing;
             badge(cx, unseen);
             set(
@@ -172,12 +197,19 @@ pub fn check(cx: &mut App, manual: bool) {
                     }
                 },
             );
+            if let Some(release) = popup {
+                let version = release.version.clone();
+                if crate::update_window::open(release, cx) {
+                    cx.global_mut::<Updates>().prompted_version = Some(version);
+                }
+            }
         });
     })
     .detach();
 }
 
 pub fn dismiss(cx: &mut App, version: Option<String>) {
+    crate::update_window::close_current(cx);
     if let Some(version) = version {
         if !save(cx, |s| s.update_skipped = version) {
             return;

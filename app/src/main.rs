@@ -14,6 +14,7 @@ mod shell;
 mod motion;
 mod storage;
 mod tray_menu;
+mod update_window;
 
 use gpui_kit::*;
 
@@ -294,6 +295,7 @@ fn run_app() {
             }).detach();
             return;
         }
+        shell::update::start(cx);
         // 原生线程先装上事件通道，随后启动的快捷键/托盘才能把呼出交给界面线程。
         let rope_events = clip_win::rope::install();
         global_click::install();
@@ -412,7 +414,6 @@ fn run_app() {
                                     *slot = Some((handle, view));
                                     clip_win::win_frame::show_rope(hwnd);
                                     clip_win::start_backfill();
-                                    shell::update::start(cx);
                                 }
                                 Ok(Err(err)) => {
                                     eprintln!("主窗口句柄不可用：{err}");

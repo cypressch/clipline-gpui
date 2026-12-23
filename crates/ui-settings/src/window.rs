@@ -22,6 +22,7 @@ impl Render for SettingsView {
         }
         let maximized = self.restore_frame.is_some();
         let corner = rs(if maximized { 0. } else { 14. });
+        let viewport = window.viewport_size();
         let current_page = self.page;
         let settings = app_state::read(cx).settings.clone();
         let lang = i18n::resolve(&settings.lang);
@@ -32,13 +33,12 @@ impl Render for SettingsView {
         // 左侧只列出已实现的页面。
         let mut sidebar = div()
             .w(px(200.))
+            .flex_shrink_0()
             .h_full()
             .flex()
             .flex_col()
             .pt(px(24.))
             .px_2()
-            .bg(palette.card)
-            .rounded_bl(corner)
             .border_r_1();
         for page in Page::all() {
             let active = page == current_page;
@@ -376,18 +376,18 @@ impl Render for SettingsView {
             )
             .child(footer);
         let panel = div()
+            .relative()
             .w_full()
             .h_full()
             .flex()
             .flex_col()
-            .bg(palette.panel)
-            // GPUI 的 overflow 只裁矩形，贴外缘的背景层要各自圆角。
-            .rounded_tl(corner)
-            .rounded_tr(corner)
-            .rounded_bl(corner)
-            .rounded_br(corner)
             .overflow_hidden()
             .opacity(enter)
+            .child(ui_kit::corners::paper_face(corner, palette.panel, None))
+            // 侧栏底色裁自同一外轮廓，左下角始终和纸面重合。
+            .child(div().absolute().left_0().top(px(44.)).bottom_0().w(px(200.)).overflow_hidden()
+                .child(div().absolute().left_0().top(px(-44.)).w(viewport.width).h(viewport.height)
+                    .child(ui_kit::corners::paper_face(corner, palette.card, None))))
             .child(titlebar)
             .child(
                 div()

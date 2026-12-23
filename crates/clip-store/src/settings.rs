@@ -12,22 +12,24 @@ pub use clip_core::cadence::DEFAULT_FPS;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Frequency {
-    Daily,
-    Three,
     #[default]
-    Weekly,
+    Daily,
+    #[serde(alias = "three")]
+    Hourly,
+    #[serde(alias = "weekly")]
+    ThreeHours,
     Never,
 }
 
 impl Frequency {
     pub fn due(self, last: u64, now: u64) -> bool {
-        let days = match self {
-            Self::Daily => 1,
-            Self::Three => 3,
-            Self::Weekly => 7,
+        let hours = match self {
+            Self::Daily => 24,
+            Self::Hourly => 1,
+            Self::ThreeHours => 3,
             Self::Never => return false,
         };
-        last == 0 || last > now || now - last >= days * 86_400_000
+        last == 0 || last > now || now - last >= hours * 3_600_000
     }
 }
 

@@ -211,6 +211,9 @@ impl LineView {
                 });
             }))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+                if this.pocket.showing() {
+                    return;
+                }
                 // 预览打开时滚轮只作用于预览正文（正文区自己吃掉滚动），不翻页；
                 // 编辑浮层同理。淡出阶段也不翻页，避免收尾时页码乱跳。
                 if this.menu.is_some()

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClipLine 更新纸窗</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+* { box-sizing:border-box }
+body { margin:0; min-height:100vh; display:grid; place-items:end; padding:16px; background:var(--bg-warm); color:var(--ink); font:13px/22px var(--font) }
+.paper { width:min(580px,100%); height:min(460px,calc(100vh - 32px)); display:flex; flex-direction:column; gap:12px; padding:20px;
+  background:var(--bg-warm); border:1px solid var(--rope); border-radius:12px; corner-shape:squircle }
+header,footer { display:flex; justify-content:space-between; flex:none }
+h1 { margin:0 0 4px; font-size:21px; line-height:28px }
+.build { color:var(--muted); display:flex; gap:10px; font:12px/20px var(--mono) }
+.rope { position:relative; height:2px; flex:none; background:var(--rope) }
+.rope::before,.rope::after { content:""; position:absolute; top:-4px; left:20px; width:7px; height:11px; border-radius:2px;
+  background:linear-gradient(#cd8875 36%,#996951 36%) }
+.rope::after { left:36px }
+.notes { flex:1; min-height:0; padding:12px 22px 12px 16px; border:1px solid var(--rope); border-radius:6px;
+  background:var(--surface); overflow-y:auto; overflow-x:hidden; overflow-wrap:anywhere; scrollbar-color:var(--rope) var(--surface-2); scrollbar-width:thin }
+.notes p { margin:0 0 8px; padding:0 0 8px; border-bottom:1px solid var(--line) }
+footer { justify-content:flex-end; gap:8px }
+button { color:inherit; font:inherit; cursor:pointer; border:1px solid var(--rope); background:var(--surface); border-radius:4px }
+button:hover,button:focus-visible { border-color:var(--primary); background:var(--primary-soft) }
+button:active { background:var(--line-strong) }
+.close { width:26px; height:26px; border-radius:50%; color:var(--muted); font-size:16px }
+footer button { height:34px; padding:0 9px; display:flex; align-items:center; gap:6px }
+footer button::before { content:""; width:6px; height:12px; border-radius:2px; background:#996951 }
+.primary { font-weight:600; border-color:var(--primary); background:var(--primary-soft) }
+</style>
+<main class="paper" aria-labelledby="title">
+  <header>
+    <div><h1 id="title">发现新版本</h1><div class="build"><span>v0.6.1</span><span>2026-12-21</span></div></div>
+    <button class="close" aria-label="关闭更新窗口">×</button>
+  </header>
+  <div class="rope" aria-hidden="true"></div>
+  <section class="notes" aria-label="更新说明" tabindex="0">
+    <p>新增</p>
+    <p>程序启动即展示通知纸签。通知仍可在设置中关闭。</p>
+    <p>绳窗增加内存占用纸签，刷新间隔可在常规设置调整。</p>
+    <p>变更</p>
+    <p>代码高亮任务限流，空闲时释放语法缓存。</p>
+    <p>文本与文件纸窗增加双轴滚动。</p>
+    <p>修复</p>
+    <p>长代码行可以滚到末尾，纵向内容可拖动右侧滚动条查看。</p>
+    <p>已知限制</p>
+    <p>正式首帧、万条库冷启动以及物理触控板仍待专项测试。</p>
+  </section>
+  <footer><button>稍后更新</button><button class="primary">立即更新</button></footer>
+</main>
+</html>

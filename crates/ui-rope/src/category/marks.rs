@@ -56,9 +56,9 @@ pub(crate) fn card_mark(
             .right(px(0.))
             .top(px(0.))
             .h(px(3.))
-            .bg(color)
-            .rounded_tl(rs(10.))
-            .rounded_tr(rs(10.))
+            .overflow_hidden()
+            .child(div().absolute().top_0().left_0().right_0().h(rs(10.) * 2.46 + px(3.))
+                .child(ui_kit::corners::paper_face(rs(10.), color, None)))
             .into_any_element(),
         CardStyle::Label => {
             use crate::scale::cs;
@@ -104,13 +104,9 @@ pub(crate) fn card_mark(
             .right(px(0.))
             .top(px(0.))
             .bottom(px(0.))
-            .bg(with_alpha(color, 18))
-            .border_1()
-            .border_color(with_alpha(color, 70))
-            .rounded_tl(rs(10.))
-            .rounded_tr(rs(10.))
-            .rounded_bl(rs(10.))
-            .rounded_br(rs(10.))
+            .child(ui_kit::corners::paper_face(
+                rs(10.), with_alpha(color, 18), Some(with_alpha(color, 70)),
+            ))
             .into_any_element(),
     }
 }

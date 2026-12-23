@@ -5,6 +5,15 @@ use serde::{Deserialize, Serialize};
 
 pub mod incoming;
 
+/// 纸签只取最近十条 WebDAV 日志，不触发网络请求。
+pub fn recent_dav_log() -> Vec<(i64, String, String)> {
+    clip_store::db::with(|db| -> Result<_> {
+        db.connection().prepare(
+            "SELECT at, level, text FROM sync_log ORDER BY id DESC LIMIT 10"
+        )?.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect()
+    }).and_then(Result::ok).unwrap_or_default()
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Change {

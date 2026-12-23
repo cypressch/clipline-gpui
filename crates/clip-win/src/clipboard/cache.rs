@@ -214,29 +214,37 @@ pub fn add_files(paths: &[PathBuf]) -> bool {
     true
 }
 
-/// 批量删除若干条记录并持久化（多选删除）。
+/// 数据管理与保留规则走原清理路径。
 pub fn remove_items(ids: &[u64]) {
-    db::with(|db| db.delete_ids(ids));
     let mut list = store().lock().unwrap();
+    db::with(|db| db.delete_ids(ids));
     list.retain(|item| !ids.contains(&item.id));
 }
 
-/// 用给定列表整体替换内存列表并落库（整理 / 撤销）。
-pub fn replace_items(mut items: Vec<ClipItem>) {
-    sort_items(&mut items);
-    db::with(|db| db.replace_all(&items));
-    *store().lock().unwrap() = items;
+/// 绳窗删除先移入收纳袋，只移除成功落库的卡片。
+pub fn move_items_to_trash(ids: &[u64]) -> Vec<u64> {
+    let mut list = store().lock().unwrap();
+    let moved = match db::with(|db| db.trash_items(ids)) {
+        Some(Ok(moved)) => moved,
+        _ => {
+            crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "nt_write_error", "");
+            return Vec::new();
+        }
+    };
+    list.retain(|item| !moved.contains(&item.id));
+    if !moved.is_empty() {
+        clip_store::history::clear_text_cache();
+    }
+    moved
 }
 
 /// 从列表中移除一条记录并落库（悬停 ✕）。
-pub fn remove_item(id: u64) {
-    db::with(|db| db.delete_ids(&[id]));
-    let mut list = store().lock().unwrap();
-    let before = list.len();
-    list.retain(|item| item.id != id);
-    if list.len() != before {
+pub fn remove_item(id: u64) -> bool {
+    let moved = !move_items_to_trash(&[id]).is_empty();
+    if moved {
         crate::hooks::notify::count(crate::hooks::notify::Class::Result, "nt_deleted", 1);
     }
+    moved
 }
 
 /// 切换某条记录的收藏状态并落库（悬停 ☆），返回切换后的状态。

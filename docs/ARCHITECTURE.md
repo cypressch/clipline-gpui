@@ -8,7 +8,7 @@
 
 | 包 | 主要路径 | 职责 |
 |---|---|---|
-| `clipline-gpui` | `app/src/main.rs`、`app/src/tray_menu.rs`、`app/src/motion.rs`、`app/src/shell/mod.rs`、`app/src/shell/update.rs`、`app/src/shell/settings_hooks.rs`、`app/src/storage/` | `main.rs` 按启动顺序组装 DPI、单实例、设置、回调、托盘、热键与主窗生命周期：启动不创建绳窗，呼出时创建，收起动画结束后销毁并整理工作集。`shell` 保留更新状态和设置回调。`storage` 保留存储回调、DPAPI 与跨同步通道的维护协调。`motion.rs` 保留动效入口的接线。 |
+| `clipline-gpui` | `app/src/main.rs`、`app/src/tray_menu.rs`、`app/src/update_window.rs`、`app/src/motion.rs`、`app/src/shell/mod.rs`、`app/src/shell/update.rs`、`app/src/shell/settings_hooks.rs`、`app/src/storage/` | `main.rs` 按启动顺序组装 DPI、单实例、设置、回调、托盘、热键与主窗生命周期：启动不创建绳窗，呼出时创建，收起动画结束后销毁并整理工作集。`shell` 保留更新状态和设置回调，更新纸窗订阅同一下载状态。`storage` 保留存储回调、DPAPI 与跨同步通道的维护协调。`motion.rs` 保留动效入口的接线。 |
 | `clip-core` | `crates/clip-core/src/model.rs`、`crates/clip-core/src/time.rs`、`crates/clip-core/src/cadence.rs`、`crates/clip-core/src/scale.rs`、`crates/clip-core/src/version.rs` | 基础模型、指纹、日期、帧率、缩放数值和版本常量。 |
 | `clip-store` | `crates/clip-store/src/db/`、`crates/clip-store/src/history.rs`、`crates/clip-store/src/paths.rs`、`crates/clip-store/src/settings.rs`、`crates/clip-store/src/compress.rs`、`crates/clip-store/src/repack.rs`、`crates/clip-store/src/maintenance.rs` | SQLite 连接、建表与升级、通用表读写、历史快照、全文缓存、数据目录与设置、压缩与维护。 |
 | `sync` | `crates/sync/src/db/sync.rs`、`crates/sync/src/db/sync/incoming/`、`crates/sync/src/sync_dav/`、`crates/sync/src/sync_worker.rs`、`crates/sync/src/sync_lan.rs`、`crates/sync/src/sync_lan_service/`、`crates/sync/src/sync_crypto.rs`、`crates/sync/src/sync_activity.rs` | 同步表读写、入站裁决、加密、WebDAV、LAN、后台轮次与状态快照。 |
@@ -89,8 +89,9 @@ Rust 单文件上限为 1000 行。800 至 1000 行的文件在提交说明或�
 ## 6. 拆分取舍
 
 - `menu`、`category`、`overlays`、`catpick` 与 `multi` 共用 `LineView` 状态。菜单、分类和浮层在 `ui-rope` 内按职责拆开，不另建库。只有独立成窗的预览、纸票和迁移窗归 `ui-overlay`。
-- `crates/ui-rope/src/render.rs` 保留 `Render` 入口和共用渲染数据，舞台、卡片层与底栏分别拆入 `crates/ui-rope/src/render/stage.rs`、`crates/ui-rope/src/render/cards.rs`、`crates/ui-rope/src/render/dock.rs`。文件拆分不重排原绘制顺序。卡片层保留 `LineView` 的绘制上下文，`cards.rs` 为当前最长 Rust 文件，共 996 行。
+- `crates/ui-rope/src/render.rs` 保留 `Render` 入口和共用渲染数据，舞台、卡片层与底栏分别拆入 `crates/ui-rope/src/render/stage.rs`、`crates/ui-rope/src/render/cards.rs`、`crates/ui-rope/src/render/dock.rs`。文件拆分不重排原绘制顺序。卡片层保留 `LineView` 的绘制上下文，`cards.rs` 为当前最长 Rust 文件，共 983 行。
 - WebDAV 的 `Method` 随请求实现放在 `crates/sync/src/sync_dav/client.rs`，原 `sync_dav` 模块重导出该类型。附件收发共用 `crates/sync/src/sync_dav/objects.rs`。
+- `render/rope_pocket.rs` 按需读取本机删卡和失效引用。主卡 `deleted_at` 和版本标记同事务入库，附件引用保留到确认彻底删除。云端纸签只读本机最新十条 WebDAV 日志，悬停期间刷新。
 - 底层库不引 `ui-kit`。展示侧按可用类型取词，无类型的错误保留原详情，不通过匹配错误字符串推断错误类型。系统语言由 `clip-win` 读取，启动时由 `app` 注入 `ui-kit`。
 
 ## 7. 影响范围说明

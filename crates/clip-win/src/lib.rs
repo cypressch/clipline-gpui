@@ -6,8 +6,8 @@ pub mod app_icon;
 pub mod autostart;
 mod clipboard;
 pub use clipboard::{
-    add_files, copy_files, copy_image, copy_text, record_copy, remove_item, remove_items,
-    replace_items, set_topped_many, start, start_backfill, submit_selection, summon_target,
+    add_files, copy_files, copy_image, copy_text, move_items_to_trash, record_copy, remove_item, remove_items,
+    set_topped_many, start, start_backfill, submit_selection, summon_target,
     toggle_pin, update_text, set_clipboard_listening,
 };
 pub mod clock;

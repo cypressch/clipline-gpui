@@ -9,7 +9,7 @@ mod source;
 mod write;
 
 pub use cache::{
-    add_files, record_copy, remove_item, remove_items, replace_items, set_topped_many, toggle_pin,
+    add_files, move_items_to_trash, record_copy, remove_item, remove_items, set_topped_many, toggle_pin,
     update_text,
 };
 pub use listener::{set_clipboard_listening, start, start_backfill};

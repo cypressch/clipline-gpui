@@ -681,9 +681,11 @@ impl Payload {
                 )?
             }
             Self::Delete("item", _) => {
-                update_image_refs(tx, uid, None, now)?;
-                records::remove_picture_link(tx, uid)?;
-                records::remove_file_links(tx, uid)?;
+                if !records::is_local_trash(tx, uid)? {
+                    update_image_refs(tx, uid, None, now)?;
+                    records::remove_picture_link(tx, uid)?;
+                    records::remove_file_links(tx, uid)?;
+                }
                 records::tombstone_item(tx, uid, now)?
             }
             Self::Delete("category", _) => {

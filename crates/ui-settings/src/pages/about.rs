@@ -183,8 +183,6 @@ fn help_button(
         .bg(p.card)
         .border_1()
         .border_color(border(p))
-        .hover(move |s| s.bg(p.panel).border_color(p.rope))
-        .active(|s| s.opacity(0.75))
 }
 
 fn primary_button(
@@ -199,7 +197,6 @@ fn primary_button(
         .text_size(px(13.))
         .rounded(rs(8.))
         .shadow_sm()
-        .active(|s| s.opacity(0.75))
 }
 
 fn secondary_button(
@@ -213,7 +210,6 @@ fn secondary_button(
         .px(px(20.))
         .text_size(px(13.))
         .rounded(rs(8.))
-        .active(|s| s.opacity(0.75))
 }
 
 pub(in crate::settings) fn render(
@@ -256,9 +252,7 @@ pub(in crate::settings) fn render(
         .bg(p.card.blend(theme::with_alpha(p.accent, if busy { 42 } else { 92 })))
         .text_size(px(13.))
         .child(check_label)
-        .when(!busy, |d| d.hover(move |s| {
-            s.bg(p.card.blend(theme::with_alpha(p.accent, 116)))
-        }).on_click(|_, _, cx| (get().update.check)(cx, true)));
+        .when(!busy, |d| d.on_click(|_, _, cx| (get().update.check)(cx, true)));
     let path = clip_store::paths::data_dir();
     let version_card = row()
         .gap(px(18.))
@@ -314,8 +308,8 @@ pub(in crate::settings) fn render(
         "update-frequency",
         [
             (Frequency::Daily, ui_kit::i18n::t(lang, "settings.about.daily")),
-            (Frequency::Three, ui_kit::i18n::t(lang, "settings.about.every_3_days")),
-            (Frequency::Weekly, ui_kit::i18n::t(lang, "settings.about.weekly")),
+            (Frequency::Hourly, ui_kit::i18n::t(lang, "settings.about.hourly")),
+            (Frequency::ThreeHours, ui_kit::i18n::t(lang, "settings.about.every_three_hours")),
             (Frequency::Never, ui_kit::i18n::t(lang, "settings.about.never")),
         ]
         .map(|(value, label)| (value, label.to_owned())),
@@ -365,8 +359,8 @@ pub(in crate::settings) fn render(
     };
     let frequency_hint = match s.update_check {
         Frequency::Daily => ui_kit::i18n::t(lang, "settings.about.checks_daily_and_only_flags_new"),
-        Frequency::Three => ui_kit::i18n::t(lang, "settings.about.checks_every_three_days_and_only"),
-        Frequency::Weekly => ui_kit::i18n::t(lang, "settings.about.checks_weekly_and_only_flags_new"),
+        Frequency::Hourly => ui_kit::i18n::t(lang, "settings.about.checks_hourly"),
+        Frequency::ThreeHours => ui_kit::i18n::t(lang, "settings.about.checks_every_three_hours"),
         Frequency::Never => ui_kit::i18n::t(lang, "settings.about.you_can_still_check_manually"),
     };
     let mut updates = section()

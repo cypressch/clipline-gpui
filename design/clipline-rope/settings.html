@@ -1453,8 +1453,9 @@
 
         <div class="look-section">
           <div class="look-title">圆角</div>
-          <div class="look-note">同样按百分比整体缩放，卡片、胶囊、按钮一起变。</div>
+          <div class="look-note">纸面圆角同时调节大小与平滑过渡，其他控件的圆角随比例缩放。</div>
           <div class="rope-slider">
+            <span id="radiusSample" aria-hidden="true" style="display:block;width:56px;height:32px;border:1px solid var(--primary);background:var(--surface);border-radius:10px;corner-shape:squircle"></span>
             <input type="range" min="50" max="200" step="1" value="100" id="radiusScale">
             <span class="slider-val" id="radiusScaleVal">100%</span>
           </div>
@@ -2018,9 +2019,9 @@
             <div class="about-sec-title">版本更新</div>
             <div class="about-freq">检查频率
               <span class="freq-chips" id="freqChips">
-                <button data-freq="daily">每天</button>
-                <button data-freq="three">每三天</button>
-                <button data-freq="weekly" class="active">每周</button>
+                <button data-freq="daily" class="active">每天</button>
+                <button data-freq="hourly">每小时</button>
+                <button data-freq="threehours">每三个小时</button>
                 <button data-freq="never">永不更新</button>
               </span>
             </div>
@@ -2029,7 +2030,7 @@
           <div class="upd-state" id="updState" data-state="latest">
             <span class="upd-dot"></span>
             <span class="upd-text" id="updText">已是最新 · v0.1.0</span>
-            <span class="upd-hint" id="updHint">每周自动检查一次，只在发现新版本时提醒</span>
+            <span class="upd-hint" id="updHint">启动后检查一次，之后每满 24 小时检查</span>
           </div>
           <div class="upd-progress" id="updProgress" hidden>
             <span class="upd-raintrack"><i style="width:42%"></i></span><span class="upd-pct">42% · 2.0 / 4.8 MB</span>
@@ -2561,7 +2562,10 @@
     fontScale.addEventListener('input', () => { fontScaleVal.textContent = fontScale.value + '%'; });
     const radiusScale = document.getElementById('radiusScale');
     const radiusScaleVal = document.getElementById('radiusScaleVal');
-    radiusScale.addEventListener('input', () => { radiusScaleVal.textContent = radiusScale.value + '%'; });
+    radiusScale.addEventListener('input', () => {
+      radiusScaleVal.textContent = radiusScale.value + '%';
+      document.getElementById('radiusSample').style.borderRadius = (Number(radiusScale.value) / 10) + 'px';
+    });
 
     const dockOpacity = document.getElementById('dockOpacity');
     const dockOpacityVal = document.getElementById('dockOpacityVal');
@@ -3149,9 +3153,9 @@
     const releaseCard = document.getElementById("releaseCard");
     const aboutLast = document.getElementById("aboutLast");
     const stateCopy = {
-      idle: ["还没检查过 · 点右侧「检查更新」", "检查频率：每周"],
+      idle: ["还没检查过 · 点右侧「检查更新」", "检查频率：每天"],
       checking: ["正在检查…", "正在访问 GitHub 公开的发布页"],
-      latest: ["已是最新 · " + aboutVer, "每周自动检查一次，只在发现新版本时提醒"],
+      latest: ["已是最新 · " + aboutVer, "启动后检查一次，之后每满 24 小时检查"],
       available: ["发现新版本 v0.2.0", "上次检查：刚刚"],
       downloading: ["正在下载 v0.2.0", "下载完先校验 SHA-256，再等你点「重启并更新」"],
       error: ["检查失败 · 网络不可用或 GitHub 暂时不可达", "下次自动重试，也可以稍后再点「检查更新」"],

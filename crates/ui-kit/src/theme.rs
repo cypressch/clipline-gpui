@@ -12,7 +12,11 @@ static RADIUS_SCALE: AtomicU8 = AtomicU8::new(100);
 
 /// 用设计稿的实际半径缩放；胶囊传半高而不是 999px，否则渲染时总会钳成满圆。
 pub fn rs(base: f32) -> Pixels {
-    px(base * f32::from(RADIUS_SCALE.load(Ordering::Relaxed)) / 100.)
+    px(base * f32::from(radius_percent()) / 100.)
+}
+
+pub(crate) fn radius_percent() -> u8 {
+    RADIUS_SCALE.load(Ordering::Relaxed)
 }
 
 /// 在设置广播前同步自绘控件和组件库（下拉菜单、输入框等）。

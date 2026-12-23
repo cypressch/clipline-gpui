@@ -447,7 +447,14 @@ impl SettingsView {
                 font_scale_desc,
                 font_scale_control,
             ))
-            .child(row_desc(radius_label, radius_desc, radius_control))
+            .child(row_desc(
+                radius_label,
+                radius_desc,
+                div().flex().items_center().gap(px(12.))
+                    .child(div().relative().w(px(56.)).h(px(32.)).flex_shrink_0()
+                        .child(ui_kit::corners::paper_face(rs(10.), palette.card, Some(palette.accent))))
+                    .child(radius_control),
+            ))
             // 风与动效：顺序与设计稿一致（偶发阵风在上、减少动效在下）。
             // 「减少动效」是总闸：它开着时阵风行整行降到 50% 并摘掉点击回调，
             // 否则用户点了没反应，就是死控件。

@@ -206,7 +206,7 @@ impl Db {
         Self::delete_rows_in(&self.conn, ids)
     }
 
-    fn delete_rows_in(conn: &rusqlite::Connection, ids: &[u64]) -> Result<()> {
+    pub(super) fn delete_rows_in(conn: &rusqlite::Connection, ids: &[u64]) -> Result<()> {
         use rusqlite::OptionalExtension;
         for id in ids {
             // 先拿到资源 uid 与卡片 uid，删完再减引用。
@@ -230,6 +230,7 @@ impl Db {
             conn.execute("DELETE FROM item_note WHERE item_uid = ?1", [&uid])?;
             conn.execute("DELETE FROM item_image WHERE item_uid = ?1", [&uid])?;
             conn.execute("DELETE FROM item_top WHERE item_uid = ?1", [&uid])?;
+            conn.execute("DELETE FROM meta WHERE key = 'local_trash:' || ?1", [&uid])?;
             conn.execute("DELETE FROM item WHERE id = ?1", [*id as i64])?;
         }
         Ok(())

@@ -191,12 +191,16 @@ pub fn card(
         .top(y)
         .w(cs(180.))
         .h(cs(204.))
-        .bg(if missing { palette.panel } else { palette.card })
         .rounded_tl(rs(10.))
         .rounded_tr(rs(10.))
         .rounded_bl(rs(10.))
         .rounded_br(rs(10.))
-        .shadow_md();
+        .shadow_md()
+        .child(ui_kit::corners::paper_face(
+            rs(10.),
+            if missing { palette.panel } else { palette.card },
+            None,
+        ));
     // 风动抬起时阴影跟着散开：卡片「离开绳面」这层信息只靠影子传达。
     // 右键菜单 / 拖拽目标 / 刚复制过的卡再加一圈 2px 阴影环（不用 border：阴影不参与布局，
     // 也不会在卡内挤掉 1px）。只在动画/菜单/复制提示期间走这条分支，静止仍是上面那个

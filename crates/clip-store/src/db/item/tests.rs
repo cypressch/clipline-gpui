@@ -364,7 +364,7 @@ fn file_cleanup_rechecks_scope_and_keeps_other_cards() {
     assert_eq!(remaining, 0);
 }
 
-/// 删卡片时资源引用计数要减回去（否则图片永远 GC 不掉）。
+/// 收纳和恢复保留图片引用，彻底删除才减引用，旧确认不能删掉再次移入的卡。
 #[test]
 fn delete_releases_asset_refs() {
     let (root, mut db) = temp_db("refs");
@@ -401,9 +401,47 @@ fn delete_releases_asset_refs() {
     let full = item.text.clone();
     db.insert_item(&mut item, &full).unwrap();
     assert_eq!(db.asset_ref_count(&asset.uid), 1);
-    db.delete_ids(&[5]);
+    assert_eq!(db.trash_items(&[5, 5]).unwrap(), vec![5]);
+    assert_eq!(db.asset_ref_count(&asset.uid), 1);
+    assert_eq!(db.count_items(), 0);
+    let first = db.trash_cards().unwrap().pop().unwrap();
+    assert!(db.finish_trash_items(&[(5, first.revision)], true).unwrap());
+    assert_eq!(db.load_items_in(&root)[0].image_uid, asset.uid);
+    assert_eq!(db.trash_items(&[5]).unwrap(), vec![5]);
+    let second = db.trash_cards().unwrap().pop().unwrap();
+    assert!(!db.finish_trash_items(&[(5, first.revision)], false).unwrap());
+    assert!(db.finish_trash_items(&[(5, second.revision)], false).unwrap());
+    assert!(db.trash_cards().unwrap().is_empty());
     assert_eq!(db.asset_ref_count(&asset.uid), 0);
     assert_eq!(db.count_items(), 0);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 批量操作只处理本机收纳项，任何过期版本都不能让清空部分成功。
+#[test]
+fn trash_batch_leaves_remote_tombstones_and_rejects_stale_confirmation() {
+    let (root, mut db) = temp_db("trash-batch");
+    for id in 1..=3 {
+        db.insert_item(&mut text_item(id, &format!("card-{id}"), id as i64), &format!("card-{id}")).unwrap();
+    }
+    let remote = db.load_items_in(&root).into_iter().find(|card| card.id == 3).unwrap();
+    crate::db::sync_records::tombstone_item(db.connection(), &remote.uid, now_ms()).unwrap();
+    db.trash_items(&[1, 2]).unwrap();
+    let keys = |db: &Db| db.trash_cards().unwrap().into_iter()
+        .map(|card| (card.id, card.revision)).collect::<Vec<_>>();
+    let original = keys(&db);
+    assert_eq!(original.len(), 2);
+    let mut stale = original.clone();
+    stale[1].1 -= 1;
+    assert!(!db.finish_trash_items(&stale, false).unwrap());
+    assert_eq!(keys(&db), original);
+    assert!(db.finish_trash_items(&original, true).unwrap());
+    assert_eq!(db.count_items(), 2);
+    db.trash_items(&[1, 2]).unwrap();
+    assert!(db.finish_trash_items(&keys(&db), false).unwrap());
+    assert_eq!(db.count_items(), 0);
+    assert_eq!(db.connection().query_row("SELECT COUNT(*) FROM item", [], |row| row.get::<_, i64>(0)).unwrap(), 1);
+    drop(db);
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -372,7 +372,9 @@ impl LineView {
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.skip_card_click = true;
-                                clip_win::remove_item(remove_id);
+                                if !clip_win::remove_item(remove_id) {
+                                    return;
+                                }
                                 this.items.retain(|item| item.id != remove_id);
                                 if this.hovered == Some(remove_id) {
                                     this.hovered = None;

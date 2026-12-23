@@ -9,6 +9,13 @@ use ::sync::sync_lan_service::Presence;
 use clip_win::timefmt;
 use std::{sync::Arc, time::{Duration, Instant}};
 
+#[derive(Default)]
+pub(super) struct CloudLog {
+    entered: Option<Instant>,
+    slide: Option<slide::Slide>,
+    rows: Vec<(i64, String, String)>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BadgeTone {
     Idle,
@@ -308,11 +315,13 @@ impl LineView {
                 self.batch_category = Some(ids);
             }
             Action::Delete => {
-                clip_win::remove_items(&ids);
-                crate::hooks::notify::count(crate::hooks::notify::Class::Result, "app.notify.deleted", ids.len());
-                self.items.retain(|item| !self.selected.contains(&item.id));
-                self.selected.clear();
-                self.selection_anchor = None;
+                let moved = clip_win::move_items_to_trash(&ids);
+                if !moved.is_empty() {
+                    crate::hooks::notify::count(crate::hooks::notify::Class::Result, "app.notify.deleted", moved.len());
+                    self.items.retain(|item| !moved.contains(&item.id));
+                    self.selected.retain(|id| !moved.contains(id));
+                    self.selection_anchor = None;
+                }
             }
             Action::Clear => {
                 self.selected.clear();
@@ -340,7 +349,7 @@ impl LineView {
     }
 
     pub(super) fn multi_toolbar(
-        &self,
+        &mut self,
         window: &Window,
         width: Pixels,
         push: Pixels,
@@ -493,7 +502,7 @@ impl LineView {
     }
 
     fn sync_badges(
-        &self,
+        &mut self,
         window: &Window,
         width: Pixels,
         lang: Lang,
@@ -501,6 +510,17 @@ impl LineView {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let wide = width >= px(1460.);
+        let enabled = app_state::read(cx).settings.sync.webdav_available;
+        if !enabled || !window.is_window_hovered() || !clip_win::win_frame::rope_intent_shown() {
+            self.cloud_log.entered = None;
+        }
+        let now = Instant::now();
+        let target = f32::from(self.cloud_log.entered.is_some());
+        let (log_progress, log_moving) = self.cloud_log.slide.get_or_insert_with(|| slide::Slide::new(0., now))
+            .update(target, now, !enabled || app_state::read(cx).settings.reduced_motion);
+        if log_moving {
+            self.frames.request(window, cx, crate::hooks::window_hz);
+        }
         let breathe = !app_state::read(cx).settings.reduced_motion && window.is_visible();
         let badge = |tab, glyph, tone| {
             let color = match tone {
@@ -597,11 +617,9 @@ impl LineView {
                     .into_any_element(),
             );
         }
-        if let Some((tone, chunks, failure)) = self.sync_badges.dav {
-            let (mut button, dot) = badge(SyncTab::Dav, "☁", tone);
-            if wide {
-                button = button.child(ui_kit::i18n::t(lang, "rope.dock.cloud"));
-            }
+        if let Some((tone, chunks, failure)) = self.sync_badges.dav.or_else(|| enabled.then_some((BadgeTone::Idle, None, None))) {
+            let (button, dot) = badge(SyncTab::Dav, "☁", tone);
+            let mut button = button.child(ui_kit::i18n::t(lang, "rope.dock.cloud"));
             let hint = if let Some((done, total)) = chunks {
                 ui_kit::i18n::t(lang, "rope.dock.chunk_done_total").replace("{done}", &done.to_string()).replace("{total}", &total.to_string())
             } else if let Some(failure) = failure {
@@ -614,13 +632,38 @@ impl LineView {
                 }
                 .into()
             };
-            badges.push(
-                button
-                    .min_w(px(40.))
-                    .child(dot)
-                    .tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into())
-                    .into_any_element(),
-            );
+            button = button.min_w(px(40.)).child(dot);
+            if enabled {
+                button = button.on_hover(cx.listener(|view, hovered: &bool, _, cx| {
+                    if *hovered && view.cloud_log.entered.is_none() {
+                        view.open_cloud_log(cx);
+                    } else if !hovered && view.cloud_log.entered.take().is_some() {
+                        cx.notify();
+                    }
+                }));
+                let mut anchor = div().relative().child(button);
+                if log_progress > 0. {
+                    let panel = div().absolute().top(px(27.)).left_0().w(px(402.).min(width * 0.60))
+                        .rounded(rs(10.)).border_1().border_color(p.rope).bg(p.card).shadow_md()
+                        .overflow_hidden().opacity(log_progress).text_size(fs(11.)).text_color(p.ink)
+                        .max_h(px((58. + 23. * self.cloud_log.rows.len() as f32) * log_progress))
+                        .child(div().px(px(10.)).py(px(5.)).border_b_1().border_color(p.rope)
+                            .child(t(lang, "rope.cloud.recent")).child(div().text_color(p.ink_soft).child(hint)))
+                        .children(self.cloud_log.rows.is_empty().then(|| {
+                            div().px(px(10.)).py(px(5.)).text_color(p.ink_soft).child(t(lang, "rope.cloud.empty"))
+                        }))
+                        .children(self.cloud_log.rows.iter().map(|(at, level, label)| {
+                            div().h(px(23.)).px(px(10.)).flex().items_center().gap(px(7.))
+                                .child(div().flex_none().text_color(p.ink_soft).child(timefmt::month_day_time(*at)))
+                                .child(div().flex_1().min_w_0().truncate()
+                                    .text_color(if level == "error" { p.accent } else { p.ink }).child(label.clone()))
+                        }));
+                    anchor = anchor.child(panel);
+                }
+                badges.push(anchor.into_any_element());
+            } else {
+                badges.push(button.tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into()).into_any_element());
+            }
         }
         if self.memory_badge.shown {
             let value = clip_store::maintenance::human_bytes(self.memory_badge.bytes);
@@ -681,6 +724,28 @@ impl LineView {
             );
         }
         badges
+    }
+
+    fn open_cloud_log(&mut self, cx: &mut Context<Self>) {
+        let ticket = Instant::now();
+        self.cloud_log.entered = Some(ticket);
+        self.cloud_log.rows.clear();
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            loop {
+                let latest = cx.background_executor().spawn(async { ::sync::db::sync::recent_dav_log() }).await;
+                let current = view.update(cx, |view, cx| {
+                    if view.cloud_log.entered != Some(ticket) { return false; }
+                    if view.cloud_log.rows != latest {
+                        view.cloud_log.rows = latest;
+                        cx.notify();
+                    }
+                    true
+                }).unwrap_or(false);
+                if !current { break; }
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+            }
+        }).detach();
     }
 }
 

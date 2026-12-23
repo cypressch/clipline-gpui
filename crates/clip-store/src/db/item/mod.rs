@@ -14,6 +14,8 @@ mod query;
 mod retention;
 mod search;
 mod top;
+pub(super) mod trash;
+pub use trash::TrashCard;
 
 #[cfg(test)]
 mod tests;
