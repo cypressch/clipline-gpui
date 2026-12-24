@@ -272,6 +272,21 @@ pub(super) fn temp_card(frame: &Frame, temp: &TempCard, x: Pixels, y: Pixels, cx
         )
 }
 
+pub(super) fn vertical_temp_card(frame: &Frame, temp: &TempCard, cx: &mut Context<LineView>) -> impl IntoElement {
+    let p = frame.palette;
+    let color = temp.transfer.color();
+    div().id(("vertical-transfer", temp_id(temp.device_row, &temp.offer_id)))
+        .size_full().rounded(rs(10.)).bg(p.card).shadow_sm().px_3().py_2()
+        .flex().flex_col().gap_1().text_color(p.ink)
+        .on_mouse_down(MouseButton::Left, cx.listener(|view, _, _, _| view.swallow_blank = true))
+        .child(div().text_size(px(12.)).truncate().child(temp.title.clone()))
+        .child(div().flex().gap_2().text_size(px(10.)).text_color(color)
+            .child(status_label(frame.lang, &temp.transfer)).child(byte_line(&temp.transfer)))
+        .child(div().h(px(3.)).w_full().rounded(rs(1.5)).bg(p.panel)
+            .child(div().h_full().w(relative(temp.transfer.ratio())).bg(color)))
+        .child(control_row(temp, color, frame.lang, cx))
+}
+
 /// 暂停 / 重试 / 取消，全部走同一个控制入口。
 fn control_row(
     temp: &TempCard,

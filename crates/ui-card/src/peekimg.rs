@@ -78,6 +78,28 @@ pub fn decode(path: &Path, max_w: u32, max_h: u32) -> Option<Arc<RenderImage>> {
     scale_to_texture(image, max_w, max_h)
 }
 
+/// 先居中裁到纸面比例，再缩放。Cover 若在 GPUI 内裁切，会裁掉纹理自身的圆角。
+pub fn decode_cover(path: &Path, max_w: u32, max_h: u32) -> Option<Arc<RenderImage>> {
+    let image = image::open(path).ok()?;
+    let (w, h) = (image.width(), image.height());
+    let (x, y, crop_w, crop_h) = cover_crop(w, h, max_w, max_h);
+    scale_to_texture(image.crop_imm(x, y, crop_w, crop_h), max_w, max_h)
+}
+
+fn cover_crop(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32, u32, u32) {
+    let crop_w = ((u64::from(h) * u64::from(max_w)) / u64::from(max_h)).max(1);
+    let crop_h = ((u64::from(w) * u64::from(max_h)) / u64::from(max_w)).max(1);
+    let crop_w = u64::from(w).min(crop_w) as u32;
+    let crop_h = u64::from(h).min(crop_h) as u32;
+    ((w - crop_w) / 2, (h - crop_h) / 2, crop_w, crop_h)
+}
+
+pub fn embedded_png(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
+    let (w, h) = (image.width(), image.height());
+    scale_to_texture(image, w, h)
+}
+
 /// 把已经解开的图缩到目标尺寸并转成 gpui 要的 BGRA 纹理。
 fn scale_to_texture(image: image::DynamicImage, max_w: u32, max_h: u32) -> Option<Arc<RenderImage>> {
     let (src_w, src_h) = (image.width(), image.height());
@@ -200,6 +222,18 @@ impl ImageCache {
         self.failed.insert(key);
     }
 
+    /// 释放离开视口的纹理，待本帧交还 atlas。
+    pub fn retain_visible(&mut self, visible: &HashSet<Key>) {
+        self.ready.retain(|key, image| {
+            if visible.contains(key) { return true; }
+            self.bytes = self.bytes.saturating_sub(texture_bytes(image));
+            self.dropped.push(image.clone());
+            false
+        });
+        self.order.retain(|key| visible.contains(key));
+        self.republish();
+    }
+
     /// 全部清掉（关闭预览/大图时调用），被清的图进待回收队列。
     pub fn clear(&mut self) {
         for (_, image) in self.ready.drain() {
@@ -230,6 +264,16 @@ impl ImageCache {
         &mut self,
         key: Key,
         cache_of: fn(&mut V) -> &mut ImageCache,
+        cx: &mut Context<V>,
+    ) -> Option<Arc<RenderImage>> {
+        self.render_get_with(key, cache_of, decode, cx)
+    }
+
+    pub fn render_get_with<V: 'static>(
+        &mut self,
+        key: Key,
+        cache_of: fn(&mut V) -> &mut ImageCache,
+        decode: fn(&Path, u32, u32) -> Option<Arc<RenderImage>>,
         cx: &mut Context<V>,
     ) -> Option<Arc<RenderImage>> {
         if let Some(data) = self.get(&key) {
@@ -274,6 +318,12 @@ impl ImageCache {
 #[cfg(test)]
 mod tests {
     use super::{fit, is_large, ImageCache};
+
+    #[test]
+    fn cover_crops_before_drawing_card_corners() {
+        assert_eq!(super::cover_crop(400, 800, 640, 240), (0, 325, 400, 150));
+        assert_eq!(super::cover_crop(1200, 300, 640, 240), (200, 0, 800, 300));
+    }
 
     fn texture(width: u32, height: u32) -> std::sync::Arc<gpui_kit::RenderImage> {
         let buffer = image::RgbaImage::from_pixel(width, height, image::Rgba([0, 0, 0, 255]));

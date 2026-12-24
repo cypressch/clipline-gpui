@@ -38,13 +38,26 @@ impl SettingsView {
             "line-display",
             vec![
                 ("cursor".into(), i18n::t(lang, "settings.invoke.display_cursor").to_string()),
-                ("top".into(), i18n::t(lang, "settings.invoke.display_top").to_string()),
+                ("top".into(), i18n::t(lang, if settings.line_layout == clip_core::vertical::Layout::Vertical { "settings.general.main_display" } else { "settings.invoke.display_top" }).to_string()),
             ],
             settings.line_display.clone(),
             |value, _window, cx| {
                 let updated = app_state::update(cx, |settings| settings.line_display = value);
                 if let Err(err) = clip_store::settings::save_settings(&updated) {
                     eprintln!("保存晾衣绳位置失败：{err}");
+                }
+            },
+        );
+        use clip_core::vertical::Layout;
+        let layout = segmented(
+            "line-layout",
+            [(Layout::Horizontal, "settings.general.layout_horizontal"), (Layout::Vertical, "settings.general.layout_vertical")]
+                .map(|(value, key)| (value, i18n::t(lang, key).to_owned())),
+            settings.line_layout,
+            |value, _, cx| {
+                let updated = app_state::update(cx, |settings| settings.line_layout = value);
+                if let Err(error) = clip_store::settings::save_settings(&updated) {
+                    eprintln!("保存晾衣绳方向失败：{error}");
                 }
             },
         );
@@ -163,7 +176,9 @@ impl SettingsView {
                     .text_size(px((13. * percent as f32 * settings.font_scale as f32 / 10000.).clamp(10.5, 20.)))
                     .child(ui_kit::i18n::t(lang, "settings.general.card_size_preview"))));
         let lang_desc = ui_kit::i18n::t(lang, "settings.general.follows_the_system_language_or_pick");
-        let display_desc = ui_kit::i18n::t(lang, "settings.general.follow_the_cursor_or_pin_to");
+        let display_desc = i18n::t(lang, if settings.line_layout == Layout::Vertical {
+            "settings.general.vertical_display_desc"
+        } else { "settings.general.follow_the_cursor_or_pin_to" });
         let autostart_desc = ui_kit::i18n::t(lang, "settings.general.start_in_the_background_after_sign");
         content
             .child(row_desc(i18n::t(lang, "settings.general.lang"), lang_desc, language))
@@ -172,6 +187,7 @@ impl SettingsView {
                 display_desc,
                 display,
             ))
+            .child(row_desc(i18n::t(lang, "settings.general.line_layout"), i18n::t(lang, "settings.general.line_layout_desc"), layout))
             .child(row_desc(i18n::t(lang, "preview.position"), i18n::t(lang, "preview.position_desc"), preview_position))
             .child(row_desc(fps_title, fps_desc, fps))
             .child(row_desc(

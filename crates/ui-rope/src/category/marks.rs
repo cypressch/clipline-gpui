@@ -60,43 +60,12 @@ pub(crate) fn card_mark(
             .child(div().absolute().top_0().left_0().right_0().h(rs(10.) * 2.46 + px(3.))
                 .child(ui_kit::corners::paper_face(rs(10.), color, None)))
             .into_any_element(),
-        CardStyle::Label => {
-            use crate::scale::cs;
-            let name: String = category.name.chars().take(6).collect();
-            // 夹子居中且不随卡片缩放，标签右边始终留在夹子左侧。
-            div()
-                .absolute()
-                .left(cs(8.))
-                .top(px(label_top(webdav_available)))
-                .max_w(cs(82.) - px(12.))
-                .h(px(LABEL_H))
-                .px(px(6.))
-                .flex()
-                .items_center()
-                .gap_1()
-                .bg(label_fill(palette, color))
-                .rounded_tl(rs(4.))
-                .rounded_tr(rs(4.))
-                .rounded_bl(rs(4.))
-                .rounded_br(rs(4.))
-                .text_size(fs(9.))
-                .text_color(label_ink(color))
-                .child(
-                    div()
-                        .w(px(5.))
-                        .h(px(5.))
-                        .flex_shrink_0()
-                        // 色点反色：实底上用另一头的色，才看得出是个点。
-                        .bg(if luminance(color) >= 0.55 {
-                            label_ink(color)
-                        } else {
-                            rgb(0xFFFFFF)
-                        })
-                        .rounded(rs(2.5)),
-                )
-                .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(name))
-                .into_any_element()
-        }
+        CardStyle::Label => label_content(category, palette)
+            .absolute()
+            .left(crate::scale::cs(8.))
+            .top(px(label_top(webdav_available)))
+            .max_w(crate::scale::cs(82.) - px(12.))
+            .into_any_element(),
         // 整纸淡染 7% + 同色描边：最深的一套。
         CardStyle::Tint => div()
             .absolute()
@@ -109,6 +78,38 @@ pub(crate) fn card_mark(
             ))
             .into_any_element(),
     }
+}
+
+pub(crate) fn label_content(category: &Category, palette: Palette) -> Div {
+let color = rgb(color_of(category.color));
+    let name: String = category.name.chars().take(6).collect();
+    div()
+        .h(px(LABEL_H))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .gap_1()
+        .bg(label_fill(palette, color))
+        .rounded_tl(rs(4.))
+        .rounded_tr(rs(4.))
+        .rounded_bl(rs(4.))
+        .rounded_br(rs(4.))
+        .text_size(fs(9.))
+        .text_color(label_ink(color))
+        .child(
+            div()
+                .w(px(5.))
+                .h(px(5.))
+                .flex_shrink_0()
+                // 色点反色：实底上用另一头的色，才看得出是个点。
+                .bg(if luminance(color) >= 0.55 {
+                    label_ink(color)
+                } else {
+                    rgb(0xFFFFFF)
+                })
+                .rounded(rs(2.5)),
+        )
+        .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(name))
 }
 
 /// 分类管理面板里那一行：拖拽把手 + 色点 + 名字 + 计数 + 删除。

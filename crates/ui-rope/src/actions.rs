@@ -394,12 +394,13 @@ impl LineView {
         {
             return;
         }
-        if self.search_focused && window.is_window_active() {
+        if self.vertical.search_open || (self.search_focused && window.is_window_active()) {
             self.cancel_search(window, cx);
         } else {
             window.activate_window();
             self.search.read(cx).focus_handle(cx).focus(window, cx);
             self.search_focused = true;
+            self.vertical.search_open = app_state::read(cx).settings.line_layout == clip_core::vertical::Layout::Vertical;
             clip_win::esc_hook::set_search_focused(true);
         }
         cx.notify();
@@ -408,6 +409,7 @@ impl LineView {
     /// 同时清掉输入、异步搜索结果与焦点。
     pub(super) fn cancel_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_search_pending = false;
+        self.vertical.search_open = false;
         self.query.clear();
         self.reset_search_results();
         self.search.update(cx, |state, cx| state.set_value("", window, cx));

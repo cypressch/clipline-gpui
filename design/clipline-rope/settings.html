@@ -1305,6 +1305,19 @@
 
         <div class="row">
           <div class="row-main">
+            <div class="row-title">展开方向</div>
+            <div class="row-desc">在所选屏幕顶部或右侧呼出晾衣绳。</div>
+          </div>
+          <div class="row-control">
+            <div class="segmented" aria-label="展开方向">
+              <button class="seg active" type="button" onclick="this.classList.add('active');this.nextElementSibling.classList.remove('active')">横向（顶部）</button>
+              <button class="seg" type="button" onclick="this.classList.add('active');this.previousElementSibling.classList.remove('active')">纵向（右侧）</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="row-main">
             <div class="row-title">动画帧率限制</div>
             <div class="row-desc">限制呼出、收回和其他动画的帧率；也可跟随当前屏幕。输入事件与窗口首帧不受影响。</div>
           </div>

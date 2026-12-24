@@ -61,8 +61,12 @@ use ui_kit::theme::{Palette, ThemeId};
 
 /// 绳子与卡片的主视图。
 pub struct LineView {
+    vertical: render::VerticalState,
     frames: ui_kit::motion::FrameClock,
+    _heartbeat: Task<()>,
+    _update_badge_sub: Subscription,
     sync_badges: multi::SyncBadges,
+    dav_busy: bool,
     /// 左上角专用工作集内存纸签。
     memory_badge: multi::MemoryBadge,
     /// 当前主题调色板。
@@ -297,7 +301,7 @@ impl LineView {
     /// 按主题创建视图。
     pub fn new(theme: ThemeId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // 订阅全局设置：主题变化时刷新调色板。
-        cx.observe_global::<crate::UpdateBadge>(|_, cx| cx.notify()).detach();
+        let update_badge_sub = cx.observe_global::<crate::UpdateBadge>(|_, cx| cx.notify());
         let sub = cx.observe_global::<app_state::AppState>(|this, cx| {
             let state = app_state::read(cx);
             this.palette = ui_kit::theme::palette_with_accent(state.theme, &state.settings.accent);
@@ -395,7 +399,7 @@ impl LineView {
         });
         // 输入唤醒主循环，数据变更继续由保险丝检查。
         let wake = clip_win::input_wake::subscribe(window);
-        cx.spawn(async move |this, cx| {
+        let heartbeat_task = cx.spawn(async move |this, cx| {
             let mut heartbeat = heartbeat_wait::Heartbeat::new(Instant::now());
             let mut menu_open = false;
             let mut zoom_delta = 0;
@@ -440,7 +444,9 @@ impl LineView {
                             // 备注输入条开着：Esc 只收输入条，不能把整根绳子收起来
                             // （用户 2026-11-26：按 Esc 把晾衣绳关了）。
                             view.close_note(cx);
-                        } else if view.search_focused || !view.query.is_empty() || !view.search.read(cx).value().is_empty() {
+                        } else if view.vertical.close_popup() {
+                            // 先收起纵向筛选纸片。
+                        } else if view.vertical.search_open || view.search_focused || !view.query.is_empty() || !view.search.read(cx).value().is_empty() {
                             view.clear_search_pending = true;
                         } else if !view.selected.is_empty() {
                             view.selected.clear();
@@ -458,6 +464,13 @@ impl LineView {
                 let wheel = clip_win::global_click::take_card_wheel();
                 #[cfg(debug_assertions)]
                 if let Some(probe) = &mut probe { probe.input(wheel != 0); }
+                if let Some((fraction, held)) = clip_win::global_click::take_bead_drag() {
+                    let _ = this.update(cx, |view, cx| view.drag_vertical_bead(fraction, held, cx));
+                }
+                let rope_wheel = clip_win::global_click::take_rope_wheel();
+                if rope_wheel != 0 {
+                    let _ = this.update(cx, |view, cx| view.vertical_wheel(rope_wheel, cx));
+                }
                 zoom_delta += wheel;
                 let steps = zoom_delta / 120;
                 zoom_delta %= 120;
@@ -551,11 +564,13 @@ impl LineView {
                     break;
                 }
             }
-        })
-        .detach();
+        });
         Self {
             frames: Default::default(),
+            _heartbeat: heartbeat_task,
+            _update_badge_sub: update_badge_sub,
             sync_badges: multi::SyncBadges::current(cx),
+            dav_busy: false,
             memory_badge: multi::MemoryBadge::current(cx),
             palette: ui_kit::theme::palette_with_accent(
                 theme,
@@ -643,6 +658,7 @@ impl LineView {
             cat_picker: false,
             cat_status: None,
             cat_toast: None,
+            vertical: render::VerticalState::new(app_state::read(cx).settings.line_layout),
             card_bounds: HashMap::new(),
             drag_anim: None,
             note_target: None,

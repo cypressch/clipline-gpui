@@ -9,9 +9,10 @@
 //!   全卡固定色只有两处：塑料夹那根「弹簧钢」横条、预览 B 的铜件；
 //! - GPUI 没有渐变：稿里的 linear-gradient 一律用 2–3 层叠放的实色圆角 div 近似。
 
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use ui_kit::theme::rs;
 use ui_kit::theme::Palette;
+use ui_kit::theme::rs;
 
 /// 夹子外框（宽）：五款共用，所以卡片/绳子/风动都不用改。
 const PEG_W: f32 = 17.0;
@@ -145,7 +146,10 @@ pub fn clip_colors(palette: Palette) -> (Rgba, Rgba) {
 /// 粉 `#D05E85 / #B35575`、陶土 `#C86F53 / #AC634C`，以这里的 mix 结果为准。
 fn leather_colors(palette: Palette) -> (Rgba, Rgba) {
     if luminance(palette.peg_bottom) < 0.30 {
-        (lighten(palette.peg_top, 0.10), darken(palette.peg_top, 0.20))
+        (
+            lighten(palette.peg_top, 0.10),
+            darken(palette.peg_top, 0.20),
+        )
     } else {
         (
             mix(palette.peg_bottom, palette.ink, 0.10),
@@ -187,11 +191,17 @@ impl ClipPen {
 /// 四根竖线等间距排开（外左 / 内左 / 内右 / 外右），inset 与 step 全按外框宽度推，
 /// 所以同一段代码既能画菜单那枚 14×22，也能画卡片那枚 16×30。
 /// 拓扑必须保持「两个弯在底下 + 顶上一个勾」：少了顶勾或上下对称就变成「躺着的 S」。
-pub(super) fn paperclip_path(
+#[cfg(test)]
+fn paperclip_path(origin: Point<Pixels>, width: f32, height: f32, stroke: Pixels) -> Option<Path> {
+    paperclip_path_axis(origin, width, height, stroke, false)
+}
+
+fn paperclip_path_axis(
     origin: Point<Pixels>,
     width: f32,
     height: f32,
     stroke: Pixels,
+    side: bool,
 ) -> Option<Path> {
     // inset 按 14 宽时的 0.95 等比缩放（14 → 0.95、16 → 1.086）。
     let inset = width * 0.0679;
@@ -207,36 +217,41 @@ pub(super) fn paperclip_path(
     let hook_r = (legs[1] - legs[0]) / 2.;
     // 三次贝塞尔逼近半圆：控制点取 4/3·r。
     let k = 4. / 3.;
-    let x = |value: f32| origin.x + px(value);
-    let y = |value: f32| origin.y + px(value);
+    let at = |x, y| {
+        if side {
+            point(origin.x + px(height - y), origin.y + px(x))
+        } else {
+            point(origin.x + px(x), origin.y + px(y))
+        }
+    };
     let mut builder = PathBuilder::stroke(stroke);
     // 外右竖：从顶端切口往下。
-    builder.move_to(point(x(legs[3]), y(height * 0.2)));
-    builder.line_to(point(x(legs[3]), y(outer_bottom)));
+    builder.move_to(at(legs[3], height * 0.2));
+    builder.line_to(at(legs[3], outer_bottom));
     // 外圈下弯：底部大 U，从右绕到左。
     builder.cubic_bezier_to(
-        point(x(legs[0]), y(outer_bottom)),
-        point(x(legs[3]), y(outer_bottom + outer_r * k)),
-        point(x(legs[0]), y(outer_bottom + outer_r * k)),
+        at(legs[0], outer_bottom),
+        at(legs[3], outer_bottom + outer_r * k),
+        at(legs[0], outer_bottom + outer_r * k),
     );
     // 外左竖：一路向上到顶部小勾。
-    builder.line_to(point(x(legs[0]), y(top)));
+    builder.line_to(at(legs[0], top));
     // 顶部小勾：向右内跨，把外圈和内圈接起来。
     builder.cubic_bezier_to(
-        point(x(legs[1]), y(top)),
-        point(x(legs[0]), y(top - hook_r * k)),
-        point(x(legs[1]), y(top - hook_r * k)),
+        at(legs[1], top),
+        at(legs[0], top - hook_r * k),
+        at(legs[1], top - hook_r * k),
     );
     // 内左竖：向下到内圈底。
-    builder.line_to(point(x(legs[1]), y(inner_bottom)));
+    builder.line_to(at(legs[1], inner_bottom));
     // 内圈下弯：小 U，比外圈那个高一些，两根不重叠。
     builder.cubic_bezier_to(
-        point(x(legs[2]), y(inner_bottom)),
-        point(x(legs[1]), y(inner_bottom + inner_r * k)),
-        point(x(legs[2]), y(inner_bottom + inner_r * k)),
+        at(legs[2], inner_bottom),
+        at(legs[1], inner_bottom + inner_r * k),
+        at(legs[2], inner_bottom + inner_r * k),
     );
     // 内右竖短一截：切口停在纸边附近，就是回形针短的那一头。
-    builder.line_to(point(x(legs[2]), y(height * 0.46)));
+    builder.line_to(at(legs[2], height * 0.46));
     builder.build().ok()
 }
 
@@ -251,20 +266,32 @@ pub fn paperclip_canvas(
     pen: ClipPen,
     dy: f32,
 ) -> AnyElement {
+    paperclip_canvas_axis(palette, width, height, pen, dy, false)
+}
+
+fn paperclip_canvas_axis(
+    palette: Palette,
+    width: f32,
+    height: f32,
+    pen: ClipPen,
+    dy: f32,
+    side: bool,
+) -> AnyElement {
     let (wire, ink) = clip_colors(palette);
     canvas(
         move |bounds, _window, _cx| {
             let origin = point(bounds.origin.x, bounds.origin.y + px(dy));
             (
                 // 阴影比墨线细一圈、右下偏 1px，看起来才是压在纸上的影子。
-                paperclip_path(
+                paperclip_path_axis(
                     point(origin.x + px(1.), origin.y + px(1.)),
                     width,
                     height,
                     px(pen.shadow),
+                    side,
                 ),
-                paperclip_path(origin, width, height, px(pen.ink)),
-                paperclip_path(origin, width, height, px(pen.wire)),
+                paperclip_path_axis(origin, width, height, px(pen.ink), side),
+                paperclip_path_axis(origin, width, height, px(pen.wire), side),
             )
         },
         move |_bounds, paths, window, _cx| {
@@ -283,8 +310,8 @@ pub fn paperclip_canvas(
     .absolute()
     .left(px(0.))
     .top(px(0.))
-    .w(px(width))
-    .h(px(height))
+    .w(px(if side { height } else { width }))
+    .h(px(if side { width } else { height }))
     .into_any_element()
 }
 
@@ -343,128 +370,140 @@ fn peg_placed(palette: Palette, style: ClipStyle, left: f32, keep: f32) -> AnyEl
 /// 拆出来是因为预览卡的夹子要挂在遮罩层上：卡片有 22px 内边距，
 /// 挂在卡内会被挤到卡顶里面，看起来就是「少了个夹子」。
 pub fn peg_element(palette: Palette, style: ClipStyle) -> AnyElement {
+    peg_body(palette, style, PegAxis(false))
+}
+
+/// 竖绳使用同一组夹子零件，夹口朝纸边。
+pub fn side_peg(palette: Palette, style: ClipStyle) -> AnyElement {
+    peg_body(palette, style, PegAxis(true))
+}
+
+#[derive(Clone, Copy)]
+struct PegAxis(bool);
+
+impl PegAxis {
+    fn body(self) -> Div {
+        let (w, h) = if self.0 {
+            (PEG_H, PEG_W)
+        } else {
+            (PEG_W, PEG_H)
+        };
+        div().w(px(w)).h(px(h))
+    }
+
+    fn part(self, x: f32, y: f32, w: f32, h: f32) -> Div {
+        if self.0 {
+            layer(PEG_H - y - h, x, h, w)
+        } else {
+            layer(x, y, w, h)
+        }
+    }
+
+    fn band(self, y: f32, h: f32, bleed: f32) -> Div {
+        if self.0 {
+            self.part(-bleed, y, PEG_W + 2. * bleed, h)
+        } else {
+            band(y, h, bleed)
+        }
+    }
+
+    fn circle(self, x: f32, y: f32, w: f32, h: f32) -> Div {
+        self.part(x, y, w, h).rounded(rs(w.min(h) / 2.))
+    }
+
+    fn corners(self, part: Div, top: f32, bottom: f32) -> Div {
+        if self.0 {
+            part.rounded_r(rs(top)).rounded_l(rs(bottom))
+        } else {
+            part.rounded_t(rs(top)).rounded_b(rs(bottom))
+        }
+    }
+}
+
+fn peg_body(palette: Palette, style: ClipStyle, axis: PegAxis) -> AnyElement {
     let body = match style {
-        ClipStyle::Wood => wood(palette),
-        ClipStyle::Binder => binder(palette),
-        ClipStyle::Plastic => plastic(palette),
-        ClipStyle::Leather => leather(palette),
-        ClipStyle::Paperclip => paperclip_body(palette),
+        ClipStyle::Wood => wood(palette, axis),
+        ClipStyle::Binder => binder(palette, axis),
+        ClipStyle::Plastic => plastic(palette, axis),
+        ClipStyle::Leather => leather(palette, axis),
+        ClipStyle::Paperclip => paperclip_body(palette, axis),
     };
-    div()
-        .w(px(PEG_W))
-        .h(px(PEG_H))
-        .child(body)
-        .into_any_element()
+    axis.body().child(body).into_any_element()
 }
 
 /// 01 木夹：两瓣 + 弹簧钢圈 + 绳槽 + 下摆开缝（现状原样，一行没改）。
-fn wood(palette: Palette) -> AnyElement {
-    div()
-        .w(px(PEG_W))
-        .h(px(PEG_H))
+fn wood(palette: Palette, axis: PegAxis) -> AnyElement {
+    axis.body()
         .bg(palette.peg_bottom)
-        .rounded_tl(rs(8.))
-        .rounded_tr(rs(8.))
-        .rounded_bl(rs(5.))
-        .rounded_br(rs(5.))
+        .map(|part| axis.corners(part, 8., 5.))
         // 中缝：两瓣木头
-        .child(layer(7.5, 2., 2., 28.).bg(rgba(0x3E160C88)))
+        .child(axis.part(7.5, 2., 2., 28.).bg(rgba(0x3E160C88)))
         // 弹簧钢圈
-        .child(band(13., 2., 0.).bg(rgba(0x00000022)))
+        .child(axis.band(13., 2., 0.).bg(rgba(0x00000022)))
         // 绳槽
-        .child(band(15., 8., 1.).bg(rgba(0x3A160C55)))
+        .child(axis.band(15., 8., 1.).bg(rgba(0x3A160C55)))
         // 槽口高光
-        .child(band(19., 1., 0.).bg(rgba(0xFFFFFF33)))
+        .child(axis.band(19., 1., 0.).bg(rgba(0xFFFFFF33)))
         // 下摆两瓣之间的缝
-        .child(
-            div()
-                .absolute()
-                .left(px(7.))
-                .bottom(px(0.))
-                .w(px(3.))
-                .h(px(12.))
-                .bg(palette.card),
-        )
+        .child(axis.part(7., 22., 3., 12.).bg(palette.card))
         .into_any_element()
 }
 
 /// 02 金属长尾夹：两根细钢线架在绳上 + 一块金属板压住纸边。
 ///
 /// 稿里 body 是 peg_top 22% → peg_bot 的渐变；GPUI 没有渐变，拆成「顶盖 4 高 + 板身」。
-fn binder(palette: Palette) -> AnyElement {
+fn binder(palette: Palette, axis: PegAxis) -> AnyElement {
     // 钢线：比板身亮一档，细到 2px 也看得出是金属而不是黑条。
     let wire = lighten(palette.peg_bottom, 0.10);
-    div()
-        .w(px(PEG_W))
-        .h(px(PEG_H))
-        .child(layer(1.5, 2., 2., 13.).bg(wire).rounded_tl(rs(1.)).rounded_tr(rs(1.)).rounded_bl(rs(1.)).rounded_br(rs(1.)))
-        .child(layer(13.5, 2., 2., 13.).bg(wire).rounded_tl(rs(1.)).rounded_tr(rs(1.)).rounded_bl(rs(1.)).rounded_br(rs(1.)))
+    axis.body()
+        .child(
+            axis.part(1.5, 2., 2., 13.)
+                .bg(wire)
+                .map(|part| axis.corners(part, 1., 1.)),
+        )
+        .child(
+            axis.part(13.5, 2., 2., 13.)
+                .bg(wire)
+                .map(|part| axis.corners(part, 1., 1.)),
+        )
         // 板身：压住纸边的那 20 高
         .child(
-            div()
-                .absolute()
-                .left(px(0.))
-                .right(px(0.))
-                .top(px(14.))
-                .bottom(px(0.))
+            axis.part(0., 14., PEG_W, 20.)
                 .bg(palette.peg_bottom)
-                .rounded_tl(rs(3.))
-                .rounded_tr(rs(3.))
-                .rounded_bl(rs(2.))
-                .rounded_br(rs(2.)),
+                .map(|part| axis.corners(part, 3., 2.)),
         )
         // 顶盖：渐变的第一段（取 peg_top 与 peg_bottom 之间：银灰/奶白的 peg_top 接近纯白，
         // 直接铺上去在白纸上看不见，整块板会被切成「白带 + 灰带」）
         .child(
-            band(14., 4.4, 0.)
+            axis.band(14., 4.4, 0.)
                 .bg(mix(palette.peg_top, palette.peg_bottom, 0.35))
-                .rounded_tl(rs(3.))
-                .rounded_tr(rs(3.)),
+                .map(|part| axis.corners(part, 3., 0.)),
         )
         // 折下来的钢线压在纸面上沿（金属夹的折光）
-        .child(band(14., 1., 0.).bg(rgba(0xFFFFFFD9)))
+        .child(axis.band(14., 1., 0.).bg(rgba(0xFFFFFFD9)))
         // 咬口：贴在纸上的那道暗边
-        .child(
-            div()
-                .absolute()
-                .left(px(1.))
-                .right(px(1.))
-                .bottom(px(2.))
-                .h(px(2.))
-                .bg(rgba(0x00000042)),
-        )
+        .child(axis.part(1., 30., PEG_W - 2., 2.).bg(rgba(0x00000042)))
         .into_any_element()
 }
 
 /// 03 塑料弹簧夹：一整块塑料 + 顶部指孔 + 中腰钢弹簧 + 深一档的下颚。
-fn plastic(palette: Palette) -> AnyElement {
+fn plastic(palette: Palette, axis: PegAxis) -> AnyElement {
     let lower = mix(palette.peg_top, palette.peg_bottom, 0.60);
     // 上体同理压深一档：奶白/银灰的 peg_top 是 #FFFFFF / #F2F3F5，纯色会在白纸上消失。
     let body = mix(palette.peg_top, palette.peg_bottom, 0.30);
-    div()
-        .w(px(PEG_W))
-        .h(px(PEG_H))
+    axis.body()
         .bg(body)
-        .rounded_tl(rs(7.))
-        .rounded_tr(rs(7.))
-        .rounded_bl(rs(4.))
-        .rounded_br(rs(4.))
+        .map(|part| axis.corners(part, 7., 4.))
         .shadow_sm()
         // 下半段：稿里 62% 之后往 peg_mid 走
         .child(
-            div()
-                .absolute()
-                .left(px(0.))
-                .right(px(0.))
-                .top(px(21.))
-                .bottom(px(0.))
+            axis.part(0., 21., PEG_W, 13.)
                 .bg(lower)
-                .rounded_bl(rs(4.))
-                .rounded_br(rs(4.)),
+                .map(|part| axis.corners(part, 0., 4.)),
         )
         // 指孔：内部亮一档 + 上沿一圈暗，才读成「孔」而不是黑点
         .child({
-            let mut hole = circle(5., 4., 7., 8.).bg(rgba(0xFFFFFF8C));
+            let mut hole = axis.circle(5., 4., 7., 8.).bg(rgba(0xFFFFFF8C));
             hole = hole.child(
                 div()
                     .absolute()
@@ -477,114 +516,85 @@ fn plastic(palette: Palette) -> AnyElement {
             hole
         })
         // 横钢弹簧（跨主题固定灰）
-        .child(band(16.5, 2.5, 0.).bg(rgb(SPRING_STEEL)))
+        .child(axis.band(16.5, 2.5, 0.).bg(rgb(SPRING_STEEL)))
         // 钢条上沿高光 + 下沿暗线
-        .child(band(16.5, 0.8, 0.).bg(rgba(0xFFFFFFB3)))
-        .child(band(18.8, 0.5, 0.).bg(rgba(0x0000002E)))
+        .child(axis.band(16.5, 0.8, 0.).bg(rgba(0xFFFFFFB3)))
+        .child(axis.band(18.8, 0.5, 0.).bg(rgba(0x0000002E)))
         // 线圈：中间那一圈
         .child(
-            circle(6., 15.5, 5., 5.).bg(rgba(0xFFFFFF99)).child(
-                circle(0.9, 0.9, 3.2, 3.2).bg(rgb(0x8C9299)),
-            ),
+            axis.circle(6., 15.5, 5., 5.)
+                .bg(rgba(0xFFFFFF99))
+                .child(circle(0.9, 0.9, 3.2, 3.2).bg(rgb(0x8C9299))),
         )
         // 下颚：比上颚深一档
         .child(
-            div()
-                .absolute()
-                .left(px(0.))
-                .right(px(0.))
-                .top(px(23.))
-                .bottom(px(0.))
+            axis.part(0., 23., PEG_W, 11.)
                 .bg(palette.peg_bottom)
-                .rounded_tl(rs(2.))
-                .rounded_tr(rs(2.))
-                .rounded_bl(rs(4.))
-                .rounded_br(rs(4.)),
+                .map(|part| axis.corners(part, 2., 4.)),
         )
         .child(
-            band(23., 3.3, 0.)
+            axis.band(23., 3.3, 0.)
                 .bg(mix(palette.peg_top, palette.peg_bottom, 0.5))
-                .rounded_tl(rs(2.))
-                .rounded_tr(rs(2.)),
+                .map(|part| axis.corners(part, 2., 0.)),
         )
         // 咬线：上下颚之间那道白口
-        .child(band(22., 1.5, 0.).bg(palette.card))
+        .child(axis.band(22., 1.5, 0.).bg(palette.card))
         .into_any_element()
 }
 
 /// 04 皮质挂扣：窄带 + 两条缝线 + 铆钉，全款唯一没有大块金属的。
 ///
 /// 皮色跟主题（公式见 `leather_colors`），不新增皮革 token。
-fn leather(palette: Palette) -> AnyElement {
+fn leather(palette: Palette, axis: PegAxis) -> AnyElement {
     let (light, dark) = leather_colors(palette);
-    let mut strap = div()
-        .w(px(PEG_W))
-        .h(px(PEG_H))
+    let mut strap = axis
+        .body()
         .child(
-            div()
-                .absolute()
-                .left(px(2.))
-                .top(px(0.))
-                .w(px(13.))
-                .h(px(PEG_H))
+            axis.part(2., 0., 13., PEG_H)
                 .bg(dark)
-                .rounded_tl(rs(5.))
-                .rounded_tr(rs(5.))
-                .rounded_bl(rs(3.))
-                .rounded_br(rs(3.))
+                .map(|part| axis.corners(part, 5., 3.))
                 .shadow_sm(),
         )
         // 带身上段（稿里 22% 处换色）
         .child(
-            div()
-                .absolute()
-                .left(px(2.))
-                .top(px(0.))
-                .w(px(13.))
-                .h(px(7.5))
+            axis.part(2., 0., 13., 7.5)
                 .bg(light)
-                .rounded_tl(rs(5.))
-                .rounded_tr(rs(5.)),
+                .map(|part| axis.corners(part, 5., 0.)),
         );
     // 两条缝线：1px 的虚线，150% DPI 下是 1.5 物理 px，别再加粗。
     for x in [4.5f32, 10.5] {
         for seg in 0..4 {
             let y = 5.0 + seg as f32 * 6.0;
-            strap = strap.child(layer(x, y, 1., 3.).bg(rgba(0xFFF8F08C)));
+            strap = strap.child(axis.part(x, y, 1., 3.).bg(rgba(0xFFF8F08C)));
         }
     }
     strap
         // 绕绳处：带子在绳上折了一下
         .child(
-            layer(1., 17., 15., 4.)
+            axis.part(1., 17., 15., 4.)
                 .bg(rgba(0x00000047))
-                .rounded_tl(rs(1.))
-                .rounded_tr(rs(1.))
-                .rounded_bl(rs(1.))
-                .rounded_br(rs(1.)),
+                .map(|part| axis.corners(part, 1., 1.)),
         )
-        .child(band(18.5, 1., 1.).bg(rgba(0xFFFFFF29)))
+        .child(axis.band(18.5, 1., 1.).bg(rgba(0xFFFFFF29)))
         // 铆钉：跟主题（取 peg_top 与 peg_bottom 之间，不再用固定黄铜）
-        .child(circle(5.6, 25.7, 5.4, 5.4).bg(rgba(0x3E342E59)))
+        .child(axis.circle(5.6, 25.7, 5.4, 5.4).bg(rgba(0x3E342E59)))
         .child(
-            circle(6.3, 26.3, 4.4, 4.4)
+            axis.circle(6.3, 26.3, 4.4, 4.4)
                 .bg(mix(palette.peg_top, palette.peg_bottom, 0.35)),
         )
         .into_any_element()
 }
 
 /// 05 回形针：16×30 放在 17×34 框内的 (0.5, 4)，绳子从两根外竖后面穿过。
-fn paperclip_body(palette: Palette) -> AnyElement {
-    div()
-        .absolute()
-        .left(px(0.5))
-        .top(px(4.))
-        .child(paperclip_canvas(
+fn paperclip_body(palette: Palette, axis: PegAxis) -> AnyElement {
+    axis.part(0.5, 4., 16., 30.)
+        .child(paperclip_canvas_axis(
             palette,
             16.,
             30.,
             ClipPen::CARD,
             0.,
+            axis.0,
         ))
         .into_any_element()
 }
@@ -600,9 +610,11 @@ pub fn preview_clip(palette: Palette) -> AnyElement {
         .w(px(PV_W))
         .h(px(PV_H))
         // 铜环：外圈铜色 + 内圈纸色（洞）
-        .child(circle(4., 4., 22., 22.).bg(rgb(BRASS_MID)).child(
-            circle(3., 3., 16., 16.).bg(rgb(PAPER)),
-        ))
+        .child(
+            circle(4., 4., 22., 22.)
+                .bg(rgb(BRASS_MID))
+                .child(circle(3., 3., 16., 16.).bg(rgb(PAPER))),
+        )
         // 环里的绳：必须画在环洞**之后**，否则被纸色圆片盖住，环里看不出穿绳
         .child(layer(7., 14., 16., 2.).bg(palette.rope))
         // 皮舌：从环口垂下来压住纸边
@@ -652,11 +664,9 @@ pub fn preview_clip(palette: Palette) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        clip_colors, leather_colors, luminance, mix, paperclip_path, ClipStyle, PAPER,
-    };
-    use ui_kit::theme::ThemeId;
+    use super::{ClipStyle, PAPER, clip_colors, leather_colors, luminance, mix, paperclip_path};
     use gpui_kit::{point, px};
+    use ui_kit::theme::ThemeId;
 
     /// 五款从键名回来还是自己，未知值（老 settings.json 没这个键）回落木夹。
     #[test]
@@ -702,6 +712,7 @@ mod tests {
         for (w, h) in [(14.0f32, 22.0f32), (16.0, 30.0)] {
             let path = paperclip_path(point(px(0.), px(0.)), w, h, px(3.));
             assert!(path.is_some(), "{w}×{h} 的路径应该能建出来");
+            assert!(super::paperclip_path_axis(point(px(0.), px(0.)), w, h, px(3.), true).is_some());
         }
     }
 

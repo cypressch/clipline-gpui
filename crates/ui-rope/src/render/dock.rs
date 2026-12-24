@@ -75,7 +75,6 @@ impl LineView {
         let palette = frame.palette;
         let needle = &frame.needle;
         let dock_bg = frame.dock_bg;
-        let prefs = &frame.prefs;
         // 底部胶囊栏：类型筛选 + 只看收藏。
         let mut bar_buttons = div().flex().items_center().gap_1().min_w(px(0.));
         use clip_core::model::Kind;
@@ -454,6 +453,12 @@ impl LineView {
                         .child(bar_buttons),
                 ),
         );
+        self.render_shared_overlays(layer, frame, window, cx)
+    }
+
+    pub(super) fn render_shared_overlays(&mut self, mut layer: Div, frame: &Frame, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let Frame { lang, palette, width, prefs, .. } = frame;
+        let (lang, palette, width) = (*lang, *palette, *width);
         layer = layer.child(self.render_rope_pocket(frame, window, cx));
         // 字体族：设置项只做几档预设，跟随系统时不动。
         if let Some(family) = theme::ui_font_family(&prefs) {

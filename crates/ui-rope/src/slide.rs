@@ -8,20 +8,26 @@ pub(super) struct Slide {
     from: f32,
     to: f32,
     started: Instant,
+    duration: f32,
 }
 
 impl Slide {
     pub(super) fn new(value: f32, now: Instant) -> Self {
+        Self::with_duration(value, now, DURATION)
+    }
+
+    pub(super) fn with_duration(value: f32, now: Instant, duration: f32) -> Self {
         Self {
             from: value,
             to: value,
             started: now,
+            duration,
         }
     }
 
     pub(super) fn update(&mut self, to: f32, now: Instant, reduced: bool) -> (f32, bool) {
         if reduced {
-            *self = Self::new(to, now);
+            *self = Self::with_duration(to, now, self.duration);
         } else if to != self.to {
             self.from = self.sample(now).0;
             self.to = to;
@@ -31,7 +37,7 @@ impl Slide {
     }
 
     fn sample(&self, now: Instant) -> (f32, bool) {
-        let t = now.duration_since(self.started).as_secs_f32() / DURATION;
+        let t = now.duration_since(self.started).as_secs_f32() / self.duration;
         if self.from == self.to || t >= 1. {
             (self.to, false)
         } else {

@@ -26,6 +26,11 @@ fn local_offset_secs() -> i64 {
     local_seconds - utc_seconds
 }
 
+pub fn clock_time(timestamp_ms: i64) -> String {
+    let minute = (timestamp_ms.div_euclid(1000) + local_offset_secs()).rem_euclid(86_400) / 60;
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
 pub fn day_and_time(timestamp_ms: i64) -> String {
     time::day_and_time(timestamp_ms, now_ms(), local_offset_secs())
 }

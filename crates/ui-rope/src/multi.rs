@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::prelude::FluentBuilder;
 use crate::hooks::settings::{self, SyncTab};
 use ui_kit::i18n::{Lang, t};
 use clip_store::settings::SyncSettings;
@@ -283,6 +284,9 @@ impl LineView {
         }
         if !self.selected.remove(&id) {
             self.selected.insert(id);
+            if self.vertical.layout == clip_core::vertical::Layout::Vertical {
+                self.vertical.selected_at.insert(id, std::time::Instant::now());
+            }
         }
         self.selection_anchor = Some(id);
     }
@@ -501,7 +505,79 @@ impl LineView {
         layer.child(controls).child(row)
     }
 
-    fn sync_badges(
+    pub(crate) fn dav_transfer_buttons(
+        &self,
+        vertical: bool,
+        lang: Lang,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> impl Iterator<Item = AnyElement> {
+        use ::sync::sync_worker::Transfer;
+        let available = app_state::read(cx).settings.sync.webdav_available && !self.dav_busy;
+        [
+            ("upload", Transfer::Push, "settings.sync.upload_one_batch"),
+            ("download", Transfer::Pull, "settings.sync.pull_from_cloud"),
+        ].map(|(icon, direction, label)| {
+            div()
+                .id(ElementId::Name(format!("rope-dav-{icon}").into()))
+                .w(px(if vertical { 28. } else { 34. }))
+                .h(px(if vertical { 28. } else { 24. }))
+                .rounded(rs(if vertical { 8. } else { 12. }))
+                .flex_none().flex().items_center().justify_center()
+                .bg(p.card).shadow_sm()
+                .when(vertical, |button| button.border_1().border_color(ui_kit::theme::with_alpha(p.rope, 137)))
+                .child(crate::render::vertical::glyph::icon(icon, if available { p.ink } else { p.ink_soft }))
+                .tooltip(move |_, cx| cx.new(|_| Hint(t(lang, label).to_owned())).into())
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.swallow_blank = true))
+                .when(!available, |button| button.opacity(0.45).cursor_default())
+                .when(available, |button| button.cursor_pointer()
+                    .hover(move |style| style.bg(ui_card::clip::mix(p.card, p.accent, 0.10)))
+                    .active(|style| style.opacity(0.82))
+                    .on_click(cx.listener(move |this, _, _, cx| this.dav_transfer(direction, cx))))
+                .into_any_element()
+        }).into_iter()
+    }
+
+    fn dav_transfer(
+        &mut self,
+        direction: ::sync::sync_worker::Transfer,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::hooks::notify::{self, Class};
+        use ::sync::sync_worker::{self, Transfer};
+        let settings = &app_state::read(cx).settings.sync;
+        if self.dav_busy || !settings.webdav_available {
+            return;
+        }
+        self.dav_busy = true;
+        let size = clip_store::settings::SyncChunkSize::custom(settings.chunk_kib);
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { sync_worker::transfer(direction, size) })
+                .await;
+            match result {
+                Ok(true) if matches!(direction, Transfer::Push) => notify::notice(
+                    Class::Result,
+                    "settings.sync.one_batch_uploaded_and_verified",
+                    "",
+                ),
+                Ok(false) if matches!(direction, Transfer::Push) => {
+                    notify::notice(Class::Result, "settings.sync.no_changes_to_upload", "")
+                }
+                Ok(_) => notify::notice(Class::Result, "settings.sync.sync_round_complete", ""),
+                Err(detail) => notify::notice(Class::Error, "rope.vertical.webdav_failed", detail),
+            }
+            let _ = view.update(cx, |this, cx| {
+                this.dav_busy = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn sync_badges(
         &mut self,
         window: &Window,
         width: Pixels,
@@ -509,6 +585,7 @@ impl LineView {
         p: Palette,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
+        let vertical = width <= px(360.) && app_state::read(cx).settings.line_layout == clip_core::vertical::Layout::Vertical;
         let wide = width >= px(1460.);
         let enabled = app_state::read(cx).settings.sync.webdav_available;
         if !enabled || !window.is_window_hovered() || !clip_win::win_frame::rope_intent_shown() {
@@ -561,6 +638,7 @@ impl LineView {
             let dot = div().size(px(6.)).flex_none().rounded_full().bg(color);
             (
                 button
+                    .when(vertical, |d| d.size(px(28.)).px_0().rounded(rs(8.)))
                     .id(match tab {
                         SyncTab::Lan => "sync-lan",
                         SyncTab::Dav => "sync-dav",
@@ -579,7 +657,7 @@ impl LineView {
             )
         };
         let mut badges = Vec::with_capacity(2);
-        if let Some((peers, tone)) = &self.sync_badges.lan {
+        if let Some((peers, tone)) = &self.sync_badges.lan && !vertical {
             let (mut button, dot) = badge(SyncTab::Lan, "⇄", *tone);
             if wide {
                 let mut avatars = div().flex().items_center();
@@ -617,9 +695,10 @@ impl LineView {
                     .into_any_element(),
             );
         }
-        if let Some((tone, chunks, failure)) = self.sync_badges.dav.or_else(|| enabled.then_some((BadgeTone::Idle, None, None))) {
+        {
+            let (tone, chunks, failure) = self.sync_badges.dav.unwrap_or((BadgeTone::Idle, None, None));
             let (button, dot) = badge(SyncTab::Dav, "☁", tone);
-            let mut button = button.child(ui_kit::i18n::t(lang, "rope.dock.cloud"));
+            let mut button = button.children((!vertical).then(|| ui_kit::i18n::t(lang, "rope.dock.cloud")));
             let hint = if let Some((done, total)) = chunks {
                 ui_kit::i18n::t(lang, "rope.dock.chunk_done_total").replace("{done}", &done.to_string()).replace("{total}", &total.to_string())
             } else if let Some(failure) = failure {
@@ -632,7 +711,7 @@ impl LineView {
                 }
                 .into()
             };
-            button = button.min_w(px(40.)).child(dot);
+            button = button.when(!vertical, |d| d.min_w(px(40.)).child(dot));
             if enabled {
                 button = button.on_hover(cx.listener(|view, hovered: &bool, _, cx| {
                     if *hovered && view.cloud_log.entered.is_none() {
@@ -643,7 +722,9 @@ impl LineView {
                 }));
                 let mut anchor = div().relative().child(button);
                 if log_progress > 0. {
-                    let panel = div().absolute().top(px(27.)).left_0().w(px(402.).min(width * 0.60))
+                    let panel = div().absolute()
+                        .when(vertical, |d| d.bottom(px(34.)).right_0().w(px(260.)))
+                        .when(!vertical, |d| d.top(px(27.)).left_0().w(px(402.).min(width * 0.60)))
                         .rounded(rs(10.)).border_1().border_color(p.rope).bg(p.card).shadow_md()
                         .overflow_hidden().opacity(log_progress).text_size(fs(11.)).text_color(p.ink)
                         .max_h(px((58. + 23. * self.cloud_log.rows.len() as f32) * log_progress))
@@ -665,6 +746,9 @@ impl LineView {
                 badges.push(button.tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into()).into_any_element());
             }
         }
+        if !vertical {
+            badges.extend(self.dav_transfer_buttons(false, lang, p, cx));
+        }
         if self.memory_badge.shown {
             let value = clip_store::maintenance::human_bytes(self.memory_badge.bytes);
             let seconds = app_state::read(cx).settings.memory_badge_refresh_seconds();
@@ -672,7 +756,8 @@ impl LineView {
                 .replace("{value}", &value)
                 .replace("{seconds}", &seconds.to_string());
             // 木夹纸签：和同步纸签同一水平线，顶部露出一小截木夹呼应晾衣绳。
-            badges.push(
+            let index = if vertical { 0 } else { badges.len() };
+            badges.insert(index,
                 div()
                     .id("rope-memory-badge")
                     .relative()

@@ -10,7 +10,7 @@ pub(super) fn hanging_card_y(center: f32, width: Pixels) -> Pixels {
 }
 
 impl LineView {
-    pub(super) fn render_stage_root(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_stage_root(&mut self, vertical: bool, cx: &mut Context<Self>) -> Div {
         div().size_full()
             // 点击绳子以外的空白处收起绳子；点在卡片/按钮上时由它们先吞掉按下事件。
             .on_mouse_down(
@@ -210,7 +210,15 @@ impl LineView {
                     cx.notify();
                 });
             }))
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _window, cx| {
+                if vertical {
+                    let (delta, stepped) = match event.delta {
+                        ScrollDelta::Pixels(point) => (point.y.as_f32(), false),
+                        ScrollDelta::Lines(point) => (point.y * clip_core::vertical::WHEEL_STEP, true),
+                    };
+                    this.scroll_vertical(delta, stepped, cx);
+                    return;
+                }
                 if this.pocket.showing() {
                     return;
                 }
@@ -234,7 +242,7 @@ impl LineView {
                 let smooth = app_state::read(cx).settings.scroll_mode == "smooth";
                 this.turn_page(step, smooth, cx);
             }))
-            .child(rope_element(rgb(0xAC9E9D)))
+            .children((!vertical).then(|| rope_element(rgb(0xAC9E9D))))
             // 从资源管理器拖文件进来：直接上绳成文件卡（P1 拖入）。
             .can_drop(|value, _window, _cx| value.downcast_ref::<ExternalPaths>().is_some())
             .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _window, cx| {

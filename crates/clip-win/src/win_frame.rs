@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::UI::HiDpi::{
-    GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwarenessContext,
+    GetDpiForMonitor, GetDpiForSystem, GetDpiForWindow, MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
@@ -62,6 +62,42 @@ pub fn place_on_cursor_monitor(hwnd: HWND, client_height: f32) -> Result<(), Str
     }
 }
 
+pub fn place_rope(hwnd: HWND, settings: &clip_store::settings::Settings) -> Result<(), String> {
+    use clip_core::vertical::{Layout, WINDOW_WIDTH};
+    let vertical = settings.line_layout == Layout::Vertical;
+    if RIGHT_ROPE.swap(vertical, std::sync::atomic::Ordering::Relaxed) != vertical {
+        SLIDE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    ROPE_REDUCED.store(settings.reduced_motion, std::sync::atomic::Ordering::Relaxed);
+    let height = clip_core::scale::window_height();
+    if !vertical {
+        return if settings.line_display == "cursor" { place_on_cursor_monitor(hwnd, height) }
+            else { unsafe { fit_hwnd_to_monitor(hwnd, MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), height) } };
+    }
+    unsafe {
+        let mut cursor = POINT::default();
+        let monitor = if settings.line_display == "cursor" {
+            GetCursorPos(&mut cursor).map_err(|err| err.to_string())?;
+            MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST)
+        } else {
+            MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY)
+        };
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() { return Err("读取显示器工作区失败".into()); }
+        let frame = measure_frame(hwnd)?;
+        let mut origin = POINT::default();
+        let _ = ClientToScreen(hwnd, &mut origin);
+        let (mut dpi_x, mut dpi_y) = (96, 96);
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+        let work = info.rcWork;
+        let width = ((WINDOW_WIDTH * dpi_x as f32 / 96.).round() as i32).min(work.right - work.left);
+        SetWindowPos(hwnd, None, work.right - width - (origin.x - frame.x), work.top - (origin.y - frame.y),
+            width + frame.frame_width(), work.bottom - work.top + frame.frame_height(), SWP_NOACTIVATE | SWP_NOZORDER)
+            .map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
 /// 把窗口客户区对齐到指定显示器左上角（fit_client_to_monitor 的内部实现）。
 fn fit_hwnd_to_monitor(hwnd: HWND, monitor: HMONITOR, client_height: f32) -> Result<(), String> {
     unsafe {
@@ -107,12 +143,20 @@ fn fit_hwnd_to_monitor(hwnd: HWND, monitor: HMONITOR, client_height: f32) -> Res
 const DROP_MS: u64 = 260;
 /// 绳子「收上去」的退场时长：比入场快一点，收比放利落。
 const PULL_MS: u64 = 150;
+const RIGHT_TRAVEL: f32 = 380.;
 
 
 /// 当前「界面层认为绳子是开着的」：显示/隐藏动画期间窗口本身仍可见，
 /// 所以呼出快捷键不能拿 IsWindowVisible 当开关依据，否则动画途中再按一次会变成连按收起。
 static ROPE_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// 动画代次：新动画一开就把旧动画顶掉（连按快捷键时不会两段动画抢同一个窗口）。
+static RIGHT_ROPE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static ROPE_REDUCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn right_rope() -> bool {
+    RIGHT_ROPE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 static SLIDE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// 界面层认为绳子是否打开（呼出快捷键据此切换，不看 IsWindowVisible）。
@@ -139,21 +183,31 @@ fn ease_in_cubic(p: f32) -> f32 {
     p * p * p
 }
 
-/// 逐帧把窗口纵向滑到目标位置；hide_at_end 为真时，最后一帧后隐藏窗口并把位置还原。
+fn bezier_progress(progress: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    if progress == 0. || progress == 1. { return progress; }
+    let curve = |t: f32, a: f32, b: f32| 3. * (1. - t).powi(2) * t * a + 3. * (1. - t) * t * t * b + t.powi(3);
+    let (mut low, mut high) = (0., 1.);
+    for _ in 0..12 {
+        let t = (low + high) / 2.;
+        if curve(t, x1, x2) < progress { low = t; } else { high = t; }
+    }
+    curve((low + high) / 2., y1, y2)
+}
+
+/// 逐帧把窗口滑到目标位置；收起时在动画完成后隐藏并还原位置。
 ///
 /// 为什么在 platform 做窗口位移、而不是在 GPUI 里做元素位移：呼出/收起全靠
 /// ShowWindow 直接切，GPUI 那一侧不知道「自己被显示了」，做不了入场动画；
 /// 而整窗下滑 = 绳子和卡片一起从屏幕上方垂下来，正是晾衣绳的语义。
 fn slide_window(
     hwnd_value: usize,
-    from_y: i32,
-    to_y: i32,
-    x: i32,
+    from: (i32, i32),
+    to: (i32, i32),
     ms: u64,
     period: std::time::Duration,
     ease: fn(f32) -> f32,
     hide_at_end: bool,
-    home_y: i32,
+    home: (i32, i32),
 ) {
     use std::time::{Duration, Instant};
     let generation = SLIDE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -173,13 +227,13 @@ fn slide_window(
             }
             let now = Instant::now();
             let progress = ((now - start).as_secs_f32() / duration.as_secs_f32()).min(1.0);
-            let y = from_y + ((to_y - from_y) as f32 * ease(progress)).round() as i32;
+            let interpolate = |start: i32, end: i32| start + ((end - start) as f32 * ease(progress)).round() as i32;
             unsafe {
                 let _ = SetWindowPos(
                     hwnd,
                     None,
-                    x,
-                    y,
+                    interpolate(from.0, to.0),
+                    interpolate(from.1, to.1),
                     0,
                     0,
                     SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
@@ -206,8 +260,8 @@ fn slide_window(
                 let _ = SetWindowPos(
                     hwnd,
                     None,
-                    x,
-                    home_y,
+                    home.0,
+                    home.1,
                     0,
                     0,
                     SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
@@ -221,6 +275,7 @@ fn slide_window(
 
 /// 显示绳子：先摆到屏幕上方屏外，再显示，然后整窗滑到位（看起来就是绳子和卡片垂下来）。
 pub fn show_rope(hwnd: HWND) {
+    SLIDE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     crate::clipboard::remember_target();
     ROPE_SHOWN.store(true, std::sync::atomic::Ordering::Relaxed);
     let Ok(home) = window_rect(hwnd) else {
@@ -231,14 +286,25 @@ pub fn show_rope(hwnd: HWND) {
         raise_rope_layers(hwnd);
         return;
     };
-    let height = home.bottom - home.top;
+    let vertical = right_rope();
+    let target = (home.left, home.top);
+    let start = if vertical {
+        (home.left + (RIGHT_TRAVEL * (unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.)).round() as i32, home.top)
+    } else {
+        (home.left, home.top - (home.bottom - home.top))
+    };
+    if vertical && ROPE_REDUCED.load(std::sync::atomic::Ordering::Relaxed) {
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        raise_rope_layers(hwnd);
+        return;
+    }
     let period = crate::motion::native_interval(hwnd);
     unsafe {
         let _ = SetWindowPos(
             hwnd,
             None,
-            home.left,
-            home.top - height,
+            start.0,
+            start.1,
             0,
             0,
             SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
@@ -248,14 +314,13 @@ pub fn show_rope(hwnd: HWND) {
     raise_rope_layers(hwnd);
     slide_window(
         hwnd.0 as usize,
-        home.top - height,
-        home.top,
-        home.left,
-        DROP_MS,
+        start,
+        target,
+        if vertical { clip_core::vertical::ENTER_MS } else { DROP_MS },
         period,
-        ease_out_cubic,
+        if vertical { |p| bezier_progress(p, 0.2, 0.85, 0.25, 1.) } else { ease_out_cubic },
         false,
-        home.top,
+        target,
     );
 }
 
@@ -271,17 +336,26 @@ pub fn hide_rope(hwnd: HWND) {
         crate::rope::send(crate::rope::RopeEvent::Hidden);
         return;
     };
-    let height = current.bottom - current.top;
+    let vertical = right_rope();
+    let start = (current.left, current.top);
+    let target = if vertical {
+        (current.left + (RIGHT_TRAVEL * (unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.)).round() as i32, current.top)
+    } else { (current.left, current.top - (current.bottom - current.top)) };
+    if vertical && ROPE_REDUCED.load(std::sync::atomic::Ordering::Relaxed) {
+        SLIDE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        unsafe { let _ = ShowWindow(hwnd, SW_HIDE); }
+        crate::rope::send(crate::rope::RopeEvent::Hidden);
+        return;
+    }
     slide_window(
         hwnd.0 as usize,
-        current.top,
-        current.top - height,
-        current.left,
-        PULL_MS,
+        start,
+        target,
+        if vertical { clip_core::vertical::EXIT_MS } else { PULL_MS },
         crate::motion::native_interval(hwnd),
-        ease_in_cubic,
+        if vertical { |p| bezier_progress(p, 0.5, 0., 0.85, 0.35) } else { ease_in_cubic },
         true,
-        current.top,
+        start,
     );
 }
 

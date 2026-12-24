@@ -6,6 +6,8 @@ use ui_kit::i18n::Lang;
 
 mod cards;
 mod text_card;
+pub(crate) mod vertical;
+pub(super) use vertical::VerticalState;
 pub(super) mod card_transfer;
 mod conflict_tag;
 mod dock;
@@ -85,7 +87,11 @@ impl Render for LineView {
         #[cfg(debug_assertions)]
         crate::heartbeat_probe::frame();
         let frame = self.prepare_frame(window, cx);
-        let layer = self.render_stage_root(cx);
+        let vertical = frame.prefs.line_layout == clip_core::vertical::Layout::Vertical;
+        let layer = self.render_stage_root(vertical, cx);
+        if vertical {
+            return self.render_vertical(layer, &frame, window, cx);
+        }
         let scroll = self.prepare_card_scroll(&frame, window, cx);
         let cards = self.render_cards(&frame, scroll, window, cx);
         let layer = layer.child(cards.surface);
@@ -116,14 +122,26 @@ struct CardElements {
 impl LineView {
     fn prepare_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Frame {
         let prefs = app_state::read(cx).settings.clone();
+        if self.vertical.layout != prefs.line_layout {
+            self.vertical = VerticalState::new(prefs.line_layout);
+            self.images.clear();
+            self.page = 0;
+            self.scroll_animating = false;
+            self.hovered = None;
+            if let Ok(hwnd) = clip_win::win_frame::hwnd_of(window) {
+                let _ = clip_win::win_frame::place_rope(hwnd, &prefs);
+            }
+        }
         if self.layout_scale != card_scale::percent() {
             self.layout_scale = card_scale::percent();
             self.page = 0;
             self.scroll_animating = false;
             self.wind.stop();
             self.hovered = None;
-            if let Err(err) = clip_win::win_frame::fit_client_to_monitor(window, card_scale::window_height()) {
-                eprintln!("调整绳窗高度失败：{err}");
+            if prefs.line_layout == clip_core::vertical::Layout::Horizontal {
+                if let Err(err) = clip_win::win_frame::fit_client_to_monitor(window, card_scale::window_height()) {
+                    eprintln!("调整绳窗高度失败：{err}");
+                }
             }
         }
         let pitch = card_scale::pitch();
@@ -197,7 +215,7 @@ impl LineView {
         let transition = self.top_transition.map(|at| at.elapsed().as_secs_f32());
         let exit_count = topped.len().min(self.page_size.max(1));
         let exit_time = 0.14 + exit_count.saturating_sub(1) as f32 * 0.022;
-        let exiting = self.top_collapsed && !prefs.reduced_motion && transition.is_some_and(|t| t < exit_time);
+        let exiting = prefs.line_layout == clip_core::vertical::Layout::Horizontal && self.top_collapsed && !prefs.reduced_motion && transition.is_some_and(|t| t < exit_time);
         let stack = self.top_collapsed && !exiting && !topped.is_empty();
         let mut slots: Vec<_> = if stack { vec![None] } else { topped.iter().copied().map(Some).collect() };
         self.media_index.refresh();
@@ -352,11 +370,10 @@ impl LineView {
         CardScroll { page, flash, offset, first }
     }
 
-    fn request_visible_search_text(&mut self, frame: &Frame, first: usize, cx: &mut Context<Self>) {
-        let Frame { needle, visible_items, max_cards, .. } = frame;
-        let max_cards = *max_cards;
+    fn request_visible_search_text(&mut self, frame: &Frame, first: usize, count: usize, cx: &mut Context<Self>) {
+        let Frame { needle, visible_items, .. } = frame;
         if !needle.is_empty() && self.search_hits.is_some() {
-            let near = || visible_items.iter().skip(first).take(max_cards + 2).flatten().map(|&index| &self.items[index]);
+            let near = || visible_items.iter().skip(first).take(count).flatten().map(|&index| &self.items[index]);
             self.search_deep.retain(|id, _| near().any(|item| item.id == *id));
             let deep_ids: Vec<_> = near()
                 .filter(|item| matches!(item.kind, clip_core::model::Kind::Text | clip_core::model::Kind::Link)

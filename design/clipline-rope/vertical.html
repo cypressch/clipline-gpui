@@ -1,0 +1,1388 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="">
+<head>
+<meta charset="utf-8">
+<title>ClipLine · 竖向晾衣绳 v2（透明单列 · 右缘竖绳 · 细长卡）</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="clips.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg-warm);
+    color: var(--ink);
+    font: 13px/1.6 var(--font);
+    -webkit-font-smoothing: antialiased;
+    padding: 28px 0 72px;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+  :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 8px; }
+
+  /* 主题联动：陶土默认 / 粉色 / 石墨 */
+  html[data-theme="pink"] {
+    --primary: #D9638F;
+    --primary-deep: #B4486F;
+    --primary-soft: #FBE7EF;
+    --rope: #D7A6B8;
+    --rope-shadow: #EFD4DE;
+    --desk-a: #F8EEF1;
+    --desk-b: #EADBE1;
+  }
+  html[data-theme="graphite"] {
+    --primary: #C25B3F;
+    --primary-deep: #9D4530;
+    --primary-soft: #F6E7E1;
+    --rope: #6E727A;
+    --rope-shadow: #C9CCD1;
+    --desk-a: #EFEFEF;
+    --desk-b: #DDDDDF;
+  }
+  :root {
+    --desk-a: #F7EEE6;
+    --desk-b: #E6D9CF;
+    --paper: #FFFDFB;
+  }
+
+  .page { width: 1160px; margin: 0 auto; }
+
+  header.top { display: flex; align-items: flex-start; gap: 28px; margin-bottom: 18px; }
+  .top-text { flex: 1 1 auto; min-width: 0; }
+  .kicker { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+  .kicker b { color: var(--primary); font-weight: 600; }
+  h1 { font-size: 25px; line-height: 1.3; margin: 0 0 8px; font-weight: 650; letter-spacing: -.01em; }
+  .lede { margin: 0 0 10px; color: var(--ink-2); font-size: 13px; max-width: 730px; }
+  .lede b { color: var(--ink); font-weight: 600; }
+  .ctx { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .ctx span { font-size: 11px; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-pill); padding: 2px 9px; }
+  .ctx span b { color: var(--ink-2); font-weight: 600; }
+  code, .mono { font-family: var(--mono); font-size: 11px; }
+
+  .tools { flex: 0 0 auto; width: 440px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+  .tool-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+  .tool-row .lbl { font-size: 10.5px; color: var(--muted); letter-spacing: .04em; }
+  .seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-pill); box-shadow: var(--shadow-soft); }
+  .seg button { height: 24px; padding: 0 9px; border-radius: var(--r-pill); font-size: 11px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+  .seg button:hover { background: var(--surface-2); }
+  .seg button.on { background: var(--primary); color: #fff; font-weight: 600; }
+  .replay { height: 28px; padding: 0 12px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-soft); font-size: 11px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .replay:hover { border-color: var(--primary); color: var(--primary); }
+
+  /* 舞台：纯 CSS 桌面 */
+  .desktop {
+    position: relative; width: 1160px; height: 800px; border-radius: 16px; overflow: hidden;
+    border: 1px solid var(--line);
+    background:
+      radial-gradient(780px 560px at 10% 4%, rgba(255,252,247,.92), rgba(255,252,247,0) 62%),
+      radial-gradient(720px 580px at 80% 97%, rgba(201,183,171,.32), rgba(201,183,171,0) 64%),
+      linear-gradient(132deg, var(--desk-a) 0%, #EFE4DB 46%, var(--desk-b) 100%);
+    box-shadow: var(--shadow-soft);
+    transition: background .3s ease;
+  }
+  .desktop[data-bg="dusk"] {
+    --rope: #C7B5AE;
+    --rope-shadow: rgba(34,24,24,.42);
+    --desk-a: #4D4046;
+    --desk-b: #2D272E;
+    background:
+      radial-gradient(760px 520px at 12% 8%, rgba(241,219,200,.22), rgba(241,219,200,0) 62%),
+      radial-gradient(700px 560px at 82% 96%, rgba(217,119,87,.20), rgba(217,119,87,0) 64%),
+      linear-gradient(132deg, var(--desk-a) 0%, #3D333A 48%, var(--desk-b) 100%);
+    border-color: #5B4D53;
+  }
+  .desk-label { position: absolute; left: 22px; top: 18px; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: rgba(76,72,68,.42); }
+  .desktop[data-bg="dusk"] .desk-label { color: rgba(255,246,240,.42); }
+  .faux-win { position: absolute; background: rgba(255,253,251,.5); border: 1px solid rgba(255,255,255,.8); border-radius: 14px; box-shadow: 0 18px 50px rgba(62,52,46,.09); overflow: hidden; }
+  .faux-win .bar { height: 30px; background: rgba(255,255,255,.5); border-bottom: 1px solid rgba(229,225,222,.5); display: flex; align-items: center; gap: 5px; padding: 0 12px; }
+  .faux-win .bar i { width: 7px; height: 7px; border-radius: 50%; background: rgba(172,158,157,.42); }
+  .faux-win .line { height: 8px; border-radius: 4px; background: rgba(172,158,157,.24); margin: 11px 18px 0; }
+  .faux-win.w1 { left: 56px; top: 74px; width: 610px; height: 392px; }
+  .faux-win.w2 { left: 166px; top: 330px; width: 500px; height: 320px; background: rgba(255,253,251,.6); }
+  .faux-win .code { margin: 16px 18px 0; font: 10px/1.7 var(--mono); color: rgba(76,72,68,.26); white-space: pre; }
+  .faux-win.w2 .line { margin: 12px 18px 0; }
+  .faux-win.w2 .line.short { width: 46%; } .faux-win.w2 .line.mid { width: 68%; } .faux-win.w2 .line.long { width: 84%; }
+  .desktop[data-bg="dusk"] .faux-win { background: rgba(255,245,236,.07); border-color: rgba(255,245,236,.13); box-shadow: 0 18px 50px rgba(10,6,8,.25); }
+  .desktop[data-bg="dusk"] .faux-win .bar { background: rgba(255,245,236,.05); border-color: rgba(255,245,236,.09); }
+  .desktop[data-bg="dusk"] .faux-win .line { background: rgba(255,245,236,.10); }
+  .desktop[data-bg="dusk"] .faux-win .code { color: rgba(255,245,236,.18); }
+  .desktop[data-bg="dusk"] .faux-win .bar i { background: rgba(255,245,236,.2); }
+
+  /* ── 透明竖窗：宽 360，贴右，无面板背景 ── */
+  .vwin {
+    position: absolute; right: 0; top: 0; width: 360px; height: 800px; z-index: 5;
+    transition: transform .16s cubic-bezier(.5,0,.85,.35), opacity .14s ease;
+    will-change: transform;
+  }
+  .vwin.is-out { transform: translateX(calc(100% + 20px)); opacity: .5; pointer-events: none; }
+  .vwin.enter { animation: drawer-in .28s cubic-bezier(.2,.85,.25,1) both; }
+  @keyframes drawer-in {
+    from { transform: translateX(calc(100% + 20px)); opacity: .5; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+  .call-chip {
+    position: absolute; right: 22px; top: 50%; transform: translateY(-50%) translateX(18px);
+    height: 36px; padding: 0 13px; display: inline-flex; align-items: center; gap: 6px;
+    border-radius: 18px; background: var(--surface); border: 1px solid var(--line);
+    box-shadow: var(--shadow-float); color: var(--primary-deep); font-size: 12px; font-weight: 600;
+    cursor: pointer; opacity: 0; pointer-events: none; transition: transform .2s ease, opacity .2s ease; z-index: 4;
+  }
+  .call-chip.show { opacity: 1; pointer-events: auto; transform: translateY(-50%) translateX(0); }
+  .call-chip:hover { border-color: var(--primary); background: var(--primary-soft); }
+
+  /* 竖向麻绳：贴屏幕右侧（x = 334，距右缘 26） */
+  .rope {
+    position: absolute; left: 332px; top: 10px; bottom: 16px; width: 4px; z-index: 1;
+    border-radius: 2px;
+    background: linear-gradient(90deg, var(--rope-shadow) 0 1px, var(--rope) 1px 3px, rgba(255,255,255,.28) 3px 4px);
+    box-shadow: 0 0 0 .5px rgba(62,52,46,.06);
+  }
+  .rope-nail {
+    position: absolute; left: 328px; top: 6px; width: 12px; height: 12px; border-radius: 50%; z-index: 2;
+    background: radial-gradient(circle at 38% 32%, #EBD2B0 0 22%, #C9A981 22% 62%, #A8845A 62% 100%);
+    box-shadow: 0 2px 4px rgba(62,52,46,.22), inset 0 1px 0 rgba(255,255,255,.35);
+  }
+  .rope-end {
+    position: absolute; left: 326px; bottom: 10px; width: 16px; height: 48px; z-index: 2; pointer-events: none;
+  }
+  .rope-end .wrap { position: absolute; left: 1px; top: 0; width: 14px; height: 16px; border-radius: 5px; background: linear-gradient(180deg, #B8A09E, #95827F); box-shadow: 0 2px 4px rgba(62,52,46,.25), inset 0 1px 0 rgba(255,255,255,.35); }
+  .rope-end .wrap::after { content: ""; position: absolute; left: 1px; right: 1px; top: 5px; height: 1px; background: rgba(62,40,36,.35); box-shadow: 0 4px 0 rgba(62,40,36,.35); }
+  .rope-end .t1, .rope-end .t2, .rope-end .t3 { position: absolute; top: 15px; width: 2px; border-radius: 1px; background: var(--rope); }
+  .rope-end .t1 { left: 5px; height: 28px; transform: rotate(3deg); }
+  .rope-end .t2 { left: 8px; height: 24px; }
+  .rope-end .t3 { left: 11px; height: 21px; transform: rotate(-4deg); }
+
+  /* 绳上滚动皮结：滚动时短暂出现，停手淡出（不与木夹混淆） */
+  .scroll-bead {
+    position: absolute; left: 327px; top: 72px; width: 14px; height: 28px; border-radius: 5px; z-index: 6;
+    background: linear-gradient(180deg, #A99592 0 20%, #857370 20% 72%, #6F5F5D 72% 100%);
+    box-shadow: 0 0 0 2px rgba(255,253,251,.55), 0 2px 5px rgba(40,28,26,.35), inset 0 1px 0 rgba(255,255,255,.3);
+    opacity: 0; transition: opacity .22s ease, width .14s ease, margin-left .14s ease, background-color .14s ease; touch-action: none; cursor: grab; pointer-events: none;
+  }
+  .scroll-bead::after { content: ""; position: absolute; left: 2px; right: 2px; top: 5px; height: 1px; background: rgba(42,28,26,.45); box-shadow: 0 4px 0 rgba(42,28,26,.45); }
+  .scroll-bead.show { opacity: .9; pointer-events: auto; }
+  .scroll-bead.show:hover { opacity: 1; }
+  .scroll-bead.dragging { width: 19px; margin-left: -2.5px; background: var(--primary); opacity: 1; cursor: grabbing; }
+  .vcard:hover::before { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 1px solid var(--primary); background: var(--primary-soft); opacity: .34; pointer-events: none; z-index: 4; animation: selection-ink .14s ease-out; }
+  @media (prefers-reduced-motion: reduce) { .scroll-bead { transition: none; } .vcard:hover::before { animation: none; } }
+
+  /* ── 顶部轻签组：没有包裹的大胶囊，每颗都是独立小纸签 ── */
+  .headrow { position: absolute; left: 20px; top: 16px; width: 310px; height: 28px; z-index: 10; display: flex; gap: 4px; align-items: center; }
+  .headrow .ptag { flex: 0 0 28px; }
+  .headrow .brand { cursor: default; }
+  .headrow .ptag:disabled { opacity: .45; cursor: default; }
+  .headrow .search-slip { display: none; height: 28px; min-width: 0; }
+  .headrow input.q { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink); outline: none; font: inherit; }
+  .vwin[data-state="search"] .headrow .search-slip { display: flex; }
+  .vwin[data-state="search"] .headrow .tag-spacer { display: none; }
+  .toprow {
+    position: absolute; left: 20px; top: 50px; width: 310px; height: 28px; z-index: 10;
+    display: flex; align-items: center; gap: 3px;
+  }
+  .ptag {
+    height: 28px; padding: 0 8px; border-radius: 8px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    background: rgba(255,253,251,.94); border: 1px solid rgba(229,225,222,.92);
+    box-shadow: 0 1px 2px rgba(62,52,46,.06), 0 5px 14px rgba(62,52,46,.10);
+    font-size: 11px; line-height: 1; color: var(--ink-2); white-space: nowrap; cursor: pointer;
+    backdrop-filter: blur(6px);
+    transition: background .14s ease, color .14s ease, border-color .14s ease, box-shadow .14s ease;
+  }
+  .ptag:hover { background: var(--primary-soft); border-color: rgba(192,53,43,.32); color: var(--primary-deep); }
+  .ptag svg { flex: 0 0 auto; }
+  .ptag.itag { width: 28px; padding: 0; }
+  .ptag.itag.on { background: var(--primary); border-color: var(--primary); color: #fff; box-shadow: 0 2px 8px rgba(192,53,43,.24), 0 5px 14px rgba(62,52,46,.10); }
+  .ptag.itag.soft-on { background: var(--primary-soft); border-color: rgba(192,53,43,.32); color: var(--primary-deep); }
+  .ptag.pin-tag { background: rgba(255,249,238,.95); border-color: #EBD4A8; color: #7C5A1E; padding: 0 8px 0 7px; }
+  .ptag.pin-tag:hover { background: #FDF3E3; border-color: #E0C38A; color: #6E4D13; }
+  .ptag.pin-tag b { font-weight: 600; }
+  .ptag.filter-tag { min-width: 42px; padding: 0 5px; color: var(--ink); font-weight: 600; }
+  .ptag.filter-tag .chev { color: var(--muted); margin-left: 1px; }
+  .ptag.filter-tag.on { background: var(--primary-soft); border-color: rgba(192,53,43,.32); color: var(--primary-deep); }
+  .ptag.filter-tag.on .chev { color: var(--primary-deep); }
+  .tag-spacer { margin-left: auto; }
+  .vwin[data-state="search"] .tool-search,
+  .vwin[data-state="cat"] .tool-cat,
+  .vwin[data-state="date"] .tool-date,
+  .vwin[data-state="empty"] .tool-date { background: var(--primary-soft); border-color: rgba(192,53,43,.32); color: var(--primary-deep); }
+  .vwin[data-state="multi"] .tool-multi { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .vwin[data-state="filter"] .filter-tag { background: var(--primary-soft); border-color: rgba(192,53,43,.32); color: var(--primary-deep); }
+  .vwin[data-state="filter"] .filter-tag .chev { color: var(--primary-deep); }
+
+  /* ── 情境签：搜索 / 多选 / 日期 / 分类投放；都是独立小纸签，不是一条大胶囊 ── */
+  .strip {
+    position: absolute; left: 20px; top: 85px; width: 310px; height: 30px; z-index: 9;
+    display: none; align-items: center; gap: 5px;
+  }
+  .vwin[data-state="date"] .strip-date,
+  .vwin[data-state="empty"] .strip-date,
+  .vwin[data-state="multi"] .strip-multi { display: flex; }
+  .vwin[data-state="date"] .list,
+  .vwin[data-state="empty"] .list,
+  .vwin[data-state="multi"] .list { top: 124px; }
+
+  .search-slip {
+    flex: 1 1 auto; height: 30px; padding: 0 4px 0 10px; border-radius: 9px;
+    display: flex; align-items: center; gap: 6px; background: rgba(255,253,251,.96);
+    border: 1.5px solid var(--primary); box-shadow: 0 0 0 3px var(--primary-soft), 0 5px 14px rgba(62,52,46,.10);
+  }
+  .search-slip .q { flex: 1 1 auto; font-size: 12px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .search-slip .caret { display: inline-block; width: 1.5px; height: 13px; margin-left: 2px; vertical-align: -2px; background: var(--primary); animation: blink 1.1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .search-slip .hitchip { height: 18px; padding: 0 6px; border-radius: 6px; background: var(--primary-soft); color: var(--primary-deep); font-size: 10px; display: inline-flex; align-items: center; white-space: nowrap; }
+  .search-slip .xbtn { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; color: var(--muted); cursor: pointer; }
+  .search-slip .xbtn:hover { background: var(--surface-2); color: var(--ink); }
+
+  .strip-date button, .date-tag, .mbtn, .tick-ticket, .drop-tag {
+    height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    background: rgba(255,253,251,.94); border: 1px solid rgba(229,225,222,.92);
+    box-shadow: 0 1px 2px rgba(62,52,46,.06), 0 5px 14px rgba(62,52,46,.10);
+    font-size: 10.5px; color: var(--ink-2); white-space: nowrap; backdrop-filter: blur(6px);
+  }
+  .strip-date button { flex: 1 1 0; padding: 0 4px; cursor: pointer; }
+  .strip-date button small { font-size: 9.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .strip-date button:hover { background: var(--primary-soft); color: var(--primary-deep); }
+  .strip-date button.on { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; box-shadow: 0 2px 8px rgba(192,53,43,.22), 0 5px 14px rgba(62,52,46,.10); }
+  .strip-date button.on small { color: rgba(255,255,255,.82); }
+
+  .strip-multi { gap: 5px; }
+  .tick-ticket { padding: 0 8px; border-style: dashed; border-color: var(--rope); font-weight: 600; color: var(--ink); }
+  .tick-ticket b { color: var(--primary-deep); font-variant-numeric: tabular-nums; }
+  .strip-multi .mbtn { padding: 0 8px; cursor: pointer; }
+  .strip-multi .mbtn:hover { background: var(--primary-soft); border-color: rgba(192,53,43,.32); color: var(--primary-deep); }
+  .strip-multi .mbtn.danger { color: var(--primary-deep); }
+
+  /* ── 细长卡列表：自由滚动，卡高随内容自适应，60–176 ── */
+  .list {
+    position: absolute; left: 0; top: 96px; bottom: 60px; width: 360px; z-index: 2;
+    padding: 8px 30px 14px 20px;
+    overflow-y: auto; overflow-x: hidden;
+    scrollbar-width: none; -ms-overflow-style: none;
+    overscroll-behavior: contain;
+    transition: top .18s cubic-bezier(.2,.8,.2,1);
+  }
+  .list::-webkit-scrollbar { display: none; }
+
+  .vcard {
+    position: relative; width: 310px; margin-bottom: 10px;
+    display: flex; flex-direction: column; justify-content: center;
+    min-height: 60px; max-height: 176px;
+    background: var(--paper); border-radius: 10px;
+    box-shadow: 0 1px 2px rgba(62,52,46,.08), 0 8px 18px rgba(62,52,46,.13);
+    color: var(--ink);
+    transition: box-shadow .16s ease, opacity .14s ease;
+  }
+  .vcard:last-child { margin-bottom: 0; }
+  .vcard:hover { box-shadow: 0 1px 2px rgba(62,52,46,.09), 0 11px 24px rgba(62,52,46,.17); }
+  .vwin.enter .vcard { animation: card-settle .42s cubic-bezier(.2,.85,.25,1) both; animation-delay: calc(60ms + var(--i) * 24ms); }
+  @keyframes card-settle {
+    from { transform: translateX(26px); opacity: 0; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+  .vcard.is-hidden { display: none !important; }
+
+  /* 横置木夹：34×17，夹口朝左咬卡右缘，竖绳从竖槽穿过（直接画横版，不旋转） */
+  .clip-h {
+    position: absolute; width: 34px; height: 17px; border-radius: 5px 8px 8px 5px; z-index: 5; pointer-events: none;
+    background: linear-gradient(180deg, var(--peg-top) 0 22%, var(--peg-mid) 22% 54%, var(--peg-bot) 54% 100%);
+    box-shadow: 0 3px 6px var(--peg-shadow), inset 0 1px 0 rgba(255,255,255,.45), inset 0 -1px 2px rgba(0,0,0,.16);
+  }
+  .clip-h > span { position: absolute; display: block; }
+  .clip-h .seam { left: 2px; right: 8px; top: 7.5px; height: 2px; border-radius: 1px; background: var(--wood-seam); }
+  .clip-h .hl { left: 2px; right: 10px; top: 2px; height: 1px; border-radius: 1px; background: rgba(255,255,255,.26); }
+  .clip-h .groove {
+    left: 11px; top: -1px; bottom: -1px; width: 8px; border-radius: 3px;
+    background: linear-gradient(90deg, rgba(58,22,12,.30) 0 2px, rgba(255,255,255,.12) 2px 4px, rgba(58,22,12,.22) 4px 7px);
+  }
+  .clip-h .split { left: 0; top: 6px; width: 6px; height: 5px; border-radius: 2px 0 0 2px; background: var(--paper); box-shadow: inset -1px 0 2px rgba(0,0,0,.2); }
+  .vcard .clip-h, .empty-slip .clip-h { top: 50%; left: 299px; margin-top: -8.5px; }
+  .cband { position: absolute; left: 0; right: 0; top: 0; height: 3px; border-radius: 10px 10px 0 0; z-index: 2; }
+  .vcard.is-top::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: #C08A2E; z-index: 3; }
+  .no {
+    position: absolute; top: 7px; right: 7px; min-width: 18px; height: 18px; padding: 0 4px;
+    border-radius: 6px; background: #F6F3F1; color: var(--primary-deep);
+    font-size: 10.5px; font-weight: 600; display: grid; place-items: center;
+    font-variant-numeric: tabular-nums; z-index: 3; transition: opacity .12s ease;
+  }
+
+  .vbody { width: 100%; padding: 10px 14px 9px; }
+  .txt {
+    margin: 0; padding-right: 20px; font-size: 12.5px; line-height: 1.5; color: var(--ink);
+    overflow: hidden; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical;
+    word-break: break-word;
+  }
+  .vcard.has-note .txt { -webkit-line-clamp: 4; }
+  .vcard.is-long .txt { -webkit-line-clamp: 6; }
+  .note-strip {
+    margin-top: 5px; height: 20px; padding: 0 6px; border-radius: 5px;
+    display: flex; align-items: center; gap: 4px; width: fit-content; max-width: calc(100% - 26px);
+    background: var(--primary-soft); border-left: 2px solid var(--primary);
+    font-size: 10px; color: var(--ink-2); white-space: nowrap; overflow: hidden;
+  }
+  .note-strip span { overflow: hidden; text-overflow: ellipsis; }
+  .note-strip svg { flex: 0 0 auto; opacity: .8; }
+
+  .meta { margin-top: 4px; min-height: 16px; display: flex; align-items: center; gap: 5px; }
+  .source {
+    height: 16px; max-width: 140px; display: inline-flex; align-items: center; gap: 3px; padding: 0 6px 0 4px;
+    border-radius: 8px; background: #FFFDFB; border: 1px dashed rgba(206,194,192,.85);
+    font-size: 9px; line-height: 1; color: var(--muted); white-space: nowrap; overflow: hidden;
+  }
+  .kraft { border-radius: 4px; padding: 3px 6px; font-size: 9px; color: #fff; background: #98644A; box-shadow: 0 2px 4px rgba(62,52,46,.23); }
+  .vwin[data-state="multi"] .vcard.sel::after { animation: selection-ink .18s ease-out both; }
+  @keyframes selection-ink { from { opacity: 0; transform: translateX(5px); } to { opacity: 1; transform: translateX(0); } }
+  @media (prefers-reduced-motion: reduce) { .vwin[data-state="multi"] .vcard.sel::after { animation: none; } }
+  .source svg { flex: 0 0 auto; }
+  .source span { overflow: hidden; text-overflow: ellipsis; }
+  .mtime { margin-left: auto; font-size: 9.5px; color: #A39A94; font-variant-numeric: tabular-nums; }
+  .fav {
+    width: 18px; height: 18px; border-radius: 50%; background: var(--primary); color: #fff;
+    display: grid; place-items: center; font-size: 9px; line-height: 1; flex: 0 0 auto;
+    box-shadow: 0 2px 5px rgba(192,53,43,.3); position: relative; transition: opacity .12s ease;
+  }
+  .fav::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; border: 1px dashed rgba(255,255,255,.65); }
+
+  /* 类型卡：链接 / 图片 / 文件 / 颜色 / 代码 */
+  .is-link .vbody { padding-top: 10px; }
+  .link-head { display: flex; align-items: center; gap: 6px; padding-right: 24px; }
+  .favicon { width: 19px; height: 19px; border-radius: 6px; background: var(--primary-soft); display: grid; place-items: center; flex: 0 0 auto; }
+  .l-title { font-size: 12.5px; font-weight: 600; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .l-url { margin: 3px 0 0 25px; font-family: var(--mono); font-size: 9.5px; color: var(--blue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .vcard.is-image { height: 116px; padding: 0; display: block; }
+  .thumb { position: absolute; inset: 0; border-radius: 10px; overflow: hidden; background: #E9E3DE; }
+  .thumb .band { position: absolute; left: 0; right: 0; }
+  .thumb .b1 { top: 0; height: 42%; background: #E9E3DE; }
+  .thumb .b2 { top: 42%; height: 32%; background: #CFC4BE; }
+  .thumb .b3 { top: 74%; bottom: 0; background: #B7A79F; }
+  .thumb .sun { position: absolute; right: 46px; top: 24px; width: 30px; height: 30px; border-radius: 50%; background: rgba(255,253,251,.55); }
+  .thumb .hill { position: absolute; left: 0; right: 0; bottom: 0; height: 44px; background: rgba(123,104,92,.28); clip-path: polygon(0 78%, 18% 42%, 36% 68%, 55% 28%, 74% 62%, 90% 40%, 100% 64%, 100% 100%, 0 100%); }
+  .vcard.is-image .source { position: absolute; left: 10px; bottom: 8px; background: rgba(255,253,251,.93); z-index: 3; }
+  .vcard.is-image .no { z-index: 3; }
+
+  .vcard.is-file { display: flex; flex-direction: column; justify-content: flex-start; padding: 9px 14px 8px; }
+  .file-row { display: flex; align-items: center; gap: 9px; min-height: 36px; padding-right: 22px; }
+  .file-icon { width: 29px; height: 36px; flex: 0 0 auto; border: 1px solid var(--line); border-radius: 6px; background: #fff; position: relative; display: grid; place-items: center; box-shadow: 0 1px 2px rgba(62,52,46,.05); }
+  .file-icon::before { content: ""; position: absolute; top: -1px; right: -1px; width: 10px; height: 10px; background: var(--bg-warm); border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); border-radius: 0 6px 0 4px; }
+  .file-ext { font-family: var(--mono); font-size: 8.5px; font-weight: 700; color: #EFE9E4; background: #4C4844; padding: 1px 3px; border-radius: 3px; }
+  .file-info { min-width: 0; }
+  .file-name { font-size: 12px; font-weight: 600; line-height: 1.35; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .file-sub { margin-top: 1px; font-size: 10px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .vcard.is-file .meta { margin-top: 3px; }
+
+  .vcard.is-color { height: 80px; padding: 0; display: flex; flex-direction: column; justify-content: flex-start; }
+  .swatch { height: 50px; border-radius: 10px 10px 0 0; background: var(--blue); flex: 0 0 auto; }
+  .vcard.is-color .meta { margin-top: 0; padding: 0 14px; height: 30px; flex: 0 0 auto; }
+  .hex { font-family: var(--mono); font-size: 10px; color: var(--ink-2); margin-left: auto; }
+  .vcard.is-color .fav { position: absolute; right: 8px; bottom: 6px; display: none; }
+
+  .vcard.is-code { padding: 0; display: block; }
+  .codeblk {
+    padding: 10px 14px 8px; border-radius: 10px 10px 0 0; background: transparent; color: var(--ink);
+    font-family: var(--mono); font-size: 10px; line-height: 1.6; white-space: pre; overflow: hidden;
+    max-height: 146px;
+  }
+  .codeblk .c { color: #9C948C; }
+  .codeblk .k { color: var(--primary-deep); }
+  .is-code .meta { margin-top: 0; padding: 0 14px; height: 30px; }
+  .is-code .no { background: rgba(255,255,255,.15); color: #F4EDE6; top: 9px; }
+
+  /* 悬停四角：24×24 不变，只出现不上浮 */
+  .acts { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity .14s ease; z-index: 6; }
+  .vcard:hover .acts { opacity: 1; pointer-events: auto; }
+  .vcard:hover .no, .vcard:hover .fav { opacity: 0; }
+  .act {
+    position: absolute; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+    background: #fff; color: var(--ink-2); cursor: pointer;
+    box-shadow: 0 1px 3px rgba(62,52,46,.16), inset 0 0 0 1px rgba(221,220,219,.7);
+    transition: transform .14s ease, color .14s ease, box-shadow .14s ease;
+  }
+  .act:hover { color: var(--primary); transform: scale(1.08); box-shadow: 0 3px 9px rgba(62,52,46,.2), inset 0 0 0 1px var(--primary-soft); }
+  .act.tl { left: 4px; top: 4px; }
+  .act.tr { right: 4px; top: 4px; }
+  .act.bl { left: 4px; bottom: 4px; }
+  .act.br { right: 4px; bottom: 4px; }
+
+  /* 多选 */
+  .checkmark {
+    position: absolute; top: 7px; right: 7px; width: 19px; height: 19px; border-radius: 50%;
+    background: var(--primary); color: #fff; font-size: 11px; font-weight: 700; display: none;
+    place-items: center; z-index: 7; box-shadow: 0 2px 6px rgba(192,53,43,.3);
+  }
+  .vwin[data-state="multi"] .vcard.sel::after {
+    content: ""; position: absolute; inset: -2px; border: 2px solid var(--primary); border-radius: 12px; pointer-events: none; z-index: 8;
+  }
+  .vwin[data-state="multi"] .vcard.sel .checkmark { display: grid; }
+  .vwin[data-state="multi"] .vcard.sel .no,
+  .vwin[data-state="multi"] .vcard.sel .fav { opacity: 0; }
+  .vwin[data-state="multi"] .vcard:hover .acts { opacity: 0; pointer-events: none; }
+  .vwin[data-state="multi"] .vcard.sel.is-top::before { display: none; }
+
+  .vwin[data-state="search"] .hit { background: #FBE6A8; box-shadow: 0 0 0 1px rgba(192,138,46,.25); border-radius: 3px; padding: 0 1px; }
+
+  /* 类型筛选纸片 / 分类纸片 */
+  .pop {
+    display: none; position: absolute; z-index: 12; background: rgba(255,253,251,.97);
+    border: 1px solid rgba(172,158,157,.55); border-radius: 10px;
+    box-shadow: 0 14px 36px rgba(62,52,46,.22), 0 2px 6px rgba(62,52,46,.08);
+    backdrop-filter: blur(8px);
+  }
+  .vwin[data-state="filter"] .type-pop { display: block; }
+  .vwin[data-state="cat"] .cat-pop { display: block; }
+  .type-pop { left: 20px; top: 84px; width: 310px; padding: 9px 10px 10px; }
+  .pop-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; padding: 0 2px; }
+  .pop-head b { font-size: 11px; font-weight: 620; color: var(--ink); }
+  .pop-head span { font-size: 9.5px; color: var(--muted); }
+  .type-row { display: flex; align-items: center; gap: 4px; }
+  .tchip {
+    flex: 1 1 0; height: 26px; border-radius: 7px; border: 1px solid rgba(229,225,222,.9);
+    background: #FFFDFB; font-size: 10.5px; color: var(--ink-2); cursor: pointer; white-space: nowrap;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: background .14s ease, border-color .14s ease, color .14s ease;
+  }
+  .tchip:hover { background: var(--primary-soft); color: var(--primary-deep); }
+  .tchip.on { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+  .type-note { margin-top: 7px; font-size: 9.5px; color: var(--muted); padding: 0 2px; }
+
+  .cat-pop { left: 122px; top: 84px; width: 208px; padding: 8px; }
+  .cat-pop::before {
+    content: ""; position: absolute; left: 88px; top: -5px; width: 9px; height: 9px;
+    background: rgba(255,253,251,.97); border-left: 1px solid rgba(172,158,157,.55); border-top: 1px solid rgba(172,158,157,.55);
+    transform: rotate(45deg); border-radius: 2px 0 0 0;
+  }
+  .cat-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 6px; }
+  .cat-head b { font-size: 11px; font-weight: 620; }
+  .cat-head button { font-size: 10px; color: var(--primary-deep); cursor: pointer; }
+  .cat-head button:hover { text-decoration: underline; }
+  .cat-row { width: 100%; height: 28px; padding: 0 6px; border-radius: 7px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-2); cursor: pointer; text-align: left; }
+  .cat-row:hover { background: #F4EEEA; }
+  .cat-row.on { background: var(--primary-soft); color: var(--primary-deep); font-weight: 600; }
+  .cat-row .cdot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; }
+  .cat-row .cname { flex: 1 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .cat-row .ccount { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .cat-row.on .ccount { color: var(--primary-deep); opacity: .78; }
+  .cat-add { margin-top: 4px; padding-top: 4px; border-top: 1px dashed rgba(206,194,192,.9); }
+  .cat-add .cat-row { color: var(--muted); gap: 5px; }
+  .cat-add .cat-row:hover { color: var(--primary-deep); }
+
+  /* 空态：挂在绳上的虚线纸条 */
+  .empty-slip {
+    display: none; position: relative; width: 310px; margin-top: 46px; min-height: 118px;
+    background: rgba(255,253,251,.95); border: 1px dashed #D3C7BD; border-radius: 10px;
+    padding: 18px 18px 16px; box-shadow: 0 1px 2px rgba(62,52,46,.06), 0 8px 18px rgba(62,52,46,.10);
+    flex-direction: column; gap: 3px;
+  }
+  .vwin[data-state="empty"] .empty-slip { display: flex; }
+  .vwin[data-state="empty"] .vcard { display: none; }
+  .empty-slip b { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+  .empty-slip p { margin: 0; font-size: 11px; color: var(--muted); }
+  .empty-slip .go {
+    margin-top: 10px; align-self: flex-start; height: 26px; padding: 0 10px; border-radius: 7px;
+    background: var(--primary); color: #fff; font-size: 10.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+  }
+  .empty-slip .go:hover { background: var(--primary-deep); }
+
+  /* 底部：计数 / 云朵 / 收起 / 绳尾收纳袋（全部独立纸签，无底栏容器） */
+  .ptag.memory-chip { height: 24px; gap: 3px; font-size: 10px; white-space: nowrap; }
+  .pfoot { position: absolute; left: 20px; bottom: 12px; width: 310px; height: 34px; z-index: 10; display: flex; align-items: center; gap: 6px; }
+  .count-tag { height: 24px; padding: 0 8px; border-radius: 7px; display: inline-flex; align-items: center; background: rgba(255,253,251,.88); border: 1px solid rgba(229,225,222,.85); box-shadow: 0 1px 2px rgba(62,52,46,.05), 0 4px 10px rgba(62,52,46,.07); font-size: 10.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; backdrop-filter: blur(6px); }
+  .pfoot .grow { flex: 1 1 auto; }
+  .pfoot .ptag.itag { width: 28px; height: 28px; }
+  .pfoot .ptag.itag.big { width: 28px; height: 28px; }
+  .pocket-btn {
+    width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: 0 0 auto;
+    background: rgba(255,253,251,.95); border: 1px solid var(--rope); box-shadow: 0 2px 8px rgba(62,52,46,.15); cursor: pointer;
+  }
+  .pocket-btn:hover { border-color: var(--primary); }
+  .pocket-icon { width: 16px; height: 12px; border: 1px solid #996951; border-radius: 4px; background: linear-gradient(#996951,#996951) center 3px / 10px 1px no-repeat; position: relative; }
+  .pocket-icon::after { content: ""; position: absolute; top: 2px; right: 3px; width: 4px; height: 4px; border-radius: 50%; background: var(--primary); }
+
+  .legend { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; font-size: 11.5px; color: var(--ink-2); line-height: 1.6; }
+  .legend .tag { flex: 0 0 auto; height: 20px; padding: 0 8px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); font-size: 10px; color: var(--muted); display: inline-flex; align-items: center; margin-top: 1px; }
+  .legend b { color: var(--ink); font-weight: 600; }
+
+  section { margin: 34px 0 0; }
+  h2.sec { font-size: 16px; margin: 0 0 4px; font-weight: 620; letter-spacing: -.01em; }
+  h2.sec em { font-style: normal; font-size: 10.5px; color: var(--primary); margin-left: 8px; letter-spacing: .07em; text-transform: uppercase; }
+  p.sub { margin: 0 0 14px; color: var(--muted); font-size: 12px; }
+  table.grid { width: 100%; border-collapse: collapse; background: #FFFDFB; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 11.5px; box-shadow: var(--shadow-soft); }
+  table.grid th { text-align: left; padding: 9px 12px; background: var(--surface-2); color: var(--ink-2); font-weight: 600; font-size: 11px; border-bottom: 1px solid var(--line); }
+  table.grid td { text-align: left; padding: 9px 12px; border-bottom: 1px solid #F0EAE5; vertical-align: top; color: var(--ink-2); line-height: 1.65; }
+  table.grid tr:last-child td { border-bottom: 0; }
+  table.grid td b { color: var(--ink); font-weight: 600; }
+  table.grid .num { font-family: var(--mono); font-size: 11px; color: var(--ink); white-space: nowrap; }
+  .col-pick { background: rgba(192,53,43,.035); }
+  table.grid th.col-pick { background: var(--primary-soft); color: var(--primary-deep); }
+
+  .schemes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .scheme { background: #FFFDFB; border: 1px solid var(--line); border-radius: 14px; padding: 14px 15px; display: flex; gap: 14px; box-shadow: var(--shadow-soft); }
+  .scheme.picked { border-color: rgba(192,53,43,.45); box-shadow: 0 0 0 2px rgba(192,53,43,.08), var(--shadow-soft); }
+  .scheme .body { flex: 1 1 auto; min-width: 0; }
+  .scheme h3 { margin: 0 0 2px; font-size: 12.5px; font-weight: 620; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .scheme h3 .badge { font-size: 9.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px; background: var(--primary); color: #fff; }
+  .scheme h3 .badge.alt { background: var(--surface-2); color: var(--muted); }
+  .scheme .sum { margin: 4px 0 8px; font-size: 11px; color: var(--muted); line-height: 1.65; }
+  .scheme ul { margin: 0; padding: 0; list-style: none; font-size: 10.5px; line-height: 1.65; color: var(--ink-2); }
+  .scheme li { display: flex; gap: 5px; }
+  .scheme li::before { content: "·"; color: var(--primary); font-weight: 700; }
+  .scheme li.minus::before { content: "–"; color: var(--muted); }
+
+  .mini { flex: 0 0 auto; width: 112px; height: 174px; border-radius: 10px; position: relative; overflow: hidden; border: 1px solid rgba(205,192,181,.7); background:
+    radial-gradient(100px 90px at 12% 8%, #fffaf4, rgba(255,250,244,0) 70%),
+    linear-gradient(140deg, #F1E7DE, #E3D5CA); }
+  .mini .mrope-a { position: absolute; right: 13px; top: 6px; bottom: 10px; width: 2px; background: #AC9E9D; }
+  .mini .mrope-b { position: absolute; left: 30px; top: 34px; bottom: 8px; width: 22px; border-radius: 11px; background: rgba(255,253,251,.86); border: 1.5px solid var(--primary); }
+  .mini .mrope-c { position: absolute; left: 10px; right: 8px; bottom: 8px; height: 26px; border-radius: 8px; background: rgba(255,253,251,.9); border: 1.5px solid var(--primary); }
+  .mini .mtags { position: absolute; left: 8px; right: 24px; top: 8px; display: flex; gap: 2px; }
+  .mini .mtags i { height: 6px; border-radius: 2px; background: var(--primary); opacity: .82; }
+  .mini .mtags i:nth-child(1) { width: 16px; } .mini .mtags i:nth-child(2) { width: 8px; opacity: .45; } .mini .mtags i:nth-child(3) { width: 8px; opacity: .45; } .mini .mtags i:nth-child(4) { width: 8px; opacity: .45; }
+  .mini .mcards { position: absolute; left: 8px; width: 68px; top: 22px; display: flex; flex-direction: column; gap: 4px; }
+  .mini .mcards i { display: block; height: 19px; border-radius: 3px; background: #FFFDFB; box-shadow: 0 1px 2px rgba(62,52,46,.12); }
+  .mini .mcards i:nth-child(2) { height: 26px; } .mini .mcards i:nth-child(3) { height: 14px; } .mini .mcards i:nth-child(4) { height: 22px; } .mini .mcards i:nth-child(5) { height: 16px; }
+  .mini.pill-mini .mrope-b { left: 5px; width: 20px; height: 118px; bottom: auto; top: 28px; border-radius: 10px; }
+  .mini.pill-mini .mcards { left: 30px; width: 58px; top: 22px; }
+  .mini.bar-mini .mcards { width: 82px; top: 16px; }
+  .mini.bar-mini .mcards i { height: 15px; }
+  .mini.bar-mini .mrope-c { left: 8px; right: 8px; height: 22px; border-radius: 11px; }
+  .mini.bar-mini .mrope-b { display: none; }
+
+  .two-col { display: grid; grid-template-columns: 1.05fr .95fr; gap: 16px; align-items: start; }
+  .panel-card { background: #FFFDFB; border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; box-shadow: var(--shadow-soft); }
+  .panel-card h3 { margin: 0 0 8px; font-size: 12.5px; font-weight: 620; }
+  .rule-list { margin: 0; padding: 0; list-style: none; font-size: 11.5px; line-height: 1.75; color: var(--ink-2); }
+  .rule-list li { display: flex; gap: 7px; padding: 5px 0; border-bottom: 1px dashed #EEE7E1; }
+  .rule-list li:last-child { border-bottom: 0; }
+  .rule-list li b { color: var(--ink); font-weight: 600; }
+  .rule-list .k { flex: 0 0 88px; color: var(--muted); }
+  .note-box { margin-top: 14px; background: #FFFDF8; border: 1px solid #EBDFC6; border-radius: 10px; padding: 10px 12px; font-size: 11.5px; color: #6B5327; line-height: 1.7; }
+  .note-box b { color: #4A3A17; }
+  .footnote { margin-top: 24px; font-size: 10.5px; color: var(--muted); line-height: 1.8; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="top">
+    <div class="top-text">
+      <div class="kicker">ClipLine · Layout Study <b>竖向晾衣绳 v2</b></div>
+      <h1>右缘竖绳 · 透明单列细长卡</h1>
+      <p class="lede">
+        去掉白底面板和竖向大胶囊：整面背景全透明，屏幕右缘只垂<b>一根竖向麻绳</b>，卡片是<b>单列细长纸条</b>，右缘中点用横置木夹咬在绳上；高度随内容在 <b>60–176</b> 之间自适应，<b>自由滚动</b>。工具栏拆成顶部几颗轻盈小纸签，不再是包裹成条的大胶囊。
+      </p>
+      <div class="ctx">
+        <span>透明窗 <b>360 × 工作区高</b></span>
+        <span>细长卡 <b>310 × 60–176</b></span>
+        <span>竖绳 <b>x 334 · 距右缘 26</b></span>
+        <span>横木夹 <b>34 × 17 · 右中</b></span>
+        <span>纯设计稿 · 不动产品代码</span>
+      </div>
+    </div>
+    <div class="tools">
+      <div class="tool-row">
+        <span class="lbl">主题</span>
+        <div class="seg" id="themeSeg">
+          <button data-theme-val="">陶土</button>
+          <button data-theme-val="pink">粉色</button>
+          <button data-theme-val="graphite">石墨</button>
+        </div>
+        <span class="lbl" style="margin-left:4px">背景</span>
+        <div class="seg" id="bgSeg">
+          <button data-bg-val="warm" class="on">暖纸</button>
+          <button data-bg-val="dusk">暮色</button>
+        </div>
+      </div>
+      <div class="tool-row">
+        <span class="lbl">场景</span>
+        <div class="seg" id="stateSeg">
+          <button data-state="normal" class="on">常态</button>
+          <button data-state="filter">筛选</button>
+          <button data-state="search">搜索</button>
+          <button data-state="cat">分类</button>
+          <button data-state="multi">多选</button>
+          <button data-state="date">按日期</button>
+          <button data-state="empty">空态</button>
+        </div>
+      </div>
+      <div class="tool-row">
+        <button class="replay" id="replayBtn" title="重放从屏幕右侧滑入">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h12"/><path d="M11 7l5 5-5 5"/><path d="M20 5v14"/></svg>
+          重放呼出
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <section class="stage-wrap" style="margin-top:0">
+    <div class="desktop" id="desktop" data-bg="warm">
+      <span class="desk-label">纯 CSS 桌面背景 · 透明窗口 · 1:1 逻辑像素 · 列表可滚轮自由滚动</span>
+
+      <div class="faux-win w1" aria-hidden="true">
+        <div class="bar"><i></i><i></i><i></i></div>
+        <div class="code">fn main() {
+    let line = Clipline::right_line();
+    line.clip(notes, ClipSide::Right);
+    line.scroll_free();
+}</div>
+        <div class="line" style="width:64%"></div>
+        <div class="line" style="width:78%"></div>
+        <div class="line" style="width:42%"></div>
+      </div>
+      <div class="faux-win w2" aria-hidden="true">
+        <div class="bar"><i></i><i></i><i></i></div>
+        <div class="line long"></div>
+        <div class="line mid"></div>
+        <div class="line short"></div>
+        <div class="line long" style="margin-top:22px"></div>
+        <div class="line mid"></div>
+      </div>
+
+      <button class="call-chip" id="callChip" aria-label="从屏幕右侧呼出竖向晾衣绳">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 7c3 5 11 5 14 0"/><path d="M12 14v6"/><path d="M9 20h6"/></svg>
+        呼出晾衣绳
+      </button>
+
+      <!-- 透明竖窗：宽 360、高 800；无面板底色 -->
+      <div class="vwin" id="vwin" data-state="normal">
+
+        <!-- 竖向麻绳（贴近屏幕右缘） -->
+        <div class="rope" aria-hidden="true"></div>
+        <div class="rope-nail" aria-hidden="true"></div>
+        <div class="rope-end" aria-hidden="true">
+          <span class="wrap"></span><span class="t1"></span><span class="t2"></span><span class="t3"></span>
+        </div>
+        <div class="scroll-bead" id="scrollBead" title="拖动滚动位置" aria-hidden="true"></div>
+
+        <div class="headrow" role="toolbar" aria-label="搜索与同步">
+          <span class="ptag itag brand"><img src="../../app/assets/icon-32.png" width="20" height="20" alt="ClipLine"></span>
+          <div class="search-slip">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="color:var(--muted)"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+            <input class="q" aria-label="搜索" placeholder="搜索剪贴板" />
+            <span class="hitchip">1 张命中</span>
+            <button class="xbtn" data-reset title="清除搜索（Esc）">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+          <span class="tag-spacer"></span>
+          <button class="ptag itag tool-search" data-tool="search" title="搜索 Ctrl+F" aria-label="搜索">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+          </button>
+          <button class="ptag itag" type="button" title="上传一批（需启用 WebDAV）" aria-label="上传一批" disabled>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 16V4m-6 6 6-6 6 6M4 16v5h16v-5"/></svg>
+          </button>
+          <button class="ptag itag" type="button" title="从云端拉取（需启用 WebDAV）" aria-label="从云端拉取" disabled>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m-6-6 6 6 6-6M4 16v5h16v-5"/></svg>
+          </button>
+        </div>
+
+        <!-- 顶部轻签组：没有大胶囊，每颗独立小纸签 -->
+        <div class="toprow" role="toolbar" aria-label="筛选与操作">
+          <button class="ptag pin-tag" id="pinTag" title="置顶区（点按展开/收起）">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M9 4h6l1.5 6-3 2v5l-3-2-3 2v-5l-3-2z"/></svg>
+            置顶 <b>1</b>
+          </button>
+          <button class="ptag filter-tag" id="filterTag" title="类型筛选">
+            <span id="filterLabel">全部</span>
+            <svg class="chev" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <span class="tag-spacer"></span>
+          <button class="ptag itag tool-cat" data-tool="cat" title="分类" aria-label="分类">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M4 5h7l9 9-7 7-9-9z"/><circle cx="8" cy="9" r="1.4"/></svg>
+          </button>
+          <button class="ptag itag tool-date" data-tool="date" title="按日期" aria-label="按日期">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16"/></svg>
+          </button>
+          <button class="ptag itag tool-fav" data-tool="fav" title="只看收藏" aria-label="只看收藏">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.8l2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8z"/></svg>
+          </button>
+          <button class="ptag itag tool-multi" id="multiBtn" title="多选 Ctrl+M" aria-label="多选">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>
+          </button>
+          <button class="ptag itag" id="clearFilters" type="button" title="清除筛选" aria-label="清除筛选">×</button>
+        </div>
+
+        <!-- 类型筛选纸片 -->
+        <div class="pop type-pop" role="menu" aria-label="类型筛选">
+          <div class="pop-head"><b>类型</b><span>可与分类 / 日期 / 搜索 / 收藏叠加</span></div>
+          <div class="type-row">
+            <button class="tchip on" data-type="all">全部</button>
+            <button class="tchip" data-type="text">文字</button>
+            <button class="tchip" data-type="link">链接</button>
+            <button class="tchip" data-type="color">颜色</button>
+            <button class="tchip" data-type="code">代码</button>
+            <button class="tchip" data-type="image">图片</button>
+            <button class="tchip" data-type="file">文件</button>
+          </div>
+          <div class="type-note">选中类型后卡片向上自然收拢，自由滚动不跳页。</div>
+        </div>
+
+        <!-- 情境签：多选 -->
+        <div class="strip strip-multi">
+          <span class="tick-ticket">✓ 已选 <b>2</b></span>
+          <button class="mbtn">复制</button>
+          <button class="mbtn">粘贴</button>
+          <button class="mbtn">分类</button>
+          <button class="mbtn danger">删除</button>
+          <button class="mbtn">取消</button>
+        </div>
+
+        <!-- 情境签：按日期（四颗独立纸签） -->
+        <div class="strip strip-date">
+          <button class="on">今日</button>
+          <button>三天</button>
+          <button>一周</button>
+          <button>更早</button>
+        </div>
+
+        <!-- 分类纸片 -->
+        <div class="pop cat-pop" role="menu" aria-label="分类">
+          <div class="cat-head"><b>分类</b><button>＋ 新建</button></div>
+          <button class="cat-row on"><span class="cdot" style="background:#C0553B"></span><span class="cname">提示词</span><span class="ccount">18</span></button>
+          <button class="cat-row"><span class="cdot" style="background:#C08A2E"></span><span class="cname">宝藏链接</span><span class="ccount">22</span></button>
+          <button class="cat-row"><span class="cdot" style="background:#4A7C59"></span><span class="cname">代码片段</span><span class="ccount">31</span></button>
+          <div class="cat-add">
+            <button class="cat-row"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg><span class="cname">添加分类</span></button>
+          </div>
+        </div>
+
+        <!-- 单列细长卡 · 自由滚动 -->
+        <div class="list" id="list">
+
+          <!-- 1 文字 · 置顶 · 一行短卡（60） -->
+          <article class="vcard is-text is-top" style="--i:0" data-kind="text" data-id="1">
+            <span class="no">1</span>
+            <div class="vbody">
+              <p class="txt">下午三点评审，记得带原型和更新说明。</p>
+              <div class="meta">
+                <span class="source">
+                  <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+                  <span>记事本</span>
+                </span>
+                <span class="kraft">项目资料</span>
+                <span class="mtime">12:31</span>
+              </div>
+            </div>
+            <span class="clip-h peg" aria-hidden="true"><span class="seam"></span><span class="hl"></span><span class="groove"></span><span class="split"></span></span>
+            <div class="acts">
+              <button class="act tl" aria-label="预览"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg></button>
+              <button class="act tr" aria-label="删除"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+              <button class="act bl" aria-label="编辑"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4.5 19.5l4-1 9-9a2.1 2.1 0 0 0-3-3l-9 9-1 4z"/><path d="M13.5 7.5l3 3"/></svg></button>
+              <button class="act br" aria-label="收藏"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3.8l2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8z"/></svg></button>
+            </div>
+          </article>
+
+          <!-- 2 文字 · 三行 + 备注条（自适应 ~121） -->
+          <article class="vcard is-text has-note" style="--i:1" data-kind="text" data-id="2">
+            <span class="cband" style="background:#C0553B"></span>
+            <span class="no">2</span>
+            <div class="vbody">
+              <p class="txt">下周<span class="hit">迭代</span>计划：先修导入链路，再补分类管理，最后统一空状态文案与快捷键说明。</p>
+              <span class="note-strip">
+                <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4.5 19.5l4-1 9-9a2.1 2.1 0 0 0-3-3l-9 9-1 4z"/></svg>
+                <span>这条要发给客户，先别删</span>
+              </span>
+              <div class="meta">
+                <span class="source">
+                  <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+                  <span>记事本</span>
+                </span>
+                <span class="mtime">12:31</span>
+              </div>
+            </div>
+            <span class="clip-h peg" aria-hidden="true"><span class="seam"></span><span class="hl"></span><span class="groove"></span><span class="split"></span></span>
+            <span class="checkmark">✓</span>
+            <div class="acts">
+              <button class="act tl" aria-label="预览"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg></button>
+              <button class="act tr" aria-label="删除"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+              <button class="act bl" aria-label="编辑"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4.5 19.5l4-1 9-9a2.1 2.1 0 0 0-3-3l-9 9-1 4z"/><path d="M13.5 7.5l3 3"/></svg></button>
+              <button class="act br" aria-label="收藏"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3.8l2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8z"/></svg></button>
+            </div>
+          </article>
+
+          <!-- 3 图片 · 横条缩略图（116） -->
+          <article class="vcard is-image" style="--i:2" data-kind="image" data-id="3">
+            <div class="thumb" role="img" aria-label="截图预览">
+              <div class="band b1"></div><div class="band b2"></div><div class="band b3"></div>
+              <span class="sun"></span><span class="hill"></span>
+            </div>
+            <span class="no">3</span>
+            <span class="source">
+              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8a2 2 0 0 1 2-2h1.5l1-1.5h7L17 6h1a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3"/></svg>
+              <span>截图工具</span>
+            </span>
+            <span class="clip-h peg" aria-hidden="true"><span class="seam"></span><span class="hl"></span><span class="groove"></span><span class="split"></span></span>
+            <div class="acts">
+              <button class="act tl" aria-label="预览"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg></button>
+              <button class="act tr" aria-label="删除"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+              <button class="act bl" aria-label="编辑"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4.5 19.5l4-1 9-9a2.1 2.1 0 0 0-3-3l-9 9-1 4z"/><path d="M13.5 7.5l3 3"/></svg></button>
+              <button class="act br" aria-label="收藏"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3.8l2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8z"/></svg></button>
+            </div>
+          </article>
+
+          <!-- 4 链接 · 收藏 -->
+          <article class="vcard is-link" style="--i:3" data-kind="link" data-id="4">
+            <span class="cband" style="background:#C08A2E"></span>
+            <span class="no">4</span>
+            <div class="vbody">
+              <div class="link-head">
+                <span class="favicon"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1.5 1.5"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1.5-1.5"/></svg></span>
+                <span class="l-title">GPUI 中文文档：窗口、绘制与事件</span>
+              </div>
+              <div class="l-url">https://gpui.rs/docs</div>
+              <div class="meta">
+                <span class="source">
+                  <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18z"/></svg>
+                  <span>浏览器</span>
+                </span>
+                <span class="mtime">12:30</span>
+                <span class="fav" aria-label="已收藏">★</span>
+              </div>
+            </div>
+            <span class="clip-h peg" aria-hidden="true"><span class="seam"></span><span class="hl"></span><span class="groove"></span><span class="split"></span></span>
+            <span class="checkmark">✓</span>
+            <div class="acts">
+              <button class="act tl" aria-label="预览"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg></button>
+              <button class="act tr" aria-label="删除"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+              <button class="act bl" aria-label="编辑"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4.5 19.5l4-1 9-9a2.1 2.1 0 0 0-3-3l-9 9-1 4z"/><path d="M13.5 7.5l3 3"/></svg></button>
+              <button class="act br on" aria-label="收藏"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.4"><path d="M12 3.8l2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8z"/></svg></button>
+            </div>
+          </article>
+
+          <!-- 5 代码 · 细长条 -->
+          <article class="vcard is-code" style="--i:4" data-kind="code" data-id="5">
+            <span class="no">5</span>
+            <div class="codeblk"># 改完先跑一遍
+cargo test --all
+cargo build --release</div>
+            <div class="meta">
+              <span class="source">
+                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 7l5 5-5 5M13 17h6"/></svg>
+                <span>终端</span>
+              </span>
+              <span class="mtime">12:30</span>
+            </div>
+            <span class="clip-h peg" aria-hidden="true"><span class="seam"></span><span class="hl"></span><span class="groove"></span><span class="split"></span></span>
+            <div class="acts">
+              <button class="act tl" aria-label="预览"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg></button>
+              <button class="act tr" aria-label="删除"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+              <button class="act bl" aria-label="编辑"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4.5 19.5l4-1 9-9a2.1 2.1 0 0 0-3-3l-9 9-1 4z"/><path d="M13.5 7.5l3 3"/></svg></button>
+              <button class="act br" aria-label="收藏"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3.8l2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8z"/></svg></button>
+            </div>
+          </article>
+
+          <!-- 6 文件 · 一行紧凑 -->
+          <article class="vcard is-file" style="--i:5" data-kind="file" data-id="6">
+            <span class="cband" style="background:#4A7C59"></span>
+            <span class="no">6</span>
+            <div class="file-row">
+              <span class="file-icon"><span class="file-ext">MD</span></span>
+              <span class="file-info">
+                <span class="file-name">SPIKE.md</span>
+                <span class="file-sub">E:\Workspaces\IdeaProjects\ClipLine-GPUI</span>
+              </span>
+            </div>
+            <div class="meta">
+              <span class="source">
+                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v14H4z"/><path d="M4 9h16"/></svg>
+                <span>VS Code</span>
+              </span>
+              <span class="mtime">12:29</span>
+            </div>
+            <span class="clip-h peg" aria-hidden="true"><span class="seam"></span><span class="hl"></span><span class="groove"></span><span class="split"></span></span>
+            <div class="acts">
+              <button class="act tl" aria-label="预览"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg></button>
+              <button class="act tr" aria-label="删除"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+              <button class="act bl" aria-label="编辑"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4.5 19.5l4-1 9-9a2.1 2.1 0 0 0-3-3l-9 9-1 4z"/><path d="M13.5 7.5l3 3"/></svg></button>
+              <button class="act br" aria-label="收藏"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3.8l2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8z"/></svg></button>
+            </div>
+          </article>
+
+          <!-- 7 颜色 · 色条 + 页脚 -->
+          <article class="vcard is-color" style="--i:6" data-kind="color" data-id="7">
+            <span class="no">7</span>
+            <div class="swatch" role="img" aria-label="颜色预览 #2B6CB0"></div>
+            <div class="meta">
+              <span class="source">
+                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 4v16M4 12h16"/></svg>
+                <span>取色器</span>
+              </span>
+              <span class="hex">#2B6CB0</span>
+            </div>
+            <span class="clip-h peg" aria-hidden="true"><span class="seam"></span><span class="hl"></span><span class="groove"></span><span class="split"></span></span>
+            <div class="acts">
+              <button class="act tl" aria-label="预览"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg></button>
+              <button class="act tr" aria-label="删除"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+              <button class="act bl" aria-label="编辑"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4.5 19.5l4-1 9-9a2.1 2.1 0 0 0-3-3l-9 9-1 4z"/><path d="M13.5 7.5l3 3"/></svg></button>
+              <button class="act br" aria-label="收藏"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3.8l2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8z"/></svg></button>
+            </div>
+          </article>
+
+          <!-- 8 长文字 · 6 行上限（超过省略，不无限拉长） -->
+          <article class="vcard is-text is-long" style="--i:7" data-kind="text" data-id="8">
+            <span class="cband" style="background:#C0553B"></span>
+            <span class="no">8</span>
+            <div class="vbody">
+              <p class="txt">会议记录：这周先把导入链路里旧数据的缩略图空白问题复现出来，再补上分类管理的空状态文案；底部按钮的触摸区与 hover 反馈一起过一遍，最后确认更新纸窗的下载校验与重启提示，避免长内容把卡片撑得太高。超过六行就收成省略号，完整内容留给预览查看，不无限拉长一串。</p>
+              <div class="meta">
+                <span class="source">
+                  <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+                  <span>记事本</span>
+                </span>
+                <span class="mtime">12:28</span>
+              </div>
+            </div>
+            <span class="clip-h peg" aria-hidden="true"><span class="seam"></span><span class="hl"></span><span class="groove"></span><span class="split"></span></span>
+            <div class="acts">
+              <button class="act tl" aria-label="预览"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg></button>
+              <button class="act tr" aria-label="删除"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+              <button class="act bl" aria-label="编辑"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4.5 19.5l4-1 9-9a2.1 2.1 0 0 0-3-3l-9 9-1 4z"/><path d="M13.5 7.5l3 3"/></svg></button>
+              <button class="act br" aria-label="收藏"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3.8l2.5 5.1 5.6.8-4.1 4 1 5.6-5-2.7-5 2.7 1-5.6-4.1-4 5.6-.8z"/></svg></button>
+            </div>
+          </article>
+
+          <!-- 空态：挂在绳上的虚线纸条 -->
+          <div class="empty-slip">
+            <b>今日还没有卡片</b>
+            <p>先复制一条挂上来，或翻看最近三天。</p>
+            <button class="go">看三天内 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+            <span class="clip-h peg" aria-hidden="true"><span class="seam"></span><span class="hl"></span><span class="groove"></span><span class="split"></span></span>
+          </div>
+        </div>
+
+        <!-- 底部：全部独立小纸签，无底栏容器 -->
+        <footer class="pfoot">
+          <span class="count-tag" id="countTag">共 134 条</span>
+          <span class="grow"></span>
+          <span class="ptag memory-chip" title="内存占用">▤ 内存占用 <b>28 MB</b></span>
+          <button class="ptag itag" title="最近同步记录" aria-label="云端同步记录">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M7 17h10a3.5 3.5 0 0 0 .6-6.95A5.5 5.5 0 0 0 7 9.4 3.9 3.9 0 0 0 7 17z"/></svg>
+          </button>
+          <button class="ptag itag" id="scrollTopBtn" title="回到顶部" aria-label="回到顶部">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V7m-6 6 6-6 6 6M5 3h14"/></svg>
+          </button>
+          <button class="pocket-btn" title="绳尾收纳袋与设置" aria-label="绳尾收纳袋与设置"><span class="pocket-icon"></span></button>
+        </footer>
+      </div>
+    </div>
+
+    <div class="legend">
+      <span class="tag">当前场景</span>
+      <div id="legendText"><b>常态</b>：透明背景上只有一根右缘竖绳、单列细长卡和几颗独立小纸签；卡高随内容 60–176，右侧中点横置木夹咬住竖绳；滚轮自由滚动，滚动时绳上的皮结游标短暂出现，停手淡出。</div>
+    </div>
+  </section>
+
+  <!-- 02 为什么不做大胶囊了 -->
+  <section>
+    <h2 class="sec">大胶囊退场 · 轻签接管 <em>No big capsule</em></h2>
+    <p class="sub">透明竖窗里，上一稿的 56×359 竖向大胶囊与白底面板都会变成压在桌面上的「白块」。新方案把操作层拆成顶部 28 高的小纸签 + 情境纸片：每颗独立浮起、各自带主题态，没有把整条工具栏包起来的容器。</p>
+    <div class="schemes">
+      <div class="scheme picked">
+        <div class="mini" aria-hidden="true">
+          <div class="mrope-a"></div>
+          <div class="mtags"><i></i><i></i><i></i><i></i></div>
+          <div class="mcards"><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="body">
+          <h3>A · 顶部轻签 + 情境签 <span class="badge">采用</span></h3>
+          <p class="sum">顶栏（软件图标 / 搜索 / 上传 / 拉取）+ 筛选签组（置顶签有置顶才出、类型签、分类 / 日期 / 收藏 / 多选 4 颗 28 方签 + 清除筛选）；搜索输入、日期四段、多选操作在情境签行按需出现。</p>
+          <ul>
+            <li>没有任何整块底板或包裹式大胶囊，背景全透明</li>
+            <li>每颗只占 28 高，总占用比竖胶囊少 330 高</li>
+            <li>筛选状态可叠加，情境签同一时刻只显示一层</li>
+            <li class="minus">类型 / 分类收进小纸片，点一下展开</li>
+          </ul>
+        </div>
+      </div>
+      <div class="scheme">
+        <div class="mini pill-mini" aria-hidden="true">
+          <div class="mrope-a"></div>
+          <div class="mrope-b"></div>
+          <div class="mcards"><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="body">
+          <h3>B · 竖向大胶囊 <span class="badge alt">上一稿</span></h3>
+          <p class="sum">56 宽 × 359 高的白色竖向签条挂在面板左缘，11 颗按钮从头排到尾。</p>
+          <ul>
+            <li class="minus">在透明背景上就是一根 359 高的白柱，比卡列更抢眼</li>
+            <li class="minus">仍有「侧边栏」感，和晾衣绳轻巧的纸片语言不搭</li>
+            <li class="minus">搜索 / 日期 / 多选展开时还要再叠一层签条</li>
+          </ul>
+        </div>
+      </div>
+      <div class="scheme">
+        <div class="mini bar-mini" aria-hidden="true">
+          <div class="mrope-a"></div>
+          <div class="mtags"><i></i><i></i><i></i><i></i></div>
+          <div class="mcards"><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="mrope-c"></div>
+        </div>
+        <div class="body">
+          <h3>C · 底部横托盘 <span class="badge alt">旧横版影子</span></h3>
+          <p class="sum">把横版底栏压缩到竖窗底部，占 68–104 高，还会挡住最下面的卡片。</p>
+          <ul>
+            <li class="minus">吃掉卡列高度，透明背景下底部出现一块突兀白条</li>
+            <li class="minus">控件挤在 310 宽里要么换行、要么缩到难按</li>
+            <li class="minus">仍是把横向布局硬塞进竖向的思路</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <table class="grid" style="margin-top:14px">
+      <thead>
+        <tr>
+          <th style="width:170px">维度</th>
+          <th class="col-pick">A · 顶部轻签 + 情境签（采用）</th>
+          <th>B · 竖向大胶囊</th>
+          <th>C · 底部横托盘</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><b>占地</b></td><td class="col-pick">顶部一行 28 高；情境签按需多 30 高；零面板底色</td><td>56 × 359 常驻白柱 + 面板 392 宽</td><td>底部 68–104 高常驻</td></tr>
+        <tr><td><b>透明感</b></td><td class="col-pick">只看见纸片、木夹、麻绳，桌面完整透出来</td><td>白柱与白面板把右侧桌面盖掉一大块</td><td>底部白条切断透明感</td></tr>
+        <tr><td><b>卡列区</b></td><td class="col-pick">310 宽单列，透明右侧留 56 给绳与木夹</td><td>392 宽面板，卡列被压缩到 336 并只能 2×3</td><td>卡列高度被底栏吃掉</td></tr>
+        <tr><td><b>主题语言</b></td><td class="col-pick">纸签 / 票根 / 木夹 / 麻绳，每颗都是独立纸片</td><td>更像常规侧边栏胶囊条</td><td>横版底栏的缩小版</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 03 单列细长卡与自由滚动 -->
+  <section>
+    <h2 class="sec">单列细长卡 + 右缘竖绳 <em>Strip cards</em></h2>
+    <p class="sub">卡片右缘始终贴住绳侧，木夹停在卡片右侧正中：卡变高、变矮，夹子跟着上下居中，像一列长短不一的洗衣票挂在竖绳上。高度由内容决定，硬上限 176。</p>
+    <div class="two-col">
+      <div class="panel-card">
+        <h3>卡片高度自适应（100% 逻辑像素）</h3>
+        <table class="grid" style="box-shadow:none">
+          <thead><tr><th style="width:168px">内容</th><th style="width:92px">高度</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td>1 行短句</td><td class="num">60</td><td>下限；正文与来源上下居中</td></tr>
+            <tr><td>2 行文字</td><td class="num">~77</td><td>12.5px / 1.5 行高</td></tr>
+            <tr><td>2 行 + 备注条</td><td class="num">~102</td><td>备注单行 20 高</td></tr>
+            <tr><td>3 行文字</td><td class="num">~95</td><td>行数自然撑高</td></tr>
+            <tr><td>3 行 + 备注条</td><td class="num">~120</td><td>带备注时正文最多 4 行</td></tr>
+            <tr><td>长文上限</td><td class="num">~151</td><td>正文最多 6 行，超出省略号</td></tr>
+            <tr><td>硬上限</td><td class="num">176</td><td>任何类型不超此高，超出由预览看全文</td></tr>
+            <tr><td>图片条</td><td class="num">116</td><td>310×116 横幅缩略图，来源浮左下</td></tr>
+            <tr><td>颜色条</td><td class="num">80</td><td>50 高色块 + 30 高页脚（来源 / HEX）</td></tr>
+            <tr><td>文件条</td><td class="num">~78</td><td>图标 29×36 + 文件名 + 路径一行</td></tr>
+            <tr><td>代码条</td><td class="num">96</td><td>3 行等宽；沿用纸卡底色，最多 6 行</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div>
+        <div class="panel-card">
+          <h3>竖向细长卡规则</h3>
+          <ul class="rule-list">
+            <li>卡宽 / 位置<span>单列 <b>310 宽</b>，x 20–330；木夹中心 x=336，横置 <b>34×17</b>，夹口朝左咬住卡右缘 11px，竖绳从夹子竖槽穿过（绳心 x=334，距屏幕右缘 26）。</span></li>
+            <li>卡高<span>auto，<b>60–176</b>；文字 12.5 / 1.5，最多 6 行（带备注 4 行）；超出以省略号收尾，完整内容进预览。</span></li>
+            <li>四角按钮<span>保持 <b>24×24</b>、距边 4，只悬停出现不上浮；60 高卡上下两枚刚好不重叠。</span></li>
+            <li>置顶 / 收藏<span>置顶：卡左缘 3px 琥珀条 + 顶部琥珀「置顶 N」签；收藏：页脚右端 18 红圆星标；分类：顶部 3px 色带。</span></li>
+            <li>自由滚动<span>不设分页；滚轮 / 触控板沿纵向自由滚动，内容多的方向不循环；筛选 / 搜索 / 日期变化回到顶部。绳上的皮结游标随滚动短暂出现，停手淡出；内容不足一屏时不出现。</span></li>
+          </ul>
+        </div>
+        <div class="note-box">
+          <b>已拍板并入：</b>卡片缩放超过 100% 时竖版按 100% 封顶（80–100% 仍可向下微缩，右缘继续贴绳）；分页取消，改自由滚动。呼出仍走现有热键 / 托盘，不加常驻拉手。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 布局规格 -->
+  <section>
+    <h2 class="sec">几何、纸签与主题 <em>Spec</em></h2>
+    <p class="sub">逻辑像素，DPI 由系统缩放。透明窗无底色、无边框、无面板；可见内容只有麻绳、木夹、纸卡和纸签。</p>
+    <table class="grid">
+      <thead><tr><th style="width:188px">元素</th><th style="width:220px">尺寸 / 坐标</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><b>透明竖窗</b></td><td class="num">360 × 工作区高</td><td>贴屏幕右边，左边透明；在 mockup 中高 800。透明区点空白收起（与横版一致）；不画任何底板。</td></tr>
+        <tr><td><b>右缘竖绳</b></td><td class="num">x 334，宽 3–4</td><td>距屏幕右缘 26；顶部 12 木钉，底部皮缠绳结 + 三股垂尾；主题绳色 / 阴影色跟随；石墨或深色背景自动提亮一档。</td></tr>
+        <tr><td><b>横置木夹</b></td><td class="num">34 × 17，中心 x 336</td><td>位于每张卡右侧正中（top 50%）；夹口朝左压住卡右缘，竖绳从竖槽穿过；沿用横版五款夹子造型与主题色，随外观设置切换。</td></tr>
+        <tr><td><b>细长卡</b></td><td class="num">310 × 60–176，间距 10</td><td>左 20 / 右缘 330；圆角 10，纸白 #FFFDFB，软投影；卡与卡之间透出竖绳和桌面。</td></tr>
+        <tr><td><b>顶栏</b></td><td class="num">top 16，h 28，左 20 宽 310</td><td>左侧软件图标与按需展开的搜索框；右侧搜索、上传、拉取三颗 28×28 纸签；WebDAV 关闭时上传与拉取置灰。</td></tr>
+        <tr><td><b>筛选签组</b></td><td class="num">top 50，h 28，左 20 宽 310</td><td>置顶签（可选）+ 类型签 + 4 颗 28×28 图标签（分类 / 日期 / 收藏 / 多选）+ 清除筛选叉号；圆角 8，间距 5，不是胶囊。</td></tr>
+        <tr><td><b>情境签行</b></td><td class="num">top 85，h 30，宽 310</td><td>搜索纸条 / 多选操作签 / 日期四段签，按需出现；出现时列表 top 96 → 124（同时下移 28，180ms）。</td></tr>
+        <tr><td><b>自由滚动列表</b></td><td class="num">top 96/124，bottom 60</td><td>宽 360 内含左右留白，卡宽 310；隐藏滚动条；可滚动时皮结绳结常驻，可按住拖动到任意位置。</td></tr>
+        <tr><td><b>底部纸签</b></td><td class="num">bottom 12，h 34，宽 310</td><td>左「共 N 条」小签；右内存占用小胶囊、28 云朵签、28 回到顶部签、34 绳尾收纳袋圆扣；无底栏底板。</td></tr>
+        <tr><td><b>空态</b></td><td class="num">310 宽，虚线纸签</td><td>同样被横置木夹咬在绳上；今日空态带「看三天内 →」；筛选无结果同类。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 05 功能去向 -->
+  <section>
+    <h2 class="sec">横版到竖版 · 功能去向 <em>Mapping</em></h2>
+    <p class="sub">横向入口在竖版都有落点；右键菜单、预览、编辑、设置、通知等独立窗保持原样。</p>
+    <table class="grid">
+      <thead><tr><th style="width:230px">横版元素（现状）</th><th>竖版 v2 做法</th></tr></thead>
+      <tbody>
+        <tr><td><b>整屏宽 × 427 顶窗</b></td><td>贴右 360 × 工作区高的透明竖窗；透明区无底板；右侧滑入 280ms，收起 160ms；减少动效直接到位。</td></tr>
+        <tr><td><b>横向弧绳 + 180×204 卡</b></td><td>右缘竖向麻绳 + 单列 310 宽细长卡（60–176 自适应）；卡片右侧中点横置木夹 34×17 咬绳。</td></tr>
+        <tr><td><b>底栏大胶囊 h35</b></td><td>取消大胶囊。顶栏（软件图标 / 搜索 / 上传 / 拉取）+ 筛选签组（置顶签可选 + 类型签 + 分类 / 日期 / 收藏 / 多选 4 颗方签 + 清除筛选）+ 按需出现的情境签行。</td></tr>
+        <tr><td><b>左上三件套（置顶 / 多选 / 展开）</b></td><td>置顶改为琥珀「置顶 N」纸签；多选为筛选签组方签，展开为情境签行操作签；置顶封套在竖版收成琥珀边纸条。</td></tr>
+        <tr><td><b>今日牌 / 三张时间札</b></td><td>情境签行日期四段纸签（今日 / 三天 / 一周 / 更早，仅名称，无计数）；今日为空走虚线空态纸条。</td></tr>
+        <tr><td><b>搜索框 126</b></td><td>顶栏搜索按钮点亮后在图标右侧展开搜索框，再点搜索按钮或叉号退出；输入自适应、命中数显示在右侧、Esc 清空/收起。</td></tr>
+        <tr><td><b>分类横条 + ＋分类</b></td><td>顶部分类方签展开 208 宽分类纸片（色点 / 名称 / 计数 / ＋新建）；拖卡归类时自动展开为投放条。</td></tr>
+        <tr><td><b>云端胶囊 / 绳尾收纳袋</b></td><td>底部右侧内存占用小胶囊、28 云朵方签（悬停出最近 10 条同步记录）、28 回到顶部方签（平滑回顶）与 34 绳尾圆扣；横版云端右侧同步放入上传 / 拉取小胶囊。</td></tr>
+        <tr><td><b>共 N 条</b></td><td>底部左侧 24 高小纸签「共 N 条」，跟筛选、展开日期段一致，不受滚动位置影响。</td></tr>
+        <tr><td><b>卡片悬停四角 / 备注 / 收藏 / 置顶</b></td><td>四角 24×24 只悬停出现、不上浮；悬停绳色细描边与浅底淡入；备注按外观设置显示纸底便签或票根；置顶左缘 3px 琥珀条；收藏 18 红圆星标；分类按外观设置（顶部色带 / 牛皮标签贴来源旁 / 淡染）；代码卡沿用纸卡底色、仅预览着色；选中 180ms 描边与勾章落位。</td></tr>
+        <tr><td><b>左右分页 + 边界阴影</b></td><td>取消分页改为自由滚动；无滚轮翻页；列表在上下边界直接裁切，不画阴影；可滚动时绳上皮结常驻，可按住拖动到任意位置。</td></tr>
+        <tr><td><b>快捷粘贴 1–9 / 多选 / 拖卡归类</b></td><td>可见顺序前 9 张（按列表顺序，与滚动位置无关）；多选为情境签行操作签，选中 2px 外环 + 右上 19 圆勾；拖卡时分类投放签出现。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 06 实现落点 -->
+  <section>
+    <h2 class="sec">实现落点与验收口径 <em>Handoff</em></h2>
+    <div class="two-col">
+      <div class="panel-card">
+        <h3>实现落点（已落地）</h3>
+        <ul class="rule-list">
+          <li>设置字段<span>`clip-store/src/settings.rs` 加 `line_layout`（horizontal / vertical，默认横向）；旧配置缺键回落横向；本机偏好不参与同步。</span></li>
+          <li>几何模块<span>`clip-core/vertical.rs` 导出：窗 360、绳 x334、夹 34×17、卡宽 310、高钳 60–176、列表 top 96/124、底部偏移；单元测试覆盖不重叠与上限。</span></li>
+          <li>窗口<span>`clip-win/win_frame.rs` + `app/src/main.rs`：透明右停靠窗（宽 360 × 工作区高），沿用隐藏创建 / 首帧 / 不抢焦点；滑入 280ms、滑出 160ms 后再隐藏。</span></li>
+          <li>竖版渲染<span>`ui-rope/src/render/vertical.rs` 及子模块：无面板；画竖绳 / 木钉 / 绳结 / 皮结；复用横版五款夹子造型与配色；卡宽固定、文字测高钳 6 行、缓存每条高度，只绘制视口内卡片 ±1。</span></li>
+          <li>自由滚动<span>滚轮 / 触控板经现有低级钩子进纵向偏移，按像素或行高滚动；筛选 / 搜索 / 日期切换重置顶部；可滚动时皮结常驻，按住加宽变色并可拖动映射整列；预览 / 菜单 / 收纳袋打开时暂停滚动。</span></li>
+          <li>纸签层<span>从 `render/dock.rs` 抽共用筛选 / 搜索 / 日期 / 收藏 / 分类 / 多选动作；顶部纸签、情境签、分类纸片与底部纸签全部复用同一套回调与主题色；禁止复制第二套状态。</span></li>
+          <li>设置界面<span>`ui-settings/pages/general.rs` 在「晾衣绳出现在」附近加「展开方向」分段（横向顶部 / 纵向右侧），改后即时重排，隐藏时下次呼出生效；中英文词表补齐。</span></li>
+        </ul>
+      </div>
+      <div>
+        <div class="panel-card">
+          <h3>验收要点</h3>
+          <ul class="rule-list">
+            <li>透明与构图<span>无面板底色；竖绳贴右缘、木夹位于每卡右中，卡高 60–176 自然起伏；透明区、桌面壁纸（浅 / 深）都读得清。</span></li>
+            <li>自由滚动<span>滚轮 / 触控板滚动顺滑，卡片与木夹整体移动、绳保持不动；皮结游标同步；内容不足一屏时游标不出现。</span></li>
+            <li>纸签交互<span>类型 / 分类叠加生效；搜索、日期、多选情境签出现时列表下移 28 不遮卡；多选选中环与右上勾不压字。</span></li>
+            <li>功能回归<span>备注、收藏、置顶、空态、拖卡归类、快捷粘贴 1–9、收纳袋、云端记录与横向布局全部保持既有口径。</span></li>
+            <li>性能<span>只测绘/绘制视口内卡片；自由滚动保持 ≥55fps；竖版不使用整窗重排，空闲无新增定时器。</span></li>
+          </ul>
+        </div>
+        <div class="note-box">
+          <b>实现时需遵守：</b>GPUI 无 transform / 渐变 / z-index，木夹横置必须直接画横版路径，不旋转位图；绳 / 木钉 / 绳结用自绘路径；纸签阴影走现有阴影绘制；窗口透明区域不抢焦点，滚轮与空白点击沿用 `global_click` / `esc_hook`；多屏与高 DPI 仍标未验。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <p class="footnote">
+    设计稿只做静态可交互演示：主题切换（陶土 / 粉色 / 石墨）、背景（暖纸 / 暮色）、场景（常态 / 筛选 / 搜索 / 分类 / 多选 / 按日期 / 空态）、悬停卡片看四角、在卡列内滚轮自由滚动看绳上皮结游标、重放右侧滑入。数据为示意文案。方案与尺寸说明见 <code>docs/design/vertical-layout.md</code>。本稿不修改任何产品代码。
+  </p>
+</div>
+
+<script>
+  const themeSeg = document.getElementById('themeSeg');
+  themeSeg.querySelectorAll('button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.documentElement.dataset.theme = btn.dataset.themeVal;
+      themeSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === btn));
+    });
+  });
+
+  const desktop = document.getElementById('desktop');
+  const bgSeg = document.getElementById('bgSeg');
+  bgSeg.querySelectorAll('button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      desktop.dataset.bg = btn.dataset.bgVal;
+      bgSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === btn));
+    });
+  });
+
+  const vwin = document.getElementById('vwin');
+  const list = document.getElementById('list');
+  const stateSeg = document.getElementById('stateSeg');
+  const legendText = document.getElementById('legendText');
+  const countTag = document.getElementById('countTag');
+  const filterTag = document.getElementById('filterTag');
+  const filterLabel = document.getElementById('filterLabel');
+  const scrollBead = document.getElementById('scrollBead');
+  const callChip = document.getElementById('callChip');
+
+  const legends = {
+    normal: '<b>常态</b>：透明背景上只有一根右缘竖绳、单列细长卡和几颗独立小纸签；卡高随内容 60–176，右侧中点横置木夹咬住竖绳；滚轮自由滚动，滚动时绳上的皮结游标短暂出现，停手淡出。',
+    filter: '<b>类型筛选</b>：点类型签展开一张小纸片，7 个类型纸签一行排开；选中后卡片自然收拢，不跳页、不回弹。',
+    search: '<b>搜索</b>：顶栏搜索按钮点亮后在图标右侧展开搜索框，再点搜索按钮或叉号退出；卡片不换列，命中词原位点亮，右侧显示命中张数。',
+    cat: '<b>分类</b>：分类方签点亮，右侧垂下 208 宽分类纸片（色点 / 名称 / 计数 / ＋新建）；拖卡归类时纸片自动变投放签。',
+    multi: '<b>多选</b>：情境签行出现「已选 2」小票与 5 颗操作纸签；选中卡 2px 外环 + 右上圆勾，不压正文；四角按钮隐藏。',
+    date: '<b>按日期</b>：情境签行出现今日 / 三天 / 一周 / 更早四颗独立纸签；选中段实底强调，列表下移 28。',
+    empty: '<b>今日空态</b>：卡片收起，只留一张虚线纸条用横置木夹咬在竖绳上，附「看三天内 →」；顶部与底部纸签原位不动。'
+  };
+
+  let currentType = 'all';
+  let currentFav = false;
+
+  function updateCount() {
+    if (vwin.dataset.state === 'empty') {
+      countTag.textContent = '共 0 条';
+      return;
+    }
+    if (currentType === 'all' && !currentFav) {
+      countTag.textContent = '共 134 条';
+      return;
+    }
+    let n = 0;
+    document.querySelectorAll('.vcard').forEach((card) => {
+      if (currentType !== 'all' && card.dataset.kind !== currentType) return;
+      if (currentFav && !card.querySelector('.fav')) return;
+      n += 1;
+    });
+    countTag.textContent = `共 ${n} 条`;
+  }
+
+  function applyFilter() {
+    document.querySelectorAll('.vcard').forEach((card) => {
+      let visible = currentType === 'all' || card.dataset.kind === currentType;
+      if (currentFav && !card.querySelector('.fav')) visible = false;
+      card.classList.toggle('is-hidden', !visible);
+    });
+    filterLabel.textContent = {
+      all: '全部', text: '文字', link: '链接', color: '颜色', code: '代码', image: '图片', file: '文件'
+    }[currentType];
+    filterTag.classList.toggle('on', currentType !== 'all');
+    updateCount();
+    list.scrollTop = 0;
+    updateBead();
+  }
+
+  function setState(state) {
+    vwin.dataset.state = state;
+    stateSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.state === state));
+    legendText.innerHTML = legends[state] || legends.normal;
+    updateCount();
+    list.scrollTop = 0;
+    scrollBead.classList.remove('show');
+    requestAnimationFrame(updateBead);
+  }
+
+  stateSeg.querySelectorAll('button').forEach((btn) => {
+    btn.addEventListener('click', () => setState(btn.dataset.state));
+  });
+
+  filterTag.addEventListener('click', () => {
+    setState(vwin.dataset.state === 'filter' ? 'normal' : 'filter');
+  });
+
+  document.querySelectorAll('.tchip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      currentType = chip.dataset.type;
+      document.querySelectorAll('.tchip').forEach((c) => c.classList.toggle('on', c === chip));
+      applyFilter();
+    });
+  });
+
+  document.querySelectorAll('.toprow .itag[data-tool], .headrow .itag[data-tool]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tool = btn.dataset.tool;
+      if (tool === 'search') {
+        setState(vwin.dataset.state === 'search' ? 'normal' : 'search');
+        if (vwin.dataset.state === 'search') document.querySelector('.headrow input').focus();
+      }
+      else if (tool === 'cat') setState(vwin.dataset.state === 'cat' ? 'normal' : 'cat');
+      else if (tool === 'date') setState(vwin.dataset.state === 'date' || vwin.dataset.state === 'empty' ? 'normal' : 'date');
+      else if (tool === 'fav') {
+        currentFav = !currentFav;
+        btn.classList.toggle('on', currentFav);
+        applyFilter();
+      }
+    });
+  });
+
+  document.getElementById('multiBtn').addEventListener('click', () => {
+    setState(vwin.dataset.state === 'multi' ? 'normal' : 'multi');
+  });
+
+  document.querySelector('[data-reset]').addEventListener('click', () => setState('normal'));
+  document.getElementById('clearFilters').addEventListener('click', () => {
+    currentType = 'all';
+    currentFav = false;
+    document.querySelector('.tool-fav').classList.remove('on');
+    document.querySelectorAll('.tchip').forEach((chip) => chip.classList.toggle('on', chip.dataset.type === 'all'));
+    applyFilter();
+    setState('normal');
+  });
+
+  // 绳结常驻于可滚动列表，拖动距离映射到全表偏移。
+  function beadTrack() {
+    const rect = list.getBoundingClientRect();
+    return Math.max(0, rect.height - 44);
+  }
+  function updateBead() {
+    const limit = list.scrollHeight - list.clientHeight;
+    const travel = beadTrack();
+    const visible = limit > 2 && travel > 0 && vwin.dataset.state !== 'empty';
+    scrollBead.classList.toggle('show', visible);
+    if (visible) {
+      const top = list.getBoundingClientRect().top - vwin.getBoundingClientRect().top;
+      scrollBead.style.top = (top + 8 + travel * list.scrollTop / limit) + 'px';
+    }
+  }
+  let beadGrip = null;
+  scrollBead.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    beadGrip = [event.clientY, list.scrollTop];
+    scrollBead.setPointerCapture(event.pointerId);
+    scrollBead.classList.add('dragging');
+  });
+  scrollBead.addEventListener('pointermove', (event) => {
+    if (!beadGrip) return;
+    const limit = list.scrollHeight - list.clientHeight;
+    list.scrollTop = beadGrip[1] + (event.clientY - beadGrip[0]) / Math.max(1, beadTrack()) * limit;
+  });
+  scrollBead.addEventListener('lostpointercapture', () => {
+    beadGrip = null;
+    scrollBead.classList.remove('dragging');
+  });
+  list.addEventListener('scroll', updateBead, { passive: true });
+
+  // 呼出 / 收起
+  let hideTimer = null;
+  function callPanel() {
+    callChip.classList.remove('show');
+    clearTimeout(hideTimer);
+    vwin.classList.remove('is-out');
+    vwin.classList.remove('enter');
+    void vwin.offsetWidth;
+    vwin.classList.add('enter');
+    setTimeout(updateBead, 40);
+  }
+  document.getElementById('scrollTopBtn').addEventListener('click', () => {
+    list.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  });
+  document.getElementById('replayBtn').addEventListener('click', () => {
+    vwin.classList.add('is-out');
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(callPanel, 90);
+  });
+  callChip.addEventListener('click', callPanel);
+
+  // 默认静态演示：把「已选」两卡标出来（仅多选场景可见选中态）
+  document.querySelector('[data-id="2"]').classList.add('sel');
+  document.querySelector('[data-id="4"]').classList.add('sel');
+
+  list.addEventListener('click', (event) => {
+    if (vwin.dataset.state !== 'multi' || event.target.closest('button')) return;
+    const card = event.target.closest('.vcard');
+    if (card) card.classList.toggle('sel');
+  });
+
+  // 支持链接直达：?state=search&theme=pink&bg=dusk
+  const params = new URLSearchParams(location.search);
+  const qTheme = params.get('theme');
+  if (qTheme !== null) {
+    document.documentElement.dataset.theme = qTheme;
+    themeSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.themeVal === qTheme));
+  }
+  const qBg = params.get('bg');
+  if (qBg) {
+    desktop.dataset.bg = qBg;
+    bgSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.bgVal === qBg));
+  }
+  const qState = params.get('state');
+  if (qState && legends[qState]) setState(qState);
+  window.addEventListener('load', updateBead);
+  requestAnimationFrame(updateBead);
+</script>
+</body>
+</html>

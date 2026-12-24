@@ -28,6 +28,7 @@ pub mod info;
 pub mod body;
 pub mod json;
 mod code;
+pub use code::themed_styles as code_span_styles;
 
 /// 当前开着的预览窗口句柄（0 = 没开）。给 Esc 链与「点外面收绳子」的豁免用。
 static PREVIEW_HWND: AtomicIsize = AtomicIsize::new(0);

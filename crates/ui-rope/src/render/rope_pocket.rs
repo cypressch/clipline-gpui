@@ -37,6 +37,13 @@ impl RopePocket {
         self.entered.is_some() && self.has_rows()
     }
 
+    pub(in crate::render) fn scroll_by(&self, delta: f32) {
+        if let Some(handle) = &self.scroll {
+            let offset = handle.offset();
+            handle.set_offset(point(offset.x, (offset.y + px(delta)).clamp(-handle.max_offset().y, px(0.))));
+        }
+    }
+
     pub(crate) fn close(&mut self) {
         self.entered = None;
         self.armed = None;
@@ -151,10 +158,14 @@ impl LineView {
     ) -> Div {
         let p = frame.palette;
         let lang = frame.lang;
-        let width = (frame.width - px(2. * RIGHT)).min(px(362.));
+        let vertical = frame.prefs.line_layout == clip_core::vertical::Layout::Vertical;
+        let margin = if vertical { clip_core::vertical::WINDOW_WIDTH - clip_core::vertical::CARD_RIGHT } else { RIGHT };
+        let button_size = if vertical { 34. } else { SIZE };
+        let bottom_margin = if vertical { 12. } else { BOTTOM };
+        let width = (frame.width - px(2. * margin)).min(px(362.));
         let height = window.viewport_size().height;
-        let right = frame.width - px(RIGHT);
-        let bottom = height - px(BOTTOM);
+        let right = frame.width - px(margin);
+        let bottom = height - px(bottom_margin);
         let panel_bottom = height - px(LIP);
         let available = self.pocket_available();
         if !available || !window.is_window_hovered() {
@@ -177,14 +188,14 @@ impl LineView {
 
         let movement = cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
             let pos = event.position;
-            let trigger = pos.x >= right - px(SIZE)
+            let trigger = pos.x >= right - px(button_size)
                 && pos.x <= right
-                && pos.y >= bottom - px(SIZE)
+                && pos.y >= bottom - px(button_size)
                 && pos.y <= bottom;
             let in_panel = pos.x >= right - width
                 && pos.x <= right
                 && pos.y >= panel_bottom - px(HEIGHT)
-                && pos.y <= bottom - px(SIZE);
+                && pos.y <= bottom - px(button_size);
             if view.pocket_available() && (trigger || (view.pocket.showing() && in_panel)) {
                 if view.pocket.entered.is_none() && event.pressed_button.is_none() {
                     view.pocket.entered = Some(Instant::now());
@@ -278,7 +289,7 @@ impl LineView {
             let handle = self.pocket.scroll.clone().unwrap_or_default();
             let panel = div()
                 .absolute()
-                .right(px(RIGHT))
+                .right(px(margin))
                 .bottom(px(LIP))
                 .w(width)
                 .h(px(HEIGHT * progress))
@@ -378,7 +389,7 @@ impl LineView {
                 layer = layer.child(
                     div()
                         .absolute()
-                        .right(px(RIGHT))
+                        .right(px(margin))
                         .bottom(px(LIP))
                         .w(width)
                         .h(px(HEIGHT * progress))
@@ -418,10 +429,10 @@ impl LineView {
         layer.child(
             div()
                 .absolute()
-                .right(px(RIGHT))
-                .bottom(px(BOTTOM))
+                .right(px(margin))
+                .bottom(px(bottom_margin))
                 .id("rope-settings-knot")
-                .size(px(SIZE))
+                .size(px(button_size))
                 .rounded_full()
                 .flex()
                 .items_center()

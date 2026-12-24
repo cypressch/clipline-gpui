@@ -335,76 +335,7 @@ pub fn card(
     // 来源徽标：卡片左下角，标出这条内容是从哪个应用复制来的。
     // 悬停时让位给左下角的 ✎ 编辑图标（跟编号徽标、收藏星一样，悬停就让路）。
     if let Some(name) = source.filter(|_| !hovered) {
-        // 来源：浮起来的“布标胶囊”，图标用来源应用的真实图标，取不到时退回小点。
-        let icon: AnyElement = match source_icon {
-            Some(path) => div()
-                .w(px(12.))
-                .h(px(12.))
-                .overflow_hidden()
-                .rounded_tl(rs(3.))
-                .rounded_tr(rs(3.))
-                .rounded_bl(rs(3.))
-                .rounded_br(rs(3.))
-                .child(
-                    img(path)
-                        .w_full()
-                        .h_full()
-                        .object_fit(ObjectFit::Cover),
-                )
-                .into_any_element(),
-            None => div()
-                .w(px(12.))
-                .h(px(12.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(palette.panel)
-                .rounded_tl(rs(3.))
-                .rounded_tr(rs(3.))
-                .rounded_bl(rs(3.))
-                .rounded_br(rs(3.))
-                .child(
-                    div()
-                        .w(px(5.))
-                        .h(px(5.))
-                        .bg(palette.ink_soft)
-                        .rounded_tl(rs(2.))
-                        .rounded_tr(rs(2.))
-                        .rounded_bl(rs(2.))
-                        .rounded_br(rs(2.)),
-                )
-                .into_any_element(),
-        };
-        element = element.child(
-            div()
-                .absolute()
-                .left(px(10.))
-                .bottom(px(7.))
-                .max_w(px(104.))
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .gap_1()
-                .px(px(8.))
-                .py(px(3.))
-                .bg(rgb(0xFFFDFB))
-                .border_1()
-                .border_color(rgba(0xCEC2C0CC))
-                .rounded(rs(10.))
-                .shadow_sm()
-                .text_size(fs(8.))
-                .text_color(palette.ink_soft)
-                .child(icon)
-                // 名字过长时自动裁掉，绝不盖住右下角的收藏按钮
-                .child(
-                    div()
-                        .max_w(px(72.))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(name),
-                ),
-        );
+        element = element.child(source_badge(name, source_icon, palette));
     }
     // 外圈单独描边；内侧强调线留出纸色间隔，避免视觉上与外圈叠厚。
     if selected {
@@ -651,4 +582,78 @@ impl Render for Hint {
             .text_size(px(11.))
             .child(self.0.clone())
     }
+}
+
+/// 绳窗卡片共用的左下角来源布标。
+pub fn source_badge(name: String, source_icon: Option<std::path::PathBuf>, palette: Palette) -> Div {
+    source_badge_content(name, source_icon, palette)
+        .absolute().left(px(10.)).bottom(px(7.))
+}
+
+pub fn source_badge_content(name: String, source_icon: Option<std::path::PathBuf>, palette: Palette) -> Div {
+    // 来源：浮起来的“布标胶囊”，图标用来源应用的真实图标，取不到时退回小点。
+    let icon: AnyElement = match source_icon {
+        Some(path) => div()
+            .w(px(12.))
+            .h(px(12.))
+            .overflow_hidden()
+            .rounded_tl(rs(3.))
+            .rounded_tr(rs(3.))
+            .rounded_bl(rs(3.))
+            .rounded_br(rs(3.))
+            .child(
+                img(path)
+                    .w_full()
+                    .h_full()
+                    .object_fit(ObjectFit::Cover),
+            )
+            .into_any_element(),
+        None => div()
+            .w(px(12.))
+            .h(px(12.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(palette.panel)
+            .rounded_tl(rs(3.))
+            .rounded_tr(rs(3.))
+            .rounded_bl(rs(3.))
+            .rounded_br(rs(3.))
+            .child(
+                div()
+                    .w(px(5.))
+                    .h(px(5.))
+                    .bg(palette.ink_soft)
+                    .rounded_tl(rs(2.))
+                    .rounded_tr(rs(2.))
+                    .rounded_bl(rs(2.))
+                    .rounded_br(rs(2.)),
+            )
+            .into_any_element(),
+    };
+    div()
+        .max_w(px(104.))
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px(px(8.))
+        .py(px(3.))
+        .bg(rgb(0xFFFDFB))
+        .border_1()
+        .border_color(rgba(0xCEC2C0CC))
+        .rounded(rs(10.))
+        .shadow_sm()
+        .text_size(fs(8.))
+        .text_color(palette.ink_soft)
+        .child(icon)
+        // 名字过长时自动裁掉，绝不盖住右下角的收藏按钮
+        .child(
+            div()
+                .max_w(px(72.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(name),
+        )
 }

@@ -128,7 +128,7 @@ fn submit(body: SharedString, language: String, apply: Apply, cx: &mut App) -> R
     request
 }
 
-fn themed_styles(spans: &[HighlightSpan], dark: bool) -> Styles {
+pub fn themed_styles(spans: &[HighlightSpan], dark: bool) -> Vec<(Range<usize>, HighlightStyle)> {
     if spans.is_empty() {
         return Vec::new();
     }

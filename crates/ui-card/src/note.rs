@@ -25,13 +25,18 @@ fn strip_fill(_palette: Palette) -> Rgba {
 
 /// 卡片上的备注常驻展示，调用方过滤空备注。
 pub fn card_note(style: NoteStyle, body: &str, palette: Palette, needle: &str, hovered: bool, active: Option<usize>) -> Div {
+    card_note_sized(style, body, palette, needle, hovered, active, crate::scale::cs(180.), crate::scale::cs(204.))
+}
+
+pub fn card_note_sized(style: NoteStyle, body: &str, palette: Palette, needle: &str, hovered: bool, active: Option<usize>, width: Pixels, height: Pixels) -> Div {
     use super::{scale::{cs, font}, search};
     let hits = search::ranges(body, needle);
     let searching = !needle.is_empty();
     let has_hits = !hits.is_empty();
     // 保持左右内边距不缩放，按实际卡宽和字号换算单行预算。
     let max_w = match style { NoteStyle::Strip => STRIP_TEXT_W, NoteStyle::Stub => 150. };
-    let line_w = (cs(180.).as_f32() - (180. - max_w)) * 11. / font(11.).as_f32();
+    let line_w = (width.as_f32() - (180. - max_w)) * 11. / font(11.).as_f32();
+    let max_w = max_w + (width - cs(180.)).as_f32().max(0.);
     let target = active.or_else(|| hovered.then_some(0)).and_then(|i| hits.get(i));
     let amber = rgb(0xC08A2E);
     let one_line = || {
@@ -128,7 +133,7 @@ pub fn card_note(style: NoteStyle, body: &str, palette: Palette, needle: &str, h
                 // 左右各收 4：票根比稿子的 164 更宽（172），文字一行能多放 1 个字。
                 .left(px(4.))
                 .right(px(4.))
-                .top(cs(198.))
+                .top(height - cs(6.))
                 .h(cs(stub_h))
                 .pt(cs(8.))
                 .pl(px(10.))
@@ -163,6 +168,13 @@ pub fn card_note(style: NoteStyle, body: &str, palette: Palette, needle: &str, h
                 .children(has_hits.then(hit_fold))
         }
     }
+}
+
+pub fn stub_extra_height(body: &str, width: Pixels, searching: bool) -> Pixels {
+    let lines = if searching { 1 } else {
+        wrap_by_width(body, 150. + (width - crate::scale::cs(180.)).as_f32().max(0.)).1
+    };
+    crate::scale::cs(5. + lines as f32 * 13.)
 }
 
 /// 按「像素宽度」折行，最多两行（票据要 2 行，不能靠 clamp——会露出半行）。

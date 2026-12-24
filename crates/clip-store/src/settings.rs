@@ -214,6 +214,8 @@ pub struct Settings {
     pub lang: String,
     /// 晾衣绳出现在：cursor（跟随鼠标）/ top（主屏顶部）。
     pub line_display: String,
+    /// 窗口布局属于本机偏好，旧配置默认横向。
+    pub line_layout: clip_core::vertical::Layout,
     /// 60 / 90 / 120 FPS；0 跟随当前屏幕刷新率。
     pub animation_fps: u16,
     #[serde(default = "clip_core::scale::default_percent")]
@@ -467,6 +469,7 @@ impl Default for Settings {
             quick_keys: quick_keys(),
             lang: "auto".to_string(),
             line_display: "cursor".to_string(),
+            line_layout: Default::default(),
             animation_fps: DEFAULT_FPS,
             card_scale: clip_core::scale::default_percent(),
             dock_opacity: 85,

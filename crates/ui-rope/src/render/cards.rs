@@ -81,7 +81,7 @@ impl LineView {
         let slide_now = Instant::now();
         let mut sliding_controls = false;
         let mut page_hit_count = 0;
-        self.request_visible_search_text(frame, first, cx);
+        self.request_visible_search_text(frame, first, max_cards + 2, cx);
         let media = &self.media_index;
         for (index, item) in visible_items.iter().enumerate().skip(first).take(max_cards + 2) {
             if frame.temp_slots.contains(&index) {
@@ -181,83 +181,11 @@ impl LineView {
                 (eased, pulse)
             });
             let press_item = (*item).clone();
-            let on_press = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                this.swallow_blank = true;
-                // 浮层（稿纸/预览/菜单）盖在卡片上时，卡片自己不接鼠标：occlude 理论上
-                // 已经拦住了，这里再兜一层，绝不在浮层后面武装拖出或开编辑。
-                if this.menu.is_some() {
-                    return;
-                }
-                // Ctrl / Shift + 点击 = 多选，不复制也不拖出。
-                if this.multi || event.modifiers.control || event.modifiers.shift {
-                    this.skip_card_click = true;
-                    this.pending_copy.remove(&press_item.id);
-                    this.drag_origin = None;
-                    if event.click_count == 1 {
-                        this.multi = true;
-                        this.select_card(press_item.id, event.modifiers.shift);
-                    }
-                    cx.notify();
-                    return;
-                }
-                // 所有类型都支持拖出：文件/图片用真实路径，文字卡生成临时文件。
-                // 失效文件卡不拖（源文件已经不在了）。
-                this.drag_origin = if item_missing(&press_item) {
-                    None
-                } else {
-                    Some((press_item.id, event.position))
-                };
-                // 双击文字类卡片进入编辑。
-                if event.click_count == 2
-                    && matches!(
-                        press_item.kind,
-                        clip_core::model::Kind::Text | clip_core::model::Kind::Link | clip_core::model::Kind::Color
-                    )
-                {
-                    this.begin_edit_full(press_item.id, window, cx);
-                    cx.notify();
-                }
-            });
+            let on_press = cx.listener(move |this, event: &MouseDownEvent, window, cx| { this.press_card(&press_item, event, window, cx) });
             let hover_id = item.id;
             // 右键：开这张卡的菜单；同一张卡再右键一次收起（右键是开关）。
             let menu_id = item.id;
-            let on_right = cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
-                if this.menu.map(|menu| menu.id) == Some(menu_id) {
-                    this.close_menu(cx);
-                    this.swallow_blank = true;
-                    return;
-                }
-                // 右键按下先什么都不做，只记一笔：松手时按「按了多久 / 动了多远」分流——
-                // 点按（<250ms 且没动）弹菜单，长按（满 250ms）或移动 >6px 进拖拽归类。
-                // 用户 2026-11-26：以前按住不动满 250ms 就弹菜单，长按拖拽根本用不上。
-                this.cat_drag_card = Some((
-                    menu_id,
-                    std::time::Instant::now(),
-                    event.position,
-                    event.position,
-                    false,
-                ));
-                // 满 250ms 还按着且没动：直接算拖拽，并播「拎起来」动效（卡片抬起 + 强调色环）。
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(
-                            crate::category::RIGHT_HOLD_MS as u64,
-                        ))
-                        .await;
-                    let _ = this.update(cx, |view, cx| {
-                        let armed = view
-                            .cat_drag_card
-                            .map(|(id, _, _, _, moved)| id == menu_id && !moved)
-                            .unwrap_or(false);
-                        if armed {
-                            view.arm_cat_drag(cx);
-                        }
-                    });
-                })
-                .detach();
-                // 真的开了菜单才报“这一下归我”，否则让根层去处理（比如预览开着时右键无效）。
-                this.swallow_blank = this.menu.is_some();
-            });
+            let on_right = cx.listener(move |this, event: &MouseDownEvent, _window, cx| { this.press_card_right(menu_id, event, cx) });
             let on_hover = cx.listener(move |this, hovered: &bool, window, cx| {
                 if *hovered && window.is_window_hovered() && this.hovered != Some(hover_id) {
                     this.hovered = Some(hover_id);
@@ -765,25 +693,7 @@ impl LineView {
             } };
             // 点击卡片把内容写回剪贴板，并短暂显示「已复制」。
             let id = item.id;
-            let on_click = cx.listener(move |this, event: &ClickEvent, _window, cx| {
-                // 刚完成一次拖出：这次松手不算点击复制。
-                if this.dragged {
-                    this.dragged = false;
-                    return;
-                }
-                // 双击交给编辑处理，不触发复制。
-                if event.click_count() > 1 {
-                    return;
-                }
-                // 点的是四角按钮时，不执行复制。
-                if this.skip_card_click {
-                    this.skip_card_click = false;
-                    return;
-                }
-                // 复制要等一个双击间隔再落（queue_copy）：双击的第一下也算单击，
-                // 当场复制就成了「想进编辑却把内容复制走」。
-                this.queue_copy(id, event.position(), cx);
-            });
+            let on_click = cx.listener(move |this, event: &ClickEvent, _window, cx| { this.click_card(id, event, cx) });
             card_centers.insert(item.id, point(center, y + cs(75.)));
             // 分类标记与备注常驻展示。
             let card_style = ui_card::CardStyle::from_key(
@@ -996,4 +906,103 @@ impl LineView {
         }
         CardElements { surface: cards_surface, centers: card_centers, slide_now, sliding_controls, page_hit_count }
     }
+}
+
+impl LineView {
+    pub(super) fn press_card(&mut self, press_item: &clip_core::model::ClipItem, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.swallow_blank = true;
+        // 浮层（稿纸/预览/菜单）盖在卡片上时，卡片自己不接鼠标：occlude 理论上
+        // 已经拦住了，这里再兜一层，绝不在浮层后面武装拖出或开编辑。
+        if self.menu.is_some() {
+            return;
+        }
+        // Ctrl / Shift + 点击 = 多选，不复制也不拖出。
+        if self.multi || event.modifiers.control || event.modifiers.shift {
+            self.skip_card_click = true;
+            self.pending_copy.remove(&press_item.id);
+            self.drag_origin = None;
+            if event.click_count == 1 {
+                self.multi = true;
+                self.select_card(press_item.id, event.modifiers.shift);
+            }
+            cx.notify();
+            return;
+        }
+        // 所有类型都支持拖出：文件/图片用真实路径，文字卡生成临时文件。
+        // 失效文件卡不拖（源文件已经不在了）。
+        self.drag_origin = if item_missing(&press_item) {
+            None
+        } else {
+            Some((press_item.id, event.position))
+        };
+        // 双击文字类卡片进入编辑。
+        if event.click_count == 2
+            && matches!(
+                press_item.kind,
+                clip_core::model::Kind::Text | clip_core::model::Kind::Link | clip_core::model::Kind::Color
+            )
+        {
+            self.begin_edit_full(press_item.id, window, cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn press_card_right(&mut self, menu_id: u64, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        if self.menu.map(|menu| menu.id) == Some(menu_id) {
+            self.close_menu(cx);
+            self.swallow_blank = true;
+            return;
+        }
+        // 右键按下先什么都不做，只记一笔：松手时按「按了多久 / 动了多远」分流——
+        // 点按（<250ms 且没动）弹菜单，长按（满 250ms）或移动 >6px 进拖拽归类。
+        // 用户 2026-11-26：以前按住不动满 250ms 就弹菜单，长按拖拽根本用不上。
+        self.cat_drag_card = Some((
+            menu_id,
+            std::time::Instant::now(),
+            event.position,
+            event.position,
+            false,
+        ));
+        // 满 250ms 还按着且没动：直接算拖拽，并播「拎起来」动效（卡片抬起 + 强调色环）。
+        cx.spawn(async move |handle, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(
+                    crate::category::RIGHT_HOLD_MS as u64,
+                ))
+                .await;
+            let _ = handle.update(cx, |view, cx| {
+                let armed = view
+                    .cat_drag_card
+                    .map(|(id, _, _, _, moved)| id == menu_id && !moved)
+                    .unwrap_or(false);
+                if armed {
+                    view.arm_cat_drag(cx);
+                }
+            });
+        })
+        .detach();
+        // 真的开了菜单才报“这一下归我”，否则让根层去处理（比如预览开着时右键无效）。
+        self.swallow_blank = self.menu.is_some();
+    }
+
+    pub(super) fn click_card(&mut self, id: u64, event: &ClickEvent, cx: &mut Context<Self>) {
+        // 刚完成一次拖出：这次松手不算点击复制。
+        if self.dragged {
+            self.dragged = false;
+            return;
+        }
+        // 双击交给编辑处理，不触发复制。
+        if event.click_count() > 1 {
+            return;
+        }
+        // 点的是四角按钮时，不执行复制。
+        if self.skip_card_click {
+            self.skip_card_click = false;
+            return;
+        }
+        // 复制要等一个双击间隔再落（queue_copy）：双击的第一下也算单击，
+        // 当场复制就成了「想进编辑却把内容复制走」。
+        self.queue_copy(id, event.position(), cx);
+    }
+
 }

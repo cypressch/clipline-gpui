@@ -33,11 +33,15 @@ fn line_window_options(app: &mut App) -> WindowOptions {
         origin: point(px(0.), px(0.)),
         size: size(px(1920.), px(1080.)),
     });
+    let vertical = ui_kit::app_state::read(app).settings.line_layout == clip_core::vertical::Layout::Vertical;
+    let width = if vertical { px(clip_core::vertical::WINDOW_WIDTH).min(screen.size.width) } else { screen.size.width };
+    let origin = if vertical { point(screen.origin.x + screen.size.width - width, screen.origin.y) } else { screen.origin };
+    let height = if vertical { screen.size.height } else { px(clip_core::scale::window_height()) };
     WindowOptions {
         // 先按整屏宽、427 高给出初值，创建后再用 Win32 做帧边界补偿。
         window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: screen.origin,
-            size: size(screen.size.width, px(clip_core::scale::window_height())),
+            origin,
+            size: size(width, height),
         })),
         // 不要标题栏与系统装饰，做成覆盖层。
         titlebar: None,
@@ -324,8 +328,8 @@ fn run_app() {
         // 绳子窗口生命周期：呼出时创建并落下，收起动画结束后销毁窗口、清缓存并整理工作集。
         let main_window: std::rc::Rc<std::cell::RefCell<Option<RopeWindow>>> =
             std::rc::Rc::new(std::cell::RefCell::new(None));
-        let cleanup_generation = std::rc::Rc::new(std::cell::Cell::new(0u64));
         cx.spawn(async move |cx| {
+            let mut cleanup_task = None;
             while let Ok(event) = rope_events.recv().await {
                 use clip_win::rope::RopeEvent;
                 let _ = cx.update(|cx| match event {
@@ -333,26 +337,22 @@ fn run_app() {
                     clip_win::rope::RopeEvent::Hidden => {
                         if win_frame::rope_intent_shown() { return; }
                         let minutes = ui_kit::app_state::read(cx).settings.memory_saver_delay_minutes();
-                        let generation = cleanup_generation.get().wrapping_add(1);
-                        cleanup_generation.set(generation);
+                        cleanup_task.take();
                         if minutes == 0 {
                             destroy_main_window(cx, &main_window);
                         } else {
-                            // 延迟销毁：短时间内再次呼出会取消这次清理，保留已建好的窗口。
+                            // 同时只保留一次延迟回收，再呼出时直接取消等待。
                             let main_window = main_window.clone();
-                            let cleanup_generation = cleanup_generation.clone();
-                            cx.spawn(async move |cx| {
+                            cleanup_task = Some(cx.spawn(async move |cx| {
                                 cx.background_executor()
                                     .timer(std::time::Duration::from_secs(minutes * 60))
                                     .await;
                                 let _ = cx.update(|cx| {
-                                    if cleanup_generation.get() == generation
-                                        && !clip_win::win_frame::rope_intent_shown()
-                                    {
+                                    if !clip_win::win_frame::rope_intent_shown() {
                                         destroy_main_window(cx, &main_window);
                                     }
                                 });
-                            }).detach();
+                            }));
                         }
                     }
                     RopeEvent::Shortcut(action) => {
@@ -377,7 +377,7 @@ fn run_app() {
                     }
                     RopeEvent::Toggle => {
                         let was_shown = win_frame::rope_intent_shown();
-                        cleanup_generation.set(cleanup_generation.get().wrapping_add(1));
+                        cleanup_task.take();
                         let raw = clip_win::hotkey::line_hwnd();
                         if was_shown && raw != 0 {
                             let hwnd = windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void);
@@ -399,20 +399,28 @@ fn run_app() {
                                 Ok(Ok(raw)) => {
                                     let hwnd = windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void);
                                     clip_win::hotkey::set_line_hwnd(raw);
-                                    let height = clip_core::scale::window_height();
-                                    let placed = if settings.line_display == "cursor" {
-                                        win_frame::place_on_cursor_monitor(hwnd, height)
-                                    } else {
-                                        handle.update(cx, |_root, window, _| {
-                                            win_frame::fit_client_to_monitor(window, height)
-                                        }).map_err(|err| format!("更新窗口失败：{err}")).and_then(|res| res)
-                                    };
+                                    let placed = win_frame::place_rope(hwnd, &settings);
                                     if let Err(err) = placed {
                                         eprintln!("窗口对齐失败：{err}");
                                     }
                                     let _ = handle.update(cx, |_root, window, _| win_frame::request_paint(window));
+                                    let first_frame = view.clone();
                                     *slot = Some((handle, view));
-                                    clip_win::win_frame::show_rope(hwnd);
+                                    if settings.line_layout == clip_core::vertical::Layout::Vertical {
+                                        let _ = handle.update(cx, move |_, window, _| {
+                                            window.on_next_frame(move |_, cx| {
+                                                cx.spawn(async move |cx| {
+                                                    if clip_win::hotkey::line_hwnd() == raw && !win_frame::rope_intent_shown() {
+                                                        win_frame::show_rope(windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void));
+                                                        let _ = first_frame.update(cx, |_, cx| cx.notify());
+                                                    }
+                                                }).detach();
+                                            });
+                                            win_frame::request_paint(window);
+                                        });
+                                    } else {
+                                        win_frame::show_rope(hwnd);
+                                    }
                                     clip_win::start_backfill();
                                 }
                                 Ok(Err(err)) => {
@@ -423,10 +431,14 @@ fn run_app() {
                             }
                         } else if raw != 0 && !was_shown {
                             let hwnd = windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void);
-                            if ui_kit::app_state::read(cx).settings.line_display == "cursor" {
-                                let _ = win_frame::place_on_cursor_monitor(hwnd, clip_core::scale::window_height());
+                            let prefs = &ui_kit::app_state::read(cx).settings;
+                            if prefs.line_layout == clip_core::vertical::Layout::Vertical || win_frame::right_rope() || prefs.line_display == "cursor" {
+                                if let Err(err) = win_frame::place_rope(hwnd, prefs) { eprintln!("窗口对齐失败：{err}"); }
                             }
                             clip_win::win_frame::show_rope(hwnd);
+                            if win_frame::right_rope() && let Some((_, view)) = slot.as_ref() {
+                                view.update(cx, |_, cx| cx.notify());
+                            }
                             clip_win::start_backfill();
                         }
                     }

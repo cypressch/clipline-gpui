@@ -12,6 +12,6 @@ mod pills;
 pub use colors::{CATEGORY_COLORS, DEFAULT_CATEGORY_COLOR, color_of};
 pub(crate) use colors::hsv_rgb;
 pub(crate) use manager::{CatRowDrag, PillDrag};
-pub(crate) use marks::{DRAG_ANIM_S, DRAG_LIFT, RIGHT_HOLD_MS, RightUp, card_mark, right_up_action};
+pub(crate) use marks::{DRAG_ANIM_S, DRAG_LIFT, RIGHT_HOLD_MS, RightUp, card_mark, label_content, right_up_action};
 pub(crate) use pills::{add_pill, pill};
 pub(crate) use marks::{MANAGER_ROW_GAP, MANAGER_ROW_H, manager_buttons, manager_row};

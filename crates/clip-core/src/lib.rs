@@ -8,3 +8,4 @@ pub mod scale;
 pub mod sort;
 pub mod time;
 pub mod version;
+pub mod vertical;

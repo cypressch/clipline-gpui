@@ -584,7 +584,7 @@
 <section>
   <h2 class="sec" id="sync-badges">5 · 左上角同步标识 <em>多选旁边</em></h2>
   <p class="sub">
-    两种传输各一颗纸签：多选时接在「展开／收起」后，平时紧跟「多选」。关掉通道或不满足下表条件时，纸签消失且不占位。
+    两种传输各一颗纸签：多选时接在「展开／收起」后，平时紧跟「多选」。云端右侧为上传和拉取，两颗独立小胶囊；WebDAV 总开关关闭时置灰。
     和左上三件套一样按窗宽换形态：<b>窗宽 &lt; 1460 走图标态</b>（字形 + 数量），宽窗才展开成文字 + 头像。
     悬停 150ms 出对方设备清单，点一下跳到「设置 → 数据同步」的对应标签页。
   </p>
@@ -618,9 +618,11 @@
       <div class="sync-badge online">
         <span class="ic">☁</span><span class="dot"></span>
       </div>
+      <button class="sync-badge" style="width:34px;min-width:34px;padding:0;justify-content:center" type="button" title="上传一批" aria-label="上传一批"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 16V4m-6 6 6-6 6 6M4 16v5h16v-5"/></svg></button>
+      <button class="sync-badge" style="width:34px;min-width:34px;padding:0;justify-content:center" type="button" title="从云端拉取" aria-label="从云端拉取"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m-6-6 6 6 6-6M4 16v5h16v-5"/></svg></button>
     </div>
   </div>
-  <div class="stage-cap"><span>窄窗图标态：<code>⇄ 2</code> + <code>☁</code> 两颗合计 ≈ 96px，加上三件套仍不撞中间的日期胶囊（胶囊左缘 420）</span><span>点开的是悬停清单，不是菜单：只读 + 一个跳转</span></div>
+  <div class="stage-cap"><span>窄窗图标态：<code>⇄ 2</code> + <code>☁</code> 右接 34×24 上传与拉取胶囊</span><span>点开的是悬停清单，不是菜单：只读 + 一个跳转</span></div>
 
   <h3 class="sub2">宽窗（≥ 1460）展开文字态 + 头像</h3>
   <div class="badge-strip" style="width:1480px;height:72px">
@@ -645,6 +647,8 @@
       <div class="sync-badge online">
         <span class="ic">☁</span><span>云端</span><span class="dot"></span>
       </div>
+      <button class="sync-badge" style="width:34px;min-width:34px;padding:0;justify-content:center" type="button" title="上传一批" aria-label="上传一批"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 16V4m-6 6 6-6 6 6M4 16v5h16v-5"/></svg></button>
+      <button class="sync-badge" style="width:34px;min-width:34px;padding:0;justify-content:center" type="button" title="从云端拉取" aria-label="从云端拉取"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m-6-6 6 6 6-6M4 16v5h16v-5"/></svg></button>
     </div>
   </div>
   <div class="stage-cap"><span>4 台已配对：3 个头像 + <code>+1</code>，再多也不会把按钮挤走；名单全在悬停清单里</span><span>头像只表示「有这台设备」，在线与否看右侧圆点</span></div>
@@ -678,7 +682,7 @@
     <tr>
       <td><code>☁ 云端</code></td>
       <td>WebDAV 总开关开着 <b>且</b> 当前已登记目录至少成功过一轮；不要求开启自动同步</td>
-      <td>关开关、换目录后重新登记前、从未登记</td>
+      <td>停用或尚未连接时保留灰色云端胶囊</td>
       <td>设置 → 数据同步 → WebDAV 云端</td>
     </tr>
   </table>

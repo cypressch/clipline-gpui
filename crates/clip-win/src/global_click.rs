@@ -97,6 +97,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
         let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
         match wparam.0 as u32 {
             WM_LBUTTONDOWN => {
+                if bead_press(info.pt) { return LRESULT(1); }
                 // 点在预览卡里这一下同时开启一次拖拽平移（与滚轮同理，不能靠窗口自己收）。
                 let inside = preview_rect().map(|rect| contains(rect, info.pt)).unwrap_or(false);
                 if inside {
@@ -108,6 +109,10 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                 handle_click(info.pt)
             }
             WM_MOUSEMOVE => {
+                // 移动消息必须放行，系统光标才会随手势移动。
+                if bead_move(info.pt.y, true) {
+                    return unsafe { CallNextHookEx(None, code, wparam, lparam) };
+                }
                 if crate::hooks::preview::is_open()
                     && preview_rect().map(|rect| contains(rect, info.pt)).unwrap_or(false)
                 {
@@ -118,6 +123,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                 }
             }
             WM_LBUTTONUP => {
+                if bead_move(info.pt.y, false) { return LRESULT(1); }
                 if crate::hooks::preview::is_open() {
                     crate::hooks::preview::queue_pan(crate::hooks::preview::PanEvent::End);
                 }
@@ -133,6 +139,70 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
         }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+#[derive(Clone, Copy)]
+pub struct BeadTarget {
+    pub rect: (i32, i32, i32, i32),
+    pub fraction: f32,
+    pub travel_px: f32,
+}
+
+#[derive(Default)]
+struct BeadInput {
+    target: Option<BeadTarget>,
+    drag: Option<(i32, BeadTarget)>,
+    pending: Option<(f32, bool)>,
+}
+
+static BEAD: Mutex<BeadInput> = Mutex::new(BeadInput {
+    target: None,
+    drag: None,
+    pending: None,
+});
+
+pub fn set_bead_target(target: Option<BeadTarget>) {
+    BEAD.lock().unwrap().target = target;
+}
+
+pub fn take_bead_drag() -> Option<(f32, bool)> {
+    BEAD.lock().unwrap().pending.take()
+}
+
+fn bead_press(point: POINT) -> bool {
+    let raw = hotkey::line_hwnd();
+    if raw == 0 || !crate::win_frame::rope_intent_shown() || !crate::win_frame::right_rope() {
+        return false;
+    }
+    let mut input = BEAD.lock().unwrap();
+    let Some(target) = input.target.filter(|target| contains(target.rect, point)) else {
+        return false;
+    };
+    if unsafe { WindowFromPoint(point).0 as isize } != raw {
+        return false;
+    }
+    input.drag = Some((point.y, target));
+    input.pending = Some((target.fraction, true));
+    drop(input);
+    crate::input_wake::post(raw);
+    true
+}
+
+fn bead_move(y: i32, held: bool) -> bool {
+    let mut input = BEAD.lock().unwrap();
+    let Some((start, target)) = input.drag else { return false };
+    if !held {
+        input.drag = None;
+    }
+    let fraction = bead_fraction(target, start, y);
+    input.pending = Some((fraction, held));
+    drop(input);
+    crate::input_wake::post(hotkey::line_hwnd());
+    true
+}
+
+fn bead_fraction(target: BeadTarget, start: i32, y: i32) -> f32 {
+    (target.fraction + (y - start) as f32 / target.travel_px).clamp(0., 1.)
 }
 
 /// 预览窗当前的屏幕矩形（物理像素）；没开时 None。
@@ -155,6 +225,12 @@ pub fn take_card_wheel() -> i32 {
     CARD_WHEEL.swap(0, std::sync::atomic::Ordering::Relaxed)
 }
 
+static ROPE_WHEEL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+pub fn take_rope_wheel() -> i32 {
+    ROPE_WHEEL.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
+
 fn handle_wheel(info: &MSLLHOOKSTRUCT) -> bool {
     let delta = i32::from((info.mouseData >> 16) as i16);
     if delta == 0 { return false; }
@@ -167,8 +243,9 @@ fn handle_wheel(info: &MSLLHOOKSTRUCT) -> bool {
         return true;
     }
     let hwnd = HWND(hotkey::line_hwnd() as *mut core::ffi::c_void);
-    if ctrl && unsafe { !hwnd.0.is_null() && IsWindowVisible(hwnd).as_bool() && WindowFromPoint(info.pt) == hwnd } {
-        CARD_WHEEL.fetch_add(delta, std::sync::atomic::Ordering::Relaxed);
+    if (ctrl || crate::win_frame::right_rope()) && unsafe { !hwnd.0.is_null() && IsWindowVisible(hwnd).as_bool() && WindowFromPoint(info.pt) == hwnd } {
+        let wheel = if ctrl { &CARD_WHEEL } else { &ROPE_WHEEL };
+        wheel.fetch_add(delta, std::sync::atomic::Ordering::Relaxed);
         crate::input_wake::post(hotkey::line_hwnd());
         return true;
     }
@@ -195,6 +272,15 @@ pub fn install() {
 #[cfg(test)]
 mod tests {
     use super::{clamp_double_click, keep_open_active, keep_open_for};
+
+    #[test]
+    fn bead_drag_keeps_grab_offset_and_clamps_at_both_ends() {
+        let target = super::BeadTarget { rect: (0, 0, 22, 28), fraction: 0.25, travel_px: 400. };
+        assert_eq!(super::bead_fraction(target, 20, 20), 0.25);
+        assert_eq!(super::bead_fraction(target, 20, 220), 0.75);
+        assert_eq!(super::bead_fraction(target, 20, -900), 0.);
+        assert_eq!(super::bead_fraction(target, 20, 900), 1.);
+    }
 
     /// 豁免窗口：开 0ms 立刻过期，开一段则在窗口内生效。
     #[test]
