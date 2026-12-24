@@ -30,6 +30,7 @@ enum Page {
     Invoke,
     /// 剪贴板。
     Clipboard,
+    Privacy,
     Notify,
     /// 外观。
     Look,
@@ -41,8 +42,8 @@ enum Page {
 
 impl Page {
     /// 左侧栏展示的全部页面。
-    fn all() -> [Page; 8] {
-        [Page::General, Page::Look, Page::Invoke, Page::Clipboard, Page::Notify, Page::Data, Page::Sync, Page::About]
+    fn all() -> [Page; 9] {
+        [Page::General, Page::Look, Page::Invoke, Page::Clipboard, Page::Privacy, Page::Notify, Page::Data, Page::Sync, Page::About]
     }
 
     /// 页面的本地化名称。
@@ -51,6 +52,7 @@ impl Page {
             Page::General => i18n::t(lang, "settings.general.title"),
             Page::Invoke => i18n::t(lang, "settings.invoke.title"),
             Page::Clipboard => i18n::t(lang, "settings.clipboard.title"),
+            Page::Privacy => i18n::t(lang, "settings.privacy.title"),
             Page::Notify => i18n::t(lang, "settings.notify.page"),
             Page::Look => i18n::t(lang, "settings.look.title"),
             Page::Data => i18n::t(lang, "settings.data.title"),
@@ -103,6 +105,7 @@ pub struct SettingsView {
     /// 数据管理页的状态（概览、保留规则、旧版数据、危险动作）。
     data: pages::data::DataPage,
     sync: pages::sync::SyncPage,
+    privacy: pages::privacy::PrivacyPage,
     sound_files: pages::notify::SoundFiles,
     /// 鼠标正悬在哪颗交通点上（决定画不画 ✕ / − / +）。
     hovered_dot: Option<TrafficDot>,
@@ -161,6 +164,7 @@ impl SettingsView {
             repack_watching: false,
             data: pages::data::DataPage::default(),
             sync: pages::sync::SyncPage::default(),
+            privacy: pages::privacy::PrivacyPage::new(window, cx),
             sound_files: pages::notify::SoundFiles::default(),
             hovered_dot: None,
         }

@@ -1041,6 +1041,7 @@ dependencies = [
  "base64 0.22.1",
  "clip-core",
  "image",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

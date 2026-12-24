@@ -21,7 +21,7 @@ use windows::core::PCWSTR;
 
 use super::cache::{consume_suppressed, next_id, now_ms, push_item};
 use super::read::{RawImage, read_bitmap, read_files, read_image, read_image_file, read_text};
-use super::source::clipboard_source;
+use super::source::{clipboard_source, clipboard_source_path, source_details};
 
 /// 把字符串转成以 NUL 结尾的 UTF-16，供 Win32 宽字符接口使用。
 fn wide(text: &str) -> Vec<u16> {
@@ -142,22 +142,41 @@ impl Watcher {
                 } else if text != self.last_text {
                     if !LISTENING.load(Ordering::Acquire) { return; }
                     self.last_text = text.clone();
-                    let (source, source_icon, icon_uid) = source_for_item();
-                    let mut item = ClipItem::fresh(
-                        next_id(),
-                        classify(&text),
-                        text,
-                        None,
-                        Vec::new(),
-                        now_ms(),
-                        None,
-                        None,
-                    );
-                    attach_source(&mut item, source, source_icon, icon_uid);
-                    push_item(item, true, None);
+                    Self::capture_text(text, clipboard_source_path);
                 }
             }
         }
+    }
+
+    fn capture_text(text: String, source_path: impl FnOnce() -> Option<PathBuf>) {
+        let privacy = clip_store::privacy::policy();
+        let sensitive = privacy.matches(&text);
+        if privacy.skips(sensitive, None) { return; }
+        let show_source = clip_store::settings::show_source();
+        let executable = if show_source || (sensitive && privacy.needs_source()) {
+            source_path()
+        } else { None };
+        let stem = executable.as_ref().and_then(|path| path.file_stem())
+            .and_then(|stem| stem.to_str());
+        if privacy.skips(sensitive, stem) {
+            return;
+        }
+        let (source, source_icon, icon_uid) = if show_source {
+            source_details(executable.as_deref())
+        } else { (None, None, String::new()) };
+        let mut item = ClipItem::fresh(
+            next_id(),
+            classify(&text),
+            text,
+            None,
+            Vec::new(),
+            now_ms(),
+            None,
+            None,
+        );
+        item.sensitive = sensitive;
+        attach_source(&mut item, source, source_icon, icon_uid);
+        push_item(item, true, None);
     }
 
     /// 把一张图落盘并挂成图片卡；剪贴板位图与图片文件两个入口共用。
@@ -410,4 +429,45 @@ fn save_image(
     let (asset, thumb) = registered;
     let path = root.join(asset.rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
     Ok((path, asset.uid, thumb))
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+    use clip_store::privacy::{self, AppRule, Mode, Preferences};
+
+    #[test]
+    fn clipboard_capture_filters_before_history_and_sync_journal() {
+        const CHILD: &str = "CLIPLINE_PRIVACY_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let dir = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "clipboard::listener::privacy_tests::clipboard_capture_filters_before_history_and_sync_journal"])
+                .env(CHILD, "1").env("CLIPLINE_DATA_DIR", dir.path()).output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+            return;
+        }
+        let counts = || db::with(|db| {
+            let conn = db.connection();
+            let journal: i64 = conn.query_row("SELECT COUNT(*) FROM sync_change", [], |r| r.get(0)).unwrap();
+            (db.count_items(), journal)
+        }).unwrap();
+        db::with(|db| db::sync_records::enable_journal(db.connection())).unwrap().unwrap();
+        let secret = format!("ghp_{}", "a".repeat(36));
+        let mut prefs = Preferences { mode: Mode::Skip, ..Preferences::default() };
+        privacy::configure(&prefs);
+        Watcher::capture_text(secret.clone(), || None);
+        assert_eq!(counts(), (0, 0));
+
+        prefs.mode = Mode::Mask;
+        prefs.apps.push(AppRule { executable: "Code.exe".into(), skip: true, path: None });
+        privacy::configure(&prefs);
+        Watcher::capture_text(secret.clone(), || Some("C:/fixture/Code.exe".into()));
+        assert_eq!(counts(), (0, 0));
+        Watcher::capture_text(secret.clone(), || None);
+        assert_eq!(counts(), (1, 1));
+        let items = clip_store::history::store().lock().unwrap();
+        assert!(items[0].sensitive);
+        assert_eq!(clip_store::history::full_text(items[0].id).as_deref(), Some(secret.as_str()));
+    }
 }

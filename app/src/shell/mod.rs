@@ -8,6 +8,11 @@ pub mod update;
 
 /// 安装跨窗设置，再同步晾衣绳的字体缩放。
 pub(crate) fn install_settings(cx: &mut gpui_kit::App, settings: clip_store::settings::Settings) {
+    if cx.has_global::<ui_kit::app_state::AppState>()
+        && ui_kit::app_state::read(cx).settings.privacy != settings.privacy
+    {
+        ui_overlay::notify::close_tickets(cx);
+    }
     clip_win::esc_hook::configure_shortcuts(&settings);
     clip_win::set_clipboard_listening(settings.clipboard_listening);
     let font_scale = settings.font_scale;

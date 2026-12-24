@@ -14,6 +14,9 @@ impl LineView {
         let Some(item) = self.items.iter().find(|item| item.id == id) else { return };
         let kind = item.kind;
         let text = clip_store::history::full_text(id).unwrap_or_else(|| item.text.clone());
+        if clip_store::privacy::hides(item.sensitive) || clip_store::privacy::display(&text) != text {
+            return;
+        }
         let is_json = json::recognize(kind, &text).is_some();
         self.close_paper(cx);
         crate::hooks::preview::close();

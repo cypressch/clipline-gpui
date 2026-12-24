@@ -90,6 +90,7 @@ impl Render for SettingsView {
                                         Page::General => "⚙",
                                         Page::Invoke => "⌘",
                                         Page::Clipboard => "▤",
+                                        Page::Privacy => "◇",
                                         Page::Notify => "♪",
                                         Page::Look => "◐",
                                         Page::Data => "⛁",
@@ -106,6 +107,7 @@ impl Render for SettingsView {
                             this.font_menu_open = false;
                             if this.page == Page::Sync { this.sync.leave(); }
                         }
+                        if page == Page::Privacy && this.page != page { this.refresh_privacy_apps(cx); }
                         this.page = page;
                         crate::hooks::update::viewing(cx, page == Page::About);
                         cx.notify();
@@ -126,6 +128,7 @@ impl Render for SettingsView {
         content = match current_page {
             Page::Look => self.page_look(content, &settings, lang, palette, theme_now, cx),
             Page::Clipboard => self.page_clipboard(content, &settings, lang),
+            Page::Privacy => self.page_privacy(content, &settings, lang, palette, window, cx),
             Page::Notify => self.page_notify(content, &settings, lang, palette, cx),
             Page::Data => self.page_data(content, &settings, lang, palette, cx),
             Page::Sync => self.page_sync(content, &settings.sync, lang, palette, window, cx),

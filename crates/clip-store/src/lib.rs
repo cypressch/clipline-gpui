@@ -6,6 +6,7 @@ pub mod history;
 pub mod hooks;
 pub mod maintenance;
 pub mod paths;
+pub mod privacy;
 pub mod repack;
 pub mod settings;
 

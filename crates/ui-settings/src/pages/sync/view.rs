@@ -70,7 +70,7 @@ fn field(title: &str, input: impl IntoElement, align_right: bool) -> Div {
         .child(div().flex_1().min_w(px(0.)).child(input))
 }
 
-pub(super) fn paper_input(
+pub(in crate::settings::pages) fn paper_input(
     state: &Entity<InputState>,
     p: Palette,
     disabled: bool,

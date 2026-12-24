@@ -85,6 +85,25 @@
     font-size: var(--fs-13); line-height: 1.55; color: var(--ink);
     display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
   }
+  .card .card-text--short {
+    position: absolute; inset: 0 12px; margin: 0;
+    display: grid; align-content: center; text-align: center;
+  }
+  .card .text-paper {
+    position: absolute; inset: 28px 12px; display: grid; align-content: center; text-align: center;
+    font-size: var(--fs-13); color: var(--ink);
+  }
+  .card .text-paper .paper-slip {
+    display: grid; gap: 4px; padding: 4px 6px 6px; border-radius: 6px;
+    background: color-mix(in srgb, #ac9e9d 17%, transparent); color: inherit;
+  }
+  .card .text-paper small { color: var(--muted); font-size: 10px; }
+  .card .text-paper--sensitive .paper-slip { background: color-mix(in srgb, var(--primary-deep) 10%, transparent); }
+  .card .text-paper--pair { grid-template-rows: 1fr 22px 1fr; }
+  .card .text-paper--pair span { display: grid; place-items: center; border-radius: 5px; background: #ac9e9d23; }
+  .card .text-paper--pair b { display: flex; align-items: center; gap: 8px; }
+  .card .text-paper--pair b::before, .card .text-paper--pair b::after { content: ""; flex: 1; height: 1px; background: #ac9e9d; }
+  .card .text-paper--pair i { display: grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; background: #936549; color: #fffdfb; font-style: normal; }
   .card .source {
     position: absolute; left: 10px; bottom: 7px;
     display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px;
@@ -248,28 +267,28 @@
         <li class="card" data-own="wood">
           <span class="peg-slot"></span><span class="no">1</span>
           <span class="dav-status synced" role="img" aria-label="WebDAV 已同步"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12H4C0 12 0 6 4 6C5 1 10 1 11 5C16 5 16 12 12 12M5.5 9.5l2 2L11 8"/></svg></span>
-          <p class="card-text">下周迭代计划：先修导入、再补分类管理，最后统一空状态文案</p>
+          <p class="card-text">{"theme":"terracotta"}</p>
           <span class="source">记事本</span>
         </li>
         <li class="card" data-own="binder">
           <span class="peg-slot"></span><span class="no">2</span>
           <span class="dav-status" role="img" aria-label="WebDAV 未同步"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12H4C0 12 0 6 4 6C5 1 10 1 11 5C16 5 16 12 12 12M6 10h4"/></svg></span>
-          <p class="card-text">金属长尾夹：两根细钢线架在绳上，一块金属板压住纸边</p>
+          <p class="card-text card-text--short"><span>金属长尾夹<br>两根细钢线架在绳上</span></p>
           <span class="source">浏览器</span>
         </li>
         <li class="card" data-own="plastic">
           <span class="peg-slot"></span><span class="no">3</span>
-          <p class="card-text">塑料弹簧夹：一块塑料，顶上拇指孔，腰上一根钢弹簧</p>
+          <div class="text-paper"><div class="paper-slip"><small>IPv6</small>2001:db8::1</div></div>
           <span class="source">取色器</span>
         </li>
         <li class="card" data-own="leather">
           <span class="peg-slot"></span><span class="no">4</span>
-          <p class="card-text">皮质挂扣：一条窄皮带绕绳，铆钉固定，皮色跟着主题走</p>
+          <div class="text-paper text-paper--sensitive"><div class="paper-slip"><small>敏感内容</small>clpd********demo</div></div>
           <span class="source">终端</span>
         </li>
         <li class="card" data-own="paperclip">
           <span class="peg-slot"></span><span class="no">5</span>
-          <p class="card-text">回形针：跟右键菜单那枚同一套描线，纸被别在绳上</p>
+          <div class="text-paper text-paper--pair"><span>挂钩</span><b><i>=</i></b><span>回形针</span></div>
           <span class="source">VS Code</span>
         </li>
       </ol>

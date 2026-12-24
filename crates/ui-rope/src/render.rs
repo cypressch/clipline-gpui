@@ -5,6 +5,7 @@ use super::scale::cs;
 use ui_kit::i18n::Lang;
 
 mod cards;
+mod text_card;
 pub(super) mod card_transfer;
 mod conflict_tag;
 mod dock;

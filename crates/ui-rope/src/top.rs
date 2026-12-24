@@ -326,7 +326,9 @@ pub(super) fn envelope(
         );
     for item in items.iter().take(4) {
         use clip_core::model::Kind::*;
-        let (symbol, text) = match item.kind {
+        let (symbol, text) = if clip_store::privacy::hides(item.sensitive) {
+            ("≡", clip_store::privacy::mask(&item.text))
+        } else { match item.kind {
             Text => ("≡", item.text.clone()),
             Link => ("↗", super::render::link_host(&item.text)),
             Color => ("◈", item.text.clone()),
@@ -339,7 +341,7 @@ pub(super) fn envelope(
                     .map(|s| s.to_string_lossy().into_owned())
                     .unwrap_or_else(|| item.text.clone()),
             ),
-        };
+        } };
         paper = paper.child(
             div()
                 .h(px(30.))

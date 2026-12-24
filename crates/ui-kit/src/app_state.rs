@@ -26,7 +26,17 @@ pub fn install(cx: &mut App, mut settings: Settings) {
     clip_core::scale::set(settings.card_scale);
     settings.card_scale = clip_core::scale::percent();
     let theme = ThemeId::from_key(&settings.theme);
+    set_selection_color(cx, theme, &settings.accent);
     cx.set_global(AppState { settings, theme });
+}
+
+fn set_selection_color(cx: &mut App, theme: ThemeId, accent: &str) {
+    use gpui_kit::component::Theme;
+    let color = crate::theme::palette_with_accent(theme, accent).accent;
+    let selection = crate::theme::with_alpha(color, 88).into();
+    if Theme::global(cx).selection != selection {
+        Theme::update(cx, |theme| theme.selection = selection);
+    }
 }
 
 /// 读取当前全局状态。
@@ -38,6 +48,7 @@ pub fn read(cx: &App) -> &AppState {
 pub fn set_theme(cx: &mut App, theme: ThemeId) -> Settings {
     let mut settings = cx.global::<AppState>().settings.clone();
     settings.theme = theme.key().to_string();
+    set_selection_color(cx, theme, &settings.accent);
     // 用 set_global 替换而不是 global_mut，才能触发 observe_global。
     cx.set_global(AppState {
         settings: settings.clone(),

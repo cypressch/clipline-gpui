@@ -1180,6 +1180,27 @@
     border-bottom: 1px dashed var(--line);
   }
   .ctx-cap { margin-top: 8px; font-size: 11px; color: var(--muted); }
+  .privacy-entry, .privacy-trays { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .privacy-entry input { flex: 1; min-width: 0; padding: 6px 9px; color: inherit; background: transparent; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 6px; font: inherit; }
+  .privacy-entry input:focus { outline: 1px solid var(--primary); border-color: var(--primary); }
+  .privacy-entry input::selection { background: color-mix(in srgb, var(--primary) 35%, transparent); }
+  .privacy-trays { align-items: stretch; }
+  .privacy-tray { flex: 1; min-width: 0; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 9px; overflow: hidden; }
+  .privacy-tray header { display: flex; justify-content: space-between; align-items: center; height: 36px; padding: 0 8px; background: color-mix(in srgb, var(--primary) 8%, transparent); font-size: 13px; font-weight: 600; }
+  .privacy-app-list { height: 152px; overflow-y: auto; overscroll-behavior-y: contain; padding: 4px 6px; }
+  .privacy-app { display: flex; width: 100%; align-items: center; gap: 8px; height: 29px; padding: 0 8px; border: 0; border-radius: 5px; color: inherit; background: transparent; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .privacy-app[hidden] { display: none; }
+  .privacy-app:hover { background: color-mix(in srgb, var(--primary) 13%, transparent); }
+  .privacy-app:active { background: color-mix(in srgb, var(--primary) 24%, transparent); }
+  .privacy-app i { margin-left: auto; color: var(--primary); font-style: normal; }
+  #privacyFiltered .privacy-app i { order: -1; margin-left: 0; margin-right: auto; }
+  .privacy-refresh { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--rope, #c2b4ad); border-radius: 50%; background: transparent; color: inherit; font: inherit; font-size: 15px; cursor: pointer; }
+  .privacy-refresh:hover { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 13%, transparent); }
+  .privacy-refresh:active { background: color-mix(in srgb, var(--primary) 24%, transparent); }
+  .privacy-app-icon { padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--primary) 14%, transparent); }
+  .privacy-pattern-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; margin-top: 6px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 6px; font-size: 13px; }
+  .privacy-pattern-row div, .privacy-pattern-row > code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .privacy-pattern-row code { display: block; font-size: 11.5px; }
 </style>
 </head>
 <body>
@@ -1218,6 +1239,7 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M10 4V3h4v1M9 9h6M9 13h6M9 17h4"/></svg>
           剪贴板
         </div>
+        <div class="nav-item" data-page="privacy"><span aria-hidden="true">◇</span> 隐私与过滤</div>
         <div class="nav-item" data-page="notify">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M18 9a6 6 0 1 0-12 0c0 5-2 6-2 6h16s-2-1-2-6z" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.5 20a2 2 0 0 0 3 0" stroke-linecap="round"/></svg>
           通知与音效
@@ -2411,6 +2433,57 @@
         </div>
       </div>
 
+      <div class="sync-page" id="pagePrivacy" hidden>
+        <div class="sync-sec">
+          <div class="sync-row">
+            <div class="lab">启用敏感内容保护</div>
+            <button class="toggle" type="button" role="switch" aria-label="启用敏感内容保护" aria-checked="true"></button>
+          </div>
+          <div class="sync-row">
+            <div class="lab">处理方式</div>
+            <div class="segmented" id="privacyModes">
+              <button type="button" class="seg">不记录</button>
+              <button type="button" class="seg active">记录并遮盖</button>
+              <button type="button" class="seg">记录并显示</button>
+            </div>
+          </div>
+          <div class="sync-note">不记录只影响之后的复制。遮盖只改变显示，搜索和粘贴仍使用原文。</div>
+        </div>
+        <div class="sync-sec">
+          <div class="sync-row">
+            <div class="lab">应用过滤</div>
+            <button class="toggle" role="switch" type="button" aria-label="应用过滤" aria-checked="true"></button>
+          </div>
+          <div class="sync-note">点击应用行可在两栏移动。</div>
+          <div class="privacy-entry"><input id="privacySearch" type="search" aria-label="搜索已打开的应用" placeholder="搜索已打开的应用"><button id="privacyAddApp" class="btn" type="button" disabled>添加</button></div>
+          <div class="privacy-trays">
+            <section class="privacy-tray">
+              <header>未过滤应用 <button id="privacyRefresh" class="privacy-refresh" type="button" aria-label="刷新已打开的应用">↻</button></header>
+              <div id="privacyAvailable" class="privacy-app-list">
+                <button class="privacy-app" type="button" data-app="Windows Terminal"><span class="privacy-app-icon">▣</span><span>Windows Terminal</span><i>→</i></button>
+                <button class="privacy-app" type="button" data-app="记事本"><span class="privacy-app-icon">▤</span><span>记事本</span><i>→</i></button>
+              </div>
+            </section>
+            <section class="privacy-tray">
+              <header>已过滤应用</header>
+              <div id="privacyFiltered" class="privacy-app-list">
+                <button class="privacy-app" type="button" data-app="Code"><span class="privacy-app-icon">◇</span><span>Code</span><i>←</i></button>
+              </div>
+            </section>
+          </div>
+        </div>
+        <div class="sync-sec">
+          <div class="sync-row"><div class="lab">自定义正则</div></div>
+          <div class="privacy-entry"><input id="privacyPattern" type="text" aria-label="自定义正则" placeholder="输入正则表达式"><button id="privacyValidate" class="btn" type="button">验证</button><button id="privacyAddPattern" class="btn" type="button" disabled>添加</button></div>
+          <div id="privacyPatternStatus" class="sync-note" aria-live="polite"></div>
+          <div class="sync-note">内置规则</div>
+          <div id="privacyRules">
+            <div class="privacy-pattern-row"><span>01</span><div>中国大陆手机号 <code>1[3-9][0-9]{9}</code></div><button class="toggle" type="button" role="switch" aria-label="手机号" aria-checked="false"></button></div>
+            <div class="privacy-pattern-row"><span>02</span><div>中国大陆身份证号 <code>[1-9][0-9]{5}…[0-9Xx]</code></div><button class="toggle" type="button" role="switch" aria-label="身份证号" aria-checked="false"></button></div>
+          </div>
+        </div>
+      </div>
+
       <div class="page-placeholder" id="pagePlaceholder" hidden>
         <div class="placeholder-title">该页内容待设计</div>
         <div class="placeholder-note">先定下设置面板的整体框架，其余分页会按同一套「标题 + 说明 + 控件」规范补齐。</div>
@@ -2469,7 +2542,8 @@
     const syncEl = document.getElementById('pageSync');
     const notifyEl = document.getElementById('pageNotify');
     const aboutEl = document.getElementById('pageAbout');
-    const names = { general: '常规', invoke: '呼出与快捷键', clipboard: '剪贴板', look: '外观', data: '数据管理', sync: '数据同步', notify: '通知与音效', about: '关于' };
+    const privacyEl = document.getElementById('pagePrivacy');
+    const names = { general: '常规', invoke: '呼出与快捷键', clipboard: '剪贴板', privacy: '隐私与过滤', look: '外观', data: '数据管理', sync: '数据同步', notify: '通知与音效', about: '关于' };
     navItems.forEach((item) => {
       item.addEventListener('click', () => {
         const page = item.dataset.page;
@@ -2483,6 +2557,8 @@
         const isData = page === 'data';
         const isSync = page === 'sync';
         const isNotify = page === 'notify';
+        const isPrivacy = page === 'privacy';
+        privacyEl.hidden = !isPrivacy;
         const isAbout = page === 'about';
         rowsEl.hidden = !isGeneral;
         lookEl.hidden = !isLook;
@@ -2491,12 +2567,83 @@
         syncEl.hidden = !isSync;
         notifyEl.hidden = !isNotify;
         aboutEl.hidden = !isAbout;
-        placeholder.hidden = isGeneral || isLook || isInvoke || isData || isSync || isNotify || isAbout;
-        if (!isGeneral && !isLook && !isInvoke && !isData && !isSync && !isNotify && !isAbout) {
+        placeholder.hidden = isGeneral || isLook || isInvoke || isData || isSync || isNotify || isAbout || isPrivacy;
+        if (!isGeneral && !isLook && !isInvoke && !isData && !isSync && !isNotify && !isAbout && !isPrivacy) {
           placeholder.querySelector('.placeholder-title').textContent = names[page] + ' · 内容待设计';
         }
       });
     });
+
+    const appSearch = document.getElementById('privacySearch');
+    const pAvailable = document.getElementById('privacyAvailable');
+    const pFiltered = document.getElementById('privacyFiltered');
+    const addApp = document.getElementById('privacyAddApp');
+    function updatePrivacyApps() {
+      const query = appSearch.value.trim().toLowerCase();
+      const available = Array.from(pAvailable.querySelectorAll('button'));
+      for (const app of available) app.hidden = !app.dataset.app.toLowerCase().includes(query);
+      const matches = available.filter(app => !app.hidden);
+      const exact = matches.find(app => app.dataset.app.toLowerCase() === query);
+      addApp.disabled = !query || (!exact && matches.length !== 1);
+      return exact || matches[0];
+    }
+    function movePrivacyApp(app, target) {
+      target.append(app);
+      app.querySelector('i').textContent = target === pFiltered ? '←' : '→';
+      app.hidden = false;
+      updatePrivacyApps();
+    }
+    appSearch.addEventListener('input', updatePrivacyApps);
+    addApp.addEventListener('click', () => {
+      const app = updatePrivacyApps();
+      if (!addApp.disabled) movePrivacyApp(app, pFiltered);
+    });
+    pAvailable.addEventListener('click', event => {
+      const app = event.target.closest('button[data-app]');
+      if (app) movePrivacyApp(app, pFiltered);
+    });
+    pFiltered.addEventListener('click', event => {
+      const app = event.target.closest('button[data-app]');
+      if (app) movePrivacyApp(app, pAvailable);
+    });
+    document.getElementById('privacyRefresh').addEventListener('click', updatePrivacyApps);
+    const pPattern = document.getElementById('privacyPattern');
+    const pRules = document.getElementById('privacyRules');
+    const pStatus = document.getElementById('privacyPatternStatus');
+    const pAdd = document.getElementById('privacyAddPattern');
+    pPattern.addEventListener('input', () => { pAdd.disabled = true; pStatus.textContent = ''; });
+    document.getElementById('privacyValidate').addEventListener('click', () => {
+      try {
+        const expression = pPattern.value.trim();
+        pAdd.disabled = !expression || new RegExp(expression).test('');
+      } catch { pAdd.disabled = true; }
+      pStatus.textContent = pAdd.disabled ? '正则无效' : '正则有效，可以添加';
+    });
+    pAdd.addEventListener('click', () => {
+      const rule = document.createElement('div');
+      rule.className = 'privacy-pattern-row';
+      const number = document.createElement('span');
+      number.textContent = String(pRules.children.length + 1).padStart(2, '0');
+      const code = document.createElement('code');
+      code.textContent = pPattern.value.trim();
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'toggle';
+      toggle.setAttribute('role', 'switch');
+      toggle.setAttribute('aria-checked', 'true');
+      toggle.setAttribute('aria-label', '启用自定义正则');
+      toggle.addEventListener('click', () => toggle.setAttribute('aria-checked', toggle.getAttribute('aria-checked') === 'true' ? 'false' : 'true'));
+      rule.append(number, code, toggle);
+      pRules.append(rule);
+      pPattern.value = '';
+      pStatus.textContent = '';
+      pAdd.disabled = true;
+    });
+
+    const privacyModes = Array.from(document.querySelectorAll('#privacyModes button'));
+    privacyModes.forEach((button) => button.addEventListener('click', () => {
+      privacyModes.forEach((option) => option.classList.toggle('active', button === option));
+    }));
 
     // 外观页本地交互（仅演示）。
     // 夹子：五款缩略图里放的还是同一个 .clip 组件（1:1），点一下切选中态

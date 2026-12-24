@@ -179,6 +179,8 @@ pub struct Settings {
     /// 历史卡片已有的来源保留不删（清了就是丢数据）。
     #[serde(default = "default_show_source")]
     pub show_source: bool,
+    #[serde(default)]
+    pub privacy: crate::privacy::Preferences,
     /// 卡片上怎么表示分类：band（顶部色带，默认）/ label（牛皮标签）/ tint（整纸淡染）。
     #[serde(default = "default_category_card_style")]
     pub category_card_style: String,
@@ -447,6 +449,7 @@ impl Default for Settings {
             retention_days: 30,
             max_items: default_max_items(),
             show_source: default_show_source(),
+            privacy: Default::default(),
             category_card_style: default_category_card_style(),
             note_card_style: default_note_card_style(),
             top_collapsed: false,
@@ -547,7 +550,9 @@ pub fn read_settings_file() -> (Settings, Option<String>) {
 
 /// 启动时保留无法解析的原件，后续启动流程只会在文件缺失时写入默认设置。
 pub fn recover_startup_settings() -> (Settings, Option<String>) {
-    recover_settings_at(&settings_path())
+    let result = recover_settings_at(&settings_path());
+    crate::privacy::configure(&result.0.privacy);
+    result
 }
 
 fn recover_settings_at(path: &std::path::Path) -> (Settings, Option<String>) {
@@ -626,6 +631,9 @@ pub fn save_settings(settings: &Settings) -> Result<(), String> {
     if result.is_ok() {
         cache_show_source(settings);
         cache_image_compress(settings);
+        if crate::privacy::configure(&settings.privacy) {
+            crate::history::reload_from_disk();
+        }
         if let Some(wake) = crate::hooks::get().settings_saved {
             wake(settings);
         }

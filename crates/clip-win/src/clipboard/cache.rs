@@ -280,6 +280,8 @@ pub fn update_text(id: u64, text: &str) -> Option<ClipItem> {
     }
     cache_text(id, text);
     item.text = preview_text(text);
+    item.sensitive = clip_store::privacy::policy().matches(text);
+    item.json = clip_core::model::recognize_json(item.kind, text).is_some();
     item.content_hash = clip_core::model::content_hash(item.kind, text);
     item.code_language = db::with(|db| db.code_language(id).ok()).flatten().flatten();
     Some(item.clone())

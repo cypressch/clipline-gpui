@@ -477,36 +477,55 @@ impl LineView {
                     .into_any_element()
             });
             let active_hit = self.hit_focus.filter(|(id, _)| *id == item.id).map(|(_, hit)| hit);
+            let masked = clip_store::privacy::hides(item.sensitive);
+            let needle: &str = if masked { "" } else { needle.as_ref() };
             let body_text = self.search_deep.get(&item.id).and_then(Option::as_deref).unwrap_or(&item.text);
             let spans = search::ranges(body_text, &needle);
             let cols = (cs(156.).as_f32() / card_font(13.).as_f32()) as usize;
             let hit = match active_hit { Some(i) => spans.get(i), None => spans.first() };
             let summary_spans = search::ranges(&item.text, &needle);
+            let note_style = ui_card::NoteStyle::from_key(&prefs.note_card_style);
+            let body_bottom = if note_style == ui_card::NoteStyle::Strip
+                && item.note.as_deref().is_some_and(|note| !note.trim().is_empty())
+            {
+                px(54.)
+            } else if prefs.show_source && item.source.is_some() {
+                px(28.)
+            } else {
+                cs(14.)
+            };
             let inline = summary_spans.get(active_hit.unwrap_or(0)).is_some_and(|hit| {
                 let prefix = &item.text[..hit.end];
-                prefix.chars().count() <= cols * 7 && prefix.lines().count() <= 7
+                let rows = if item.kind == clip_core::model::Kind::Text {
+                    ((cs(204.) - body_top - body_bottom).as_f32()
+                        / (card_font(13.) * 1.45).as_f32()) as usize
+                } else {
+                    7
+                };
+                prefix.chars().count() <= cols * rows && prefix.lines().count() <= rows
             });
             let snippet = hit.filter(|_| !inline);
-            let shown = snippet.map_or_else(|| item.text.clone(), |hit| search::snippet(body_text, hit, cols * 3));
-            let body = match item.kind {
+            let text_card = |display| super::text_card::TextCard {
+                display,
+                sensitive: item.sensitive,
+                code: item.code_language.is_some(),
+                json: item.json,
+                snippet: snippet.is_some(),
+                needle,
+                active: active_hit.map(|hit| if snippet.is_some() { 0 } else { hit }),
+                top: body_top,
+                bottom: body_bottom,
+                lang,
+                palette,
+                highlight: amber,
+            }.render(window);
+            let body = if masked {
+                text_card(clip_store::privacy::mask(&item.text))
+            } else { match item.kind {
                 // 文字卡：按设计稿留 14/12 的内边距，超出卡片直接裁掉。
-                clip_core::model::Kind::Text => {
-                    let text_body = div()
-                        .pt(body_top)
-                        .px(cs(12.))
-                        .size_full()
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .max_h(if snippet.is_some() { card_font(13.) * 4.35 } else { cs(204.) - body_top })
-                                .text_size(card_font(13.))
-                                .line_height(card_font(13.) * 1.45)
-                                .text_color(palette.ink)
-                                .overflow_hidden()
-                                .child(search::marked(shown, &needle, active_hit.map(|hit| if snippet.is_some() { 0 } else { hit }), amber)),
-                        );
-                    text_body.into_any_element()
-                }
+                clip_core::model::Kind::Text => text_card(
+                    snippet.map_or_else(|| item.text.clone(), |hit| search::snippet(body_text, hit, cols * 3)),
+                ),
                 // 链接卡：favicon 块 + 站点名 + 原始 URL。
                 clip_core::model::Kind::Link => {
                     let host = truncate_chars(&link_host(&item.text), 24);
@@ -743,7 +762,7 @@ impl LineView {
                         }
                     }
                 }
-            };
+            } };
             // 点击卡片把内容写回剪贴板，并短暂显示「已复制」。
             let id = item.id;
             let on_click = cx.listener(move |this, event: &ClickEvent, _window, cx| {
@@ -767,9 +786,6 @@ impl LineView {
             });
             card_centers.insert(item.id, point(center, y + cs(75.)));
             // 分类标记与备注常驻展示。
-            let note_style = ui_card::NoteStyle::from_key(
-                &app_state::read(cx).settings.note_card_style,
-            );
             let card_style = ui_card::CardStyle::from_key(
                 &app_state::read(cx).settings.category_card_style,
             );
@@ -781,13 +797,13 @@ impl LineView {
                 .map(|cat| (card_style, crate::category::card_mark(card_style, cat, palette, webdav_available)));
             let note_id = item.id;
             let note_hovered = self.note_hovered == Some(note_id) && window.is_window_hovered();
-            let note_count = item.note.as_deref().map_or(0, |note| search::ranges(note, &needle).len());
+            let display_note = item.note.as_deref().map(clip_store::privacy::display);
+            let note_count = display_note.as_deref().map_or(0, |note| search::ranges(note, needle).len());
             let note_index = active_hit.and_then(|i| i.checked_sub(spans.len())).filter(|&i| i < note_count);
-            let note_mark = item
-                .note
+            let note_mark = display_note
                 .as_deref()
                 .filter(|body| !body.trim().is_empty())
-                .map(|body| ui_card::note::card_note(note_style, body, palette, &needle, note_hovered, note_index))
+                .map(|body| ui_card::note::card_note(note_style, body, palette, needle, note_hovered, note_index))
                 .map(|mark| {
                     // 点便签或票根直接打开备注弹窗。
                     mark.id(ElementId::Name(format!("note-mark-{note_id}").into()))

@@ -123,9 +123,12 @@ impl Paper for PreviewPaper {
         let lang = i18n::resolve(&prefs.lang);
         let palette = ui_kit::theme::palette_with_accent(ThemeId::from_key(&prefs.theme), &prefs.accent);
         let item = self.item.clone();
-        let body = self.body.clone();
+        let privacy = clip_store::privacy::policy();
+        let masked = privacy.hides(item.sensitive || privacy.matches(&self.body));
+        let json = self.json.as_ref().filter(|_| !masked);
+        let body: SharedString = if masked { clip_store::privacy::mask(&self.body).into() } else { self.body.clone() };
         let dark = prefs.theme == "graphite";
-        let language = item.code_language.as_deref().filter(|_| self.json.is_none());
+        let language = item.code_language.as_deref().filter(|_| !masked && json.is_none());
         let view = cx.entity().downgrade();
         self.code_colors.update_language(language, &body, move |spans, cx| {
             let _ = view.update(cx, |shell, cx| {
@@ -150,7 +153,9 @@ impl Paper for PreviewPaper {
                     clip_core::model::Kind::File if all_dirs => ui_kit::i18n::t(lang, "card.folder"),
                     clip_core::model::Kind::File => ui_kit::i18n::t(lang, "rope.menu.file"),
                 };
-                let content: AnyElement = match item.kind {
+                let content: AnyElement = if masked {
+                    div().text_size(px(self.font_size)).text_color(palette.ink).child(body.clone()).into_any_element()
+                } else { match item.kind {
                     Kind::Text if self.json.is_none() && item.code_language.is_some() => div()
                         .font_family("Consolas").text_size(px(self.font_size)).text_color(palette.ink)
                         .child(StyledText::new(body.clone()).with_highlights(self.code_colors.styles(dark).iter().cloned()))
@@ -228,10 +233,10 @@ impl Paper for PreviewPaper {
                                 .into_any_element()
                         }
                     }
-                };
+                } };
         let narrow = size.width < px(620.);
         let info = info::render(&item, &self.stats, &self.times, lang, palette, narrow);
-        let scroll = match &self.json {
+        let scroll = match json {
             Some(snapshot) => {
                 let list = snapshot.render(self.json_expanded, self.font_size, lang, cx.listener(|this, _, _, cx| {
                     this.paper.json_expanded = !this.paper.json_expanded;
@@ -275,7 +280,7 @@ impl Paper for PreviewPaper {
                 cx.notify();
             })))
             .child(div().flex_1());
-        if item.kind == Kind::Text && self.json.is_none() {
+        if !masked && item.kind == Kind::Text && json.is_none() {
             let label = match item.code_language.as_deref() {
                 None => i18n::t(lang, "preview.mark_as_code").to_string(),
                 Some("") => i18n::t(lang, "preview.code_language").to_string(),
@@ -291,7 +296,7 @@ impl Paper for PreviewPaper {
                     cx.notify();
                 })));
         }
-        let main = if self.code_picker && self.json.is_none() {
+        let main = if !masked && self.code_picker && json.is_none() {
             use clip_store::db::code_marks::CodeChoice;
             let current = item.code_language.as_deref();
             let mut options: Vec<(String, String, CodeChoice, bool)> = vec![
@@ -345,7 +350,7 @@ impl Paper for PreviewPaper {
         } else { i18n::t(lang, "app.copy").into() };
         foot = foot.child(button("preview-copy", label, palette).bg(palette.accent).text_color(rgb(0xFFFFFF))
             .on_click(cx.listener(|this, _, _, cx| this.paper.copy(CopyFormat::Original, cx))));
-        if self.json.is_some() {
+        if json.is_some() {
             for (id, key, format) in [
                 ("preview-copy-compact", "preview.json_copy_compact", CopyFormat::CompactJson),
                 ("preview-copy-pretty", "preview.json_copy_pretty", CopyFormat::PrettyJson),

@@ -6,22 +6,11 @@ use gpui_kit::*;
 use serde_json::Value;
 use ui_kit::{i18n::{self, Lang}, theme};
 
-const MAX_BYTES: usize = 1024 * 1024;
 const FOLD_LIMIT: usize = 400;
 const EDGE_LINES: usize = 200;
 const FOLD_ROW_HEIGHT: f32 = 24.;
 
-pub fn recognize(kind: Kind, text: &str) -> Option<Value> {
-    if kind != Kind::Text || text.len() > MAX_BYTES {
-        return None;
-    }
-    let text = text.trim();
-    if !text.starts_with(['{', '[']) {
-        return None;
-    }
-    let value = serde_json::from_str::<Value>(text).ok()?;
-    (value.is_object() || value.is_array()).then_some(value)
-}
+pub use clip_core::model::recognize_json as recognize;
 
 pub fn serialize(value: &Value, pretty: bool) -> String {
     // Value 已通过解析；序列化到内存不会遇到 I/O 错误或未知键类型。
@@ -191,7 +180,8 @@ impl Snapshot {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, Line, MAX_BYTES, Snapshot, Token, colorize, hidden_lines, recognize};
+    use clip_core::model::MAX_JSON_BYTES as MAX_BYTES;
+    use super::{Kind, Line, Snapshot, Token, colorize, hidden_lines, recognize};
 
     #[test]
     fn json_recognition_checks_kind_bytes_prefix_and_object_or_array() {

@@ -31,6 +31,22 @@ fn text_item(id: u64, text: &str, ts: i64) -> ClipItem {
     )
 }
 
+#[test]
+fn sensitive_mark_uses_full_body_without_changing_search_or_original() {
+    let (root, mut db) = temp_db("privacy-history");
+    let secret = format!("ghp_{}", "a".repeat(36));
+    let text = format!("{}\n{}", "context ".repeat(80), secret);
+    let mut item = text_item(6000, &text, 1_700_000_000_000);
+    db.insert_item(&mut item, &text).unwrap();
+    let loaded = db.load_items();
+    assert!(loaded[0].sensitive);
+    assert!(!loaded[0].text.contains(&secret));
+    assert_eq!(db.search_ids(&secret, 10), [item.id]);
+    assert_eq!(db.text_of(item.id).as_deref(), Some(text.as_str()));
+    drop(db);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// 插入后能原样读回来（含 id / uid / 正文 / 时间）。
 #[test]
 fn insert_then_load_roundtrip() {
@@ -462,6 +478,27 @@ fn loads_summary_but_keeps_full_text_in_db() {
         Some(full.as_str()),
         "库里必须是全文"
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn loads_json_layout_from_full_text_after_truncation_and_edit() {
+    let (root, mut db) = temp_db("json-layout");
+    let full = format!(r#"{{"label":"{}=value"}}"#, "a".repeat(200));
+    let mut item = text_item(1, "", 1_700_000_000_000);
+    db.insert_item(&mut item, &full).unwrap();
+    assert!(item.json);
+
+    let loaded = db.load_items_in(&root);
+    assert!(loaded[0].json);
+    assert!(clip_core::model::recognize_json(Kind::Text, &loaded[0].text).is_none());
+    assert_eq!(db.text_of(1).as_deref(), Some(full.as_str()));
+
+    db.update_text(1, "[note] = value").unwrap();
+    assert!(!db.load_items_in(&root)[0].json);
+    db.update_text(1, "[1, 2]").unwrap();
+    assert!(db.load_items_in(&root)[0].json);
+    drop(db);
     let _ = std::fs::remove_dir_all(&root);
 }
 

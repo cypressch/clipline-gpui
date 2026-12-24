@@ -28,7 +28,7 @@ use clip_store::db;
 use clip_store::db::asset::AssetKind;
 use clip_store::db::asset::NewAsset;
 
-pub(super) fn clipboard_source() -> (Option<String>, Option<PathBuf>, String) {
+pub(super) fn clipboard_source_path() -> Option<PathBuf> {
     unsafe {
         // 优先用剪贴板所有者窗口；很多程序用 OpenClipboard(NULL) 写入，没有所有者，
         // 这时退回到当前前台窗口（用户复制时通常就在来源程序里）。
@@ -37,18 +37,22 @@ pub(super) fn clipboard_source() -> (Option<String>, Option<PathBuf>, String) {
             target = GetForegroundWindow();
         }
         if target.0.is_null() {
-            return (None, None, String::new());
+            return None;
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(target, Some(&mut pid));
         // 自己进程的窗口不算来源。
         if pid == 0 || pid == GetCurrentProcessId() {
-            return (None, None, String::new());
+            return None;
         }
+        process_image(pid)
+    }
+}
+
+pub(crate) fn process_image(pid: u32) -> Option<PathBuf> {
+    unsafe {
         // 只需要查询镜像路径，用最小权限打开。
-        let Some(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok() else {
-            return (None, None, String::new());
-        };
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buffer = [0u16; 512];
         let mut size = buffer.len() as u32;
         let result = QueryFullProcessImageNameW(
@@ -59,20 +63,24 @@ pub(super) fn clipboard_source() -> (Option<String>, Option<PathBuf>, String) {
         );
         let _ = CloseHandle(process);
         if result.is_err() {
-            return (None, None, String::new());
+            return None;
         }
-        let path = String::from_utf16_lossy(&buffer[..size as usize]);
-        let exe = std::path::Path::new(&path);
-        let Some(stem) = exe.file_stem().map(|s| s.to_string_lossy().to_string()) else {
-            return (None, None, String::new());
-        };
-        if stem.is_empty() {
-            return (None, None, String::new());
-        }
-        match source_icon_png(exe, &stem) {
-            Some((path, uid)) => (Some(stem), Some(path), uid),
-            None => (Some(stem), None, String::new()),
-        }
+        Some(PathBuf::from(String::from_utf16_lossy(&buffer[..size as usize])))
+    }
+}
+
+pub(super) fn clipboard_source() -> (Option<String>, Option<PathBuf>, String) {
+    source_details(clipboard_source_path().as_deref())
+}
+
+pub(super) fn source_details(exe: Option<&std::path::Path>) -> (Option<String>, Option<PathBuf>, String) {
+    let Some(exe) = exe else { return (None, None, String::new()) };
+    let Some(stem) = exe.file_stem().map(|stem| stem.to_string_lossy().into_owned()) else {
+        return (None, None, String::new());
+    };
+    match source_icon_png(exe, &stem) {
+        Some((path, uid)) => (Some(stem), Some(path), uid),
+        None => (Some(stem), None, String::new()),
     }
 }
 
@@ -127,8 +135,12 @@ fn source_icon_png(exe: &std::path::Path, stem: &str) -> Option<(PathBuf, String
     Some(value)
 }
 
-/// 从 exe 里抽第一个大图标写成 PNG；dest 由调用方决定，便于测试。
 fn extract_icon_png(exe: &std::path::Path, dest: &std::path::Path) -> Option<()> {
+    extract_icon(exe)?.save(dest).ok()
+}
+
+/// 提取图标像素，应用选择器只使用内存图标，不写历史库。
+pub(crate) fn extract_icon(exe: &std::path::Path) -> Option<image::RgbaImage> {
     let wide: Vec<u16> = exe
         .as_os_str()
         .encode_wide()
@@ -194,9 +206,7 @@ fn extract_icon_png(exe: &std::path::Path, dest: &std::path::Path) -> Option<()>
             // 32 位图标自带 alpha；旧图标没有 alpha，必须读 AND 遮罩，不能把 0 一律变成 255。
             restore_alpha(&mut buf, if uses_alpha { None } else { Some(legacy_mask.as_deref()?) });
         }
-        let image = image::RgbaImage::from_raw(w as u32, h as u32, buf)?;
-        image.save(dest).ok()?;
-        Some(())
+        image::RgbaImage::from_raw(w as u32, h as u32, buf)
     }
 }
 

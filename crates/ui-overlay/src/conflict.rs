@@ -271,7 +271,8 @@ fn snapshot(entry: &ConflictPreview, local: bool, lang: Lang) -> String {
         if text.is_empty() {
             tr("settings.sync.empty").to_owned()
         } else {
-            let mut chars = text.chars();
+            let display = clip_store::privacy::display(text);
+            let mut chars = display.chars();
             let mut preview: String = chars.by_ref().take(20_000).collect();
             if chars.next().is_some() { preview.push('…'); }
             preview

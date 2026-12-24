@@ -49,6 +49,7 @@ impl Db {
         let hash = content_hash(item.kind, full_text) as i64;
         item.content_hash = hash as u64;
         item.code_language = clip_core::code::detect_language(item.kind, full_text);
+        item.json = clip_core::model::recognize_json(item.kind, full_text).is_some();
         // 内存里只留摘要：库里存全文，界面与列表都用摘要。
         item.text = preview(full_text, PREVIEW_CHARS);
         self.conn.execute(

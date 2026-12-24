@@ -11,6 +11,7 @@ use ui_kit::{i18n::Lang, overlay::SyncTab, theme::{self, Palette}};
 mod actions;
 mod lan_view;
 mod view;
+pub(super) use view::paper_input;
 
 use actions::PeerAction;
 

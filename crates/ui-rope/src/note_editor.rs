@@ -15,6 +15,7 @@ impl LineView {
     pub(crate) fn open_note(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let body = self.items.iter().find(|item| item.id == id)
             .and_then(|item| item.note.clone()).unwrap_or_default();
+        if clip_store::privacy::display(&body) != body { return; }
         self.note_target = Some(id);
         self.note_bounds = None;
         self.note_closing = None;

@@ -5,7 +5,7 @@ pub(crate) use cache::{next_id, now_ms};
 mod listener;
 mod read;
 mod selection;
-mod source;
+pub(crate) mod source;
 mod write;
 
 pub use cache::{

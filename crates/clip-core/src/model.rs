@@ -87,6 +87,12 @@ pub struct ClipItem {
     /// P2 内存瘦身：内存里不再留全文，1w 条正文字段从约 10MB 降到约 1.6MB。
     /// 要用全文（复制 / 预览 / 编辑）一律走 `clipboard::full_text(id)` 按需取。
     pub text: String,
+    /// 由本机隐私规则从原文派生，不进入同步或导出。
+    #[serde(skip)]
+    pub sensitive: bool,
+    /// 由完整正文识别的 JSON 对象或数组，仅用于本机卡面。
+    #[serde(skip)]
+    pub json: bool,
     /// 去重指纹（`content_hash(kind, text)`），前端判重用，省一次全表比正文。
     #[serde(default)]
     pub content_hash: u64,
@@ -169,7 +175,9 @@ impl ClipItem {
             kind,
             content_hash: content_hash(kind, &text),
             code_language: crate::code::detect_language(kind, &text),
+            json: recognize_json(kind, &text).is_some(),
             text,
+            sensitive: false,
             image_path,
             thumb_path: None,
             thumb_uid: String::new(),
@@ -219,6 +227,20 @@ pub fn content_hash(kind: Kind, text: &str) -> u64 {
         feed(*byte);
     }
     hash
+}
+
+pub const MAX_JSON_BYTES: usize = 1024 * 1024;
+
+pub fn recognize_json(kind: Kind, text: &str) -> Option<serde_json::Value> {
+    if kind != Kind::Text || text.len() > MAX_JSON_BYTES {
+        return None;
+    }
+    let text = text.trim();
+    if !text.starts_with(['{', '[']) {
+        return None;
+    }
+    let value = serde_json::from_str::<serde_json::Value>(text).ok()?;
+    (value.is_object() || value.is_array()).then_some(value)
 }
 
 /// 卡片列表用的摘要：正文前 `max` 个字，换行与连续空白压成单空格。

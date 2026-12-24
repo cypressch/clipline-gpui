@@ -53,7 +53,7 @@ struct Event {
     cue: Option<sound::Cue>,
     preview: Option<ticket::Preview>,
 }
-static EVENTS: OnceLock<async_channel::Sender<Event>> = OnceLock::new();
+static EVENTS: OnceLock<async_channel::Sender<(u64, Event)>> = OnceLock::new();
 
 #[derive(Default)]
 struct Tickets(VecDeque<(WindowHandle<Ticket>, WorkArea)>);
@@ -61,8 +61,12 @@ impl Global for Tickets {}
 
 /// 事件投递不阻塞剪贴板监听或 UI 操作。
 fn submit(event: Event) {
+    submit_at(clip_store::privacy::epoch(), event);
+}
+
+fn submit_at(privacy_epoch: u64, event: Event) {
     if let Some(tx) = EVENTS.get() {
-        let _ = tx.try_send(event);
+        let _ = tx.try_send((privacy_epoch, event));
     }
 }
 
@@ -99,8 +103,12 @@ pub fn install(cx: &mut App, settings: &Settings) {
     cx.set_global(Tickets::default());
     sound::set_enabled(settings.notify_enabled);
     cx.spawn(async move |cx| {
-        while let Ok(event) = rx.recv().await {
-            cx.update(|cx| display(event, cx));
+        while let Ok((privacy_epoch, event)) = rx.recv().await {
+            cx.update(|cx| {
+                if event.class != Class::Copy || privacy_epoch == clip_store::privacy::epoch() {
+                    display(event, cx);
+                }
+            });
         }
     })
     .detach();
@@ -140,7 +148,10 @@ pub fn play(cue: sound::Cue, settings: &Settings, preview: bool) {
 
 /// 仅提取适合出现在桌面上的短摘要，不把完整剪贴板内容放入队列。
 pub fn copied(item: &ClipItem, image_size: Option<(u32, u32)>) {
-    let (label, detail, count) = match item.kind {
+    let privacy_epoch = clip_store::privacy::epoch();
+    let (label, detail, count) = if clip_store::privacy::hides(item.sensitive) {
+        ("app.notify.copied", snippet(&clip_store::privacy::mask(&item.text)), None)
+    } else { match item.kind {
         Kind::Image => {
             let size = item
                 .image_path
@@ -196,8 +207,8 @@ pub fn copied(item: &ClipItem, image_size: Option<(u32, u32)>) {
             )
         }
         _ => ("app.notify.copied", snippet(&item.text), None),
-    };
-    submit(Event {
+    } };
+    submit_at(privacy_epoch, Event {
         class: Class::Copy,
         label,
         detail,
@@ -232,6 +243,10 @@ pub fn set_enabled(enabled: bool, cx: &mut App) {
     if enabled {
         return;
     }
+    close_tickets(cx);
+}
+
+pub fn close_tickets(cx: &mut App) {
     let old = cx.update_global::<Tickets, _>(|tickets, _| std::mem::take(&mut tickets.0));
     for (handle, _) in old {
         let _ = handle.update(cx, |ticket, window, _| ticket.close(window));

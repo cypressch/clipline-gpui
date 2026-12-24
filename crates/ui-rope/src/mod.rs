@@ -29,8 +29,8 @@ fn update_if_changed<T: PartialEq>(current: &mut T, next: T) -> bool {
 
 fn history_differs(a: &[clip_core::model::ClipItem], b: &[clip_core::model::ClipItem]) -> bool {
     a.len() != b.len() || a.iter().zip(b).any(|(a, b)| {
-        (a.id, a.content_hash, a.topped_at, a.ts, a.sync_conflict, a.dav_synced, &a.code_language)
-            != (b.id, b.content_hash, b.topped_at, b.ts, b.sync_conflict, b.dav_synced, &b.code_language)
+        (a.id, a.content_hash, a.topped_at, a.ts, a.sync_conflict, a.dav_synced, a.sensitive, &a.code_language)
+            != (b.id, b.content_hash, b.topped_at, b.ts, b.sync_conflict, b.dav_synced, b.sensitive, &b.code_language)
             || a.image_path != b.image_path || a.thumb_path != b.thumb_path
             || a.files != b.files || a.pending_files != b.pending_files
     })
@@ -89,6 +89,7 @@ pub struct LineView {
     code_only: bool,
     /// 图片路径代数（`clip_store::history::asset_epoch`）：重压换过文件就跟着重解路径。
     asset_epoch: u64,
+    privacy_epoch: u64,
     /// 绳上卡面缩略图的解码缓存；预算与预览窗分开，超预算立即交还 atlas。
     images: peekimg::ImageCache,
     /// 缓存对应的图片路径代数；变化时整块清空，避免留着旧文件纹理。
@@ -300,6 +301,15 @@ impl LineView {
         let sub = cx.observe_global::<app_state::AppState>(|this, cx| {
             let state = app_state::read(cx);
             this.palette = ui_kit::theme::palette_with_accent(state.theme, &state.settings.accent);
+            let privacy_epoch = clip_store::privacy::epoch();
+            if this.privacy_epoch != privacy_epoch {
+                this.privacy_epoch = privacy_epoch;
+                this.close_paper(cx);
+                this.note_target = None;
+                this.note_closing = None;
+                this.note_bounds = None;
+                this.items = clip_store::history::store().lock().unwrap().clone();
+            }
             this.refresh_sync_badges(cx);
             this.refresh_memory_badge(cx);
             cx.notify();
@@ -573,6 +583,7 @@ impl LineView {
             note_hovered: None,
             search_epoch: 0,
             asset_epoch: clip_store::history::asset_epoch(),
+            privacy_epoch: clip_store::privacy::epoch(),
             images: peekimg::ImageCache::new(clip_store::IMAGE_CACHE_BUDGET),
             images_epoch: clip_store::history::asset_epoch(),
             favorites_only: false,

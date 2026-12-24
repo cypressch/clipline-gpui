@@ -63,16 +63,18 @@ impl Db {
                             WHERE peer.kind = 'webdav' AND peer.device_uid = dav.device_uid || ':' || ch.origin_device
                               AND peer.path = dav.device_uid AND receipt.pull_seq >= ch.origin_seq))
                             FROM sync_change ch WHERE ch.entity = 'image' AND {image_head}
-                            ORDER BY ch.seq DESC LIMIT 1), 0))), {code_language}
+                            ORDER BY ch.seq DESC LIMIT 1), 0))), {code_language}, i.text
              FROM item i LEFT JOIN item_top t ON t.item_uid = i.uid AND t.deleted_at IS NULL
              WHERE i.deleted_at IS NULL ORDER BY (t.topped_at IS NULL), t.topped_at, i.ts DESC, i.id DESC"),
         ) else {
             return Vec::new();
         };
+        let privacy = crate::privacy::policy();
         let rows = statement.query_map([], |row| {
             let kind: i64 = row.get(2)?;
             let uid: String = row.get(1)?;
             let category_id: Option<i64> = row.get(10)?;
+            let full_text = row.get_ref(16)?.as_str().unwrap_or_default();
             Ok((
                 row.get::<_, i64>(0)? as u64,
                 uid.clone(),
@@ -91,6 +93,9 @@ impl Db {
                 row.get::<_, bool>(14)?,
                 uid,
                 row.get::<_, Option<String>>(15)?.filter(|s| s != "!"),
+                kind != Kind::Image.code() && kind != Kind::File.code()
+                    && privacy.matches(full_text),
+                clip_core::model::recognize_json(Kind::from_code(kind), full_text).is_some(),
             ))
         });
         let Ok(rows) = rows else {
@@ -117,6 +122,8 @@ impl Db {
                 dav_synced,
                 item_uid,
                 code_language,
+                sensitive,
+                json,
             ) = row;
             // 图片引用在 1:1 侧表里（只有图片卡才有行），路径再用 asset map 还原。
             let (image_uid, thumb_uid) = images.get(&item_uid).cloned().unwrap_or_default();
@@ -140,6 +147,8 @@ impl Db {
             };
             items.push(ClipItem {
                 code_language,
+                sensitive,
+                json,
                 content_hash,
                 category_id,
                 thumb_uid,

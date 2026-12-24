@@ -19,7 +19,7 @@ impl Db {
     pub fn trash_cards(&self) -> Result<Vec<TrashCard>> {
         self.conn
             .prepare(&format!(
-            "SELECT item.id, item.rev, item.kind, item.preview FROM item JOIN meta ON {LOCAL_TRASH}
+            "SELECT item.id, item.rev, item.kind, item.preview, item.text FROM item JOIN meta ON {LOCAL_TRASH}
              WHERE item.deleted_at IS NOT NULL ORDER BY item.deleted_at DESC, item.id DESC"
         ))?
             .query_map([], |row| {
@@ -27,7 +27,13 @@ impl Db {
                     id: row.get::<_, i64>(0)? as u64,
                     revision: row.get(1)?,
                     kind: row.get(2)?,
-                    title: row.get(3)?,
+                    title: {
+                        let summary: String = row.get(3)?;
+                        let privacy = crate::privacy::policy();
+                        if privacy.hides(true) && privacy.matches(row.get_ref(4)?.as_str().unwrap_or_default()) {
+                            crate::privacy::mask(&summary)
+                        } else { summary }
+                    },
                 })
             })?
             .collect()
