@@ -6,24 +6,25 @@
 <style>
 * { box-sizing:border-box }
 body { margin:0; min-height:100vh; display:grid; place-items:center; background:#ece5e2; font:13px system-ui,sans-serif; color:#382a28 }
-.tray { width:252px; min-height:235px; display:grid; gap:4px; padding:10px; border-radius:10px; border:1px solid #b48783; background:#fff8f5 }
-header { height:27px; padding:0 3px; display:flex; align-items:center; justify-content:space-between }
-small { display:flex; align-items:center; gap:5px; color:#68514d }
-small::before { content:""; width:6px; height:6px; border-radius:50%; background:#b74878 }
-.rope { height:2px; background:#b48783 }
-button { display:flex; align-items:center; gap:8px; height:30px; padding:0 9px; border-radius:4px; border:1px solid #b48783; background:#fffdfb; color:inherit; font:inherit; text-align:left }
-button::before { content:""; width:7px; height:12px; border:1px solid #b48783; border-radius:2px; background:linear-gradient(#cd8875 46%,#996951 47% 54%,#cd8875 55%) }
-button:hover,button:focus-visible { background:#fae7ef; border-color:#b74878 }
+.tray { --radius-scale:1; width:188px; height:216px; display:grid; padding:8px; border-radius:calc(12px * var(--radius-scale)); background:#fff8f5; box-shadow:inset 0 0 0 1px #b48783, 0 1px 3px #382a2826; font-size:12px; animation:unfold 150ms cubic-bezier(.33,1,.68,1) }
+@keyframes unfold { from { opacity:0; translate:0 3px } to { opacity:1; translate:0 0 } }
+@media (prefers-reduced-motion:reduce) { .tray { animation:none } }
+.rope { height:1px; margin:4px; background:#b487838c }
+button { display:flex; align-items:center; gap:8px; height:32px; padding:0 8px; border-radius:calc(5px * var(--radius-scale)); border:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer }
+button svg { flex:none; width:12px; height:12px; fill:none; stroke:#68514d }
+button:hover,button:focus-visible { background:#fae7ef }
 button:active { background:#ecc6d6 }
-button:last-child { border-color:#b74878 }
+button.quit { color:#a1416b }
+footer { height:22px; display:grid; place-items:center; color:#68514d; font-size:10px }
 </style>
 <main class="tray">
-  <header><strong>ClipLine</strong><small>监听中</small></header>
-  <div class="rope"></div>
-  <button>放下晾衣绳</button>
-  <button>停用监听</button>
-  <button>打开设置</button>
-  <button>打开数据目录</button>
-  <button>退出 ClipLine</button>
+  <button><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2h8M3 7l3 3 3-3M6 4v6"/></svg>放下晾衣绳</button>
+  <button><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2v8m4-8v8"/></svg>剪贴板监听：已启用</button>
+  <div class="rope" role="separator"></div>
+  <button><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 3h3m2 0h5M4 1v4M1 9h6m2 0h2M7 7v4"/></svg>打开设置</button>
+  <button><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 10V2h4l1 2h5v6Z"/></svg>打开数据目录</button>
+  <div class="rope" role="separator"></div>
+  <button class="quit"><svg viewBox="0 0 12 12" aria-hidden="true"><path stroke="#a1416b" d="M6 2H2v8h4M5 6h6m-3-3 3 3-3 3"/></svg>退出 ClipLine</button>
+  <footer>ClipLine v0.7.1</footer>
 </main>
 </html>

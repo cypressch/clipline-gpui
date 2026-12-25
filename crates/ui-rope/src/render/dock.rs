@@ -5,6 +5,22 @@ use gpui_kit::component::Sizable;
 use gpui_kit::prelude::FluentBuilder;
 use ui_kit::theme::{self, with_alpha};
 
+fn dock_icon_button(id: &'static str, palette: Palette, selected: bool) -> Stateful<Div> {
+    div().id(id).h(px(24.)).px_2().flex().items_center().rounded(rs(12.))
+        .bg(if selected { palette.accent } else { rgba(0xFFFFFF00) })
+        .text_size(fs(11.))
+        .text_color(if selected { rgb(0xFFFFFF) } else { palette.ink_soft })
+        .cursor_pointer()
+        .hover(move |s| {
+            if selected {
+                s.bg(palette.accent).text_color(rgb(0xFFFFFF))
+            } else {
+                s.bg(rgb(0xFBE9E6)).text_color(palette.accent)
+            }
+        })
+        .active(|s| s.opacity(0.78))
+}
+
 /// 一颗分类胶囊的宽度估算（逻辑 px）：左 padding 8 + 色点 6 + 间距 4 + 名字 +
 /// 计数 + 右 padding 8。名字按 CJK ≈ 字号（11px）、ASCII ≈ 6px 估。
 ///
@@ -390,24 +406,7 @@ impl LineView {
         );
         // 按日期：放在收藏 ★ 后面，控制右侧三张折叠卡的显示/隐藏。
         bar_buttons = bar_buttons.child(
-            div()
-                .id(ElementId::Name("filter-fav".into()))
-                .h(px(24.))
-                .px_2()
-                .flex()
-                .items_center()
-                .rounded(rs(12.))
-                .bg(if favorites_only { palette.accent } else { rgba(0xFFFFFF00) })
-                .text_size(fs(11.))
-                .text_color(if favorites_only { rgb(0xFFFFFF) } else { palette.ink_soft })
-                .cursor_pointer()
-                .hover(move |s| {
-                    if favorites_only {
-                        s.bg(palette.accent).text_color(rgb(0xFFFFFF))
-                    } else {
-                        s.bg(rgb(0xFBE9E6)).text_color(palette.accent)
-                    }
-                })
+            dock_icon_button("filter-fav", palette, favorites_only)
                 .child("★")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.favorites_only = !this.favorites_only;
@@ -424,6 +423,16 @@ impl LineView {
             .child(div().flex_1())
             .children((!needle.is_empty()).then(|| div().px(px(6.)).rounded(rs(5.)).bg(palette.card)
                 .text_xs().text_color(palette.ink).child(ui_kit::i18n::t(lang, "rope.dock.page_hit_count_on_page").replace("{page_hit_count}", &page_hit_count.to_string()))))
+            .children(if self.horizontal_smooth {
+                Some(dock_icon_button("rope-scroll-home", palette, false)
+                    .child(super::vertical::glyph::icon("left", palette.ink_soft))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .tooltip(move |_, cx| cx.new(|_| multi::Hint(ui_kit::i18n::t(lang, "rope.pager.first").into())).into())
+                    .on_click(cx.listener(|this, _, _, cx| this.scroll_horizontal_home(cx)))
+                    .into_any_element())
+            } else {
+                self.render_pager(frame, cx)
+            })
             .child(div().text_xs().text_color(palette.ink_soft).child(count_text));
         layer = layer.child(
             div()

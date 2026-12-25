@@ -46,6 +46,15 @@ fn row(top: f32) -> Div {
 }
 
 impl LineView {
+    fn scroll_home_tag(&self, lang: Lang, p: Palette, cx: &Context<Self>) -> Stateful<Div> {
+        tag("rope-scroll-home", glyph::icon("up", p.ink), false, p)
+            .w(px(28.))
+            .px_0()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .tooltip(move |_, cx| cx.new(|_| multi::Hint(t(lang, "rope.vertical.scroll_top").to_owned())).into())
+            .on_click(cx.listener(|this, _, _, cx| this.scroll_vertical_to_top(cx)))
+    }
+
     pub(super) fn vertical_signs(
         &mut self,
         mut layer: Div,
@@ -294,16 +303,7 @@ impl LineView {
             )
             .child(div().flex_1())
             .children(self.sync_badges(window, frame.width, lang, p, cx));
-        bottom = bottom.child(
-            tag("vertical-scroll-top", glyph::icon("up", p.ink), false, p)
-                .size(px(28.))
-                .px_0()
-                .tooltip(move |_, cx| {
-                    cx.new(|_| multi::Hint(t(lang, "rope.vertical.scroll_top").to_owned()))
-                        .into()
-                })
-                .on_click(cx.listener(|this, _, _, cx| this.scroll_vertical_to_top(cx))),
-        );
+        bottom = bottom.child(self.scroll_home_tag(lang, p, cx));
         layer = layer.child(context).child(bottom);
         if let Some(popup) = self.vertical.popup.filter(|_| !dragging) {
             // 纸片之外的点击先收筛选层；纸片锚在同一排工具的下方。

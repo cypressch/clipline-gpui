@@ -72,13 +72,16 @@ impl LineView {
             .top(px(0.))
             .w(px(stage_w))
             .h_full()
+            .opacity(self.page_jump.filter(|at| self.scroll_animating && Some(*at) == self.scroll_anim_start)
+                .map_or(1., |at| 0.32 + 0.68 * crate::actions::ease_out(at.elapsed().as_secs_f32() / self.scroll_duration)))
             .overflow_hidden();
         let slide_now = Instant::now();
         let mut sliding_controls = false;
         let mut page_hit_count = 0;
-        self.request_visible_search_text(frame, first, max_cards + 2, cx);
+        let render_count = max_cards + if self.horizontal_smooth { 3 } else { 2 };
+        self.request_visible_search_text(frame, first, render_count, cx);
         let media = &self.media_index;
-        for (index, item) in visible_items.iter().enumerate().skip(first).take(max_cards + 2) {
+        for (index, item) in visible_items.iter().enumerate().skip(first).take(render_count) {
             if frame.temp_slots.contains(&index) {
                 let slot = slot_of(index, self.wind_anchor);
                 let x = px(block_inset + pitch * index as f32 - offset + self.wind.dx(slot));
@@ -329,65 +332,24 @@ impl LineView {
             // 多选没有四角操作按钮，左上角的云朵不需要为悬停让位。
             let dav_badge = (dav_badge_slot && !show_actions && !menu_target && !drag_target)
                 .then_some(item.dav_synced);
-            let code_badge_text = item.code_language.as_deref().map(|language| {
-                if language.is_empty() {
-                    ui_kit::i18n::t(lang, "card.code").to_string()
-                } else {
-                    clip_core::code::language_label(language)
-                        .unwrap_or(language)
-                        .to_string()
-                }
-            });
+            let code_language = item.code_language.as_deref();
             // 悬停只换角标，不让正文跟着跳动；纸内标签不随卡片缩放。
             let label_in_card = !webdav_available && prefs.category_card_style == "label";
-            let body_top = if label_in_card && code_badge_text.is_some() {
+            let body_top = if label_in_card && code_language.is_some() {
                 cs(50.)
             } else if label_in_card {
                 cs(30.).max(px(30.))
-            } else if dav_badge_slot || code_badge_text.is_some() {
+            } else if dav_badge_slot || code_language.is_some() {
                 cs(30.)
             } else {
                 cs(14.)
             };
             // 代码语言标签：有云朵角标时排在它右侧，否则留在左上角；悬停让位给预览按钮。
-            let language_badge = code_badge_text.map(|label| {
-                let left = if dav_badge_slot {
-                    cs(32.)
-                } else if show_actions {
-                    cs(8.) + cs(24.) * corner_push
-                } else {
-                    cs(8.)
-                };
+            let language_badge = code_language.map(|language| {
+                let left = if dav_badge_slot { cs(32.) }
+                    else { cs(8.) + cs(24.) * corner_push };
                 let top = if label_in_card { cs(29.) } else { cs(7.) };
-                let max_w = if dav_badge_slot { cs(46.) } else { cs(72.) };
-                div()
-                    .id(ElementId::Name(format!("card-language-{}", item.id).into()))
-                    .absolute()
-                    .left(left)
-                    .top(top)
-                    .h(cs(18.))
-                    .max_w(max_w)
-                    .px(cs(6.))
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .rounded(rs(9.))
-                    .bg(palette.card)
-                    .border_1()
-                    .border_color(with_alpha(palette.ink_soft, 55))
-                    .text_size(card_font(9.))
-                    .text_color(palette.ink_soft)
-                    .overflow_hidden()
-                    .child(div().flex_shrink_0().size(px(4.)).rounded(rs(2.)).bg(palette.accent))
-                    .child(
-                        div()
-                            .min_w(px(0.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(label),
-                    )
-                    .into_any_element()
+                super::language_tag::mark(language, palette, clip_core::scale::factor(), left, top).into_any_element()
             });
             let active_hit = self.hit_focus.filter(|(id, _)| *id == item.id).map(|(_, hit)| hit);
             let masked = clip_store::privacy::hides(item.sensitive);
@@ -811,7 +773,9 @@ impl LineView {
                 search::ranges(&text, &needle).into_iter().map(move |range| search::snippet(&text, &range, 24))
             }).collect::<Vec<_>>();
             let count = spans.len() + note_count + extra_path.len();
-            if index / max_cards == page { page_hit_count += count; }
+            if if self.horizontal_smooth { x.as_f32() < stage_w && (x + cs(180.)).as_f32() > 0. } else { index / max_cards == page } {
+                page_hit_count += count;
+            }
             let file_index = active_hit.and_then(|i| i.checked_sub(spans.len() + note_count));
             let strip = if item.kind == clip_core::model::Kind::Image { hit.map(|hit| search::snippet(body_text, hit, 24)) }
                 else if item.kind == clip_core::model::Kind::File { extra_path.get(file_index.unwrap_or(0)).cloned() }

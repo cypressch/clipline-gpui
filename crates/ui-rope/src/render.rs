@@ -11,6 +11,8 @@ pub(super) use vertical::VerticalState;
 pub(super) mod card_transfer;
 mod conflict_tag;
 mod dock;
+mod language_tag;
+mod pager;
 pub(super) mod rope_pocket;
 mod stage;
 
@@ -122,27 +124,58 @@ struct CardElements {
 impl LineView {
     fn prepare_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Frame {
         let prefs = app_state::read(cx).settings.clone();
-        if self.vertical.layout != prefs.line_layout {
+        let layout_changed = self.vertical.layout != prefs.line_layout;
+        let smooth = prefs.scroll_mode == "smooth";
+        if smooth != self.horizontal_smooth {
+            self.horizontal_smooth = smooth;
+            self.page_editing = false;
+            self.scroll_accum = 0.;
+            self.scroll_animating = false;
+            self.scroll_anim_start = None;
+            self.smooth_motion = Default::default();
+            self.scroll_target = self.scroll_offset;
+            self.wind.stop();
+        }
+        clip_win::global_click::set_smooth_rope_wheel(smooth && prefs.line_layout == clip_core::vertical::Layout::Horizontal
+            && !self.pocket.showing() && self.menu.is_none() && !self.cat_manager && self.cat_pick.is_none()
+            && self.note_target.is_none());
+        let scale_changed = self.layout_scale != card_scale::percent();
+        if layout_changed {
             self.vertical = VerticalState::new(prefs.line_layout);
             self.images.clear();
-            self.page = 0;
-            self.scroll_animating = false;
-            self.hovered = None;
-            if let Ok(hwnd) = clip_win::win_frame::hwnd_of(window) {
-                let _ = clip_win::win_frame::place_rope(hwnd, &prefs);
-            }
+            self.page_editing = false;
         }
-        if self.layout_scale != card_scale::percent() {
+        if layout_changed || scale_changed {
             self.layout_scale = card_scale::percent();
             self.page = 0;
+            self.scroll_offset = 0.;
+            self.scroll_target = 0.;
+            self.smooth_motion = Default::default();
             self.scroll_animating = false;
+            self.scroll_anim_start = None;
             self.wind.stop();
             self.hovered = None;
-            if prefs.line_layout == clip_core::vertical::Layout::Horizontal {
-                if let Err(err) = clip_win::win_frame::fit_client_to_monitor(window, card_scale::window_height()) {
-                    eprintln!("调整绳窗高度失败：{err}");
-                }
+        }
+        if layout_changed || (scale_changed && prefs.line_layout == clip_core::vertical::Layout::Horizontal) {
+            let handle = window.window_handle();
+            if let Ok(hwnd) = clip_win::win_frame::hwnd_of(window) {
+                let raw = hwnd.0 as isize;
+                // SetWindowPos 同步派发 WM_SIZE，必须等渲染归还窗口后再进入尺寸回调。
+                cx.spawn(async move |view, cx| {
+                    let Ok(settings) = view.update(cx, |_, cx| app_state::read(cx).settings.clone()) else { return; };
+                    let result = clip_win::win_frame::resize_rope_raw(raw, &settings, layout_changed);
+                    if let Err(err) = result {
+                        eprintln!("更新绳窗尺寸失败：{err}");
+                    }
+                    let _ = handle.update(cx, |_, window, cx| {
+                        window.bounds_changed(cx);
+                        clip_win::win_frame::request_paint(window);
+                    });
+                }).detach();
             }
+        }
+        if !self.page_editing && self.page_input.read(cx).focus_handle(cx).is_focused(window) {
+            window.blur(cx);
         }
         let pitch = card_scale::pitch();
         if std::mem::take(&mut self.clear_search_pending) {
@@ -307,12 +340,20 @@ impl LineView {
         let exit_time = frame.exit_time;
         let transition = frame.transition;
         // 分页 + 平滑滚动：按当前位移算首张可见卡，只渲染窗口附近的卡。
-        let pages = ((visible_items.len() + max_cards - 1) / max_cards).max(1);
+        let pages = visible_items.len().div_ceil(max_cards).max(1);
         let page = self.page.min(pages - 1);
         if page != self.page {
             self.page = page;
         }
         self.page_size = max_cards;
+        let smooth = self.horizontal_smooth;
+        self.smooth_limit = visible_items.len().saturating_sub(max_cards) as f32 * pitch;
+        if pages == 1 || smooth { self.page_editing = false; }
+        if self.scroll_animating && (self.scroll_to - (page * max_cards) as f32 * pitch).abs() > 0.5 {
+            self.scroll_animating = false;
+            self.scroll_anim_start = None;
+            self.wind.stop();
+        }
         if !needle.is_empty() && self.hit_step != 0 {
             let hits: Vec<_> = visible_items.iter().enumerate().filter_map(|(index, item)| {
                 item.map(|index_in_history| {
@@ -327,13 +368,22 @@ impl LineView {
             let step = std::mem::take(&mut self.hit_step);
             if let Some((index, id, hit)) = search::navigate(&hits, self.hit_focus, step) {
                 self.hit_focus = Some((id, hit));
-                if index / max_cards != self.page { self.jump_pending = Some(id); }
+                if smooth || index / max_cards != self.page { self.jump_pending = Some(id); }
             }
         }
         if let Some(id) = self.jump_pending.take() {
             if let Some(index) = visible_items.iter().position(|slot| slot.is_some_and(|index| self.items[index].id == id)) {
                 let target = index / max_cards;
-                if target != self.page && !prefs.reduced_motion {
+                if smooth {
+                    let left = index as f32 * pitch;
+                    let earliest = left - max_cards.saturating_sub(1) as f32 * pitch;
+                    let destination = self.scroll_offset.clamp(earliest.max(0.), left).min(self.smooth_limit);
+                    let moving = (destination - self.scroll_offset).abs() > 0.5 && !prefs.reduced_motion;
+                    self.scroll_target = destination;
+                    self.smooth_motion.jump(&mut self.scroll_offset, destination, moving, Instant::now());
+                    let delay = if moving { 320 } else { 0 };
+                    self.top_flash = Some((id, Instant::now() + std::time::Duration::from_millis(delay), moving));
+                } else if target != self.page && !prefs.reduced_motion {
                     self.page = target;
                     self.scroll_target = (target * max_cards) as f32 * pitch;
                     self.scroll_from = self.scroll_offset;
@@ -361,13 +411,26 @@ impl LineView {
             self.frames.request(window, cx, crate::hooks::window_hz);
         }
         // 动画结束后把位移对齐到当前页，避免筛选变化后残留越界。
-        if !self.scroll_animating {
+        let mut sway = 0.;
+        if smooth {
+            self.scroll_offset = self.scroll_offset.min(self.smooth_limit);
+            let target = self.scroll_target.min(self.smooth_limit);
+            if target != self.scroll_target {
+                self.smooth_motion.jump(&mut self.scroll_offset, target, false, Instant::now());
+                self.scroll_target = target;
+            }
+            if let Some(amount) = self.smooth_motion.advance(&mut self.scroll_offset, target, prefs.reduced_motion, Instant::now()) {
+                sway = amount * if prefs.wind_gusts { 1.5 } else { 1. };
+                self.frames.request(window, cx, crate::hooks::window_hz);
+            }
+            // 转回翻页模式时就近对齐，滚动中不量化当前位移。
+            self.page = (self.scroll_offset / (max_cards as f32 * pitch)).round() as usize;
+        } else if !self.scroll_animating {
             self.scroll_target = (page * max_cards) as f32 * pitch;
             self.scroll_offset = self.scroll_target;
         }
-        let offset = self.scroll_offset;
-        let first = ((offset / pitch).floor().max(0.0) as usize).saturating_sub(1);
-        CardScroll { page, flash, offset, first }
+        let first = ((self.scroll_offset / pitch).floor().max(0.0) as usize).saturating_sub(1);
+        CardScroll { page, flash, offset: self.scroll_offset - sway, first }
     }
 
     fn request_visible_search_text(&mut self, frame: &Frame, first: usize, count: usize, cx: &mut Context<Self>) {

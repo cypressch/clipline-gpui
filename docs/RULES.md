@@ -48,7 +48,7 @@ v0.3.0 实测：四节齐全，`SHA256` 行在场，资产 46,609,408 字节与 
 | `ui-kit` 源码不直接使用 Win32 | `grep -rn "windows::" crates/ui-kit/src --include=*.rs \| wc -l` | 0；GPUI 依赖树可间接引入 `windows`，不视为违规 |
 | 界面库不反向依赖 `ui-rope` | `cargo tree -p ui-card \| grep -c ui-rope` | 0；`ui-overlay`、`ui-settings` 同 |
 | `ui-settings` 不依赖 `ui-overlay` | `cargo tree -p ui-settings \| grep -c ui-overlay` | 0 |
-| 界面文案只在词表 | `grep -c '":' crates/ui-kit/src/i18n/zh-CN.json` 与 `en-US.json` 相等 | 各 931 键，`build.rs` 校验键集合一致 |
+| 界面文案只在词表 | `grep -c '":' crates/ui-kit/src/i18n/zh-CN.json` 与 `en-US.json` 相等 | 各 936 键，`build.rs` 校验键集合一致 |
 
 补充口径：
 

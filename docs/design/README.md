@@ -4,7 +4,7 @@
 > 下面提到的 `settings.html`、`multi.html` 这类文件都在 `design/clipline-rope/` 下。
 
 - [操作快捷键](invoke-spec.md#操作快捷键)记录四项绳窗快捷键及木夹纸签的录制状态，设计稿位于 `settings.html` 的「呼出与快捷键」页。
-- [托盘菜单](tray-menu.md)记录木夹纸札菜单、监听开关和置顶顺序，设计稿位于 `tray-menu.html`。
+- [托盘菜单](tray-menu.md)记录紧凑操作札、监听开关和置顶顺序，设计稿位于 `tray-menu.html`。
 - [更新纸窗](about-update.md)记录启动查更与弹窗定位，设计稿位于 `update-window.html`。
 - [绳尾收纳袋与云端记录](../implementation/2026-12-23.md#1681-绳尾收纳袋与云端记录)记录收纳分区、批量操作和云端日志，设计稿位于 `home.html`。
 - [竖向晾衣绳布局](vertical-layout.md)记录贴右透明竖窗（360 宽）、右缘竖绳、单列 310 宽细长卡（高 60–176 自适应、右中横置木夹）、自由滚动与可拖皮结绳结，以及顶栏、筛选签组、情境签行和底部回到顶部纸签；1:1 设计稿为 `vertical.html`（可切主题 / 背景 / 场景 / 重放呼出与自由滚动，`?theme=pink&bg=dusk&state=date` 直达）。

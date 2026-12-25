@@ -8,38 +8,7 @@ use ui_kit::{i18n::t, theme::with_alpha};
 
 pub(crate) mod glyph;
 mod paper;
-mod signs;
-
-/// 三次贝塞尔 (.33,.30,.67,1)，横轴线性，移动在尾段减速。
-fn scroll_ease(t: f32) -> f32 {
-    let u = 1. - t;
-    3. * u * u * t * 0.30 + 3. * u * t * t + t.powi(3)
-}
-
-/// 连续刻度缩短过渡时间，单格仍移动同样距离。
-fn wheel_duration(interval: f32) -> f32 {
-    0.13 + 0.07 * ((interval - 0.02) / 0.06).clamp(0., 1.)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{scroll_ease, wheel_duration};
-
-    #[test]
-    fn rapid_detents_shorten_the_transition() {
-        assert!(wheel_duration(0.035) < wheel_duration(0.08));
-        assert_eq!(wheel_duration(0.), wheel_duration(0.02));
-        assert_eq!(wheel_duration(1.), wheel_duration(0.08));
-    }
-
-    #[test]
-    fn wheel_bezier_settles_without_overshoot() {
-        assert_eq!(scroll_ease(0.), 0.);
-        assert_eq!(scroll_ease(1.), 1.);
-        assert!((1..=100).all(|t| scroll_ease(t as f32 / 100.) > scroll_ease((t - 1) as f32 / 100.)));
-        assert!(1. - scroll_ease(0.9) < scroll_ease(0.1));
-    }
-}
+pub(super) mod signs;
 
 pub(in crate::render) const TYPES: [(Option<Kind>, bool, &str); 7] = [
     (None, false, "rope.dock.all"),
@@ -75,8 +44,7 @@ pub(crate) struct VerticalState {
     offset: f32,
     maximum: f32,
     target: f32,
-    scroll_start: Option<(Instant, f32, f32)>,
-    last_wheel: Option<Instant>,
+    motion: crate::scroll_motion::ScrollMotion,
     bead_until: Option<Instant>,
     bead_task: Option<Task<()>>,
     bead_grabbed: bool,
@@ -103,8 +71,7 @@ impl VerticalState {
             offset: 0.,
             maximum: 0.,
             target: 0.,
-            scroll_start: None,
-            last_wheel: None,
+            motion: Default::default(),
             bead_until: None,
             bead_task: None,
             bead_grabbed: false,
@@ -132,8 +99,7 @@ impl VerticalState {
     fn reset(&mut self) {
         self.offset = 0.;
         self.target = 0.;
-        self.scroll_start = None;
-        self.last_wheel = None;
+        self.motion = Default::default();
         self.bead_until = None;
         self.bead_task = None;
         self.bead_grabbed = false;
@@ -151,7 +117,7 @@ impl LineView {
             state.reset();
         } else {
             state.target = 0.;
-            state.scroll_start = Some((Instant::now(), state.offset, 0.32));
+            state.motion.jump(&mut state.offset, 0., true, Instant::now());
         }
         cx.notify();
     }
@@ -171,20 +137,23 @@ impl LineView {
         if state.offset != next || state.bead_grabbed != held {
             state.offset = next;
             state.target = next;
-            state.scroll_start = None;
+            state.motion = Default::default();
             state.bead_grabbed = held;
-            state.last_wheel = None;
             cx.notify();
         }
     }
 
-    pub(crate) fn vertical_wheel(&mut self, delta: i32, cx: &mut Context<Self>) {
+    pub(crate) fn rope_wheel(&mut self, delta: i32, cx: &mut Context<Self>) {
         let delta_px = delta as f32 * WHEEL_STEP / 120.;
         if self.dav_panels.scroll_by(delta_px) {
             cx.notify();
             return;
         }
-        self.scroll_vertical(delta_px, delta % 120 == 0, cx);
+        if self.vertical.layout == Layout::Vertical {
+            self.scroll_vertical(delta_px, delta % 120 == 0, cx);
+        } else {
+            self.horizontal_scroll(delta_px, delta % 120 == 0, cx);
+        }
     }
 
     pub(super) fn scroll_vertical(&mut self, delta_px: f32, stepped: bool, cx: &mut Context<Self>) {
@@ -225,31 +194,10 @@ impl LineView {
             return;
         }
         let state = &mut self.vertical;
-        // 反向输入立即从当前纸面位置起步，同向的连续刻度累加行程。
-        let reversing = (state.target - state.offset) * delta_px > 0.;
-        let base = if reversing {
-            state.offset
-        } else {
-            state.target
-        };
-        let next = (base - delta_px).clamp(0., state.maximum);
-        if next == state.target {
-            return;
-        }
         let now = Instant::now();
-        state.target = next;
-        if app_state::read(cx).settings.scroll_mode == "smooth"
-            && !app_state::read(cx).settings.reduced_motion
-            && stepped
-        {
-            let interval = state.last_wheel.replace(now).filter(|_| !reversing)
-                .map_or(0.08, |last| now.saturating_duration_since(last).as_secs_f32());
-            let duration = wheel_duration(interval);
-            state.scroll_start = Some((now, state.offset, duration));
-        } else {
-            state.offset = next;
-            state.scroll_start = None;
-            state.last_wheel = None;
+        let animate = stepped && !app_state::read(cx).settings.reduced_motion;
+        if !state.motion.wheel((&mut state.offset, &mut state.target), delta_px, state.maximum, animate, now) {
+            return;
         }
         let delay = std::time::Duration::from_millis(850);
         state.bead_until = Some(now + delay);
@@ -419,21 +367,12 @@ impl LineView {
         } else {
             self.vertical.visible_since = None;
         }
-        let mut peg_sway = 0.;
-        if let Some((start, from, duration)) = self.vertical.scroll_start {
-            let state = &mut self.vertical;
-            let progress = (now.saturating_duration_since(start).as_secs_f32() / duration).min(1.);
-            let previous = state.offset;
-            state.offset = from + (state.target - from) * scroll_ease(progress);
-            if progress >= 1. || frame.prefs.reduced_motion {
-                state.offset = state.target;
-                state.scroll_start = None;
-            } else {
-                // 木夹沿绳轻摆，停下后回到纸卡中点。
-                peg_sway = ((state.offset - previous) * 0.15).clamp(-2.5, 2.5) * (1. - progress);
-                self.frames.request(window, cx, crate::hooks::window_hz);
-            }
+        let state = &mut self.vertical;
+        let peg_sway = state.motion.advance(&mut state.offset, state.target, frame.prefs.reduced_motion, now);
+        if peg_sway.is_some() {
+            self.frames.request(window, cx, crate::hooks::window_hz);
         }
+        let peg_sway = peg_sway.unwrap_or(0.);
         // 先按已缓存高度定位视口，尚未看过的卡以摘要估算；仅视口附近做实际文字排版。
         let mut sizes = Vec::with_capacity(frame.visible_items.len());
         let mut positions = Vec::with_capacity(frame.visible_items.len() + 1);
@@ -504,7 +443,7 @@ impl LineView {
             {
                 self.vertical.offset = (positions[idx] - 8.).clamp(0., self.vertical.maximum);
                 self.vertical.target = self.vertical.offset;
-                self.vertical.scroll_start = None;
+                self.vertical.motion = Default::default();
             }
         }
         let first = positions

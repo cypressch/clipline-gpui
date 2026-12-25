@@ -147,6 +147,19 @@ pub fn paper_action(
     tone: ActionTone,
     enabled: bool,
 ) -> Stateful<Div> {
+    paper_action_with_icon(
+        id, palette, tone, enabled,
+        action_peg(palette, !matches!(tone, ActionTone::Paper)),
+    )
+}
+
+pub fn paper_action_with_icon(
+    id: impl Into<ElementId>,
+    palette: Palette,
+    tone: ActionTone,
+    enabled: bool,
+    icon: impl IntoElement,
+) -> Stateful<Div> {
     let (face, edge) = match tone {
         ActionTone::Paper => (palette.card, palette.rope),
         ActionTone::Primary => (theme::with_alpha(palette.accent, 64), palette.accent),
@@ -179,7 +192,7 @@ pub fn paper_action(
             ),
             |d| d.font_weight(FontWeight::SEMIBOLD),
         )
-        .child(action_peg(palette, !matches!(tone, ActionTone::Paper)))
+        .child(icon)
         .when(enabled, |d| {
             d.cursor_pointer()
                 .hover(move |s| {

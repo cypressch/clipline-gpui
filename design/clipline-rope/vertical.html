@@ -383,8 +383,9 @@
   .vcard.is-color .fav { position: absolute; right: 8px; bottom: 6px; display: none; }
 
   .vcard.is-code { padding: 0; display: block; }
+  .code-stamp { position: absolute; top: 7px; left: 8px; padding: 0 4px; border-radius: 4px; background: var(--paper, #fffdfa); color: var(--primary); font: 900 13px/18px 'Arial Black', sans-serif; }
   .codeblk {
-    padding: 10px 14px 8px; border-radius: 10px 10px 0 0; background: transparent; color: var(--ink);
+    padding: 27px 14px 8px; border-radius: 10px 10px 0 0; background: transparent; color: var(--ink);
     font-family: var(--mono); font-size: 10px; line-height: 1.6; white-space: pre; overflow: hidden;
     max-height: 146px;
   }
@@ -860,6 +861,7 @@
           <!-- 5 代码 · 细长条 -->
           <article class="vcard is-code" style="--i:4" data-kind="code" data-id="5">
             <span class="no">5</span>
+            <span class="code-stamp">BASH</span>
             <div class="codeblk"># 改完先跑一遍
 cargo test --all
 cargo build --release</div>

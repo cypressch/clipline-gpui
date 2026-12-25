@@ -2,38 +2,73 @@
 
 use super::*;
 
+// 横向卡片跨度更大，滚轮增量按 2.5 倍换算。
+const HORIZONTAL_WHEEL_GAIN: f32 = 2.5;
+
 impl LineView {
-    /// 翻页：平滑模式走动画，翻页模式直接跳。
-    pub(super) fn turn_page(&mut self, step: i32, smooth: bool, cx: &mut Context<Self>) {
-        let page_size = self.page_size.max(1);
-        let pages = ((self.layout_slots.max(1) + page_size - 1) / page_size).max(1) as i32;
-        let page = (self.page as i32 + step).clamp(0, pages - 1) as usize;
-        if page == self.page {
+    pub(super) fn horizontal_scroll(&mut self, delta: f32, stepped: bool, cx: &mut Context<Self>) {
+        if !self.horizontal_smooth || self.menu.is_some() || self.cat_manager || self.cat_pick.is_some()
+            || self.note_target.is_some() || self.pocket.showing()
+            || self.cat_drag_card.is_some_and(|(_, _, _, _, moved)| moved)
+            || self.search_focused || crate::hooks::preview::is_open()
+        {
             return;
         }
+        let now = Instant::now();
+        let animate = stepped && !app_state::read(cx).settings.reduced_motion;
+        if self.smooth_motion.wheel((&mut self.scroll_offset, &mut self.scroll_target), delta * HORIZONTAL_WHEEL_GAIN, self.smooth_limit, animate, now) {
+            self.scroll_shade_at = Some(now);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn scroll_horizontal_home(&mut self, cx: &mut Context<Self>) {
+        if self.scroll_offset == 0. && self.scroll_target == 0. { return; }
+        let now = Instant::now();
+        self.scroll_target = 0.;
+        self.smooth_motion.jump(&mut self.scroll_offset, 0., !app_state::read(cx).settings.reduced_motion, now);
+        self.scroll_shade_at = Some(now);
+        cx.notify();
+    }
+
+    pub(super) fn page_count(&self) -> usize {
+        self.layout_slots.div_ceil(self.page_size.max(1)).max(1)
+    }
+
+    pub(super) fn turn_page(&mut self, step: i32, cx: &mut Context<Self>) {
+        self.goto_page(self.page.saturating_add_signed(step as isize), cx);
+    }
+
+    pub(super) fn goto_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        let page = page.min(self.page_count() - 1);
+        if page == self.page { return; }
+        let prefs = &app_state::read(cx).settings;
+        let page_size = self.page_size.max(1);
+        let stride = page_size as f32 * pitch();
+        let target = page as f32 * stride;
+        let delta = target - self.scroll_offset;
         self.page = page;
-        self.scroll_target = (page * page_size) as f32 * pitch();
-        if smooth {
-            // 时间驱动的缓动：按真实时间插值，掉帧也不会变慢。
-            self.scroll_from = self.scroll_offset;
-            self.scroll_to = self.scroll_target;
-            self.scroll_anim_start = Some(std::time::Instant::now());
-            self.scroll_duration = 0.22;
-            self.scroll_animating = true;
-            // 边界阴影开始拉浓；直跳（不顺滑）不算滚动，所以只在 smooth 这一支置位。
-            self.scroll_shade_at = Some(std::time::Instant::now());
-            // 起风：阵风是不是这一次有，看设置开关 + 页号播种。
-            // 槽位锚点取两个端点里更靠前的那张卡：下滚时旧页在前，上滚时新页在前。
-            let anchor_from = (self.scroll_from.min(self.scroll_to) / pitch()).floor().max(0.0) as usize;
-            self.wind_anchor = anchor_from.saturating_sub(1);
-            let prefs = app_state::read(cx).settings.clone();
-            let slots = slots_for(page_size);
-            self.wind
-                .begin(page, slots, prefs.wind_gusts, prefs.reduced_motion);
-        } else {
-            self.scroll_offset = self.scroll_target;
+        self.page_editing = false;
+        self.scroll_target = target;
+        if prefs.reduced_motion {
+            self.scroll_offset = target;
             self.scroll_animating = false;
+            self.scroll_anim_start = None;
             self.wind.stop();
+        } else {
+            let now = Instant::now();
+            // 跨多页只放入目标页附近的卡，避免闪过成串中间页。
+            let far = delta.abs() > stride * 1.05;
+            self.scroll_from = if far { target - delta.signum() * stride * 0.55 } else { self.scroll_offset };
+            self.scroll_to = target;
+            self.scroll_anim_start = Some(now);
+            self.page_jump = far.then_some(now);
+            self.scroll_duration = 0.21;
+            self.scroll_animating = true;
+            self.scroll_shade_at = Some(now);
+            let anchor = (self.scroll_from.min(target) / pitch()).floor().max(0.) as usize;
+            self.wind_anchor = anchor.saturating_sub(1);
+            self.wind.begin(page, slots_for(page_size), false, false);
         }
         cx.notify();
     }

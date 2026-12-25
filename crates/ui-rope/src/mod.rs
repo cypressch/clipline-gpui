@@ -37,6 +37,7 @@ fn history_differs(a: &[clip_core::model::ClipItem], b: &[clip_core::model::Clip
 }
 mod top;
 mod multi;
+mod scroll_motion;
 mod slide;
 mod wind;
 
@@ -121,6 +122,9 @@ pub struct LineView {
     scroll_offset: f32,
     /// 平滑滚动的目标位移。
     scroll_target: f32,
+    horizontal_smooth: bool,
+    smooth_limit: f32,
+    smooth_motion: scroll_motion::ScrollMotion,
     /// 是否正在做滚动动画。
     scroll_animating: bool,
     /// 动画起点（用于按时间插值，帧率无关）。
@@ -134,6 +138,10 @@ pub struct LineView {
     scroll_to: f32,
     /// 动画时长（秒）。
     scroll_duration: f32,
+    page_jump: Option<Instant>,
+    page_input: Entity<InputState>,
+    page_editing: bool,
+    _page_input_sub: Subscription,
     /// 滚轮累计量：触控板小步长先攒够一格再翻页。
     scroll_accum: f32,
     /// 每页卡片数（渲染时按窗口宽度计算）。
@@ -369,6 +377,25 @@ impl LineView {
                 cx.notify();
             }
         });
+        let page_input = cx.new(|cx| InputState::new(window, cx));
+        let page_input_sub = cx.subscribe_in(&page_input, window, |view, state, event, window, cx| {
+            match event {
+                InputEvent::PressEnter { .. } => {
+                    let value = state.read(cx).value().trim().parse::<usize>();
+                    if let Ok(page) = value && (1..=view.page_count()).contains(&page) {
+                        view.page_editing = false;
+                        window.blur(cx);
+                        view.goto_page(page - 1, cx);
+                        cx.notify();
+                    }
+                }
+                InputEvent::Blur if view.page_editing => {
+                    view.page_editing = false;
+                    cx.notify();
+                }
+                _ => {}
+            }
+        });
         // 分类：启动读一次，之后增删改都重读（量小，几十行）。
         let categories = clip_store::history::categories();
         let mut category_counts = clip_store::history::category_counts();
@@ -445,6 +472,8 @@ impl LineView {
                             // 备注输入条开着：Esc 只收输入条，不能把整根绳子收起来
                             // （用户 2026-11-26：按 Esc 把晾衣绳关了）。
                             view.close_note(cx);
+                        } else if view.page_editing {
+                            view.page_editing = false;
                         } else if view.vertical.close_popup() {
                             // 先收起纵向筛选纸片。
                         } else if view.vertical.search_open || view.search_focused || !view.query.is_empty() || !view.search.read(cx).value().is_empty() {
@@ -470,7 +499,7 @@ impl LineView {
                 }
                 let rope_wheel = clip_win::global_click::take_rope_wheel();
                 if rope_wheel != 0 {
-                    let _ = this.update(cx, |view, cx| view.vertical_wheel(rope_wheel, cx));
+                    let _ = this.update(cx, |view, cx| view.rope_wheel(rope_wheel, cx));
                 }
                 zoom_delta += wheel;
                 let steps = zoom_delta / 120;
@@ -611,12 +640,19 @@ impl LineView {
             page: 0,
             scroll_offset: 0.0,
             scroll_target: 0.0,
+            horizontal_smooth: app_state::read(cx).settings.scroll_mode == "smooth",
+            smooth_limit: 0.,
+            smooth_motion: Default::default(),
             scroll_animating: false,
             scroll_anim_start: None,
             scroll_shade_at: None,
             scroll_from: 0.0,
             scroll_to: 0.0,
             scroll_duration: 0.22,
+            page_jump: None,
+            page_input,
+            page_editing: false,
+            _page_input_sub: page_input_sub,
             scroll_accum: 0.0,
             page_size: 8,
             layout_scale: card_scale::percent(),

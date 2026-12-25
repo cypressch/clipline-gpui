@@ -33,7 +33,7 @@ pub(super) fn cloud_slot(item: &ClipItem, frame: &Frame) -> bool {
 }
 
 pub(super) fn body_extra_indent(item: &ClipItem, frame: &Frame, scale: f32) -> f32 {
-    if cloud_slot(item, frame) {
+    if cloud_slot(item, frame) && (item.code_language.is_none() || clip_store::privacy::hides(item.sensitive)) {
         CLOUD_GUTTER - 14. * scale
     } else {
         0.
@@ -104,7 +104,7 @@ fn text_height(
         })
         .unwrap_or_else(estimate)
         .clamp(1, line_limit(item));
-    (if code { 48. } else { 39. }) * scale + line_height * lines as f32
+    (if code { 66. } else { 39. }) * scale + line_height * lines as f32
 }
 
 /// 拉链头沿绳心滑动，拉片的镂空和按压位移提示拖动。
@@ -484,8 +484,7 @@ impl LineView {
                         .flex_1()
                         .min_h_0()
                         .px_3()
-                        .pt_2()
-                        .when(cloud_slot, |body| body.pl(px(CLOUD_GUTTER)))
+                        .pt(px(27. * scale))
                         .overflow_hidden()
                         .text_color(p.ink)
                         .font_family("Consolas")
@@ -514,6 +513,7 @@ impl LineView {
                 base.px(px(14. * scale))
                     .when(cloud_slot, |body| body.pl(px(CLOUD_GUTTER)))
                     .py(px(8. * scale))
+                    .when(item.code_language.is_some(), |body| body.pt(px(27. * scale)))
                     .gap(px(3. * scale))
                     .justify_center()
                     .children(sensitive)
@@ -829,6 +829,10 @@ impl LineView {
             && !self.cat_drag_card.is_some_and(|(dragged, _, _, _, moved)| moved && dragged == id)
         {
             card = card.child(ui_card::cards::dav_status(p, item.dav_synced, scale));
+        }
+        if let Some(language) = item.code_language.as_deref() {
+            let x = if actions { 32. } else if cloud_slot { 32. * scale } else { 8. * scale };
+            card = card.child(crate::render::language_tag::mark(language, p, scale, px(x), px(7. * scale)));
         }
         if item.sync_conflict {
             let tag = crate::render::conflict_tag::render(

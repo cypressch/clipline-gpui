@@ -1,4 +1,5 @@
 use gpui_kit::*;
+use gpui_kit::prelude::FluentBuilder;
 
 use ui_kit::app_state;
 use ui_kit::i18n::{self, Lang};
@@ -34,7 +35,9 @@ impl SettingsView {
             }
         });
         content
-            .child(row(i18n::t(lang, "settings.general.scroll_mode"), scroll))
+            .when(settings.line_layout == clip_core::vertical::Layout::Horizontal, |page| {
+                page.child(row(i18n::t(lang, "settings.general.scroll_mode"), scroll))
+            })
             .child(row_desc(
                 i18n::t(lang, "settings.clipboard.show_source"),
                 i18n::t(lang, "settings.clipboard.show_source_desc"),

@@ -41,14 +41,17 @@ pub fn hwnd_of(window: &(impl HasWindowHandle + ?Sized)) -> Result<HWND, String>
     }
 }
 
-/// 把窗口客户区对齐到所在显示器左上角，并把客户区尺寸设为「整屏宽 × 指定逻辑高度」。
-/// 返回 Ok 表示已按物理像素完成对齐。
-pub fn fit_client_to_monitor(window: &(impl HasWindowHandle + ?Sized), client_height: f32) -> Result<(), String> {
-    let hwnd = hwnd_of(window)?;
-    unsafe {
-        // 找到窗口当前所在的显示器。
-        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        fit_hwnd_to_monitor(hwnd, monitor, client_height)
+/// 等绘制归还窗口后，按布局或缩放调整客户区几何。
+pub fn resize_rope_raw(raw: isize, settings: &clip_store::settings::Settings, layout_changed: bool) -> Result<(), String> {
+    if !is_own_window_alive(raw) { return Ok(()); }
+    let hwnd = HWND(raw as _);
+    if layout_changed {
+        place_rope(hwnd, settings)
+    } else {
+        unsafe {
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            fit_hwnd_to_monitor(hwnd, monitor, clip_core::scale::window_height())
+        }
     }
 }
 

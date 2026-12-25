@@ -228,6 +228,14 @@ impl LineView {
                 {
                     return;
                 }
+                if this.horizontal_smooth {
+                    let (delta, stepped) = match event.delta {
+                        ScrollDelta::Lines(point) => (if point.x.abs() > point.y.abs() { point.x } else { point.y } * clip_core::vertical::WHEEL_STEP, true),
+                        ScrollDelta::Pixels(point) => (if point.x.abs() > point.y.abs() { point.x } else { point.y }.as_f32(), false),
+                    };
+                    this.horizontal_scroll(delta, stepped, cx);
+                    return;
+                }
                 let delta = match event.delta {
                     ScrollDelta::Lines(point) => point.y,
                     ScrollDelta::Pixels(point) => point.y.as_f32() / 40.0,
@@ -239,8 +247,7 @@ impl LineView {
                 // 滚轮向下（负值）翻到下一页，向上回上一页。
                 let step = if this.scroll_accum > 0.0 { -1 } else { 1 };
                 this.scroll_accum = 0.0;
-                let smooth = app_state::read(cx).settings.scroll_mode == "smooth";
-                this.turn_page(step, smooth, cx);
+                this.turn_page(step, cx);
             }))
             .children((!vertical).then(|| rope_element(rgb(0xAC9E9D))))
             // 从资源管理器拖文件进来：直接上绳成文件卡（P1 拖入）。

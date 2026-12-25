@@ -608,16 +608,24 @@ impl SettingsView {
                     .on_click(|_, _, cx| (crate::hooks::get().open_conflicts)(cx)))
         });
         let count = self.sync.paired_devices().map_or(0, <[_]>::len);
-        let tabs = div().flex().gap_1().border_b_1()
+        let tabs = div().mt(px(14.)).flex().gap(px(6.)).border_b_1()
             .border_color(theme::with_alpha(p.ink_soft, 48))
             .children([
                 ("sync-tab-lan", SyncTab::Lan, ui_kit::i18n::t(lang, "settings.sync.local_network"), format!("{count} {}", ui_kit::i18n::t(lang, "settings.sync.devices"))),
                 ("sync-tab-dav", SyncTab::Dav, ui_kit::i18n::t(lang, "settings.sync.webdav_cloud"), if ready { ui_kit::i18n::t(lang, "settings.sync.connected") } else { ui_kit::i18n::t(lang, "settings.sync.not_registered") }.into()),
             ].map(|(id, choice, title, state)| {
                 let selected = choice == tab;
-                paper_action(id, p, if selected { ActionTone::Primary } else { ActionTone::Paper }, true)
-                    .h(px(34.)).px(px(14.))
-                    .when(selected, |el| el.border_t_2().border_color(p.accent))
+                div().id(id).relative().flex().items_center().gap(px(7.))
+                    .h(px(37.)).px(px(14.)).rounded_t(theme::rs(8.))
+                    .border_b_2().border_color(if selected { p.accent } else { theme::with_alpha(p.rope, 0) })
+                    .bg(if selected { p.card } else { theme::with_alpha(p.card, 85) })
+                    .text_color(if selected { p.accent } else { p.ink })
+                    .text_size(px(12.)).font_weight(if selected { FontWeight::BOLD } else { FontWeight::MEDIUM })
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(p.card))
+                    .active(|style| style.opacity(0.8))
+                    .children(selected.then(|| div().absolute().top(px(-3.)).left(px(13.)).w(px(12.)).h(px(6.))
+                        .rounded(theme::rs(2.)).bg(p.peg_bottom)))
                     .child(title).child(note(p, state))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.sync.tab = Some(choice);
