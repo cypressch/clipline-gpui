@@ -150,19 +150,27 @@
   .rope-end .t2 { left: 8px; height: 24px; }
   .rope-end .t3 { left: 11px; height: 21px; transform: rotate(-4deg); }
 
-  /* 绳上滚动皮结：滚动时短暂出现，停手淡出（不与木夹混淆） */
+  /* 拉链头与拉片沿绳心移动。 */
   .scroll-bead {
-    position: absolute; left: 327px; top: 72px; width: 14px; height: 28px; border-radius: 5px; z-index: 6;
-    background: linear-gradient(180deg, #A99592 0 20%, #857370 20% 72%, #6F5F5D 72% 100%);
-    box-shadow: 0 0 0 2px rgba(255,253,251,.55), 0 2px 5px rgba(40,28,26,.35), inset 0 1px 0 rgba(255,255,255,.3);
-    opacity: 0; transition: opacity .22s ease, width .14s ease, margin-left .14s ease, background-color .14s ease; touch-action: none; cursor: grab; pointer-events: none;
+    position: absolute; left: 327px; top: 72px; width: 14px; height: 28px; z-index: 6;
+    --zip-metal: var(--peg-bot, #857370);
+    opacity: 0; transition: opacity .22s ease, width .14s ease, margin-left .14s ease; touch-action: none; cursor: grab; pointer-events: none;
   }
-  .scroll-bead::after { content: ""; position: absolute; left: 2px; right: 2px; top: 5px; height: 1px; background: rgba(42,28,26,.45); box-shadow: 0 4px 0 rgba(42,28,26,.45); }
+  .scroll-bead::before {
+    content: ""; position: absolute; left: 50%; top: 0; width: 10px; height: 10px; transform: translateX(-50%);
+    border-radius: 3px; background: var(--zip-metal); box-shadow: 0 1px 3px rgba(40,28,26,.4), 0 6px 0 -3px var(--zip-metal);
+  }
+  .scroll-bead::after {
+    content: ""; position: absolute; inset: 13px 0 1px; border: 2px solid var(--zip-metal); border-radius: 4px;
+    background: rgba(255,253,251,.65); box-shadow: 0 2px 5px rgba(40,28,26,.35);
+    transition: translate .14s ease;
+  }
   .scroll-bead.show { opacity: .9; pointer-events: auto; }
   .scroll-bead.show:hover { opacity: 1; }
-  .scroll-bead.dragging { width: 19px; margin-left: -2.5px; background: var(--primary); opacity: 1; cursor: grabbing; }
+  .scroll-bead.dragging { width: 19px; margin-left: -2.5px; --zip-metal: var(--primary); opacity: 1; cursor: grabbing; }
+  .scroll-bead.dragging::after { translate: 0 1px; }
   .vcard:hover::before { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 1px solid var(--primary); background: var(--primary-soft); opacity: .34; pointer-events: none; z-index: 4; animation: selection-ink .14s ease-out; }
-  @media (prefers-reduced-motion: reduce) { .scroll-bead { transition: none; } .vcard:hover::before { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .scroll-bead, .scroll-bead::after { transition: none; } .vcard:hover::before { animation: none; } }
 
   /* ── 顶部轻签组：没有包裹的大胶囊，每颗都是独立小纸签 ── */
   .headrow { position: absolute; left: 20px; top: 16px; width: 310px; height: 28px; z-index: 10; display: flex; gap: 4px; align-items: center; }
@@ -196,7 +204,7 @@
   .ptag.pin-tag b { font-weight: 600; }
   .ptag.filter-tag { min-width: 42px; padding: 0 5px; color: var(--ink); font-weight: 600; }
   .ptag.filter-tag .chev { color: var(--muted); margin-left: 1px; }
-  .ptag.filter-tag.on { background: var(--primary-soft); border-color: rgba(192,53,43,.32); color: var(--primary-deep); }
+  .vwin[data-state="filter"] .ptag.filter-tag, .ptag.filter-tag.on { background: var(--primary-soft); border-color: rgba(192,53,43,.32); color: var(--primary-deep); }
   .ptag.filter-tag.on .chev { color: var(--primary-deep); }
   .tag-spacer { margin-left: auto; }
   .vwin[data-state="search"] .tool-search,
@@ -968,7 +976,7 @@ cargo build --release</div>
 
     <div class="legend">
       <span class="tag">当前场景</span>
-      <div id="legendText"><b>常态</b>：透明背景上只有一根右缘竖绳、单列细长卡和几颗独立小纸签；卡高随内容 60–176，右侧中点横置木夹咬住竖绳；滚轮自由滚动，滚动时绳上的皮结游标短暂出现，停手淡出。</div>
+      <div id="legendText"><b>常态</b>：透明背景上只有一根右缘竖绳、单列细长卡和几颗独立小纸签；卡高随内容 60–176，右侧中点横置木夹咬住竖绳；滚轮自由滚动，拖动绳上的拉链滑杆可快速定位。</div>
     </div>
   </section>
 
@@ -1079,7 +1087,7 @@ cargo build --release</div>
             <li>卡高<span>auto，<b>60–176</b>；文字 12.5 / 1.5，最多 6 行（带备注 4 行）；超出以省略号收尾，完整内容进预览。</span></li>
             <li>四角按钮<span>保持 <b>24×24</b>、距边 4，只悬停出现不上浮；60 高卡上下两枚刚好不重叠。</span></li>
             <li>置顶 / 收藏<span>置顶：卡左缘 3px 琥珀条 + 顶部琥珀「置顶 N」签；收藏：页脚右端 18 红圆星标；分类：顶部 3px 色带。</span></li>
-            <li>自由滚动<span>不设分页；滚轮 / 触控板沿纵向自由滚动，内容多的方向不循环；筛选 / 搜索 / 日期变化回到顶部。绳上的皮结游标随滚动短暂出现，停手淡出；内容不足一屏时不出现。</span></li>
+            <li>自由滚动<span>不设分页；滚轮 / 触控板沿纵向自由滚动，内容多的方向不循环；筛选 / 搜索 / 日期变化回到顶部。拉链滑杆随滚动移动；内容不足一屏时不出现。</span></li>
           </ul>
         </div>
         <div class="note-box">
@@ -1103,7 +1111,7 @@ cargo build --release</div>
         <tr><td><b>顶栏</b></td><td class="num">top 16，h 28，左 20 宽 310</td><td>左侧软件图标与按需展开的搜索框；右侧搜索、上传、拉取三颗 28×28 纸签；WebDAV 关闭时上传与拉取置灰。</td></tr>
         <tr><td><b>筛选签组</b></td><td class="num">top 50，h 28，左 20 宽 310</td><td>置顶签（可选）+ 类型签 + 4 颗 28×28 图标签（分类 / 日期 / 收藏 / 多选）+ 清除筛选叉号；圆角 8，间距 5，不是胶囊。</td></tr>
         <tr><td><b>情境签行</b></td><td class="num">top 85，h 30，宽 310</td><td>搜索纸条 / 多选操作签 / 日期四段签，按需出现；出现时列表 top 96 → 124（同时下移 28，180ms）。</td></tr>
-        <tr><td><b>自由滚动列表</b></td><td class="num">top 96/124，bottom 60</td><td>宽 360 内含左右留白，卡宽 310；隐藏滚动条；可滚动时皮结绳结常驻，可按住拖动到任意位置。</td></tr>
+        <tr><td><b>自由滚动列表</b></td><td class="num">top 96/124，bottom 60</td><td>宽 360 内含左右留白，卡宽 310；隐藏滚动条；可滚动时拉链滑杆常驻，可按住拖动到任意位置。</td></tr>
         <tr><td><b>底部纸签</b></td><td class="num">bottom 12，h 34，宽 310</td><td>左「共 N 条」小签；右内存占用小胶囊、28 云朵签、28 回到顶部签、34 绳尾收纳袋圆扣；无底栏底板。</td></tr>
         <tr><td><b>空态</b></td><td class="num">310 宽，虚线纸签</td><td>同样被横置木夹咬在绳上；今日空态带「看三天内 →」；筛选无结果同类。</td></tr>
       </tbody>
@@ -1127,7 +1135,7 @@ cargo build --release</div>
         <tr><td><b>云端胶囊 / 绳尾收纳袋</b></td><td>底部右侧内存占用小胶囊、28 云朵方签（悬停出最近 10 条同步记录）、28 回到顶部方签（平滑回顶）与 34 绳尾圆扣；横版云端右侧同步放入上传 / 拉取小胶囊。</td></tr>
         <tr><td><b>共 N 条</b></td><td>底部左侧 24 高小纸签「共 N 条」，跟筛选、展开日期段一致，不受滚动位置影响。</td></tr>
         <tr><td><b>卡片悬停四角 / 备注 / 收藏 / 置顶</b></td><td>四角 24×24 只悬停出现、不上浮；悬停绳色细描边与浅底淡入；备注按外观设置显示纸底便签或票根；置顶左缘 3px 琥珀条；收藏 18 红圆星标；分类按外观设置（顶部色带 / 牛皮标签贴来源旁 / 淡染）；代码卡沿用纸卡底色、仅预览着色；选中 180ms 描边与勾章落位。</td></tr>
-        <tr><td><b>左右分页 + 边界阴影</b></td><td>取消分页改为自由滚动；无滚轮翻页；列表在上下边界直接裁切，不画阴影；可滚动时绳上皮结常驻，可按住拖动到任意位置。</td></tr>
+        <tr><td><b>左右分页 + 边界阴影</b></td><td>取消分页改为自由滚动；无滚轮翻页；列表在上下边界直接裁切，不画阴影；可滚动时绳上拉链滑杆常驻，可按住拖动到任意位置。</td></tr>
         <tr><td><b>快捷粘贴 1–9 / 多选 / 拖卡归类</b></td><td>可见顺序前 9 张（按列表顺序，与滚动位置无关）；多选为情境签行操作签，选中 2px 外环 + 右上 19 圆勾；拖卡时分类投放签出现。</td></tr>
       </tbody>
     </table>
@@ -1143,8 +1151,8 @@ cargo build --release</div>
           <li>设置字段<span>`clip-store/src/settings.rs` 加 `line_layout`（horizontal / vertical，默认横向）；旧配置缺键回落横向；本机偏好不参与同步。</span></li>
           <li>几何模块<span>`clip-core/vertical.rs` 导出：窗 360、绳 x334、夹 34×17、卡宽 310、高钳 60–176、列表 top 96/124、底部偏移；单元测试覆盖不重叠与上限。</span></li>
           <li>窗口<span>`clip-win/win_frame.rs` + `app/src/main.rs`：透明右停靠窗（宽 360 × 工作区高），沿用隐藏创建 / 首帧 / 不抢焦点；滑入 280ms、滑出 160ms 后再隐藏。</span></li>
-          <li>竖版渲染<span>`ui-rope/src/render/vertical.rs` 及子模块：无面板；画竖绳 / 木钉 / 绳结 / 皮结；复用横版五款夹子造型与配色；卡宽固定、文字测高钳 6 行、缓存每条高度，只绘制视口内卡片 ±1。</span></li>
-          <li>自由滚动<span>滚轮 / 触控板经现有低级钩子进纵向偏移，按像素或行高滚动；筛选 / 搜索 / 日期切换重置顶部；可滚动时皮结常驻，按住加宽变色并可拖动映射整列；预览 / 菜单 / 收纳袋打开时暂停滚动。</span></li>
+          <li>竖版渲染<span>`ui-rope/src/render/vertical.rs` 及子模块：无面板；画竖绳 / 木钉 / 绳结 / 拉链滑杆；复用横版五款夹子造型与配色；卡宽固定、文字测高钳 6 行、缓存每条高度，只绘制视口内卡片 ±1。</span></li>
+          <li>自由滚动<span>滚轮 / 触控板经现有低级钩子进纵向偏移，按像素或行高滚动；筛选 / 搜索 / 日期切换重置顶部；可滚动时拉链滑杆常驻，按住加宽变色并可拖动映射整列；预览 / 菜单 / 收纳袋打开时暂停滚动。</span></li>
           <li>纸签层<span>从 `render/dock.rs` 抽共用筛选 / 搜索 / 日期 / 收藏 / 分类 / 多选动作；顶部纸签、情境签、分类纸片与底部纸签全部复用同一套回调与主题色；禁止复制第二套状态。</span></li>
           <li>设置界面<span>`ui-settings/pages/general.rs` 在「晾衣绳出现在」附近加「展开方向」分段（横向顶部 / 纵向右侧），改后即时重排，隐藏时下次呼出生效；中英文词表补齐。</span></li>
         </ul>
@@ -1154,7 +1162,7 @@ cargo build --release</div>
           <h3>验收要点</h3>
           <ul class="rule-list">
             <li>透明与构图<span>无面板底色；竖绳贴右缘、木夹位于每卡右中，卡高 60–176 自然起伏；透明区、桌面壁纸（浅 / 深）都读得清。</span></li>
-            <li>自由滚动<span>滚轮 / 触控板滚动顺滑，卡片与木夹整体移动、绳保持不动；皮结游标同步；内容不足一屏时游标不出现。</span></li>
+            <li>自由滚动<span>滚轮 / 触控板滚动顺滑，卡片与木夹整体移动、绳保持不动；拉链滑杆同步；内容不足一屏时游标不出现。</span></li>
             <li>纸签交互<span>类型 / 分类叠加生效；搜索、日期、多选情境签出现时列表下移 28 不遮卡；多选选中环与右上勾不压字。</span></li>
             <li>功能回归<span>备注、收藏、置顶、空态、拖卡归类、快捷粘贴 1–9、收纳袋、云端记录与横向布局全部保持既有口径。</span></li>
             <li>性能<span>只测绘/绘制视口内卡片；自由滚动保持 ≥55fps；竖版不使用整窗重排，空闲无新增定时器。</span></li>
@@ -1168,7 +1176,7 @@ cargo build --release</div>
   </section>
 
   <p class="footnote">
-    设计稿只做静态可交互演示：主题切换（陶土 / 粉色 / 石墨）、背景（暖纸 / 暮色）、场景（常态 / 筛选 / 搜索 / 分类 / 多选 / 按日期 / 空态）、悬停卡片看四角、在卡列内滚轮自由滚动看绳上皮结游标、重放右侧滑入。数据为示意文案。方案与尺寸说明见 <code>docs/design/vertical-layout.md</code>。本稿不修改任何产品代码。
+    设计稿只做静态可交互演示：主题切换（陶土 / 粉色 / 石墨）、背景（暖纸 / 暮色）、场景（常态 / 筛选 / 搜索 / 分类 / 多选 / 按日期 / 空态）、悬停卡片看四角、在卡列内滚轮自由滚动看绳上的拉链滑杆、重放右侧滑入。数据为示意文案。方案与尺寸说明见 <code>docs/design/vertical-layout.md</code>。本稿不修改任何产品代码。
   </p>
 </div>
 
@@ -1201,7 +1209,7 @@ cargo build --release</div>
   const callChip = document.getElementById('callChip');
 
   const legends = {
-    normal: '<b>常态</b>：透明背景上只有一根右缘竖绳、单列细长卡和几颗独立小纸签；卡高随内容 60–176，右侧中点横置木夹咬住竖绳；滚轮自由滚动，滚动时绳上的皮结游标短暂出现，停手淡出。',
+    normal: '<b>常态</b>：透明背景上只有一根右缘竖绳、单列细长卡和几颗独立小纸签；卡高随内容 60–176，右侧中点横置木夹咬住竖绳；滚轮自由滚动，拖动绳上的拉链滑杆可快速定位。',
     filter: '<b>类型筛选</b>：点类型签展开一张小纸片，7 个类型纸签一行排开；选中后卡片自然收拢，不跳页、不回弹。',
     search: '<b>搜索</b>：顶栏搜索按钮点亮后在图标右侧展开搜索框，再点搜索按钮或叉号退出；卡片不换列，命中词原位点亮，右侧显示命中张数。',
     cat: '<b>分类</b>：分类方签点亮，右侧垂下 208 宽分类纸片（色点 / 名称 / 计数 / ＋新建）；拖卡归类时纸片自动变投放签。',
@@ -1303,7 +1311,7 @@ cargo build --release</div>
     setState('normal');
   });
 
-  // 绳结常驻于可滚动列表，拖动距离映射到全表偏移。
+  // 拉链滑杆常驻于可滚动列表，拖动距离映射到全表偏移。
   function beadTrack() {
     const rect = list.getBoundingClientRect();
     return Math.max(0, rect.height - 44);

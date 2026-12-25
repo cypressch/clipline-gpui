@@ -701,6 +701,28 @@ pub fn snapshots_sql(manual: bool) -> String {
     }).collect::<Vec<_>>().join(" UNION ALL ")
 }
 
+const DAV_SENDABLE: &str = "change.entity NOT IN ('item', 'note', 'top', 'paste') OR (
+                NOT EXISTS (SELECT 1 FROM item WHERE uid = change.uid AND kind = 4)
+                AND NOT EXISTS (SELECT 1 FROM sync_change AS card
+                    WHERE card.entity = 'item' AND card.uid = change.uid AND card.op = 'put'
+                    AND CASE WHEN json_valid(card.payload) THEN
+                        COALESCE(card.payload ->> '$.value', card.payload) ->> '$.kind' = 4 END)
+            )";
+
+pub fn dav_pending_rows(conn: &Connection, after: i64, limit: usize) -> Result<(usize, Vec<(String, String, String)>)> {
+    let sql = format!("SELECT count(*) OVER (), change.entity, change.uid, change.op
+        FROM sync_change AS change WHERE seq > ?1 AND ({DAV_SENDABLE}) ORDER BY seq LIMIT ?2");
+    let mut statement = conn.prepare_cached(&sql)?;
+    let mut rows = statement.query(params![after, limit as i64])?;
+    let mut count = 0;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next()? {
+        count = row.get::<_, i64>(0)? as usize;
+        result.push((row.get(1)?, row.get(2)?, row.get(3)?));
+    }
+    Ok((count, result))
+}
+
 pub fn read_change_with_file_filter<T>(
     conn: &Connection,
     after: i64,
@@ -708,17 +730,11 @@ pub fn read_change_with_file_filter<T>(
     exclude_files: bool,
     map: impl FnOnce(&rusqlite::Row<'_>) -> Result<T>,
 ) -> Result<Option<T>> {
-    conn.query_row("SELECT seq, change_id, origin_device, origin_seq, parent_change_id, entity, uid, op, rev, at,
+    conn.query_row(&format!("SELECT seq, change_id, origin_device, origin_seq, parent_change_id, entity, uid, op, rev, at,
             CASE WHEN octet_length(payload) <= ?2 THEN payload ELSE NULL END,
             COALESCE(octet_length(payload) > ?2, 0)
          FROM sync_change AS change WHERE seq > ?1
-            AND (NOT ?3 OR change.entity NOT IN ('item', 'note', 'top', 'paste') OR (
-                NOT EXISTS (SELECT 1 FROM item WHERE uid = change.uid AND kind = 4)
-                AND NOT EXISTS (SELECT 1 FROM sync_change AS card
-                    WHERE card.entity = 'item' AND card.uid = change.uid AND card.op = 'put'
-                    AND CASE WHEN json_valid(card.payload) THEN
-                        COALESCE(card.payload ->> '$.value', card.payload) ->> '$.kind' = 4 END)
-            )) ORDER BY seq LIMIT 1", params![after, i64::try_from(max_payload).unwrap_or(i64::MAX), exclude_files], map).optional()
+            AND (NOT ?3 OR ({DAV_SENDABLE})) ORDER BY seq LIMIT 1"), params![after, i64::try_from(max_payload).unwrap_or(i64::MAX), exclude_files], map).optional()
 }
 
 pub fn has_settings_scope_boundary(conn: &Connection) -> Result<bool> {

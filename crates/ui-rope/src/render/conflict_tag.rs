@@ -6,14 +6,24 @@ use ui_kit::theme::with_alpha;
 
 /// 绘制标签；`phase` 为 `None` 时保持静态，悬停期间由 30fps 帧驱动。
 pub(super) fn render(
-    uid: String,
-    card_id: u64,
-    phase: Option<(f32, f32)>,
+    item: &clip_core::model::ClipItem,
+    hover: Option<(u64, Instant)>,
+    frames: &ui_kit::motion::FrameClock,
+    window: &Window,
     amber: Rgba,
     palette: Palette,
     lang: Lang,
     cx: &mut Context<LineView>,
 ) -> AnyElement {
+    let card_id = item.id;
+    let uid = item.uid.clone();
+    let phase = hover.filter(|(id, _)| *id == card_id).map(|(_, at)| {
+        frames.request(window, cx, |_| Some(30));
+        let elapsed = at.elapsed().as_secs_f32();
+        let eased = 1. - (1. - (elapsed / 0.16).min(1.)).powi(3);
+        let pulse = (elapsed * std::f32::consts::TAU / 1.05).sin() * 0.5 + 0.5;
+        (eased, pulse)
+    });
     let (lift, glow, bright, dot_alpha) = match phase {
         Some((eased, pulse)) => (
             1.6 * eased + 0.8 * pulse,

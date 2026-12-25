@@ -4,25 +4,25 @@
 
 ## 1. 目录总览
 
-根 `Cargo.toml` 声明 `members = ["app", "crates/*"]`。工作区包含 10 个库和 1 个二进制包。`app/src` 共 9 个 Rust 文件、953 行。源码统计以 `git ls-files 'app/src/*.rs' | xargs wc -l` 为准。
+根 `Cargo.toml` 声明 `members = ["app", "crates/*"]`。工作区包含 10 个库和 1 个二进制包。`app/src` 共 11 个 Rust 文件、1697 行。源码统计以 `git ls-files 'app/src/*.rs' | xargs wc -l` 为准。
 
 | 包 | 主要路径 | 职责 |
 |---|---|---|
 | `clipline-gpui` | `app/src/main.rs`、`app/src/tray_menu.rs`、`app/src/update_window.rs`、`app/src/motion.rs`、`app/src/shell/mod.rs`、`app/src/shell/update.rs`、`app/src/shell/settings_hooks.rs`、`app/src/storage/` | `main.rs` 按启动顺序组装 DPI、单实例、设置、回调、托盘、热键与主窗生命周期：启动不创建绳窗，呼出时创建，收起动画结束后销毁并整理工作集。`shell` 保留更新状态和设置回调，更新纸窗订阅同一下载状态。`storage` 保留存储回调、DPAPI 与跨同步通道的维护协调。`motion.rs` 保留动效入口的接线。 |
 | `clip-core` | `crates/clip-core/src/model.rs`、`crates/clip-core/src/time.rs`、`crates/clip-core/src/cadence.rs`、`crates/clip-core/src/scale.rs`、`crates/clip-core/src/version.rs`、`crates/clip-core/src/vertical.rs` | 基础模型、指纹、日期、帧率、缩放数值、纵向布局几何和版本常量。 |
 | `clip-store` | `crates/clip-store/src/db/`、`crates/clip-store/src/history.rs`、`crates/clip-store/src/paths.rs`、`crates/clip-store/src/settings.rs`、`crates/clip-store/src/compress.rs`、`crates/clip-store/src/repack.rs`、`crates/clip-store/src/maintenance.rs`、`crates/clip-store/src/privacy.rs` | SQLite 连接、建表与升级、通用表读写、历史快照、全文缓存、数据目录与设置、压缩与维护。隐私规则在本地派生标记，采集前过滤与显示遮盖共用策略。 |
-| `sync` | `crates/sync/src/db/sync.rs`、`crates/sync/src/db/sync/incoming/`、`crates/sync/src/sync_dav/`、`crates/sync/src/sync_worker.rs`、`crates/sync/src/sync_lan.rs`、`crates/sync/src/sync_lan_service/`、`crates/sync/src/sync_crypto.rs`、`crates/sync/src/sync_activity.rs` | 同步表读写、入站裁决、加密、WebDAV、LAN、后台轮次与状态快照。 |
+| `sync` | `crates/sync/src/db/sync.rs`、`crates/sync/src/db/sync/incoming/`、`crates/sync/src/sync_dav/`、`crates/sync/src/sync_worker.rs`、`crates/sync/src/sync_worker/dav_panel.rs`、`crates/sync/src/sync_lan.rs`、`crates/sync/src/sync_lan_service/`、`crates/sync/src/sync_crypto.rs`、`crates/sync/src/sync_activity.rs` | 同步表读写、入站裁决、加密、WebDAV、LAN、后台轮次与状态快照。 |
 | `clip-win` | `crates/clip-win/src/clipboard/`、`crates/clip-win/src/win_frame.rs`、`crates/clip-win/src/rope.rs`、`crates/clip-win/src/memory.rs`、`crates/clip-win/src/hotkey.rs`、`crates/clip-win/src/global_click.rs`、`crates/clip-win/src/esc_hook.rs`、`crates/clip-win/src/tray.rs`、`crates/clip-win/src/update.rs`、`crates/clip-win/src/open_apps.rs` | 剪贴板采集与写回、窗口与 DPI、绳窗生命周期事件与工作集整理、系统钩子、热键、托盘、更新安装和可见应用枚举。 |
 | `migrate` | `crates/migrate/src/plan.rs`、`crates/migrate/src/map.rs`、`crates/migrate/src/import.rs`、`crates/migrate/src/fs.rs`、`crates/migrate/src/legacy_json.rs` | 旧库检测、映射、导入与资源读取。Tauri 源数据只读。 |
 | `ui-kit` | `crates/ui-kit/src/app_state.rs`、`crates/ui-kit/src/theme.rs`、`crates/ui-kit/src/widgets.rs`、`crates/ui-kit/src/motion.rs`、`crates/ui-kit/src/overlay.rs`、`crates/ui-kit/src/i18n.rs`、`crates/ui-kit/src/i18n/zh-CN.json`、`crates/ui-kit/src/i18n/en-US.json`、`crates/ui-kit/build.rs` | 设置与主题共享状态、基础控件、动效调度、跨窗类型和双语词表。构建脚本校验语言表键集合。 |
 | `ui-card` | `crates/ui-card/src/cards.rs`、`crates/ui-card/src/clip.rs`、`crates/ui-card/src/fileicon.rs`、`crates/ui-card/src/dye.rs`、`crates/ui-card/src/note.rs`、`crates/ui-card/src/peekimg.rs`、`crates/ui-card/src/search.rs` | 卡片、木夹、图标、染色、备注绘制、图片解码与纹理缓存、搜索高亮。 |
-| `ui-rope` | `crates/ui-rope/src/mod.rs`、`crates/ui-rope/src/actions.rs`、`crates/ui-rope/src/render/`、`crates/ui-rope/src/menu/`、`crates/ui-rope/src/category/`、`crates/ui-rope/src/overlays/`、`crates/ui-rope/src/multi.rs`、`crates/ui-rope/src/render/text_card.rs`、`crates/ui-rope/src/render/vertical.rs` | `LineView` 的状态、筛选分页、舞台与底栏、置顶、多选、卡片菜单、分类、横向卡面与纵向单列绘制及窗内浮层。 |
+| `ui-rope` | `crates/ui-rope/src/mod.rs`、`crates/ui-rope/src/actions.rs`、`crates/ui-rope/src/render/`、`crates/ui-rope/src/menu/`、`crates/ui-rope/src/category/`、`crates/ui-rope/src/overlays/`、`crates/ui-rope/src/multi.rs`、`crates/ui-rope/src/multi/dav_panels.rs`、`crates/ui-rope/src/render/text_card.rs`、`crates/ui-rope/src/render/vertical.rs` | `LineView` 的状态、筛选分页、舞台与底栏、置顶、多选、卡片菜单、分类、横向卡面与纵向单列绘制及窗内浮层。 |
 | `ui-overlay` | `crates/ui-overlay/src/preview/mod.rs`、`crates/ui-overlay/src/preview/view.rs`、`crates/ui-overlay/src/notify/`、`crates/ui-overlay/src/migrate_view.rs`、`crates/ui-overlay/src/conflict.rs` | 独立预览、冲突裁决窗、通知纸票与音效、旧版迁移窗。 |
 | `ui-settings` | `crates/ui-settings/src/mod.rs`、`crates/ui-settings/src/window.rs`、`crates/ui-settings/src/resize.rs`、`crates/ui-settings/src/fonts.rs`、`crates/ui-settings/src/hooks.rs`、`crates/ui-settings/src/pages/`（含 `privacy.rs`） | 设置窗状态、布局、拖边、字体选择、隐私与过滤等各设置页及应用层回调。 |
 
 ### 晾衣绳的两种布局
 
-`clip-core::vertical` 定义纵向几何。`clip-win::win_frame` 按本机布局偏好定位和滑动原生窗，`global_click` 把无焦点竖窗的滚动增量交给绳窗。`ui-rope::render::vertical` 使用现有筛选和卡片动作，按视口渲染单列纸卡，复用搜索、分类、菜单和绳尾收纳袋的状态。设计规格见[纵向布局](design/vertical-layout.md)。
+`clip-core::vertical` 定义纵向几何。`clip-win::win_frame` 按本机布局偏好定位和滑动原生窗，`global_click` 把无焦点竖窗的滚动增量交给绳窗。`ui-rope::render::vertical` 使用现有筛选和卡片动作，按视口渲染单列纸卡，复用搜索、分类、菜单和绳尾收纳袋的状态。`ui-rope::multi::dav_panels` 与 `sync::sync_worker::dav_panel` 为横竖版提供共用的上传和拉取明细纸签。设计规格见[纵向布局](design/vertical-layout.md)。
 
 ### 数据同步的四层
 
@@ -93,7 +93,7 @@ Rust 单文件上限为 1000 行。800 至 1000 行的文件在提交说明或�
 ## 6. 拆分取舍
 
 - `menu`、`category`、`overlays`、`catpick` 与 `multi` 共用 `LineView` 状态。菜单、分类和浮层在 `ui-rope` 内按职责拆开，不另建库。只有独立成窗的预览、纸票和迁移窗归 `ui-overlay`。
-- `crates/ui-rope/src/render.rs` 保留 `Render` 入口和共用渲染数据，舞台、卡片层与底栏分别拆入 `crates/ui-rope/src/render/stage.rs`、`crates/ui-rope/src/render/cards.rs`、`crates/ui-rope/src/render/dock.rs`。文件拆分不重排原绘制顺序。卡片层保留 `LineView` 的绘制上下文，`cards.rs` 为当前最长 Rust 文件，共 983 行。
+- `crates/ui-rope/src/render.rs` 保留 `Render` 入口和共用渲染数据，舞台、卡片层与底栏分别拆入 `crates/ui-rope/src/render/stage.rs`、`crates/ui-rope/src/render/cards.rs`、`crates/ui-rope/src/render/dock.rs`。文件拆分不重排原绘制顺序。卡片层保留 `LineView` 的绘制上下文；当前最长 Rust 文件为 `sync_worker.rs`（998 行），`cards.rs` 为 993 行。
 - WebDAV 的 `Method` 随请求实现放在 `crates/sync/src/sync_dav/client.rs`，原 `sync_dav` 模块重导出该类型。附件收发共用 `crates/sync/src/sync_dav/objects.rs`。
 - `render/rope_pocket.rs` 按需读取本机删卡和失效引用。主卡 `deleted_at` 和版本标记同事务入库，附件引用保留到确认彻底删除。云端纸签只读本机最新十条 WebDAV 日志，悬停期间刷新。
 - 底层库不引 `ui-kit`。展示侧按可用类型取词，无类型的错误保留原详情，不通过匹配错误字符串推断错误类型。系统语言由 `clip-win` 读取，启动时由 `app` 注入 `ui-kit`。

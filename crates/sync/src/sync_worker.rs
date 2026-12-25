@@ -71,6 +71,10 @@ pub fn pending_cards(ids: &[u64]) -> Option<Vec<u64>> {
     pending_cards_in(&cfg.namespace, ids)
 }
 
+mod dav_panel;
+pub(crate) use dav_panel::DAV_PANEL_LIMIT;
+pub use dav_panel::{DavRow, DavRows, dav_panel_rows};
+
 fn pending_cards_in(namespace: &str, ids: &[u64]) -> Option<Vec<u64>> {
     db::with(|db| {
         let (_, after, _, direction) = db.dav_sync_state(namespace)?;
@@ -603,11 +607,15 @@ mod tests {
             ("item", "text"), ("asset", "original"), ("asset", "thumb"),
             ("item", "selected"), ("image", "selected"),
         ]);
+        let (count, visible) = db::sync_records::dav_pending_rows(db.connection(), confirmed, 2).unwrap();
+        assert_eq!(count, changes.len());
+        assert_eq!(visible.iter().map(|(entity, uid, _)| (entity.as_str(), uid.as_str())).collect::<Vec<_>>(), changes[..2]);
         assert_eq!(through, batch.cursor());
         assert_eq!(prepare_manual_cards(&db, &pending, confirmed).unwrap(), Some(through));
         assert_eq!(pending_for_cursor(&db, &[42], through - 1).unwrap(), [42]);
         assert!(db.confirm_sync_push(target, through).unwrap());
         assert!(pending_for_cursor(&db, &[41, 42, 44, 45], through).unwrap().is_empty());
+        assert_eq!(db::sync_records::dav_pending_rows(db.connection(), through, 2).unwrap(), (0, vec![]));
         assert_eq!(db::sync_records::dav_card_sequence(db.connection(), 43).unwrap(), None);
     }
 

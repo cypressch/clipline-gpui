@@ -86,9 +86,11 @@ impl LineView {
                 tag(
                     "vertical-type",
                     format!("{} ▾", t(lang, type_key)),
-                    self.filter.is_some(),
+                    self.filter.is_some() || self.vertical.popup == Some(Popup::Type),
                     p,
                 )
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .min_w(px(42.))
                 .px(px(5.))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -121,6 +123,10 @@ impl LineView {
                 .w(px(28.))
                 .px_0()
                 .text_size(px(14.))
+                .when(id == "category", |button| {
+                    // 顶签先于下方关闭层接住按下，保留完整的点击序列。
+                    button.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                })
                 .tooltip(move |_, cx| cx.new(|_| multi::Hint(t(lang, title).to_owned())).into())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     match id {

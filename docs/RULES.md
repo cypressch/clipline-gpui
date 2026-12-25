@@ -39,7 +39,7 @@ v0.3.0 实测：四节齐全，`SHA256` 行在场，资产 46,609,408 字节与 
 
 | 约定 | 检查命令 | 现行实测 |
 |---|---|---|
-| 单个 Rust 文件不超过 1000 行 | `find crates app -name '*.rs' \| xargs wc -l \| awk '$1>1000 && $2!="total"'` | 0 个；最长 996 行（`crates/ui-rope/src/render/cards.rs`） |
+| 单个 Rust 文件不超过 1000 行 | `find crates app -name '*.rs' \| xargs wc -l \| awk '$1>1000 && $2!="total"'` | 0 个；最长 998 行（`crates/sync/src/sync_worker.rs`） |
 | 通用表 SQL 只在 `clip-store` | `grep -rn "FROM item\|INTO item\|UPDATE item\|FROM asset\|INTO asset" crates/sync/src crates/clip-win/src --include=*.rs \| awk -F: '{print $1}' \| sort \| uniq -c` | 生产代码 0 处。命中 173 行，全部在 `db/sync/**/tests*.rs` 与 `sync_lan_service/transfer.rs` 第 518 行起的 `#[cfg(test)]` 模块内，属测试夹具 |
 | 同步表读写随 `sync` | 同步表建表与触发器在 `clip-store/src/db/sync.sql`，读写与入站裁决在 `sync` | 符合 |
 | `app` 不直连数据库 | `grep -rn "rusqlite" app/src --include=*.rs \| wc -l` | 0 |
@@ -48,7 +48,7 @@ v0.3.0 实测：四节齐全，`SHA256` 行在场，资产 46,609,408 字节与 
 | `ui-kit` 源码不直接使用 Win32 | `grep -rn "windows::" crates/ui-kit/src --include=*.rs \| wc -l` | 0；GPUI 依赖树可间接引入 `windows`，不视为违规 |
 | 界面库不反向依赖 `ui-rope` | `cargo tree -p ui-card \| grep -c ui-rope` | 0；`ui-overlay`、`ui-settings` 同 |
 | `ui-settings` 不依赖 `ui-overlay` | `cargo tree -p ui-settings \| grep -c ui-overlay` | 0 |
-| 界面文案只在词表 | `grep -c '":' crates/ui-kit/src/i18n/zh-CN.json` 与 `en-US.json` 相等 | 各 757 键，`build.rs` 校验键集合一致 |
+| 界面文案只在词表 | `grep -c '":' crates/ui-kit/src/i18n/zh-CN.json` 与 `en-US.json` 相等 | 各 931 键，`build.rs` 校验键集合一致 |
 
 补充口径：
 

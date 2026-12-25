@@ -104,7 +104,8 @@ fn file_color(ext: &str) -> Rgba {
 }
 
 
-fn dav_status(palette: Palette, synced: bool) -> Div {
+pub fn dav_status(palette: Palette, synced: bool, scale: f32) -> Div {
+    let cs = move |value| px(value * scale);
     let size = cs(16.);
     let color = if synced { palette.accent } else { palette.ink_soft };
     div()
@@ -249,7 +250,7 @@ pub fn card(
         None => element = element.child(body),
     }
     if let Some(synced) = dav_badge {
-        element = element.child(dav_status(palette, synced));
+        element = element.child(dav_status(palette, synced, clip_core::scale::factor()));
     }
     if let Some(badge) = language_badge {
         element = element.child(badge);
@@ -475,15 +476,17 @@ pub fn card(
         element = element.child(crate::transfer::bottom_bar(&transfer));
     }
     if let Some(tag) = conflict_tag {
-        // 遮罩拦截底下的命中，中央标签单独接收点击。
-        element = element.child(
-            div().absolute().inset_0().rounded(rs(10.)).occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .bg(rgba(0xDADADA99)).flex().items_center().justify_center().child(tag),
-        );
+        element = element.child(conflict_overlay(tag));
     }
     element.into_any_element()
+}
+
+/// 遮罩拦截底下的命中，中央标签单独接收点击。
+pub fn conflict_overlay(tag: AnyElement) -> Div {
+    div().absolute().inset_0().rounded(rs(10.)).occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .bg(rgba(0xDADADA99)).flex().items_center().justify_center().child(tag)
 }
 
 /// 文件卡是否全部失效：所有源路径都不存在。

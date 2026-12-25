@@ -26,6 +26,20 @@ fn safe_text(item: &ClipItem, text: &str) -> String {
     }
 }
 
+const CLOUD_GUTTER: f32 = 32.;
+
+pub(super) fn cloud_slot(item: &ClipItem, frame: &Frame) -> bool {
+    frame.prefs.sync.webdav_available && item.kind != Kind::File
+}
+
+pub(super) fn body_extra_indent(item: &ClipItem, frame: &Frame, scale: f32) -> f32 {
+    if cloud_slot(item, frame) {
+        CLOUD_GUTTER - 14. * scale
+    } else {
+        0.
+    }
+}
+
 pub(super) fn card_height(
     item: &ClipItem,
     text: &str,
@@ -91,6 +105,28 @@ fn text_height(
         .unwrap_or_else(estimate)
         .clamp(1, line_limit(item));
     (if code { 48. } else { 39. }) * scale + line_height * lines as f32
+}
+
+/// 拉链头沿绳心滑动，拉片的镂空和按压位移提示拖动。
+pub(super) fn zipper_pull(p: Palette, fill: Rgba, press: f32) -> Div {
+    let edge = clip::mix(fill, p.ink, 0.32);
+    div()
+        .relative()
+        .w(px(14. + 5. * press))
+        .h_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(
+            div().w(px(10.)).h(px(10.)).rounded(rs(3.))
+                .bg(fill).border_1().border_color(edge).shadow_sm(),
+        )
+        .child(div().w(px(4.)).h(px(3.)).bg(edge))
+        .child(
+            div().relative().top(px(press)).w_full().h(px(14.)).rounded(rs(4.))
+                .border_2().border_color(fill).bg(with_alpha(p.card, 165))
+                .shadow_md().hover(move |d| d.border_color(p.accent)),
+        )
 }
 
 pub(super) fn rope(p: Palette) -> Div {
@@ -181,7 +217,8 @@ impl LineView {
         let p = frame.palette;
         let id = item.id;
         let selected = self.multi && self.selected.contains(&id);
-        let hovered = self.hovered == Some(id);
+        let hovered = !item.sync_conflict && self.hovered == Some(id);
+        let cloud_slot = cloud_slot(&item, frame);
         let actions = hovered && !self.multi;
         let hover_phase = if hovered && !frame.prefs.reduced_motion {
             let step = self
@@ -350,6 +387,7 @@ impl LineView {
                 ),
             Kind::Link if !masked => base
                 .px_3()
+                .when(cloud_slot, |body| body.pl(px(CLOUD_GUTTER)))
                 .py_2()
                 .gap_1()
                 .justify_center()
@@ -447,6 +485,7 @@ impl LineView {
                         .min_h_0()
                         .px_3()
                         .pt_2()
+                        .when(cloud_slot, |body| body.pl(px(CLOUD_GUTTER)))
                         .overflow_hidden()
                         .text_color(p.ink)
                         .font_family("Consolas")
@@ -473,6 +512,7 @@ impl LineView {
                         .child(t(frame.lang, "card.sensitive"))
                 });
                 base.px(px(14. * scale))
+                    .when(cloud_slot, |body| body.pl(px(CLOUD_GUTTER)))
                     .py(px(8. * scale))
                     .gap(px(3. * scale))
                     .justify_center()
@@ -494,6 +534,7 @@ impl LineView {
             }
         };
         let press_item = item.clone();
+        let press_conflict = item.sync_conflict;
         let mut card = div()
             .id(("vertical-card", id))
             .size_full()
@@ -505,7 +546,7 @@ impl LineView {
             .when(hovered, |d| d.shadow_md())
             .when(!hovered, |d| d.shadow_sm())
             .on_hover(cx.listener(move |this, over: &bool, window, cx| {
-                let next = if *over && window.is_window_hovered() {
+                let next = if !press_conflict && *over && window.is_window_hovered() {
                     Some(id)
                 } else {
                     this.hovered.filter(|other| *other != id)
@@ -517,7 +558,7 @@ impl LineView {
                 }
             }))
             .on_mouse_move(cx.listener(move |this, _, window, cx| {
-                if window.is_window_hovered() && this.hovered != Some(id) {
+                if !press_conflict && window.is_window_hovered() && this.hovered != Some(id) {
                     this.hovered = Some(id);
                     this.vertical.hovered_at = Some(Instant::now());
                     cx.notify();
@@ -782,6 +823,18 @@ impl LineView {
                     })),
                 );
             }
+        }
+        if cloud_slot && !actions
+            && !self.menu.is_some_and(|menu| menu.id == id)
+            && !self.cat_drag_card.is_some_and(|(dragged, _, _, _, moved)| moved && dragged == id)
+        {
+            card = card.child(ui_card::cards::dav_status(p, item.dav_synced, scale));
+        }
+        if item.sync_conflict {
+            let tag = crate::render::conflict_tag::render(
+                &item, self.conflict_hover, &self.frames, window, frame.amber, p, frame.lang, cx,
+            );
+            card = card.child(ui_card::cards::conflict_overlay(tag));
         }
         card
     }

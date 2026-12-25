@@ -219,7 +219,7 @@ impl LineView {
                     this.scroll_vertical(delta, stepped, cx);
                     return;
                 }
-                if this.pocket.showing() {
+                if this.pocket.showing() || this.dav_panels.over_panel {
                     return;
                 }
                 // 预览打开时滚轮只作用于预览正文（正文区自己吃掉滚动），不翻页；

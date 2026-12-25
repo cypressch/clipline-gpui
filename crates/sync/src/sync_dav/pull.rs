@@ -13,7 +13,7 @@ impl Endpoint {
         credentials: (&str, &str),
         keys: &Keys,
         device: &str,
-        target: i64,
+        (target, registered_target): (i64, i64),
         head: i64,
         activity: &crate::sync_activity::Round,
     ) -> Result<i64, LogError> {
@@ -49,6 +49,7 @@ impl Endpoint {
                     .map_err(LogError::Apply)?;
                 // 即使 LAN 已带来同一张卡，云端拉取的确认水位也会改变角标。
                 clip_store::hooks::reload_from_disk();
+                activity.record_dav_pull(registered_target, batch);
                 activity.committed(crate::sync_activity::Phase::Pull);
                 Ok(())
             },

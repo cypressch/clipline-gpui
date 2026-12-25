@@ -10,6 +10,37 @@ pub(crate) mod glyph;
 mod paper;
 mod signs;
 
+/// 三次贝塞尔 (.33,.30,.67,1)，横轴线性，移动在尾段减速。
+fn scroll_ease(t: f32) -> f32 {
+    let u = 1. - t;
+    3. * u * u * t * 0.30 + 3. * u * t * t + t.powi(3)
+}
+
+/// 连续刻度缩短过渡时间，单格仍移动同样距离。
+fn wheel_duration(interval: f32) -> f32 {
+    0.13 + 0.07 * ((interval - 0.02) / 0.06).clamp(0., 1.)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{scroll_ease, wheel_duration};
+
+    #[test]
+    fn rapid_detents_shorten_the_transition() {
+        assert!(wheel_duration(0.035) < wheel_duration(0.08));
+        assert_eq!(wheel_duration(0.), wheel_duration(0.02));
+        assert_eq!(wheel_duration(1.), wheel_duration(0.08));
+    }
+
+    #[test]
+    fn wheel_bezier_settles_without_overshoot() {
+        assert_eq!(scroll_ease(0.), 0.);
+        assert_eq!(scroll_ease(1.), 1.);
+        assert!((1..=100).all(|t| scroll_ease(t as f32 / 100.) > scroll_ease((t - 1) as f32 / 100.)));
+        assert!(1. - scroll_ease(0.9) < scroll_ease(0.1));
+    }
+}
+
 pub(in crate::render) const TYPES: [(Option<Kind>, bool, &str); 7] = [
     (None, false, "rope.dock.all"),
     (Some(Kind::Text), false, "card.text"),
@@ -44,7 +75,8 @@ pub(crate) struct VerticalState {
     offset: f32,
     maximum: f32,
     target: f32,
-    last_tick: Option<Instant>,
+    scroll_start: Option<(Instant, f32, f32)>,
+    last_wheel: Option<Instant>,
     bead_until: Option<Instant>,
     bead_task: Option<Task<()>>,
     bead_grabbed: bool,
@@ -58,7 +90,7 @@ pub(crate) struct VerticalState {
     text: HashMap<(u64, u64), Option<String>>,
     text_loading: bool,
     drop_scroll: ScrollHandle,
-    typography: (u8, u8, String),
+    typography: (u8, u8, String, bool),
     hovered_at: Option<Instant>,
     pub(crate) selected_at: HashMap<u64, Instant>,
     visible_since: Option<Instant>,
@@ -71,7 +103,8 @@ impl VerticalState {
             offset: 0.,
             maximum: 0.,
             target: 0.,
-            last_tick: None,
+            scroll_start: None,
+            last_wheel: None,
             bead_until: None,
             bead_task: None,
             bead_grabbed: false,
@@ -85,7 +118,7 @@ impl VerticalState {
             text: HashMap::new(),
             text_loading: false,
             drop_scroll: ScrollHandle::new(),
-            typography: (0, 0, String::new()),
+            typography: (0, 0, String::new(), false),
             hovered_at: None,
             selected_at: HashMap::new(),
             visible_since: None,
@@ -99,7 +132,8 @@ impl VerticalState {
     fn reset(&mut self) {
         self.offset = 0.;
         self.target = 0.;
-        self.last_tick = None;
+        self.scroll_start = None;
+        self.last_wheel = None;
         self.bead_until = None;
         self.bead_task = None;
         self.bead_grabbed = false;
@@ -117,7 +151,7 @@ impl LineView {
             state.reset();
         } else {
             state.target = 0.;
-            state.last_tick = Some(Instant::now());
+            state.scroll_start = Some((Instant::now(), state.offset, 0.32));
         }
         cx.notify();
     }
@@ -137,14 +171,20 @@ impl LineView {
         if state.offset != next || state.bead_grabbed != held {
             state.offset = next;
             state.target = next;
-            state.last_tick = None;
+            state.scroll_start = None;
             state.bead_grabbed = held;
+            state.last_wheel = None;
             cx.notify();
         }
     }
 
     pub(crate) fn vertical_wheel(&mut self, delta: i32, cx: &mut Context<Self>) {
-        self.scroll_vertical(delta as f32 * WHEEL_STEP / 120., delta % 120 == 0, cx);
+        let delta_px = delta as f32 * WHEEL_STEP / 120.;
+        if self.dav_panels.scroll_by(delta_px) {
+            cx.notify();
+            return;
+        }
+        self.scroll_vertical(delta_px, delta % 120 == 0, cx);
     }
 
     pub(super) fn scroll_vertical(&mut self, delta_px: f32, stepped: bool, cx: &mut Context<Self>) {
@@ -185,7 +225,14 @@ impl LineView {
             return;
         }
         let state = &mut self.vertical;
-        let next = (state.target - delta_px).clamp(0., state.maximum);
+        // 反向输入立即从当前纸面位置起步，同向的连续刻度累加行程。
+        let reversing = (state.target - state.offset) * delta_px > 0.;
+        let base = if reversing {
+            state.offset
+        } else {
+            state.target
+        };
+        let next = (base - delta_px).clamp(0., state.maximum);
         if next == state.target {
             return;
         }
@@ -195,10 +242,14 @@ impl LineView {
             && !app_state::read(cx).settings.reduced_motion
             && stepped
         {
-            state.last_tick.get_or_insert(now);
+            let interval = state.last_wheel.replace(now).filter(|_| !reversing)
+                .map_or(0.08, |last| now.saturating_duration_since(last).as_secs_f32());
+            let duration = wheel_duration(interval);
+            state.scroll_start = Some((now, state.offset, duration));
         } else {
             state.offset = next;
-            state.last_tick = None;
+            state.scroll_start = None;
+            state.last_wheel = None;
         }
         let delay = std::time::Duration::from_millis(850);
         state.bead_until = Some(now + delay);
@@ -348,6 +399,7 @@ impl LineView {
             frame.prefs.card_scale.clamp(80, 100),
             frame.prefs.font_scale,
             frame.prefs.font_family.clone(),
+            frame.prefs.sync.webdav_available,
         );
         if self.vertical.typography != typography {
             self.vertical.typography = typography;
@@ -367,15 +419,18 @@ impl LineView {
         } else {
             self.vertical.visible_since = None;
         }
-        if let Some(last) = self.vertical.last_tick {
+        let mut peg_sway = 0.;
+        if let Some((start, from, duration)) = self.vertical.scroll_start {
             let state = &mut self.vertical;
-            let dt = now.duration_since(last).as_secs_f32();
-            state.offset += (state.target - state.offset) * (1. - (-dt * 22.).exp());
-            if (state.target - state.offset).abs() < 0.5 {
+            let progress = (now.saturating_duration_since(start).as_secs_f32() / duration).min(1.);
+            let previous = state.offset;
+            state.offset = from + (state.target - from) * scroll_ease(progress);
+            if progress >= 1. || frame.prefs.reduced_motion {
                 state.offset = state.target;
-                state.last_tick = None;
+                state.scroll_start = None;
             } else {
-                state.last_tick = Some(now);
+                // 木夹沿绳轻摆，停下后回到纸卡中点。
+                peg_sway = ((state.offset - previous) * 0.15).clamp(-2.5, 2.5) * (1. - progress);
                 self.frames.request(window, cx, crate::hooks::window_hz);
             }
         }
@@ -397,7 +452,8 @@ impl LineView {
                     .get(&paper::height_key(item))
                     .copied()
                     .unwrap_or_else(|| {
-                        paper::card_height(item, &item.text, width, scale, font, None)
+                        let text_width = width - paper::body_extra_indent(item, frame, scale);
+                        paper::card_height(item, &item.text, text_width, scale, font, None)
                     })
             });
             sizes.push(size);
@@ -448,7 +504,7 @@ impl LineView {
             {
                 self.vertical.offset = (positions[idx] - 8.).clamp(0., self.vertical.maximum);
                 self.vertical.target = self.vertical.offset;
-                self.vertical.last_tick = None;
+                self.vertical.scroll_start = None;
             }
         }
         let first = positions
@@ -488,7 +544,8 @@ impl LineView {
                     style.font_family = family.into();
                 }
                 let real = *self.vertical.heights.entry(key).or_insert_with(|| {
-                    paper::card_height(item, text, width, scale, font, Some((window, style)))
+                    let text_width = width - paper::body_extra_indent(item, frame, scale);
+                    paper::card_height(item, text, text_width, scale, font, Some((window, style)))
                 });
                 measured_delta += real - card_height;
                 card_height = real;
@@ -547,7 +604,7 @@ impl LineView {
                             window,
                             cx,
                         ))
-                        .child(paper::peg(frame, left, card_height)),
+                        .child(paper::peg(frame, left, card_height).top(px((card_height - CLIP_H) / 2. + peg_sway))),
                 );
             } else {
                 let slip = if frame.temp_slots.contains(&position) {
@@ -586,6 +643,12 @@ impl LineView {
             .is_some_and(|id| !self.card_bounds.contains_key(&id))
         {
             self.hovered = None;
+        }
+        if let Some((id, _)) = self.conflict_hover
+            && (!self.card_bounds.contains_key(&id)
+                || !self.items.iter().any(|item| item.id == id && item.sync_conflict))
+        {
+            self.conflict_hover = None;
         }
         self.images.retain_visible(&images);
         self.images.flush_dropped(window);
@@ -664,25 +727,7 @@ impl LineView {
                     .items_center()
                     .justify_center()
                     .child(
-                        div()
-                            .relative()
-                            .w(px(14. + 5. * press))
-                            .h_full()
-                            .rounded(rs(5.))
-                            .border_1()
-                            .border_color(with_alpha(p.card, 220))
-                            .bg(fill)
-                            .shadow_md()
-                            .hover(|d| d.border_color(rgb(0xFFFFFF)))
-                            .children([9., 14., 19.].map(|y| {
-                                div()
-                                    .absolute()
-                                    .left(px(4.))
-                                    .right(px(4.))
-                                    .top(px(y))
-                                    .h(px(1.))
-                                    .bg(with_alpha(p.card, 210))
-                            })),
+                        paper::zipper_pull(p, fill, press),
                     ),
             );
         }

@@ -67,6 +67,7 @@ pub struct LineView {
     _update_badge_sub: Subscription,
     sync_badges: multi::SyncBadges,
     dav_busy: bool,
+    dav_panels: multi::DavPanels,
     /// 左上角专用工作集内存纸签。
     memory_badge: multi::MemoryBadge,
     /// 当前主题调色板。
@@ -523,6 +524,7 @@ impl LineView {
                     #[cfg(debug_assertions)]
                     if let Some(probe) = &mut probe { probe.reset_mark(); }
                     view.refresh_sync_badges(cx);
+                    view.refresh_dav_panels(cx);
                     view.refresh_memory_badge(cx);
                     #[cfg(debug_assertions)]
                     if let Some(probe) = &mut probe { probe.segment(1); }
@@ -571,6 +573,7 @@ impl LineView {
             _update_badge_sub: update_badge_sub,
             sync_badges: multi::SyncBadges::current(cx),
             dav_busy: false,
+            dav_panels: Default::default(),
             memory_badge: multi::MemoryBadge::current(cx),
             palette: ui_kit::theme::palette_with_accent(
                 theme,

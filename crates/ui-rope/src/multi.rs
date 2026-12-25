@@ -1,4 +1,7 @@
 use super::*;
+mod dav_panels;
+pub(super) use dav_panels::DavPanels;
+pub(crate) use dav_panels::count_badge;
 use gpui_kit::prelude::FluentBuilder;
 use crate::hooks::settings::{self, SyncTab};
 use ui_kit::i18n::{Lang, t};
@@ -513,12 +516,16 @@ impl LineView {
         cx: &Context<Self>,
     ) -> impl Iterator<Item = AnyElement> {
         use ::sync::sync_worker::Transfer;
-        let available = app_state::read(cx).settings.sync.webdav_available && !self.dav_busy;
+        let enabled = app_state::read(cx).settings.sync.webdav_available;
+        let available = enabled && !self.dav_busy;
         [
             ("upload", Transfer::Push, "settings.sync.upload_one_batch"),
             ("download", Transfer::Pull, "settings.sync.pull_from_cloud"),
         ].map(|(icon, direction, label)| {
-            div()
+            let open = self.dav_panels.open == Some(direction);
+            let count = if enabled { self.dav_panels.rows(direction).count } else { 0 };
+            let button = div()
+                .relative()
                 .id(ElementId::Name(format!("rope-dav-{icon}").into()))
                 .w(px(if vertical { 28. } else { 34. }))
                 .h(px(if vertical { 28. } else { 24. }))
@@ -527,13 +534,19 @@ impl LineView {
                 .bg(p.card).shadow_sm()
                 .when(vertical, |button| button.border_1().border_color(ui_kit::theme::with_alpha(p.rope, 137)))
                 .child(crate::render::vertical::glyph::icon(icon, if available { p.ink } else { p.ink_soft }))
-                .tooltip(move |_, cx| cx.new(|_| Hint(t(lang, label).to_owned())).into())
+                .when(count == 0, |button| button.tooltip(move |_, cx| cx.new(|_| Hint(t(lang, label).to_owned())).into()))
+                .children((count > 0 && !open).then(|| count_badge(count, p)))
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    this.dav_panel_hover(direction, *over, false, cx);
+                }))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.swallow_blank = true))
                 .when(!available, |button| button.opacity(0.45).cursor_default())
                 .when(available, |button| button.cursor_pointer()
                     .hover(move |style| style.bg(ui_card::clip::mix(p.card, p.accent, 0.10)))
                     .active(|style| style.opacity(0.82))
-                    .on_click(cx.listener(move |this, _, _, cx| this.dav_transfer(direction, cx))))
+                    .on_click(cx.listener(move |this, _, _, cx| this.dav_transfer(direction, cx))));
+            div().relative().child(button)
+                .children((open && count > 0).then(|| self.dav_panel(direction, vertical, label, lang, p, cx)))
                 .into_any_element()
         }).into_iter()
     }
@@ -723,7 +736,7 @@ impl LineView {
                 let mut anchor = div().relative().child(button);
                 if log_progress > 0. {
                     let panel = div().absolute()
-                        .when(vertical, |d| d.bottom(px(34.)).right_0().w(px(260.)))
+                        .when(vertical, |d| d.bottom(px(34.)).right(px(-12.)).w(px(260.)))
                         .when(!vertical, |d| d.top(px(27.)).left_0().w(px(402.).min(width * 0.60)))
                         .rounded(rs(10.)).border_1().border_color(p.rope).bg(p.card).shadow_md()
                         .overflow_hidden().opacity(log_progress).text_size(fs(11.)).text_color(p.ink)

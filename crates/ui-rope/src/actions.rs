@@ -397,10 +397,18 @@ impl LineView {
         if self.vertical.search_open || (self.search_focused && window.is_window_active()) {
             self.cancel_search(window, cx);
         } else {
-            window.activate_window();
+            let vertical = app_state::read(cx).settings.line_layout == clip_core::vertical::Layout::Vertical;
+            if vertical {
+                // GPUI 首次激活会写回创建时的窗口矩形，覆盖竖窗的原生贴边定位。
+                if let Err(err) = clip_win::win_frame::activate_visible_rope(window) {
+                    eprintln!("{err}");
+                }
+            } else {
+                window.activate_window();
+            }
             self.search.read(cx).focus_handle(cx).focus(window, cx);
             self.search_focused = true;
-            self.vertical.search_open = app_state::read(cx).settings.line_layout == clip_core::vertical::Layout::Vertical;
+            self.vertical.search_open = vertical;
             clip_win::esc_hook::set_search_focused(true);
         }
         cx.notify();

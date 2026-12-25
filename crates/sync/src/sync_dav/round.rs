@@ -56,7 +56,7 @@ impl Endpoint {
                                         if head == 0 {
                                             return Err(LogError::Head);
                                         }
-                                        let target =
+                                        let stream_target =
                                             db::with(|db| db.dav_pull_target(&root, &sender))
                                                 .ok_or(LogError::DbUnavailable)?
                                                 .map_err(LogError::Database)?;
@@ -64,7 +64,7 @@ impl Endpoint {
                                             credentials,
                                             keys,
                                             &sender,
-                                            target,
+                                            (stream_target, target),
                                             head,
                                             activity,
                                         )

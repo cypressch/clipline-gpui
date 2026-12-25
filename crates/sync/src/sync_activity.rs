@@ -281,6 +281,16 @@ impl Snapshot {
 }
 
 /// 生命周期由传输方的串行锁约束；错误提前返回也会清除忙碌状态。
+use crate::sync_worker::{DAV_PANEL_LIMIT, DavRow, DavRows};
+
+static DAV_PULL_ROWS: Mutex<Option<(i64, DavRows)>> = Mutex::new(None);
+
+pub(crate) fn dav_pull_rows(target: i64) -> DavRows {
+    DAV_PULL_ROWS.lock().unwrap().as_ref()
+        .filter(|(source, _)| *source == target)
+        .map(|(_, rows)| rows.clone()).unwrap_or_default()
+}
+
 pub(super) struct Round(Transport, AtomicBool);
 
 impl Round {
@@ -330,6 +340,21 @@ impl Round {
     pub fn chunks(&self, chunks: Option<(u64, u64)>) {
         if let Some(progress) = &mut ACTIVITY.lock().unwrap().active[self.0.slot()] {
             progress.chunks = chunks;
+        }
+    }
+
+    pub fn record_dav_pull(&self, target: i64, batch: &crate::sync_batch::Batch) {
+        let first = ACTIVITY.lock().unwrap().active[Transport::Dav.slot()]
+            .is_some_and(|progress| progress.received == 0);
+        let mut receipt = DAV_PULL_ROWS.lock().unwrap();
+        if first || receipt.as_ref().is_none_or(|(source, _)| *source != target) {
+            *receipt = Some((target, DavRows::default()));
+        }
+        if let Some((_, rows)) = receipt.as_mut() {
+            rows.count += batch.changes().len();
+            let newest = batch.changes().iter().rev().take(DAV_PANEL_LIMIT)
+                .map(|change| DavRow::new(change.entity.clone(), change.uid.clone(), &change.op));
+            rows.rows = newest.chain(rows.rows.drain(..)).take(DAV_PANEL_LIMIT).collect();
         }
     }
 

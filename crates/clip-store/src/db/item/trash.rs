@@ -16,6 +16,13 @@ const LOCAL_TRASH: &str =
     "meta.key = 'local_trash:' || item.uid AND meta.value = CAST(item.rev AS TEXT)";
 
 impl Db {
+    pub fn trash_count(&self) -> Result<usize> {
+        self.conn.query_row(
+            &format!("SELECT count(*) FROM item JOIN meta ON {LOCAL_TRASH} WHERE item.deleted_at IS NOT NULL"),
+            [], |row| row.get::<_, i64>(0).map(|count| count as usize),
+        )
+    }
+
     pub fn trash_cards(&self) -> Result<Vec<TrashCard>> {
         self.conn
             .prepare(&format!(

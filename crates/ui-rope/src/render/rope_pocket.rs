@@ -4,6 +4,7 @@ use super::*;
 use clip_core::model::Kind;
 use clip_store::db::item::TrashCard;
 use gpui_kit::base::{Scrollbar, ScrollbarMode};
+use gpui_kit::prelude::FluentBuilder;
 use ui_kit::i18n::t;
 
 const SIZE: f32 = 36.;
@@ -61,6 +62,20 @@ impl LineView {
             && !crate::hooks::preview::is_open()
     }
 
+    pub(crate) fn pocket_count() -> usize {
+        let deleted = clip_store::db::with(|db| db.trash_count()).and_then(Result::ok).unwrap_or(0);
+        deleted + Self::invalid_pocket_media().len()
+    }
+
+    fn invalid_pocket_media() -> Vec<(Kind, String)> {
+        let media = clip_store::history::store()
+            .lock().unwrap().iter()
+            .filter(|item| matches!(item.kind, Kind::Image | Kind::File))
+            .cloned().collect::<Vec<_>>();
+        media.into_iter().filter(clip_store::item_file_invalid)
+            .map(|item| (item.kind, item.text)).collect()
+    }
+
     fn load_pocket(&self, cx: &mut Context<Self>) {
         let Some(ticket) = self.pocket.entered else {
             return;
@@ -72,18 +87,7 @@ impl LineView {
                     let deleted = clip_store::db::with(|db| db.trash_cards())
                         .and_then(Result::ok)
                         .unwrap_or_default();
-                    let media = clip_store::history::store()
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .filter(|item| matches!(item.kind, Kind::Image | Kind::File))
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    let invalid = media
-                        .into_iter()
-                        .filter(clip_store::item_file_invalid)
-                        .map(|item| (item.kind, item.text))
-                        .collect::<Vec<_>>();
+                    let invalid = Self::invalid_pocket_media();
                     (deleted, invalid)
                 })
                 .await;
@@ -446,11 +450,14 @@ impl LineView {
                 .hover(move |s| s.border_color(p.accent).shadow_md())
                 .active(|s| s.opacity(0.82))
                 .child(pocket)
+                .children((self.pocket.entered.is_none() && self.dav_panels.pocket_count > 0)
+                    .then(|| crate::multi::count_badge(self.dav_panels.pocket_count, p)))
                 .children(cx.global::<crate::UpdateBadge>().0.then(|| {
                     div()
                         .absolute()
                         .top(px(2.))
-                        .right(px(2.))
+                        .when(self.dav_panels.pocket_count == 0, |dot| dot.right(px(2.)))
+                        .when(self.dav_panels.pocket_count > 0, |dot| dot.left(px(2.)))
                         .size(px(6.))
                         .rounded_full()
                         .bg(rgb(0xd7643e))

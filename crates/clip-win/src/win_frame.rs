@@ -692,6 +692,16 @@ pub fn centered_origin(client_width: f32, client_height: f32) -> (f32, f32) {
     }
 }
 
+/// 激活已经显示的竖绳窗，保留原生定位和当前滑入位置。
+pub fn activate_visible_rope(window: &(impl HasWindowHandle + ?Sized)) -> Result<(), String> {
+    let hwnd = hwnd_of(window)?;
+    if unsafe { SetForegroundWindow(hwnd) }.as_bool() {
+        Ok(())
+    } else {
+        Err("竖绳窗未取得前台焦点".into())
+    }
+}
+
 /// 显示窗口（配合 show:false 使用，避免创建时的黑框闪一下）。
 pub fn show_window(window: &(impl HasWindowHandle + ?Sized)) -> Result<(), String> {
     let hwnd = hwnd_of(window)?;

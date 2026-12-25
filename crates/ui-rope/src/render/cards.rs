@@ -8,11 +8,6 @@ use clip_store::item_file_invalid as item_invalid;
 use gpui_kit::prelude::FluentBuilder;
 use ui_kit::theme::with_alpha;
 
-/// 同步冲突标签悬停动效的节拍：30fps 足够呼吸/抬升，别跟着高刷屏空烧。
-fn conflict_pulse_hz(_: &gpui_kit::Window) -> Option<u32> {
-    Some(30)
-}
-
 /// 卡面缩略图的解码目标：按当前卡片缩放取显示尺寸 ×2，量化到 64px 以便复用缓存。
 fn card_thumb_target() -> (u32, u32) {
     let (width, height) = clip_core::scale::dimensions(clip_core::scale::percent());
@@ -170,16 +165,6 @@ impl LineView {
                     size: size(cs(180.), cs(204.)),
                 },
             );
-            let conflict_hover = self.conflict_hover.filter(|(id, _)| *id == item.id);
-            if conflict_hover.is_some() {
-                self.frames.request(window, cx, conflict_pulse_hz);
-            }
-            let conflict_phase = conflict_hover.map(|(_, at)| {
-                let elapsed = at.elapsed().as_secs_f32();
-                let eased = 1. - (1. - (elapsed / 0.16).min(1.)).powi(3);
-                let pulse = (elapsed * std::f32::consts::TAU / 1.05).sin() * 0.5 + 0.5;
-                (eased, pulse)
-            });
             let press_item = (*item).clone();
             let on_press = cx.listener(move |this, event: &MouseDownEvent, window, cx| { this.press_card(&press_item, event, window, cx) });
             let hover_id = item.id;
@@ -865,7 +850,7 @@ impl LineView {
                 language_badge,
                 conflict_tag: item.sync_conflict.then(|| {
                     super::conflict_tag::render(
-                        item.uid.clone(), item.id, conflict_phase, amber, palette, lang, cx,
+                        item, self.conflict_hover, &self.frames, window, amber, palette, lang, cx,
                     )
                 }),
                 transfer: media.for_card(item.id, &item.uid),

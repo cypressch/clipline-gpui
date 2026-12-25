@@ -227,6 +227,12 @@ pub fn take_card_wheel() -> i32 {
 
 static ROPE_WHEEL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
+static ROPE_PANEL_WHEEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_rope_panel_wheel(over: bool) {
+    ROPE_PANEL_WHEEL.store(over, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn take_rope_wheel() -> i32 {
     ROPE_WHEEL.swap(0, std::sync::atomic::Ordering::Relaxed)
 }
@@ -243,7 +249,7 @@ fn handle_wheel(info: &MSLLHOOKSTRUCT) -> bool {
         return true;
     }
     let hwnd = HWND(hotkey::line_hwnd() as *mut core::ffi::c_void);
-    if (ctrl || crate::win_frame::right_rope()) && unsafe { !hwnd.0.is_null() && IsWindowVisible(hwnd).as_bool() && WindowFromPoint(info.pt) == hwnd } {
+    if (ctrl || crate::win_frame::right_rope() || ROPE_PANEL_WHEEL.load(std::sync::atomic::Ordering::Relaxed)) && unsafe { !hwnd.0.is_null() && IsWindowVisible(hwnd).as_bool() && WindowFromPoint(info.pt) == hwnd } {
         let wheel = if ctrl { &CARD_WHEEL } else { &ROPE_WHEEL };
         wheel.fetch_add(delta, std::sync::atomic::Ordering::Relaxed);
         crate::input_wake::post(hotkey::line_hwnd());
