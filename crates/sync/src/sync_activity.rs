@@ -327,6 +327,10 @@ impl Round {
         self.stopped()
     }
 
+    pub(crate) fn maintenance_should_stop(&self) -> bool {
+        self.stopped() || is_paused(self.0)
+    }
+
     pub fn stopped(&self) -> bool {
         self.1.load(Relaxed)
     }

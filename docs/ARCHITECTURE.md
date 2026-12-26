@@ -94,7 +94,7 @@ Rust 单文件上限为 1000 行。800 至 1000 行的文件在提交说明或�
 
 - `menu`、`category`、`overlays`、`catpick` 与 `multi` 共用 `LineView` 状态。菜单、分类和浮层在 `ui-rope` 内按职责拆开，不另建库。只有独立成窗的预览、纸票和迁移窗归 `ui-overlay`。
 - `crates/ui-rope/src/render.rs` 保留 `Render` 入口和共用渲染数据，舞台、卡片层与底栏分别拆入 `crates/ui-rope/src/render/stage.rs`、`crates/ui-rope/src/render/cards.rs`、`crates/ui-rope/src/render/dock.rs`。文件拆分不重排原绘制顺序。卡片层保留 `LineView` 的绘制上下文；当前最长 Rust 文件为 `sync_worker.rs`（998 行），`cards.rs` 为 957 行。
-- WebDAV 的 `Method` 随请求实现放在 `crates/sync/src/sync_dav/client.rs`，原 `sync_dav` 模块重导出该类型。附件收发共用 `crates/sync/src/sync_dav/objects.rs`。
+- WebDAV 的 `Method` 随请求实现放在 `crates/sync/src/sync_dav/client.rs`，原 `sync_dav` 模块重导出该类型。附件收发共用 `crates/sync/src/sync_dav/objects.rs`。旧日志包格式与合并整理分别位于 `crates/sync/src/sync_dav/bundle.rs` 与 `merge.rs`，拉取遇到散块 404 的回退查找位于 `pull.rs`。代码标记流的独立包格式和拉取位于 `code_bundle.rs` 与 `code_pull.rs`，由 `code_marks.rs` 接入。两条流共用 `merge.rs` 的维护请求预算，各自保留能力标记和本地整理状态。
 - `render/rope_pocket.rs` 按需读取本机删卡和失效引用。主卡 `deleted_at` 和版本标记同事务入库，附件引用保留到确认彻底删除。云端纸签只读本机最新十条 WebDAV 日志，悬停期间刷新。
 - 底层库不引 `ui-kit`。展示侧按可用类型取词，无类型的错误保留原详情，不通过匹配错误字符串推断错误类型。系统语言由 `clip-win` 读取，启动时由 `app` 注入 `ui-kit`。
 

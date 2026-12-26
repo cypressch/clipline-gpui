@@ -832,7 +832,7 @@ fn run_round_locked(
         if activity.stop_requested() {
             return Err(PAUSED);
         }
-        let mut state = state;
+        let (mut state, mut temp_files) = (state, Vec::new());
         let result = loop {
             let round = endpoint
                 .sync_once(
@@ -842,7 +842,7 @@ fn run_round_locked(
                     operation,
                     state.clone(),
                     &activity,
-                    through,
+                    (through, &mut temp_files),
                 )
                 .map_err(|err| {
                     record_failure(
@@ -898,6 +898,7 @@ fn run_round_locked(
             state.1 = after;
         };
         if result.is_ok() {
+            endpoint.clean_head_temps(credentials, temp_files, &activity);
             activity.complete();
         }
         result

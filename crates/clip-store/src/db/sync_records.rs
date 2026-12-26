@@ -7,6 +7,20 @@ use super::journal::{
 use clip_core::model::{Kind, content_hash, preview};
 use rusqlite::{Connection, OptionalExtension, Result, params};
 
+pub fn read_dav_bundle_state(conn: &Connection, key: &str) -> Result<Option<String>> {
+    conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| row.get(0))
+        .optional()
+}
+
+pub fn write_dav_bundle_state(conn: &Connection, key: &str, state: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO meta(key, value, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        params![key, state, super::now_ms()],
+    )?;
+    Ok(())
+}
+
 pub fn fill_source(conn: &Connection, local_uid: &str, source: Option<i64>) -> Result<usize> {
     conn.execute("UPDATE item SET source_app_id = ?2 WHERE uid = ?1 AND source_app_id IS NULL AND ?2 IS NOT NULL", params![local_uid, source])
 }

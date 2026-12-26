@@ -8,6 +8,11 @@ use std::collections::BTreeSet;
 
 use super::HEAD_LIMIT;
 
+pub(super) struct HeadPublication {
+    cursor: i64,
+    pub(super) temporary: Option<String>,
+}
+
 impl Endpoint {
     pub(super) fn push_next(
         &self,
@@ -17,11 +22,11 @@ impl Endpoint {
         (target, after, device, through): (i64, i64, &str, Option<i64>),
         activity: &crate::sync_activity::Round,
         reuse_verified: bool,
-    ) -> Result<bool, LogError> {
+    ) -> Result<Option<HeadPublication>, LogError> {
         let batch = db::with(|db| Batch::read_outgoing(db, after, SyncChunkSize::Mb20))
             .ok_or(LogError::DbUnavailable)?
             .map_err(|err| LogError::Batch(err).at("读取待传批次", "Read pending batch"))?;
-        let cursor = if let Some(mut batch) = batch {
+        let publication = if let Some(mut batch) = batch {
             // 手动选卡优先跑到目标水位；不能乱序跳过此前的日志与附件依赖。
             if let Some(seq) = through { batch.cap_at(seq); }
             self.push_outgoing(
@@ -41,10 +46,10 @@ impl Endpoint {
                 .map_err(LogError::Database)?
                 .is_some();
             if !has_legacy_tail {
-                return Ok(false);
+                return Ok(None);
             }
             let previous = match self.fetch_log(credentials, keys, device, after) {
-                Err(LogError::Dav(Error::Http(404))) => return Ok(false),
+                Err(LogError::Dav(Error::Http(404))) => return Ok(None),
                 result => result?,
             };
             if !Self::matches_history(&previous)? {
@@ -54,7 +59,7 @@ impl Endpoint {
         };
         let confirm_stage =
             |err: LogError| err.at("保存本机上传进度", "Save local upload progress");
-        if !db::with(|db| db.confirm_sync_push(target, cursor))
+        if !db::with(|db| db.confirm_sync_push(target, publication.cursor))
             .ok_or_else(|| confirm_stage(LogError::DbUnavailable))?
             .map_err(|err| confirm_stage(LogError::Database(err)))?
         {
@@ -63,7 +68,7 @@ impl Endpoint {
         clip_store::hooks::reload_from_disk();
         activity.committed(crate::sync_activity::Phase::Push);
         let _ = db::with(|db| db.dav_log("info", "云端进度已回读，本机批次水位已保存"));
-        Ok(true)
+        Ok(Some(publication))
     }
 
     fn push_outgoing(
@@ -76,7 +81,7 @@ impl Endpoint {
         activity: &crate::sync_activity::Round,
         reuse_verified: bool,
         batch: Batch,
-    ) -> Result<i64, LogError> {
+    ) -> Result<HeadPublication, LogError> {
         let mut batch = batch
             .supported_prefix()
             .map_err(|err| LogError::Apply(err).at("校验待传变更", "Validate pending changes"))?;
@@ -183,14 +188,14 @@ impl Endpoint {
     }
 
     /// 每个设备只能有一个发布者。调用前须确认对象已上传；返回值才可写入本地水位。
-    pub(super) fn publish_batch(
+    fn publish_batch(
         &self,
         credentials: (&str, &str),
         keys: &Keys,
         device: &str,
         batch: &Batch,
         size: SyncChunkSize,
-    ) -> Result<i64, LogError> {
+    ) -> Result<HeadPublication, LogError> {
         let cursor = self
             .publish_log(credentials, keys, device, batch, size)
             .map_err(|err| err.at("写入批次日志", "Write batch log"))?;
@@ -204,55 +209,11 @@ impl Endpoint {
         device: &str,
         after: i64,
         cursor: i64,
-    ) -> Result<i64, LogError> {
-        let name = head_name(device)?;
-        let path = ["heads", &name];
-        update_head(
-            keys,
-            device,
-            after,
-            cursor,
-            || self.read_head_wire(&path, credentials),
-            |wire| {
-                for folder in ["heads", "tmp"] {
-                    match self.request_bounded(
-                        Method::CreateDirectory,
-                        &[folder],
-                        credentials,
-                        &[],
-                        HEAD_LIMIT,
-                    ) {
-                        Ok(_) | Err(Error::Http(405)) => {}
-                        Err(error) => {
-                            return Err(LogError::Dav(error)
-                                .at("创建进度目录", "Create progress directory"));
-                        }
-                    }
-                }
-                // 每次加密都有新 nonce，借它命名暂存文件，不暴露正文。
-                let temp_name: String = wire[..24].iter().map(|b| format!("{b:02x}")).collect();
-                let temp = ["tmp", &temp_name];
-                self.request_bounded(Method::CreateFile, &temp, credentials, wire, HEAD_LIMIT)
-                    .map_err(|err| {
-                        LogError::Dav(err).at("写入进度暂存文件", "Write temporary progress file")
-                    })?;
-                self.request_bounded(
-                    Method::MoveReplace(&path),
-                    &temp,
-                    credentials,
-                    &[],
-                    HEAD_LIMIT,
-                )
-                .map(|_| ())
-                .map_err(LogError::Dav)
-            },
-            |wire| {
-                self.request_bounded(Method::Put, &path, credentials, wire, HEAD_LIMIT)
-                    .map(|_| ())
-            },
-        )
-        .map_err(|err| err.at("发布或核对云端进度", "Publish or verify cloud progress"))?;
-        Ok(cursor)
+    ) -> Result<HeadPublication, LogError> {
+        publish_head_with(keys, device, after, cursor, |method, path, body| {
+            self.request_bounded(method, path, credentials, body, HEAD_LIMIT)
+        })
+        .map_err(|err| err.at("发布或核对云端进度", "Publish or verify cloud progress"))
     }
 
     pub(super) fn head_cursor(
@@ -329,6 +290,50 @@ fn read_head(
         return Err(LogError::Head);
     }
     Ok(head.cursor)
+}
+
+fn publish_head_with(
+    keys: &Keys,
+    device: &str,
+    after: i64,
+    cursor: i64,
+    request: impl Fn(Method<'_>, &[&str], &[u8]) -> Result<Vec<u8>, Error>,
+) -> Result<HeadPublication, LogError> {
+    let name = head_name(device)?;
+    let path = ["heads", &name];
+    let mut temporary = None;
+    update_head(
+        keys,
+        device,
+        after,
+        cursor,
+        || request(Method::Get, &path, &[]),
+        |wire| {
+            for folder in ["heads", "tmp"] {
+                match request(Method::CreateDirectory, &[folder], &[]) {
+                    Ok(_) | Err(Error::Http(405)) => {}
+                    Err(error) => {
+                        return Err(LogError::Dav(error)
+                            .at("创建进度目录", "Create progress directory"));
+                    }
+                }
+            }
+            // 每次加密都有新 nonce，借它命名暂存文件，不暴露正文。
+            let temp_name: String = wire[..24].iter().map(|b| format!("{b:02x}")).collect();
+            let temp = ["tmp", temp_name.as_str()];
+            request(Method::CreateFile, &temp, wire).map_err(|err| {
+                LogError::Dav(err).at("写入进度暂存文件", "Write temporary progress file")
+            })?;
+            let moved = request(Method::MoveReplace(&path), &temp, &[]);
+            if moved.is_err() {
+                temporary = Some(temp_name);
+            }
+            moved.map(|_| ()).map_err(LogError::Dav)
+        },
+        |wire| request(Method::Put, &path, wire).map(|_| ()),
+    )?;
+    // 只有认证回读通过，才把这次创建的暂存文件交给轮末清理。
+    Ok(HeadPublication { cursor, temporary })
 }
 
 fn update_head(
@@ -427,6 +432,54 @@ pub(crate) fn publish_log_checked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_verified_head_fallback_returns_the_current_temporary_file_for_cleanup() {
+        use std::cell::RefCell;
+        let keys = Keys::expand(&[67; 32]).unwrap();
+        for (move_ok, put_visible) in [(false, true), (false, false), (true, true)] {
+            let head = RefCell::new(None::<Vec<u8>>);
+            let staged = RefCell::new(None::<(String, Vec<u8>)>);
+            let result = publish_head_with(&keys, "sender", 0, 3, |method, path, body| {
+                match (method, path) {
+                    (Method::Get, ["heads", "sender.head.enc"]) => {
+                        head.borrow().clone().ok_or(Error::Http(404))
+                    }
+                    (Method::CreateDirectory, ["tmp" | "heads"]) => Ok(vec![]),
+                    (Method::CreateFile, ["tmp", name]) => {
+                        staged.replace(Some((name.to_string(), body.to_vec())));
+                        Ok(vec![])
+                    }
+                    (Method::MoveReplace(["heads", "sender.head.enc"]), ["tmp", name]) => {
+                        assert_eq!(staged.borrow().as_ref().unwrap().0, *name);
+                        if move_ok {
+                            let (_, wire) = staged.take().unwrap();
+                            head.replace(Some(wire));
+                            Ok(vec![])
+                        } else {
+                            Err(Error::Http(409))
+                        }
+                    }
+                    (Method::Put, ["heads", "sender.head.enc"]) => {
+                        assert!(!move_ok);
+                        if put_visible {
+                            head.replace(Some(body.to_vec()));
+                        }
+                        Ok(vec![])
+                    }
+                    _ => panic!("unexpected head publication request"),
+                }
+            });
+            if !put_visible {
+                assert!(matches!(result, Err(LogError::Diverged)));
+                assert!(staged.borrow().is_some());
+            } else {
+                let confirmed = result.unwrap();
+                assert_eq!(confirmed.cursor, 3);
+                assert_eq!(confirmed.temporary, staged.into_inner().map(|(name, _)| name));
+            }
+        }
+    }
 
     #[test]
     fn head_move_conflict_falls_back_only_if_verified_progress_is_unchanged() {

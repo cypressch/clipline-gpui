@@ -166,7 +166,18 @@ impl Endpoint {
         }
     }
 
-    /// DELETE 不在此接口；只访问由调用方验证的当前同步根目录。
+    pub(super) fn list_files(
+        &self,
+        credentials: (&str, &str),
+        path: &[&str],
+        include: impl Fn(&str) -> bool,
+    ) -> Result<Vec<String>, Error> {
+        let collection = self.target(path, true)?;
+        let xml = self.request_bounded(Method::List, path, credentials, &[], LIST_LIMIT)?;
+        parse_files(&collection, &xml, 8192, include)
+    }
+
+    /// 只访问由调用方验证的当前同步根目录。
     pub fn request(
         &self,
         method: Method,
@@ -175,6 +186,9 @@ impl Endpoint {
         body: &[u8],
         limit: clip_store::settings::SyncChunkSize,
     ) -> Result<Vec<u8>, Error> {
+        if matches!(method, Method::Delete) {
+            return Err(Error::Path);
+        }
         self.request_bounded(method, path, credentials, body, limit.wire_bytes())
     }
 
@@ -186,6 +200,9 @@ impl Endpoint {
         body: &[u8],
         max: usize,
     ) -> Result<Vec<u8>, Error> {
+        if matches!(method, Method::Delete) && !deletable_path(path) {
+            return Err(Error::Path);
+        }
         if body.len() > max {
             return Err(Error::Limit);
         }
@@ -308,6 +325,9 @@ impl Endpoint {
             }
             return Err(Error::Http(status));
         }
+        if matches!(method, Method::Delete) {
+            return Ok(Vec::new());
+        }
         read_response(response, max).inspect_err(|error| {
             eprintln!("WebDAV {} {target} HTTP {status} 读取响应失败：{error:?}", method.verb());
         })
@@ -341,7 +361,31 @@ fn unlock_with(
 const LIST_LIMIT: usize = 1024 * 1024;
 const MAX_HEADS: usize = 2048;
 
+fn deletable_path(path: &[&str]) -> bool {
+    match path {
+        ["logs", device, name] => sync_batch::valid_device(device)
+            && (super::bundle::loose_after(name).is_some() || super::bundle::Range::parse(name).is_some()),
+        [super::code_marks::ROOT, "logs", device, name] => sync_batch::valid_device(device)
+            && (super::code_bundle::record_seq(name).is_some() || super::code_bundle::parse_name(name).is_some()),
+        ["tmp", nonce] => nonce.len() == 48
+            && nonce.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')),
+        _ => false,
+    }
+}
+
 fn parse_heads(collection: &Url, body: &[u8]) -> Result<Vec<String>, Error> {
+    let names = parse_files(collection, body, MAX_HEADS, |name| {
+        name.strip_suffix(".head.enc").is_some_and(sync_batch::valid_device)
+    })?;
+    Ok(names.into_iter().filter_map(|name| name.strip_suffix(".head.enc").map(str::to_owned)).collect())
+}
+
+fn parse_files(
+    collection: &Url,
+    body: &[u8],
+    max: usize,
+    include: impl Fn(&str) -> bool,
+) -> Result<Vec<String>, Error> {
     if body.len() > LIST_LIMIT {
         return Err(Error::Limit);
     }
@@ -357,7 +401,7 @@ fn parse_heads(collection: &Url, body: &[u8]) -> Result<Vec<String>, Error> {
         return Err(Error::Listing);
     }
     let ok = |status: &str| status.split_ascii_whitespace().nth(1) == Some("200");
-    let mut devices = BTreeSet::new();
+    let mut files = BTreeSet::new();
     for response in root
         .children()
         .filter(|n| n.has_tag_name((DAV, "response")))
@@ -370,6 +414,9 @@ fn parse_heads(collection: &Url, body: &[u8]) -> Result<Vec<String>, Error> {
         // WebDAV 的 href 可为绝对 URI 或绝对路径，不接受相对遍历或带查询的资源。
         if !(href.starts_with('/') && !href.starts_with("//") || href.starts_with("https://"))
             || href.contains(['\\', '?', '#'])
+            || href.split('/').any(|part| {
+                matches!(part.to_ascii_lowercase().as_str(), "." | ".." | "%2e" | ".%2e" | "%2e." | "%2e%2e")
+            })
         {
             continue;
         }
@@ -382,11 +429,9 @@ fn parse_heads(collection: &Url, body: &[u8]) -> Result<Vec<String>, Error> {
         {
             continue;
         }
-        let Some(device) = url
-            .path()
-            .strip_prefix(collection.path())
-            .and_then(|name| name.strip_suffix(".head.enc"))
-            .filter(|name| sync_batch::valid_device(name))
+        let Some(name) = url.path().strip_prefix(collection.path()).filter(|name| {
+            !name.is_empty() && !name.contains('/') && include(name)
+        })
         else {
             continue;
         };
@@ -407,13 +452,13 @@ fn parse_heads(collection: &Url, body: &[u8]) -> Result<Vec<String>, Error> {
                         })
             });
         if successful && child("status").is_none_or(|n| n.text().is_some_and(ok)) {
-            devices.insert(device.to_owned());
-            if devices.len() > MAX_HEADS {
+            files.insert(name.to_owned());
+            if files.len() > max {
                 return Err(Error::Limit);
             }
         }
     }
-    Ok(devices.into_iter().collect())
+    Ok(files.into_iter().collect())
 }
 
 #[cfg(test)]
@@ -431,10 +476,64 @@ fn versioned_code_metadata_heads_are_invisible_to_body_listing() {
     assert_eq!(parse_heads(&meta, xml).unwrap(), ["meta-device"]);
 }
 
+#[cfg(test)]
+#[test]
+fn delete_path_allows_only_protocol_logs_and_exact_temporary_names() {
+    let nonce = "ab".repeat(24);
+    assert!(deletable_path(&["tmp", &nonce]));
+    assert!(deletable_path(&["logs", "sender", "bundle-0-2.log.enc"]));
+    assert!(deletable_path(&["code-meta-v1", "logs", "sender", "1"]));
+    assert!(deletable_path(&["code-meta-v1", "logs", "sender", "bundle-1-2.meta.enc"]));
+    for name in ["0", "01", "bundle-0-2.meta.enc", "bundle-0-2.log.enc"] {
+        assert!(!deletable_path(&["code-meta-v1", "logs", "sender", name]));
+    }
+    assert!(!deletable_path(&["logs", "sender", "bundle-1-2.meta.enc"]));
+    assert!(!deletable_path(&["code-meta-v1", "heads", "sender.bundle"]));
+    for path in [
+        vec!["tmp"],
+        vec!["tmp", "old-file"],
+        vec!["tmp", &nonce, "nested"],
+        vec!["heads", &nonce],
+        vec!["tmp", "../outside"],
+    ] {
+        assert!(!deletable_path(&path));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn log_listing_keeps_only_direct_regular_files_from_the_same_origin_and_directory() {
+    let collection = Url::parse("https://example.test/sync/logs/sender/").unwrap();
+    let mut xml = String::from(r#"<d:multistatus xmlns:d="DAV:">"#);
+    for (href, resource_type) in [
+        ("/sync/logs/sender/0.log.enc", ""),
+        ("https://example.test/sync/logs/sender/bundle-1-9.log.enc", ""),
+        ("https://other.test/sync/logs/sender/10.log.enc", ""),
+        ("/sync/logs/other/10.log.enc", ""),
+        ("/sync/logs/sender/nested/11.log.enc", ""),
+        ("/sync/logs/sender/nested/../12.log.enc", ""),
+        ("/sync/logs/sender/13.log.enc", "<d:collection/>"),
+        ("/sync/logs/sender/unknown", ""),
+    ] {
+        xml.push_str(&format!(
+            "<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype>{resource_type}</d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+        ));
+    }
+    xml.push_str("</d:multistatus>");
+    let known = |name: &str| super::bundle::loose_after(name).is_some()
+        || super::bundle::Range::parse(name).is_some();
+    assert_eq!(parse_files(&collection, xml.as_bytes(), 2, known).unwrap(),
+        ["0.log.enc", "bundle-1-9.log.enc"]);
+    assert_eq!(parse_files(&collection, xml.as_bytes(), 1, known), Err(Error::Limit));
+    assert!(Method::Delete.accepts(404));
+    assert!(!Method::Delete.accepts(403));
+}
+
 #[derive(Clone, Copy)]
 pub enum Method<'a> {
     Get,
     Head,
+    Delete,
     Put,
     CreateFile,
     List,
@@ -449,6 +548,7 @@ impl Method<'_> {
         match self {
             Self::Get => "GET",
             Self::Head => "HEAD",
+            Self::Delete => "DELETE",
             Self::Put | Self::CreateFile => "PUT",
             Self::List | Self::Probe => "PROPFIND",
             Self::CreateDirectory => "MKCOL",
@@ -459,6 +559,7 @@ impl Method<'_> {
     fn accepts(self, status: u32) -> bool {
         match self {
             Self::Get | Self::Head => status == 200,
+            Self::Delete => matches!(status, 200 | 204 | 404),
             Self::Put => matches!(status, 200 | 201 | 204),
             Self::CreateFile => status == 201,
             Self::List | Self::Probe => status == 207,

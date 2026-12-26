@@ -1,4 +1,7 @@
-use super::{Endpoint, Error, LogError, Method};
+use super::{
+    Endpoint, Error, LogError, Method,
+    bundle::{BUNDLE_MAX_BYTES, Bundle, Range, loose_after},
+};
 use crate::db::sync::incoming::{IncomingDbExt as _, image_object};
 use crate::sync_batch::Batch;
 use crate::sync_crypto::{self, Keys};
@@ -20,6 +23,7 @@ impl Endpoint {
         let after = db::with(|db| db.sync_pull_cursor(target, device))
             .ok_or(LogError::DbUnavailable)?
             .map_err(LogError::Apply)?;
+        let mut logs = LogReader::default();
         walk_logs(
             after,
             head,
@@ -27,7 +31,23 @@ impl Endpoint {
                 if activity.stop_requested() {
                     return Err(LogError::Paused);
                 }
-                self.fetch_log(credentials, keys, device, cursor)
+                logs.fetch(
+                    keys,
+                    device,
+                    head,
+                    cursor,
+                    || self.list_logs(credentials, device),
+                    |after| self.fetch_log(credentials, keys, device, after),
+                    |name| {
+                        self.request_bounded(
+                            Method::Get,
+                            &["logs", device, name],
+                            credentials,
+                            &[],
+                            BUNDLE_MAX_BYTES,
+                        )
+                    },
+                )
             },
             |batch| {
                 let root = clip_store::paths::data_dir();
@@ -56,6 +76,16 @@ impl Endpoint {
         )
     }
 
+    pub(super) fn list_logs(
+        &self,
+        credentials: (&str, &str),
+        device: &str,
+    ) -> Result<Vec<String>, Error> {
+        self.list_files(credentials, &["logs", device], |name| {
+            loose_after(name).is_some() || Range::parse(name).is_some()
+        })
+    }
+
     /// 下载指定水位的日志，认证成功才交给入站应用。缺块不是已同步。
     pub(super) fn fetch_log(
         &self,
@@ -69,6 +99,99 @@ impl Endpoint {
             .log_request(credentials, device, after, size, Method::Get, &[])
             .map_err(LogError::Dav)?;
         Batch::open(keys, device, after, size, &wire).map_err(LogError::Batch)
+    }
+}
+
+#[derive(Default)]
+struct LogReader {
+    listing: Option<Vec<String>>,
+    bundle: Option<Bundle>,
+    refreshed: bool,
+}
+
+impl LogReader {
+    fn fetch(
+        &mut self,
+        keys: &Keys,
+        device: &str,
+        head: i64,
+        cursor: i64,
+        mut list: impl FnMut() -> Result<Vec<String>, Error>,
+        mut loose: impl FnMut(i64) -> Result<Batch, LogError>,
+        mut get_bundle: impl FnMut(&str) -> Result<Vec<u8>, Error>,
+    ) -> Result<Batch, LogError> {
+        if let Some(bundle) = &self.bundle
+            && bundle.range.covers(cursor)
+        {
+            return bundle.batch(keys, device, cursor);
+        }
+        self.bundle = None;
+        let missing = || LogError::Dav(Error::Http(404));
+        match loose(cursor) {
+            Err(LogError::Dav(Error::Http(404))) => {}
+            result => return result,
+        }
+        let loose_name = format!("{cursor}.log.enc");
+        let mut retried_loose = false;
+        let mut bundle_gets = 0;
+        let mut missing_bundle = None;
+        loop {
+            let cached = self.listing.is_some();
+            if !cached {
+                self.listing = Some(list().map_err(LogError::Dav)?);
+            }
+            let names = self.listing.as_deref().unwrap_or_default();
+            let mut stale = false;
+            if !retried_loose && names.iter().any(|name| name == &loose_name) {
+                retried_loose = true;
+                match loose(cursor) {
+                    Err(LogError::Dav(Error::Http(404))) => stale = true,
+                    result => return result,
+                }
+            }
+            let missing_name = missing_bundle.as_deref();
+            let candidates = |retry_missing| {
+                names.iter().filter_map(move |name| {
+                    if (missing_name == Some(name.as_str())) != retry_missing {
+                        return None;
+                    }
+                    Range::parse(name)
+                        .filter(|range| range.covers(cursor))
+                        .map(|range| (name, range))
+                })
+            };
+            let mut missing_on_this_list = None;
+            for (name, range) in candidates(false).chain(candidates(true)) {
+                if bundle_gets == 2 {
+                    return Err(missing());
+                }
+                bundle_gets += 1;
+                match get_bundle(name) {
+                    Ok(wire) => {
+                        let bundle = Bundle::open(keys, device, range, wire)?;
+                        bundle.check_head(head)?;
+                        let batch = bundle.batch(keys, device, cursor)?;
+                        self.bundle = Some(bundle);
+                        return Ok(batch);
+                    }
+                    Err(Error::Http(404)) => {
+                        stale = true;
+                        missing_on_this_list = Some(name.clone());
+                        if !self.refreshed {
+                            break;
+                        }
+                    }
+                    Err(error) => return Err(LogError::Dav(error)),
+                }
+            }
+            // 缓存来自先前水位时，即使没有候选，也可能是目录刚完成整理。
+            if self.refreshed || !(stale || cached) || bundle_gets == 2 {
+                return Err(missing());
+            }
+            missing_bundle = missing_on_this_list;
+            self.refreshed = true;
+            self.listing = None;
+        }
     }
 }
 
@@ -152,6 +275,139 @@ pub(crate) fn walk_logs(
 mod tests {
     use super::*;
     use crate::db::sync::SyncDbExt as _;
+
+    #[test]
+    fn bundle_replay_resumes_at_original_boundaries_and_reuses_one_download() {
+        use super::super::bundle::test_blocks;
+        use std::cell::Cell;
+        let keys = Keys::expand(&[44; 32]).unwrap();
+        let mut blocks = test_blocks(&keys, 3).into_iter();
+        let mut bundle = blocks.next().unwrap();
+        let middle = bundle.range.end;
+        assert!(bundle.append(&blocks.next().unwrap()));
+        let tail = bundle.range.end;
+        assert!(bundle.append(&blocks.next().unwrap()));
+        let wire = bundle.seal(&keys, "sender").unwrap();
+        for (start, head, expected) in [
+            (0, bundle.range.end, vec![0, middle, tail]),
+            (middle, bundle.range.end, vec![middle, tail]),
+            (tail, bundle.range.end, vec![tail]),
+            (0, tail, vec![0, middle]),
+        ] {
+            let mut reader = LogReader::default();
+            let mut applied = Vec::new();
+            let reads = Cell::new(0);
+            let end = walk_logs(
+                start,
+                head,
+                |cursor| {
+                    reader.fetch(
+                        &keys,
+                        "sender",
+                        head,
+                        cursor,
+                        || Ok(vec![bundle.range.name()]),
+                        |cursor| {
+                            assert_eq!(cursor, start);
+                            Err(LogError::Dav(Error::Http(404)))
+                        },
+                        |_| {
+                            reads.set(reads.get() + 1);
+                            Ok(wire.clone())
+                        },
+                    )
+                },
+                |batch| {
+                    applied.push(batch.after());
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(end, head);
+            assert_eq!(applied, expected);
+            assert_eq!(reads.get(), 1);
+        }
+        for (start, head) in [(middle - 1, bundle.range.end), (0, middle - 1)] {
+            assert!(matches!(
+                walk_logs(
+                    start,
+                    head,
+                    |cursor| LogReader::default().fetch(
+                        &keys,
+                        "sender",
+                        head,
+                        cursor,
+                        || Ok(vec![bundle.range.name()]),
+                        |_| Err(LogError::Dav(Error::Http(404))),
+                        |_| Ok(wire.clone()),
+                    ),
+                    |_| panic!("invalid frame boundary must not be applied")
+                ),
+                Err(LogError::Diverged)
+            ));
+        }
+    }
+
+    #[test]
+    fn missing_bundle_refreshes_once_and_loose_hits_do_not_list() {
+        use super::super::bundle::test_blocks;
+        use std::cell::Cell;
+        let keys = Keys::expand(&[44; 32]).unwrap();
+        let block = test_blocks(&keys, 1).pop().unwrap();
+        let head = block.range.end;
+        let wire = block.seal(&keys, "sender").unwrap();
+        let mut reader = LogReader::default();
+        reader
+            .fetch(
+                &keys,
+                "sender",
+                head,
+                0,
+                || panic!("loose hit"),
+                |after| block.batch(&keys, "sender", after),
+                |_| panic!("loose hit"),
+            )
+            .unwrap();
+
+        for recovers in [true, false] {
+            let mut reader = LogReader::default();
+            let lists = Cell::new(0);
+            let gets = Cell::new(0);
+            let mut applied = false;
+            let result = walk_logs(
+                0,
+                head,
+                |after| {
+                    reader.fetch(
+                        &keys,
+                        "sender",
+                        head,
+                        after,
+                        || {
+                            lists.set(lists.get() + 1);
+                            Ok(vec![block.range.name()])
+                        },
+                        |_| Err(LogError::Dav(Error::Http(404))),
+                        |_| {
+                            gets.set(gets.get() + 1);
+                            if recovers && gets.get() == 2 {
+                                Ok(wire.clone())
+                            } else {
+                                Err(Error::Http(404))
+                            }
+                        },
+                    )
+                },
+                |_| {
+                    applied = true;
+                    Ok(())
+                },
+            );
+            assert_eq!(result.is_ok(), recovers);
+            assert_eq!(applied, recovers);
+            assert_eq!((lists.get(), gets.get()), (2, 2));
+        }
+    }
 
     #[test]
     fn image_download_falls_back_only_for_missing_chunks_and_reuses_verified_file() {
