@@ -53,13 +53,17 @@ impl PreviewPaper {
     /// 不能再用 `cx.entity().update/read` 二次借用同一个实体（GPUI 会 double lease panic）。
     fn choose_code(
         shell: &mut Shell<Self>,
-        choice: clip_store::db::code_marks::CodeChoice,
+        choice: Option<clip_store::db::code_marks::CodeChoice>,
         cx: &mut Context<Shell<Self>>,
     ) {
         let id = shell.paper.item.id;
         let body = shell.paper.body.clone();
         let result = clip_store::db::with(|db| {
-            if db.set_code_choice(id, &body, choice)? { db.code_language(id).map(Some) } else { Ok(None) }
+            let changed = match choice {
+                Some(choice) => db.set_code_choice(id, &body, choice)?,
+                None => db.reset_code_choice(id, &body)?,
+            };
+            if changed { db.code_language(id).map(Some) } else { Ok(None) }
         });
         let Some(Ok(Some(language))) = result else {
             super::super::notify::notice(super::super::notify::Class::Error, "preview.code_save_failed", "");
@@ -298,17 +302,19 @@ impl Paper for PreviewPaper {
         }
         let main = if !masked && self.code_picker && json.is_none() {
             use clip_store::db::code_marks::CodeChoice;
-            let current = item.code_language.as_deref();
-            let mut options: Vec<(String, String, CodeChoice, bool)> = vec![
-                ("code-text".into(), i18n::t(lang, "preview.code_text").into(), CodeChoice::Text, current.is_none()),
-                ("code-unknown".into(), i18n::t(lang, "preview.code_unknown").into(), CodeChoice::Code(None), current == Some("")),
+            let current = clip_store::db::with(|db| db.code_choice(item.id))
+                .and_then(Result::ok).flatten();
+            let mut options: Vec<(String, String, Option<CodeChoice>, bool)> = vec![
+                ("code-auto".into(), i18n::t(lang, "preview.code_auto").into(), None, current.is_none()),
+                ("code-text".into(), i18n::t(lang, "preview.code_text").into(), Some(CodeChoice::Text), current == Some(CodeChoice::Text)),
+                ("code-unknown".into(), i18n::t(lang, "preview.code_unknown").into(), Some(CodeChoice::Code(None)), current == Some(CodeChoice::Code(None))),
             ];
             for info in clip_core::code::languages() {
                 options.push((
                     format!("code-lang-{}", info.id),
                     info.label.clone(),
-                    CodeChoice::Code(Some(info.id.clone())),
-                    current == Some(info.id.as_str()),
+                    Some(CodeChoice::Code(Some(info.id.clone()))),
+                    matches!(&current, Some(CodeChoice::Code(Some(id))) if id == &info.id),
                 ));
             }
             let mut picker = div().id("preview-code-picker-list").w_full().flex().flex_wrap().gap_1()

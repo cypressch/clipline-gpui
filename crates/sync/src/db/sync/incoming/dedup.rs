@@ -13,7 +13,7 @@ pub(super) fn card_uid(tx: &Transaction<'_>, entity: &str, uid: &str) -> Result<
         return Ok(uid.to_owned());
     }
     Ok(tx.query_row(
-        "SELECT COALESCE((SELECT local_uid FROM sync_card_alias WHERE remote_uid = ?1), ?1)",
+        &format!("SELECT COALESCE((SELECT local_uid FROM {} WHERE remote_uid = ?1), ?1)", records::identity_table(tx)?),
         [uid],
         |r| r.get(0),
     )?)
@@ -93,7 +93,7 @@ pub(super) fn receive_sent_cards(
                 records::same_live_text_card(&tx, card.kind, fingerprint, &card.text)?;
             if let Some(same) = same {
                 let aliased = tx.execute(
-                    "INSERT OR IGNORE INTO sync_card_alias(remote_uid, local_uid) VALUES (?1, ?2)",
+                    &format!("INSERT OR IGNORE INTO {}(remote_uid, local_uid) VALUES (?1, ?2)", records::identity_table(&tx)?),
                     params![card.uid, same],
                 )? != 0;
                 let source = card

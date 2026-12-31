@@ -311,8 +311,10 @@ fn run(
                     let previous = if let PairState::Found(found) = &*state { found.clone() } else { Vec::new() };
                     *state = PairState::Searching(previous);
                 }
-                let target = SocketAddrV4::new(Ipv4Addr::BROADCAST, DISCOVERY_PORT);
-                *state.lock().unwrap() = match search(udp, port, target) {
+                let targets = clip_win::network::lan_broadcasts().into_iter()
+                    .map(|ip| SocketAddrV4::new(ip, DISCOVERY_PORT))
+                    .collect::<Vec<_>>();
+                *state.lock().unwrap() = match search(udp, port, &targets) {
                     Ok(found) => PairState::Found(found),
                     Err(_) => PairState::ManualOnly,
                 };
@@ -417,11 +419,18 @@ fn reply(socket: &UdpSocket, port: u16, ignore_port: Option<u16>) {
     }
 }
 
-fn search(responder: &UdpSocket, port: u16, target: SocketAddrV4) -> io::Result<Vec<SocketAddrV4>> {
+fn search(responder: &UdpSocket, port: u16, targets: &[SocketAddrV4]) -> io::Result<Vec<SocketAddrV4>> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
     socket.set_broadcast(true)?;
     socket.set_read_timeout(Some(Duration::from_millis(50)))?;
-    socket.send_to(QUERY, target)?;
+    // 指向各网段的广播由 Windows 选中对应网卡，全局广播可能走虚拟网卡。
+    let mut sent = false;
+    for target in targets {
+        sent |= socket.send_to(QUERY, target).is_ok();
+    }
+    if !sent {
+        socket.send_to(QUERY, SocketAddrV4::new(Ipv4Addr::BROADCAST, DISCOVERY_PORT))?;
+    }
     let local_port = socket.local_addr()?.port();
     let until = Instant::now() + Duration::from_millis(800);
     let mut found = std::collections::BTreeSet::new();
@@ -456,7 +465,7 @@ mod tests {
         let target = |socket: &UdpSocket| {
             SocketAddrV4::new(Ipv4Addr::LOCALHOST, socket.local_addr().unwrap().port())
         };
-        assert!(search(&responder, 47821, target(&responder)).unwrap().is_empty());
+        assert!(search(&responder, 47821, &[target(&responder)]).unwrap().is_empty());
         let addr = target(&peer);
         let (stop, stopped) = mpsc::channel();
         let worker = thread::spawn(move || {
@@ -464,7 +473,8 @@ mod tests {
                 reply(&peer, 47829, None);
             }
         });
-        let found = search(&responder, 47821, addr).unwrap();
+        let unavailable = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        let found = search(&responder, 47821, &[unavailable, addr]).unwrap();
         let _ = stop.send(());
         worker.join().unwrap();
         assert_eq!(found, [SocketAddrV4::new(Ipv4Addr::LOCALHOST, 47829)]);

@@ -54,6 +54,10 @@ impl ImageObject {
         self.sha.iter().map(|b| format!("{b:02x}")).collect()
     }
 
+    pub(super) fn descriptor(&self) -> (String, u64, String) {
+        (self.hex(), self.bytes, format!("image/{}", self.ext))
+    }
+
     pub(super) fn relative_path(&self) -> String {
         let sha = self.hex();
         format!("sync/images-v1/{}/{sha}.{}", &sha[..2], self.ext)

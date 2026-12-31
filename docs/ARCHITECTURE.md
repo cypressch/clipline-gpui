@@ -30,7 +30,7 @@
 |---|---|---|
 | 数据 | `crates/clip-store/src/db/sync.sql`、`crates/sync/src/db/sync.rs`、`crates/sync/src/db/sync/incoming/` | 建表与触发器由 `clip-store` 管理。同步表读写、入站事务和冲突裁决归 `sync`。 |
 | 密码与对象 | `crates/sync/src/sync_crypto.rs`、`crates/sync/src/sync_secret.rs`、`crates/sync/src/sync_object.rs`、`crates/sync/src/sync_cache.rs`、`crates/sync/src/sync_batch.rs` | 口令派生、分块加解密、密文对象库、缓存回收和变更批次。应用通过 `app/src/storage/sync_dpapi.rs` 注入 DPAPI。 |
-| 传输 | `crates/sync/src/sync_dav.rs`、`crates/sync/src/sync_worker.rs`、`crates/sync/src/sync_lan.rs`、`crates/sync/src/sync_lan_service.rs`、`crates/sync/src/sync_files.rs` | WebDAV 单通道轮次、手动队列与可配置周期。本机日志提交时通知 WebDAV 刷新 30 秒延迟同步。LAN 负责发现、握手、心跳、整轮收发与正文副本。 |
+| 传输 | `crates/sync/src/sync_dav.rs`、`crates/sync/src/sync_worker.rs`、`crates/sync/src/sync_lan.rs`、`crates/sync/src/sync_lan_service.rs`、`crates/sync/src/sync_files.rs` | WebDAV 单通道轮次、手动队列与可配置周期。本机日志合并到下一轮 WebDAV 自动同步，默认间隔 30 分钟，自动周期下限 5 分钟。LAN 负责发现、握手、心跳、整轮收发与正文副本。 |
 | 状态与界面 | `crates/sync/src/sync_activity.rs`、`crates/ui-settings/src/pages/sync.rs`、`crates/ui-rope/src/menu/`、`crates/ui-rope/src/multi.rs` | 同步活动提供只读快照，设置页、二级菜单与晾衣绳纸签消费快照。 |
 
 同步协议与裁决口径见[数据同步设计](design/sync.md)。
@@ -93,8 +93,16 @@ Rust 单文件上限为 1000 行。800 至 1000 行的文件在提交说明或�
 ## 6. 拆分取舍
 
 - `menu`、`category`、`overlays`、`catpick` 与 `multi` 共用 `LineView` 状态。菜单、分类和浮层在 `ui-rope` 内按职责拆开，不另建库。只有独立成窗的预览、纸票和迁移窗归 `ui-overlay`。
-- `crates/ui-rope/src/render.rs` 保留 `Render` 入口和共用渲染数据，舞台、卡片层与底栏分别拆入 `crates/ui-rope/src/render/stage.rs`、`crates/ui-rope/src/render/cards.rs`、`crates/ui-rope/src/render/dock.rs`。文件拆分不重排原绘制顺序。卡片层保留 `LineView` 的绘制上下文；当前最长 Rust 文件为 `sync_worker.rs`（998 行），`cards.rs` 为 957 行。
+- `crates/ui-rope/src/render.rs` 保留 `Render` 入口和共用渲染数据，舞台、卡片层与底栏分别拆入 `crates/ui-rope/src/render/stage.rs`、`crates/ui-rope/src/render/cards.rs`、`crates/ui-rope/src/render/dock.rs`。卡片层保留 `LineView` 的绘制上下文。
 - WebDAV 的 `Method` 随请求实现放在 `crates/sync/src/sync_dav/client.rs`，原 `sync_dav` 模块重导出该类型。附件收发共用 `crates/sync/src/sync_dav/objects.rs`。旧日志包格式与合并整理分别位于 `crates/sync/src/sync_dav/bundle.rs` 与 `merge.rs`，拉取遇到散块 404 的回退查找位于 `pull.rs`。代码标记流的独立包格式和拉取位于 `code_bundle.rs` 与 `code_pull.rs`，由 `code_marks.rs` 接入。两条流共用 `merge.rs` 的维护请求预算，各自保留能力标记和本地整理状态。
+- v2 批次、字段依赖、裁决和入站事务位于 `crates/sync/src/sync_v2`。独立日志、冲突引用与水位由 `crates/clip-store/src/db/sync_v2/log.rs` 管理。CLT2 正文位于 `sync_lan_service/transfer/v2.rs`。
+- WebDAV 字段级会话位于 `sync_dav/field`。首发快照持久化在 SQLite，`base.rs` 发布紧凑分块及完整性标记，`stream.rs` 管理各设备单水位和批次，`bundle.rs` 整理已认证散块。附件收发沿用 `objects.rs`，请求冷却沿用 `client/pacing.rs`。
+- 加入时，`sync_v2/field_join.rs` 先比对本机记录，再将初始回放、冲突分支和启用状态一并提交。旧云端兼容与迁移模块已移除；正常同步入口只使用统一的 `field/` 布局。
+WebDAV 与局域网常规正文使用字段同步。同步范围直接可用。首次 WebDAV 同步按根核对旧水位，已绑定的根沿用原进度。无法核对时暂停，可在数据同步页继续。图片和缩略图延后传输。
+- v2 本地业务事件由 `crates/clip-store/src/db/sync_v2/triggers.rs` 和 `emit.sql` 写入独立日志，激活前不产生 v2 业务事件。入站回放使用同一个写连接的抑制标记，避免业务写入触发二次发布。
+- 卡片来源图标由 `crates/clip-store/src/db/source_icon.rs` 和 `source_icon.sql` 管理。覆盖层引用单独计入资产，同名应用仍保留共享默认。v2 正文轮次通过 `crates/sync/src/db/sync/incoming/v2.rs` 落地业务字段。
+- v2 白名单设置以 `sync_setting_applied_v2` 指向最近实际应用的片段。被过滤的逻辑头仍保留血缘，设置覆盖读取和重新启用边界由 `crates/sync/src/db/sync/scope.rs` 管理。
+- LAN 自动同步的本地范围策略与簿记见 `clip-store/src/db/device_scope.rs`，记录分类、依赖判断与批次证据由 `sync/src/db/sync/device_scope.rs` 接入 LAN 传输。跳过账本与接收水位在同一次事务内提交。
 - `render/rope_pocket.rs` 按需读取本机删卡和失效引用。主卡 `deleted_at` 和版本标记同事务入库，附件引用保留到确认彻底删除。云端纸签只读本机最新十条 WebDAV 日志，悬停期间刷新。
 - 底层库不引 `ui-kit`。展示侧按可用类型取词，无类型的错误保留原详情，不通过匹配错误字符串推断错误类型。系统语言由 `clip-win` 读取，启动时由 `app` 注入 `ui-kit`。
 

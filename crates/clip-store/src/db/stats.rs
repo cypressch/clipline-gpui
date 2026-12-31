@@ -94,7 +94,8 @@ impl Db {
                  WHERE deleted_at IS NULL AND ref_count <= 0
                    AND NOT EXISTS (SELECT 1 FROM item_image i
                                    WHERE i.image_uid = a.uid OR i.thumb_uid = a.uid)
-                   AND NOT EXISTS (SELECT 1 FROM source_app s WHERE s.icon_uid = a.uid)",
+                   AND NOT EXISTS (SELECT 1 FROM source_app s WHERE s.icon_uid = a.uid)
+                   AND NOT EXISTS (SELECT 1 FROM item_source_icon i WHERE i.icon_uid = a.uid)",
                 [],
                 |row| Ok((row.get::<_, i64>(0)? as usize, row.get::<_, i64>(1)? as u64)),
             )
@@ -120,16 +121,21 @@ impl Db {
         }
         let cleared = (|| -> rusqlite::Result<()> {
             let tx = self.conn.transaction()?;
+            crate::db::sync_v2::cleanup::clear(&tx, true)?;
+            if super::sync_records::has_legacy(&tx)? {
+                tx.execute_batch("DELETE FROM sync_card_equivalent; DELETE FROM sync_card_alias;
+                    DELETE FROM sync_change; DELETE FROM sync_cursor; DELETE FROM lan_scope_skip;
+                    DELETE FROM lan_scope_state; DELETE FROM sync_conflict;")?;
+            }
             tx.execute_batch(
-                "DELETE FROM item_image; DELETE FROM item_file; DELETE FROM item_note;
+                "DELETE FROM manual_card_identity; DELETE FROM item_source_icon; DELETE FROM item_image; DELETE FROM item_file; DELETE FROM item_note;
                  DELETE FROM item_top; DELETE FROM item; DELETE FROM asset;
                  UPDATE source_app SET icon_uid = NULL;
-                 DELETE FROM sync_card_equivalent; DELETE FROM sync_card_alias;
-                 DELETE FROM sync_change; DELETE FROM sync_cursor; DELETE FROM sync_task;
-                 DELETE FROM sync_conflict; DELETE FROM sync_object; DELETE FROM sync_chunk;
+                 DELETE FROM sync_task; DELETE FROM sync_object; DELETE FROM sync_chunk;
                  DELETE FROM sync_log; UPDATE sync_device SET enabled = 0, last_sync = NULL WHERE kind = 'webdav';
                  UPDATE sync_device SET enabled = 0 WHERE kind <> 'webdav';
-                 DELETE FROM meta WHERE key IN ('sync_journal_active', 'sync_pending_settings') OR key GLOB 'local_trash:*';",
+                 DELETE FROM meta WHERE key IN ('sync_journal_active', 'sync_pending_settings')
+                    OR key GLOB 'local_trash:*';",
             )?;
             tx.commit()
         })();
@@ -188,7 +194,7 @@ impl Db {
     pub fn clear_source_apps(&mut self) {
         let _ = self
             .conn
-            .execute_batch("DELETE FROM source_app; UPDATE item SET source_app_id = NULL;");
+            .execute_batch("DELETE FROM item_source_icon; DELETE FROM source_app; UPDATE item SET source_app_id = NULL;");
     }
 
     /// 单测用：把所有存活行标成软删（同步没落地，生产路径不写 `deleted_at`）。

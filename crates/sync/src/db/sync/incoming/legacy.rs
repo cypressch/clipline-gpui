@@ -48,7 +48,7 @@ pub(super) fn accept_new_card(
         if let (Some(rev), Some(_)) = (card.rev, card.content_hash) {
             records::set_item_revision(tx, uid, rev)?;
             tx.execute(
-                "INSERT OR IGNORE INTO sync_card_alias(remote_uid, local_uid) VALUES (?1, ?2)",
+                &format!("INSERT OR IGNORE INTO {}(remote_uid, local_uid) VALUES (?1, ?2)", records::identity_table(&tx)?),
                 params![card.uid, uid],
             )?;
         }

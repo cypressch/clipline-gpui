@@ -26,6 +26,13 @@ CREATE TABLE IF NOT EXISTS source_app (
   deleted_at INTEGER               -- 软删除墓碑；NULL = 存活
 );
 
+-- 缺行继承应用默认；有行但无资产表示显式清空。
+CREATE TABLE IF NOT EXISTS item_source_icon (
+  item_uid TEXT PRIMARY KEY NOT NULL, -- 归属卡片的同步 UID。
+  icon_uid TEXT, -- 覆盖图标的资产 UID；NULL 表示显式清空。
+  updated_at INTEGER NOT NULL -- 本机覆盖状态的最后更新时间，Unix 毫秒。
+) WITHOUT ROWID;
+
 -- 剪贴板卡片主表：一条记录一行，列表/分页/搜索都只读这张表
 CREATE TABLE IF NOT EXISTS item (
   id              INTEGER PRIMARY KEY,          -- 本机行号（插入时给毫秒级 id），不参与同步
@@ -48,18 +55,9 @@ CREATE TABLE IF NOT EXISTS item (
   CHECK (kind BETWEEN 0 AND 4)
 );
 
--- 代码标记独立于正文同步日志。NULL 表示显式文字，空串表示未知语言。
+-- NULL 表示显式文字，空串表示未知语言，无行表示自动识别。
 CREATE TABLE IF NOT EXISTS item_code_mark (
-  uid TEXT NOT NULL, digest TEXT NOT NULL, clock INTEGER NOT NULL,
-  author TEXT NOT NULL, language TEXT, PRIMARY KEY(uid, digest)
-);
-CREATE TABLE IF NOT EXISTS code_mark_outbox (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  uid TEXT NOT NULL, digest TEXT NOT NULL, clock INTEGER NOT NULL,
-  author TEXT NOT NULL, language TEXT
-);
-CREATE TABLE IF NOT EXISTS code_mark_cursor (
-  stream TEXT PRIMARY KEY, seq INTEGER NOT NULL
+  uid TEXT NOT NULL, digest TEXT NOT NULL, language TEXT, PRIMARY KEY(uid, digest)
 );
 
 -- 图片卡的资源引用：一对一，只有图片卡才有行（v4 从 item 的三列搬出来，主表不再有空列）

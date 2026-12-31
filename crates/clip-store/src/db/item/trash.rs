@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, Result, params};
 
 use crate::db::{Db, now_ms};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TrashCard {
     pub id: u64,
     pub revision: i64,

@@ -276,29 +276,57 @@ fn separate_code_metadata_does_not_block_legacy_body_cursor() {
     let size = SyncChunkSize::Mb20;
     source.start_sync_journal().unwrap();
     receiver.start_sync_journal().unwrap();
-    source.connection().execute(
-        "INSERT INTO item(uid,kind,text,ts,updated_at) VALUES('card',0,?1,1,1)",
-        ["\t中文🧪\r\n"],
-    ).unwrap();
+    source
+        .connection()
+        .execute(
+            "INSERT INTO item(uid,kind,text,ts,updated_at) VALUES('card',0,?1,1,1)",
+            ["\t中文🧪\r\n"],
+        )
+        .unwrap();
     let original = receive(&source, &stream, 0);
-    receiver.apply_sync_batch(target, &stream, &original).unwrap();
+    receiver
+        .apply_sync_batch(target, &stream, &original)
+        .unwrap();
     let context = format!("clipline/code-meta/v1/{stream}/0");
     let metadata = br#"{"v":1,"card":"card","clock":1,"mark":{"code":"rust"}}"#;
-    let wire = keys.seal(Kind::Manifest, context.as_bytes(), metadata, 4096).unwrap();
-    assert_eq!(keys.open(Kind::Manifest, context.as_bytes(), &wire, 4096).unwrap(), metadata);
+    let wire = keys
+        .seal(Kind::Manifest, context.as_bytes(), metadata, 4096)
+        .unwrap();
+    assert_eq!(
+        keys.open(Kind::Manifest, context.as_bytes(), &wire, 4096)
+            .unwrap(),
+        metadata
+    );
     assert!(Batch::open(&keys, &stream, 0, size, &wire).is_err());
-    assert!(keys.open(Kind::Manifest, b"clipline/code-meta/v1/other/0", &wire, 4096).is_err());
+    assert!(
+        keys.open(
+            Kind::Manifest,
+            b"clipline/code-meta/v1/other/0",
+            &wire,
+            4096
+        )
+        .is_err()
+    );
     let original_wire = original.seal(&keys, &stream, size).unwrap();
-    assert!(keys.open(Kind::Manifest, context.as_bytes(), &original_wire, 4096).is_err());
+    assert!(
+        keys.open(Kind::Manifest, context.as_bytes(), &original_wire, 4096)
+            .is_err()
+    );
     let edited = "\t下一条🧪\r\n";
-    source.connection().execute(
-        "UPDATE item SET text=?1, rev=rev+1, updated_at=2 WHERE uid='card'",
-        [edited],
-    ).unwrap();
+    source
+        .connection()
+        .execute(
+            "UPDATE item SET text=?1, rev=rev+1, updated_at=2 WHERE uid='card'",
+            [edited],
+        )
+        .unwrap();
     let next = receive(&source, &stream, original.cursor());
     assert_eq!(next.changes().len(), 1);
     receiver.apply_sync_batch(target, &stream, &next).unwrap();
-    assert_eq!(receiver.sync_pull_cursor(target, &stream).unwrap(), next.cursor());
+    assert_eq!(
+        receiver.sync_pull_cursor(target, &stream).unwrap(),
+        next.cursor()
+    );
     assert_eq!(text(&receiver), edited);
 }
 
@@ -325,6 +353,16 @@ fn failed_batch_rolls_back_writes_and_cursor_and_keeps_journaling() {
     assert_eq!(b.count_items(), 0);
     assert_eq!(b.sync_pull_cursor(target, &a_id).unwrap(), 0);
     let size = SyncChunkSize::Mb20;
+    assert!(matches!(
+        upgrade::accept(&b, target, &a_id, &batch),
+        Err(Error::Unsupported)
+    ));
+    assert_eq!(b.count_items(), 0);
+    assert!(records::pending_archive(b.connection()).unwrap().is_none());
+    assert_eq!(
+        upgrade::pull_cursor(b.connection(), target, &a_id).unwrap(),
+        0
+    );
     let prefix = Batch::read(&a, 0, size)
         .unwrap()
         .unwrap()
@@ -344,4 +382,271 @@ fn failed_batch_rolls_back_writes_and_cursor_and_keeps_journaling() {
         )
         .unwrap();
     assert!(b.next_sync_change(0, 4096).unwrap().is_some());
+}
+
+#[test]
+fn upgrade_import_is_atomic_and_scoped_to_one_root() {
+    let mut source = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+    let dest = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+    let peer = sender(&source);
+    source.start_sync_journal().unwrap();
+    source
+        .connection()
+        .execute_batch(
+            "INSERT INTO item(uid,kind,text,ts,updated_at) VALUES('card',0,'first',1,1);",
+        )
+        .unwrap();
+    for root in ["a", "b"] {
+        add_peer(&dest, root);
+    }
+    let a = dest.dav_pull_target("a", &peer).unwrap();
+    let b = dest.dav_pull_target("b", &peer).unwrap();
+    let batch = receive(&source, &peer, 0);
+    upgrade::accept(&dest, a, &peer, &batch).unwrap();
+    assert_eq!(text(&dest), "first");
+    assert_eq!(dest.sync_pull_cursor(a, &peer).unwrap(), batch.cursor());
+    assert_eq!(dest.sync_pull_cursor(b, &peer).unwrap(), 0);
+    assert!(upgrade::accept(&dest, a, &peer, &batch).is_err());
+    upgrade::accept(&dest, b, &peer, &batch).unwrap();
+    source
+        .connection()
+        .execute_batch(
+            "INSERT INTO item(uid,kind,text,ts,updated_at) VALUES('extra',0,'extra',2,2);
+         UPDATE item SET text='changed',rev=rev+1 WHERE uid='card';",
+        )
+        .unwrap();
+    let next = receive(&source, &peer, batch.cursor());
+    upgrade::accept(&dest, a, &peer, &next).unwrap();
+    assert_eq!(dest.sync_pull_cursor(a, &peer).unwrap(), next.cursor());
+    assert_eq!(
+        dest.connection()
+            .query_row("SELECT count(*) FROM item", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+
+    let (edit, _, _, _) = records::pending_archive(dest.connection())
+        .unwrap()
+        .unwrap();
+    assert!(upgrade::adopt(&dest, "a", &edit).is_err());
+    dest.connection()
+        .execute_batch(
+            "INSERT INTO sync_cutover(singleton,cutover_id,state,seed_lane,frozen_digest)
+        VALUES(1,'trial','active','seed',zeroblob(32));
+        INSERT INTO meta VALUES('sync_dav_field_level:a','field',0);",
+        )
+        .unwrap();
+    upgrade::adopt(&dest, "a", &edit).unwrap();
+    assert_eq!(
+        dest.connection()
+            .query_row("SELECT text FROM item WHERE uid='card'", [], |r| r
+                .get::<_, String>(0))
+            .unwrap(),
+        "changed"
+    );
+    let dest = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+    for root in ["a", "b"] {
+        add_peer(&dest, root);
+    }
+    let a = dest.dav_pull_target("a", &peer).unwrap();
+    let b = dest.dav_pull_target("b", &peer).unwrap();
+    for id in [a, b] {
+        upgrade::accept(&dest, id, &peer, &batch).unwrap();
+    }
+    let conn = dest.connection();
+    conn.execute_batch(
+        "INSERT INTO sync_cutover(singleton,cutover_id,state,seed_lane,frozen_digest)
+        VALUES(1,'trial','active','seed',zeroblob(32));",
+    )
+    .unwrap();
+    for target in [b, a] {
+        upgrade::accept(&dest, target, &peer, &next).unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM sync_field_change WHERE uid='extra'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM meta WHERE key GLOB 'sync_v2_review_pending:*'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            conn.query_row("SELECT text FROM item WHERE uid='card'", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "first"
+        );
+    }
+    let clean = clip_store::db::Db::open_at(std::path::Path::new(":memory:")).unwrap();
+    add_peer(&clean, "c");
+    clean
+        .connection()
+        .execute_batch(
+            "INSERT INTO sync_cutover(singleton,cutover_id,state,seed_lane,frozen_digest)
+        VALUES(1,'trial','active','seed',zeroblob(32));",
+        )
+        .unwrap();
+    let c = clean.dav_pull_target("c", &peer).unwrap();
+    upgrade::accept(&clean, c, &peer, &batch).unwrap();
+    upgrade::accept(&clean, c, &peer, &next).unwrap();
+    assert_eq!(
+        upgrade::pull_cursor(clean.connection(), c, &peer).unwrap(),
+        next.cursor()
+    );
+    source
+        .connection()
+        .execute_batch("UPDATE item SET deleted_at=9,rev=rev+1 WHERE uid='extra'")
+        .unwrap();
+    let deletion = receive(&source, &peer, next.cursor());
+    upgrade::accept(&clean, c, &peer, &deletion).unwrap();
+    assert_eq!(
+        clean
+            .connection()
+            .query_row(
+                "SELECT count(*) FROM meta WHERE key GLOB 'sync_v2_review_pending:*'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        2
+    );
+    assert!(
+        clean
+            .connection()
+            .query_row(
+                "SELECT deleted_at IS NULL FROM item WHERE uid='extra'",
+                [],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap()
+    );
+    let (key, _, _, _) = records::pending_archive(conn).unwrap().unwrap();
+    assert!(records::preserve_archive(conn, &key).unwrap());
+    assert!(!records::preserve_archive(conn, &key).unwrap());
+    assert!(records::pending_archive(conn).unwrap().is_none());
+}
+
+#[test]
+fn first_picture_upgrade_resumes_and_retires_after_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("first.db");
+    let mut src = crate::open_sync_test_db(std::path::Path::new(":memory:")).unwrap();
+    let peer = sender(&src);
+    src.connection()
+        .execute_batch(
+            "INSERT INTO asset(uid,sha256,kind,rel_path,bytes,ref_count,created_at,updated_at)
+        VALUES('original',printf('%064d',1),1,'local-only',5,1,1,1);
+        INSERT INTO item(uid,kind,ts,updated_at) VALUES('picture',3,1,1);
+        INSERT INTO item_image(item_uid,image_uid,updated_at) VALUES('picture','original',1);",
+        )
+        .unwrap();
+    src.start_sync_journal().unwrap();
+    let batch = receive(&src, &peer, 0);
+    let db = crate::open_sync_test_db(&path).unwrap();
+    add_peer(&db, "r");
+    let target = db.dav_pull_target("r", &peer).unwrap();
+    upgrade::accept(&db, target, &peer, &batch).unwrap();
+    assert_eq!(db.count_items(), 0);
+    drop(db);
+    let db = Db::open_at(&path).unwrap();
+    let conn = db.connection();
+    assert_eq!(
+        upgrade::pull_cursor(conn, target, &peer).unwrap(),
+        batch.cursor()
+    );
+    assert!(upgrade::accept(&db, target, &peer, &batch).is_err());
+    conn.execute_batch(
+        "INSERT INTO sync_cutover(singleton,cutover_id,state,seed_lane,frozen_digest)
+        VALUES(1,'trial','active','seed',zeroblob(32));
+        INSERT INTO meta VALUES('sync_dav_field_level:r','field',0);",
+    )
+    .unwrap();
+    records::write_dav_bundle_state(
+        conn,
+        "sync_v2_dav_archive:r",
+        &serde_json::json!({(peer.clone()):batch.cursor()}).to_string(),
+    )
+    .unwrap();
+    drop(db);
+    let db = Db::open_at(&path).unwrap();
+    let conn = db.connection();
+    assert!(records::has_legacy(conn).unwrap());
+    assert_eq!(
+        conn.query_row(
+            "SELECT count(*) FROM meta WHERE key GLOB 'sync_v2_field_missing:*'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    for expected in ["asset", "item", "image"] {
+        let (key, entity, _, _) = records::pending_archive(conn).unwrap().unwrap();
+        assert_eq!(entity, expected);
+        assert!(upgrade::adopt(&db, "other", &key).is_err());
+        if expected == "asset" {
+            conn.execute(
+                "UPDATE sync_device SET direction='push' WHERE device_uid='r'",
+                [],
+            )
+            .unwrap();
+            assert!(upgrade::adopt(&db, "r", &key).is_err());
+            conn.execute(
+                "UPDATE sync_device SET direction='both' WHERE device_uid='r'",
+                [],
+            )
+            .unwrap();
+            let mut scope =
+                clip_store::db::device_scope::CustomScope::from_publish(&Default::default());
+            scope.receive.attachments = false;
+            conn.execute("INSERT INTO sync_device(kind,device_uid,name,path,direction,scope,enabled,created_at,updated_at)
+                 VALUES('lan','limited','limited',?1,'pull',?2,1,0,0)",params![peer,serde_json::to_string(&scope).unwrap()]).unwrap();
+            assert!(upgrade::adopt(&db, "r", &key).is_err());
+            conn.execute(
+                "UPDATE sync_device SET scope='{}' WHERE device_uid='limited'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO sync_field_cursor VALUES('lan:pull:limited:'||?1,0)",
+                [&peer],
+            )
+            .unwrap();
+        }
+        upgrade::adopt(&db, "r", &key).unwrap();
+    }
+    assert!(records::pending_archive(conn).unwrap().is_none());
+    drop(db);
+    let db = Db::open_at(&path).unwrap();
+    let conn = db.connection();
+    assert!(!records::has_legacy(conn).unwrap());
+    assert_eq!(conn.query_row("SELECT count(*) FROM sqlite_schema WHERE name IN
+        ('sync_change','sync_cursor','sync_conflict','sync_card_alias','sync_card_equivalent','lan_scope_skip','lan_scope_state')",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(
+        conn.query_row(
+            "SELECT count(*) FROM meta WHERE key GLOB 'sync_v2_field_missing:r:*'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        conn.query_row(
+            "SELECT image_uid FROM item_image WHERE item_uid='picture'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "original"
+    );
 }

@@ -7,7 +7,7 @@ use clip_core::{
 use ui_kit::{i18n::t, theme::with_alpha};
 
 pub(crate) mod glyph;
-mod paper;
+pub(super) mod paper;
 pub(super) mod signs;
 
 pub(in crate::render) const TYPES: [(Option<Kind>, bool, &str); 7] = [
@@ -22,7 +22,6 @@ pub(in crate::render) const TYPES: [(Option<Kind>, bool, &str); 7] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Popup {
-    Type,
     Category,
 }
 
@@ -96,7 +95,7 @@ impl VerticalState {
         self.popup.take().is_some()
     }
 
-    fn reset(&mut self) {
+    pub(super) fn reset(&mut self) {
         self.offset = 0.;
         self.target = 0.;
         self.motion = Default::default();
@@ -109,6 +108,10 @@ impl VerticalState {
 
 impl LineView {
     fn scroll_vertical_to_top(&mut self, cx: &mut Context<Self>) {
+        if self.status_filter.active() {
+            self.scroll_status_home(cx);
+            return;
+        }
         let state = &mut self.vertical;
         if state.bead_grabbed || (state.offset <= 0. && state.target <= 0.) {
             return;
@@ -149,6 +152,15 @@ impl LineView {
             cx.notify();
             return;
         }
+        if self.pocket.showing() {
+            self.pocket.scroll_by(delta_px);
+            cx.notify();
+            return;
+        }
+        if self.status_filter.active() {
+            self.scroll_status_cards(delta_px, cx);
+            return;
+        }
         if self.vertical.layout == Layout::Vertical {
             self.scroll_vertical(delta_px, delta % 120 == 0, cx);
         } else {
@@ -172,6 +184,10 @@ impl LineView {
         if self.pocket.showing() {
             self.pocket.scroll_by(delta_px);
             cx.notify();
+            return;
+        }
+        if self.status_filter.active() {
+            self.scroll_status_cards(delta_px, cx);
             return;
         }
         if self.vertical.popup == Some(Popup::Category) {

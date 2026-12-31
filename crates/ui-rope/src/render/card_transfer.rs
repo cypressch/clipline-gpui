@@ -394,7 +394,7 @@ pub(super) struct PaperArgs<P, R, C> {
     pub menu_target: bool,
     pub category_mark: Option<(ui_card::CardStyle, AnyElement)>,
     pub note_mark: Option<AnyElement>,
-    pub dav_badge: Option<bool>,
+    pub dav_badge: Option<clip_core::model::DavState>,
     pub language_badge: Option<AnyElement>,
     pub conflict_tag: Option<AnyElement>,
     pub transfer: Option<CardTransferUi>,

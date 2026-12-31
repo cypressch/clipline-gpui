@@ -14,6 +14,7 @@ mod dock;
 mod language_tag;
 mod pager;
 pub(super) mod rope_pocket;
+pub(super) mod status_filter;
 mod stage;
 
 use stage::hanging_card_y;
@@ -91,6 +92,9 @@ impl Render for LineView {
         let frame = self.prepare_frame(window, cx);
         let vertical = frame.prefs.line_layout == clip_core::vertical::Layout::Vertical;
         let layer = self.render_stage_root(vertical, cx);
+        if self.status_filter.active() {
+            return self.render_status_cards(layer, &frame, window, cx);
+        }
         if vertical {
             return self.render_vertical(layer, &frame, window, cx);
         }
@@ -136,9 +140,12 @@ impl LineView {
             self.scroll_target = self.scroll_offset;
             self.wind.stop();
         }
-        clip_win::global_click::set_smooth_rope_wheel(smooth && prefs.line_layout == clip_core::vertical::Layout::Horizontal
+        clip_win::global_click::set_smooth_rope_wheel((smooth || self.status_filter.active()) && prefs.line_layout == clip_core::vertical::Layout::Horizontal
             && !self.pocket.showing() && self.menu.is_none() && !self.cat_manager && self.cat_pick.is_none()
             && self.note_target.is_none());
+        if !window.is_window_hovered() {
+            self.status_filter.close_menu();
+        }
         let scale_changed = self.layout_scale != card_scale::percent();
         if layout_changed {
             self.vertical = VerticalState::new(prefs.line_layout);
@@ -252,7 +259,8 @@ impl LineView {
         let stack = self.top_collapsed && !exiting && !topped.is_empty();
         let mut slots: Vec<_> = if stack { vec![None] } else { topped.iter().copied().map(Some).collect() };
         self.media_index.refresh();
-        let temp_slots = insert_media_slots(&mut slots, self.media_index.temps.len(), visible_items);
+        let temp_count = if self.status_filter.active() { 0 } else { self.media_index.temps.len() };
+        let temp_slots = insert_media_slots(&mut slots, temp_count, visible_items);
         has_filtered_items |= !temp_slots.is_empty();
         let visible_items = slots;
         self.visible_ids.clear();

@@ -14,42 +14,26 @@ fn database<T>(f: impl FnOnce(&mut db::Db) -> rusqlite::Result<T>) -> Result<T, 
 }
 
 impl Endpoint {
-    pub(super) fn sync_code_marks(
+    // 升级期间仅回读旧对象，原游标在逐条事务中推进。
+    pub(super) fn import_code_marks(
         &self,
         credentials: (&str, &str),
         keys: &Keys,
         root: &str,
-        device: &str,
-        push: bool,
-        pull: bool,
         activity: &crate::sync_activity::Round,
-        published: &mut usize,
-    ) -> Result<(), LogError> {
-        let push_result = if push {
-            self.push_code_marks(credentials, keys, device, activity, published)
-        } else {
-            Ok(())
-        };
-        let mut pull_result = Ok(());
-        if pull {
-            match self.list_stream_heads(credentials, &[ROOT, "heads"]) {
-                Ok(senders) => {
-                    for sender in senders
-                        .into_iter()
-                        .filter(|s| s != device)
-                        .take_while(|_| !activity.stop_requested())
-                    {
-                        if let Err(err) =
-                            self.pull_code_marks(credentials, keys, root, &sender, activity)
-                        {
-                            pull_result = Err(err);
-                        }
-                    }
-                }
-                Err(err) => pull_result = Err(LogError::Dav(err)),
-            }
+        accepts_writer: impl Fn(&str) -> Result<bool, LogError>,
+    ) -> Result<bool, LogError> {
+        let mut complete = true;
+        for sender in self.list_stream_heads(credentials, &[ROOT, "heads"]).map_err(LogError::Dav)? {
+            if activity.stop_requested() { return Ok(false); }
+            let end = self.code_head(credentials, keys, &sender)?;
+            self.pull_code_marks(credentials, keys, root, &sender, activity)?;
+            let stream = format!("dav/{root}/{sender}");
+            complete &= database(|db| db.code_mark_cursor(&stream))? == end
+                && end == self.code_head(credentials, keys, &sender)?
+                && accepts_writer(&sender)?;
         }
-        push_result.and(pull_result)
+        Ok(complete && !activity.stop_requested())
     }
 
     pub(super) fn code_head(
@@ -98,87 +82,6 @@ impl Endpoint {
             )
             .map_err(LogError::Dav)?;
         open_code_record(keys, sender, seq, &wire)
-    }
-
-    fn push_code_marks(
-        &self,
-        credentials: (&str, &str),
-        keys: &Keys,
-        device: &str,
-        activity: &crate::sync_activity::Round,
-        published: &mut usize,
-    ) -> Result<(), LogError> {
-        if database(|db| db.code_mark_after(0))?.is_none() {
-            return Ok(());
-        }
-        let mut head = self.code_head(credentials, keys, device)?;
-        for dir in [
-            &[ROOT][..],
-            &[ROOT, "heads"],
-            &[ROOT, "logs"],
-            &[ROOT, "logs", device],
-        ] {
-            match self.request_bounded(Method::CreateDirectory, dir, credentials, &[], LIMIT) {
-                Ok(_) | Err(Error::Http(405)) => {}
-                Err(err) => return Err(LogError::Dav(err)),
-            }
-        }
-        for _ in 0..STEPS {
-            if activity.stop_requested() {
-                return Err(LogError::Paused);
-            }
-            let Some((seq, mark)) = database(|db| db.code_mark_after(head))? else {
-                break;
-            };
-            if head.checked_add(1) != Some(seq) {
-                return Err(LogError::Diverged);
-            }
-            let context = format!("code-meta/v1/log/{device}/{seq}");
-            let plain = serde_json::to_vec(&mark).map_err(|_| LogError::Head)?;
-            let wire = keys
-                .seal(Kind::Manifest, context.as_bytes(), &plain, LIMIT)
-                .map_err(LogError::HeadCrypto)?;
-            match self.request_bounded(
-                Method::CreateFile,
-                &[ROOT, "logs", device, &seq.to_string()],
-                credentials,
-                &wire,
-                LIMIT,
-            ) {
-                Ok(_) | Err(Error::Http(412)) => {}
-                Err(err) => return Err(LogError::Dav(err)),
-            }
-            if self.code_record(credentials, keys, device, seq)? != mark {
-                return Err(LogError::Diverged);
-            }
-            if self.code_head(credentials, keys, device)? != head {
-                return Err(LogError::Diverged);
-            }
-            let context = format!("code-meta/v1/head/{device}");
-            let wire = keys
-                .seal(
-                    Kind::Manifest,
-                    context.as_bytes(),
-                    seq.to_string().as_bytes(),
-                    LIMIT,
-                )
-                .map_err(LogError::HeadCrypto)?;
-            let file = format!("{device}.head.enc");
-            self.request_bounded(
-                Method::Put,
-                &[ROOT, "heads", &file],
-                credentials,
-                &wire,
-                LIMIT,
-            )
-            .map_err(LogError::Dav)?;
-            if self.code_head(credentials, keys, device)? != seq {
-                return Err(LogError::Diverged);
-            }
-            head = seq;
-            *published += 1;
-        }
-        Ok(())
     }
 
     fn pull_code_marks(

@@ -15,6 +15,7 @@ impl Global for UpdateBadge {}
 
 pub struct Hooks {
     pub open_settings: fn(&mut App),
+    pub open_data: fn(&mut App),
     pub open_sync: fn(&mut App, SyncTab),
     pub open_sync_pairing: fn(&mut App),
     pub device_glyph: fn(&str) -> &'static str,
@@ -45,6 +46,9 @@ pub(super) mod settings {
 
     pub(crate) fn open(cx: &mut App) {
         (hooks().open_settings)(cx);
+    }
+    pub(crate) fn open_data(cx: &mut App) {
+        (hooks().open_data)(cx);
     }
 
     pub(crate) fn open_sync(cx: &mut App, tab: SyncTab) {

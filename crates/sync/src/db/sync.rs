@@ -4,6 +4,8 @@ use rusqlite::{OptionalExtension, Result};
 use serde::{Deserialize, Serialize};
 
 pub mod incoming;
+#[cfg(test)]
+pub(crate) mod device_scope;
 
 /// 纸签只取最近十条 WebDAV 日志，不触发网络请求。
 pub fn recent_dav_log() -> Vec<(i64, String, String)> {
@@ -100,7 +102,6 @@ pub trait SyncDbExt {
         stream: &str,
     ) -> Result<()>;
     fn lan_trust(&self, uid: &str) -> Result<(i64, String, String, String, i64)>;
-    fn valid_lan_cursor(&self, seq: i64) -> Result<bool>;
     fn finish_lan_round(&self, id: i64) -> Result<()>;
     fn local_sync_stream(&self) -> Result<String>;
     fn set_lan_peer_enabled(&self, uid: &str, enabled: bool) -> Result<bool>;
@@ -109,9 +110,12 @@ pub trait SyncDbExt {
         uid: &str,
         probing_since: i64,
         status: &str,
-        ping: Option<i64>,
+        last_ping: Option<i64>,
     ) -> Result<()>;
-    fn lan_ping_key(&self, uid: &str) -> Result<String>;
+    fn record_lan_pong(
+        &self, uid: &str, probing_since: i64, ping: i64, addr: Option<&str>,
+    ) -> Result<()>;
+    fn lan_ping_peer(&self, uid: &str) -> Result<(String, String, i64)>;
     fn remove_lan_peer(&mut self, uid: &str) -> Result<bool>;
     fn dav_sync_state(&self, root: &str) -> Result<(i64, i64, String, String)>;
     fn select_dav_root(
@@ -166,6 +170,8 @@ pub trait SyncDbExt {
 
 mod conflicts;
 mod journal;
+pub(crate) use journal::reseed_v1;
+#[cfg(test)]
 pub(crate) use journal::prepare_manual_cards;
 mod peers;
 mod scope;
@@ -232,6 +238,9 @@ impl SyncDbExt for Db {
     }
 
     fn pending_sync_conflicts(&self) -> Result<u64> {
+        if clip_store::db::sync_v2::log::active(self.connection())? {
+            return crate::sync_v2::review::pending(self);
+        }
         conflicts::pending_sync_conflicts(self)
     }
 
@@ -275,10 +284,6 @@ impl SyncDbExt for Db {
         peers::lan_trust(self, uid)
     }
 
-    fn valid_lan_cursor(&self, seq: i64) -> Result<bool> {
-        peers::valid_lan_cursor(self, seq)
-    }
-
     fn finish_lan_round(&self, id: i64) -> Result<()> {
         peers::finish_lan_round(self, id)
     }
@@ -296,13 +301,19 @@ impl SyncDbExt for Db {
         uid: &str,
         probing_since: i64,
         status: &str,
-        ping: Option<i64>,
+        last_ping: Option<i64>,
     ) -> Result<()> {
-        peers::mark_lan_presence(self, uid, probing_since, status, ping)
+        peers::mark_lan_presence(self, uid, probing_since, status, last_ping)
     }
 
-    fn lan_ping_key(&self, uid: &str) -> Result<String> {
-        peers::lan_ping_key(self, uid)
+    fn record_lan_pong(
+        &self, uid: &str, probing_since: i64, ping: i64, addr: Option<&str>,
+    ) -> Result<()> {
+        peers::record_lan_pong(self, uid, probing_since, ping, addr)
+    }
+
+    fn lan_ping_peer(&self, uid: &str) -> Result<(String, String, i64)> {
+        peers::lan_ping_peer(self, uid)
     }
 
     fn remove_lan_peer(&mut self, uid: &str) -> Result<bool> {
@@ -416,17 +427,4 @@ pub fn stage_settings(
 
 pub fn flush_settings(db: &Db, force: bool) -> Result<Option<std::time::Duration>> {
     scope::flush_settings(db, force)
-}
-
-/// 按本机设置启用同步日志并写入初始快照。
-pub(crate) fn prepare_sync_journal(db: &mut Db) -> rusqlite::Result<()> {
-    let (settings, warning) = clip_store::settings::read_settings_file();
-    if warning.is_some() {
-        // 无法确认范围时不启用或重建同步日志。
-        return Err(rusqlite::Error::InvalidQuery);
-    }
-    db.set_source_scope(&settings.sync)?;
-    db.start_sync_journal()?;
-    scope::flush_settings(db, false)?;
-    db.journal_settings(&clip_store::settings::Settings::default(), &settings, true)
 }

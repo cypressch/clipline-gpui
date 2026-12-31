@@ -3,6 +3,7 @@ use crate::db::sync::SyncDbExt as _;
 use crate::sync_crypto::{self, Keys, Kind};
 use crate::sync_object::{ImageObject, ObjectStore, object_name};
 use clip_store::{db, settings::SyncChunkSize};
+use rusqlite::OptionalExtension as _;
 use std::path::Path;
 use zeroize::Zeroizing;
 
@@ -28,7 +29,7 @@ impl Endpoint {
                 .ok_or(LogError::DbUnavailable)?
                 .map_err(LogError::Database)
         };
-        let layout = match self.read_layout(credentials, keys, &id) {
+        let saved_layout = match self.read_layout(credentials, keys, &id) {
             Ok(layout) => layout,
             Err(err) => {
                 persist_plan(size)?;
@@ -39,7 +40,35 @@ impl Endpoint {
                 return Err(err);
             }
         };
-        let size = layout.unwrap_or(size);
+        // 旧版 v1 可能只留下十进制 MB 档或旧 KiB 档的分块而没有布局文件。
+        // 先沿用本机记录或云端目录里的既有档位，避免把同一份图片重新写成新档位。
+        let local_layout = if saved_layout.is_none() {
+            let bytes: Option<i64> = db::with(|db| {
+                db.connection()
+                    .query_row(
+                        "SELECT chunk_bytes FROM sync_object
+                         WHERE device_row=?1 AND remote_id=?2 AND sha256=?3 AND state='verified'
+                         ORDER BY updated_at DESC LIMIT 1",
+                        rusqlite::params![target, id, hash],
+                        |row| row.get(0),
+                    )
+                    .optional()
+            })
+            .ok_or(LogError::DbUnavailable)?
+            .map_err(LogError::Database)?;
+            bytes
+                .and_then(|value| usize::try_from(value).ok())
+                .and_then(SyncChunkSize::from_wire_bytes)
+        } else {
+            None
+        };
+        let listed_layout = if saved_layout.is_none() && local_layout.is_none() {
+            self.object_layout_from_listing(credentials, &id)?
+        } else {
+            None
+        };
+        let existing_layout = saved_layout.or(local_layout).or(listed_layout);
+        let size = existing_layout.unwrap_or(size);
         if !sync_crypto::fits_object(length, size) {
             return Err(LogError::Object(sync_crypto::Error::Limit));
         }
@@ -68,7 +97,7 @@ impl Endpoint {
                 reuse_verified,
                 |done| activity.chunks(Some((done, total))),
             )?;
-            if layout.is_none() {
+            if saved_layout.is_none() {
                 self.publish_layout(credentials, keys, &id, size)?;
             }
             Ok(())
@@ -166,6 +195,52 @@ impl Endpoint {
         })
     }
 
+    /// 先读布局文件；历史对象缺少布局时再从目录里识别已有分块档位。
+    pub(super) fn object_layout(
+        &self,
+        credentials: (&str, &str),
+        keys: &Keys,
+        id: &str,
+    ) -> Result<Option<SyncChunkSize>, LogError> {
+        if let Some(layout) = self.read_layout(credentials, keys, id)? {
+            return Ok(Some(layout));
+        }
+        self.object_layout_from_listing(credentials, id)
+    }
+
+    fn object_layout_from_listing(
+        &self,
+        credentials: (&str, &str),
+        id: &str,
+    ) -> Result<Option<SyncChunkSize>, LogError> {
+        if id.len() < 2 {
+            return Ok(None);
+        }
+        let prefix = format!("{id}-");
+        let directory = ["objects", &id[..2]];
+        let names = match self.list_files(credentials, &directory, |name| {
+            name.starts_with(&prefix) && name.ends_with(".bin")
+        }) {
+            Ok(names) => names,
+            Err(Error::Http(404)) => return Ok(None),
+            Err(error) => {
+                return Err(LogError::Dav(error).at("列举附件分块", "List object chunks"));
+            }
+        };
+        for name in names {
+            let Some(rest) = name.strip_prefix(&prefix).and_then(|value| value.strip_suffix(".bin")) else {
+                continue;
+            };
+            let Some((layout, "0")) = rest.rsplit_once('-') else {
+                continue;
+            };
+            if let Some(size) = layout_from_name(layout) {
+                return Ok(Some(size));
+            }
+        }
+        Ok(None)
+    }
+
     pub(super) fn read_layout(
         &self,
         credentials: (&str, &str),
@@ -216,7 +291,7 @@ impl Endpoint {
         );
         let publish_error = match result {
             Ok(_) => None,
-            Err(err @ (Error::Http(412) | Error::Transport)) => Some(err),
+            Err(err @ (Error::Http(200 | 204 | 412) | Error::Transport)) => Some(err),
             Err(err) => {
                 return Err(LogError::Dav(err).at("发布附件分块布局", "Publish object layout"));
             }
@@ -387,7 +462,7 @@ fn resume_object_chunk(
     let mut retried = false;
     loop {
         let err = match create() {
-            Err(err @ LogError::Dav(Error::Transport | Error::Http(404 | 412))) => err,
+            Err(err @ LogError::Dav(Error::Transport | Error::Http(200 | 204 | 404 | 412))) => err,
             result => return result.map_err(write_error),
         };
         match read() {
@@ -419,6 +494,19 @@ fn transfer_object(
 
 fn layout_context(id: &str) -> String {
     format!("clipline/object-layout/v1/{id}")
+}
+
+fn layout_from_name(name: &str) -> Option<SyncChunkSize> {
+    match name {
+        "8" => Some(SyncChunkSize::Mb8),
+        "20" => Some(SyncChunkSize::Mb20),
+        "50" => Some(SyncChunkSize::Mb50),
+        _ => name
+            .strip_prefix('k')?
+            .parse::<u16>()
+            .ok()
+            .and_then(SyncChunkSize::from_layout_kib),
+    }
 }
 
 fn decode_layout(keys: &Keys, id: &str, wire: &[u8]) -> Result<SyncChunkSize, LogError> {

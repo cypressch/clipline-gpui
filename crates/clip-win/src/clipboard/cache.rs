@@ -55,7 +55,7 @@ pub(super) fn push_item(mut item: ClipItem, from_copy: bool, image_size: Option<
     // 与最前面一条完全相同：什么都不做，避免重启后把同一内容重新插一遍。
     // 比指纹而不是比摘要：两条长文本可能前 160 字相同。
     let incoming_hash = clip_core::model::content_hash(item.kind, &item.text);
-    // 图片卡的 text 恒为空，指纹全相同；图片去重只看像素哈希（poll_once 里已比过），
+    // 图片名称不能代表内容，
     // 这里再按指纹比一次会直接把「连续复制的第二张图」整条丢掉。
     if item.kind != Kind::Image {
         if let Some(front) = list.iter().find(|item| item.topped_at.is_none()) {
@@ -65,6 +65,11 @@ pub(super) fn push_item(mut item: ClipItem, from_copy: bool, image_size: Option<
         }
     }
     // 文本类按内容指纹去重；旧行和侧表随新行一起提交。
+    // 资源 UID 随设备变化，跨历史只比较原图摘要。保留既有卡片和全部侧字段。
+    if item.kind == Kind::Image && !item.image_uid.is_empty()
+        && db::with(|db| db.has_image_copy(&item.image_uid)).flatten()==Some(true) {
+        return;
+    }
     let mut duplicate = None;
     if item.kind != Kind::Image {
         if let Some((old_id, pinned, topped_at)) =
@@ -277,6 +282,7 @@ pub fn update_text(id: u64, text: &str) -> Option<ClipItem> {
         .ok()?;
     if changed != 0 {
         item.dav_synced = false;
+        item.dav_state = Default::default();
     }
     cache_text(id, text);
     item.text = preview_text(text);

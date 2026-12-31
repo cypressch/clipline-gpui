@@ -7,9 +7,18 @@ use ui_kit::{app_state, i18n::{self, Lang}, theme::{self, Palette}, widgets::{Ac
 
 use crate::preview::window::{self, Paper, Shell};
 
+#[path = "conflict_v2.rs"]
+mod v2;
+
 type Row = (i64, String);
 
 pub fn open(card: Option<String>, cx: &mut App) {
+    if clip_store::db::with(|db| clip_store::db::sync_v2::log::active(db.connection()))
+        .and_then(Result::ok).unwrap_or(false)
+    {
+        v2::open(card, cx);
+        return;
+    }
     let Some((_, entity)) = window::open((890., 580.), cx, |_, cx| Review {
         card,
         rows: Vec::new(),

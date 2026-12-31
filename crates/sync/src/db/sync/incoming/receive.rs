@@ -2,10 +2,12 @@ use super::*;
 
 impl IncomingDbExt for Db {
     /// 每个对端日志流有独立的设备行；WebDAV 根目录配置行不充当远端日志流。
+    #[cfg(test)]
     fn sync_pull_cursor(&self, target: i64, sender: &str) -> Result<i64, Error> {
         pull_cursor(self.connection(), target, sender)
     }
 
+    #[cfg(test)]
     fn apply_sync_batch(
         &mut self,
         target: i64,
@@ -15,6 +17,7 @@ impl IncomingDbExt for Db {
         self.apply_sync_batch_with_images(target, sender, batch, &BTreeSet::new())
     }
 
+    #[cfg(test)]
     fn apply_sync_batch_with_images(
         &mut self,
         target: i64,
@@ -22,48 +25,7 @@ impl IncomingDbExt for Db {
         batch: &Batch,
         images: &BTreeSet<ImageObject>,
     ) -> Result<Applied, Error> {
-        if !valid_device(sender) || batch.sender() != Some(sender) {
-            return Err(Error::Invalid);
-        }
-        let tx = self.connection().unchecked_transaction()?;
-        if pull_cursor(&tx, target, sender)? != batch.after() {
-            return Err(Error::Stale);
-        }
-        // 必须先固定本机存量，不能把未入日志的本机版误当作不存在。
-        let active: bool = records::journal_active(&tx)?;
-        if !active {
-            return Err(Error::Stale);
-        }
-        let last = batch.changes().last().ok_or(Error::Invalid)?;
-        let local_device: String = records::local_sync_stream(&tx)?;
-        let now = now_ms();
-        tx.execute("INSERT INTO temp.sync_applying VALUES (1)", [])?;
-        let mut applied = Applied::default();
-        for change in batch.changes() {
-            if skip_file_change(&tx, change)? {
-                continue;
-            }
-            apply(
-                &tx,
-                self.root(),
-                change,
-                &local_device,
-                now,
-                &mut applied,
-                images,
-            )?;
-        }
-        tx.execute(
-            "INSERT INTO sync_cursor(device_row, pull_seq, remote_head, remote_change_id, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(device_row) DO UPDATE SET pull_seq = excluded.pull_seq,
-                 remote_head = excluded.remote_head, remote_change_id = excluded.remote_change_id,
-                 updated_at = excluded.updated_at",
-            params![target, last.seq, sender, last.change_id, now],
-        )?;
-        tx.execute("DELETE FROM temp.sync_applying", [])?;
-        tx.commit()?;
-        Ok(applied)
+        apply_lan_batch(self, target, sender, batch, images, &Default::default())
     }
 
     /// 确认时重检本机版本；裁决、日志和冲突状态一次提交。
@@ -90,12 +52,77 @@ impl IncomingDbExt for Db {
             .collect()
     }
 
-    fn receive_sent_cards(&mut self, peer: &str, cards: Vec<SentCard>) -> Result<ReceivedCards, Error> {
+    fn receive_sent_cards(
+        &mut self,
+        peer: &str,
+        cards: Vec<SentCard>,
+    ) -> Result<ReceivedCards, Error> {
         dedup::receive_sent_cards(self, peer, cards)
     }
 }
 
-fn pull_cursor(conn: &rusqlite::Connection, target: i64, sender: &str) -> Result<i64, Error> {
+#[cfg(test)]
+pub(crate) fn apply_lan_batch(
+    db: &Db,
+    target: i64,
+    sender: &str,
+    batch: &Batch,
+    images: &BTreeSet<ImageObject>,
+    skipped: &super::super::device_scope::Skips,
+) -> Result<Applied, Error> {
+    if !valid_device(sender) || batch.sender() != Some(sender) {
+        return Err(Error::Invalid);
+    }
+    let tx = db.connection().unchecked_transaction()?;
+    if pull_cursor(&tx, target, sender)? != batch.after() {
+        return Err(Error::Stale);
+    }
+    // 必须先固定本机存量，不能把未入日志的本机版误当作不存在。
+    let active: bool = records::journal_active(&tx)?;
+    if !active {
+        return Err(Error::Stale);
+    }
+    let last = batch.changes().last().ok_or(Error::Invalid)?;
+    let local_device: String = records::local_sync_stream(&tx)?;
+    let now = now_ms();
+    tx.execute("INSERT INTO temp.sync_applying VALUES (1)", [])?;
+    let mut applied = Applied::default();
+    for (index, change) in batch.changes().iter().enumerate() {
+        if skip_file_change(&tx, change)? {
+            continue;
+        }
+        if let Some(reason) = skipped.get(&index) {
+            if !existing_change(&tx, change, &local_device)? {
+                super::super::device_scope::save_skip(
+                    &tx, target, "receive", last.seq, change, reason,
+                )?;
+            }
+            continue;
+        }
+        apply(
+            &tx,
+            db.root(),
+            change,
+            &local_device,
+            now,
+            &mut applied,
+            images,
+        )?;
+    }
+    tx.execute(
+        "INSERT INTO sync_cursor(device_row, pull_seq, remote_head, remote_change_id, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(device_row) DO UPDATE SET pull_seq = excluded.pull_seq,
+                 remote_head = excluded.remote_head, remote_change_id = excluded.remote_change_id,
+                 updated_at = excluded.updated_at",
+        params![target, last.seq, sender, last.change_id, now],
+    )?;
+    tx.execute("DELETE FROM temp.sync_applying", [])?;
+    tx.commit()?;
+    Ok(applied)
+}
+
+pub(crate) fn pull_cursor(conn: &rusqlite::Connection, target: i64, sender: &str) -> Result<i64, Error> {
     conn.query_row(
         "SELECT COALESCE(c.pull_seq, 0), c.remote_head
          FROM sync_device d LEFT JOIN sync_cursor c ON d.id = c.device_row
@@ -128,28 +155,17 @@ pub(super) fn insert_change(tx: &Transaction<'_>, change: &Change) -> rusqlite::
     Ok(())
 }
 
-pub(super) fn apply(
-    tx: &Transaction<'_>,
-    root: &std::path::Path,
-    remote: &Change,
-    local_device: &str,
-    now: i64,
-    applied: &mut Applied,
-    images: &BTreeSet<ImageObject>,
-) -> Result<(), Error> {
+pub(super) fn validate_identity(change: &Change) -> Result<(), Error> {
     let Change {
         change_id,
         origin_device,
         origin_seq,
         parent_change_id,
-        entity,
         uid,
-        op,
         rev,
         at,
-        payload,
         ..
-    } = remote;
+    } = change;
     if !valid_device(uid)
         || !valid_device(origin_device)
         || *origin_seq <= 0
@@ -162,8 +178,36 @@ pub(super) fn apply(
     {
         return Err(Error::Invalid);
     }
-    let (incoming, resolution) = decode(remote)?;
-    let same = tx
+    Ok(())
+}
+
+pub(crate) fn existing_change(
+    conn: &rusqlite::Connection,
+    change: &Change,
+    local_device: &str,
+) -> Result<bool, Error> {
+    validate_identity(change)?;
+    known_change(conn, change, local_device)
+}
+
+fn known_change(
+    conn: &rusqlite::Connection,
+    change: &Change,
+    local_device: &str,
+) -> Result<bool, Error> {
+    let Change {
+        change_id,
+        origin_device,
+        parent_change_id,
+        entity,
+        uid,
+        op,
+        rev,
+        at,
+        payload,
+        ..
+    } = change;
+    let same = conn
         .query_row(
             "SELECT parent_change_id IS ?2 AND entity = ?3 AND uid = ?4 AND op = ?5
              AND rev = ?6 AND at = ?7 AND payload IS ?8
@@ -182,14 +226,14 @@ pub(super) fn apply(
         )
         .optional()?;
     if let Some(same) = same {
-        return if same { Ok(()) } else { Err(Error::Diverged) };
+        return if same { Ok(true) } else { Err(Error::Diverged) };
     }
     // 只能回收已经见过的本机事件，不能由对端认领本机下一条序号。
     if origin_device == local_device {
         return Err(Error::Diverged);
     }
     // 冲突版本没成为活跃版本，也不转发；重复收到时不再生成冲突纸签。
-    if let Some(saved) = tx
+    if let Some(saved) = conn
         .query_row(
             "SELECT remote_json FROM sync_conflict WHERE
              CASE WHEN json_valid(remote_json) THEN json_extract(remote_json, '$.change_id') END = ?1 LIMIT 1",
@@ -199,12 +243,39 @@ pub(super) fn apply(
         .optional()?
     {
         let mut saved: Change = serde_json::from_str(&saved)?;
-        saved.seq = remote.seq; // 发送方本地的水位可以不同。
-        return if &saved == remote {
-            Ok(())
+        saved.seq = change.seq; // 发送方本地的水位可以不同。
+        return if &saved == change {
+            Ok(true)
         } else {
             Err(Error::Diverged)
         };
+    }
+    Ok(false)
+}
+
+pub(super) fn apply(
+    tx: &Transaction<'_>,
+    root: &std::path::Path,
+    remote: &Change,
+    local_device: &str,
+    now: i64,
+    applied: &mut Applied,
+    images: &BTreeSet<ImageObject>,
+) -> Result<(), Error> {
+    let Change {
+        change_id,
+        parent_change_id,
+        entity,
+        uid,
+        op,
+        rev,
+        payload,
+        ..
+    } = remote;
+    validate_identity(remote)?;
+    let (incoming, resolution) = decode(remote)?;
+    if known_change(tx, remote, local_device)? {
+        return Ok(());
     }
     let commutative = matches!(incoming, Payload::Paste(_));
     if commutative && parent_change_id.is_some() {
@@ -680,9 +751,7 @@ impl Payload {
                     now,
                 )?
             }
-            Self::Delete("item", _) => {
-                records::tombstone_item(tx, uid, now)?
-            }
+            Self::Delete("item", _) => records::tombstone_item(tx, uid, now)?,
             Self::Delete("category", _) => {
                 records::tombstone_related(tx, records::RelatedRecord::Category, uid, now)?
             }
@@ -699,12 +768,14 @@ impl Payload {
                     return Err(Error::Invalid);
                 }
                 // 正文版本未修改侧字段时，保留本机的归类和收藏。
-                let (category_changed, favorite_changed): (bool, bool) = tx.query_row(
+                let (category_changed, favorite_changed): (bool, bool) = if parent.is_none() {
+                    (true, true)
+                } else { tx.query_row(
                     "SELECT value IS NULL OR json_type(value) <> 'object' OR (value ->> '$.category_uid') IS NOT ?1,
                             (value ->> '$.pinned') IS NOT ?2
                      FROM (SELECT (SELECT COALESCE(payload ->> '$.value', payload)
                                   FROM sync_change WHERE change_id = ?3) AS value)",
-                    params![item.category_uid, item.pinned, parent], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                    params![item.category_uid, item.pinned, parent], |r| Ok((r.get(0)?, r.get(1)?)))? };
                 let category_id = if category_changed && let Some(category) = &item.category_uid {
                     records::category_id(tx, category)?.ok_or(Error::MissingDependency)?
                 } else {

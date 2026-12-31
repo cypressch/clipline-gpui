@@ -80,6 +80,19 @@ impl SyncChunkSize {
         .then_some(Self::Kib(kib))
     }
 
+    /// 由旧同步计划记录的每块密文字节数还原档位，用于复用历史对象。
+    pub fn from_wire_bytes(bytes: usize) -> Option<Self> {
+        match bytes {
+            8_000_000 => Some(Self::Mb8),
+            20_000_000 => Some(Self::Mb20),
+            50_000_000 => Some(Self::Mb50),
+            _ if bytes % 1024 == 0 => {
+                u16::try_from(bytes / 1024).ok().and_then(Self::from_layout_kib)
+            }
+            _ => None,
+        }
+    }
+
     pub fn custom(kib: u16) -> Self {
         Self::Kib(Self::dav_mib(kib) * Self::KIB_PER_MIB)
     }
@@ -102,9 +115,10 @@ impl SyncChunkSize {
 }
 
 impl SyncSettings {
-    pub const WEBDAV_INTERVALS: [u16; 5] = [1, 5, 10, 30, 60];
+    pub const WEBDAV_INTERVALS: [u16; 6] = [5, 10, 15, 30, 60, 120];
 
     pub fn webdav_interval(&self) -> u16 {
+        if self.webdav_interval_minutes == 1 { return 5; }
         if Self::WEBDAV_INTERVALS.contains(&self.webdav_interval_minutes) {
             self.webdav_interval_minutes
         } else {
@@ -124,7 +138,7 @@ impl Default for SyncSettings {
             // 保留旧版手动收发和登记入口；自动轮询仍默认关闭。
             webdav_available: true,
             webdav_enabled: false,
-            webdav_interval_minutes: 10,
+            webdav_interval_minutes: 30,
             chunk_kib: SyncChunkSize::KIB_PER_MIB,
             sync_allowed_settings: true,
             publish_attachments: true,

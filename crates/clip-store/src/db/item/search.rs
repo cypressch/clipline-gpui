@@ -38,6 +38,15 @@ impl Db {
         ids
     }
 
+    pub fn has_image_copy(&self, uid: &str) -> Option<bool> {
+        self.conn.query_row("SELECT EXISTS(SELECT 1 FROM asset incoming
+            JOIN asset original ON original.sha256=incoming.sha256 AND original.kind=1
+            JOIN item_image im ON im.image_uid=original.uid AND im.deleted_at IS NULL
+            JOIN item i ON i.uid=im.item_uid AND i.kind=3 AND i.deleted_at IS NULL
+            WHERE incoming.uid=?1 AND incoming.kind=1 AND incoming.deleted_at IS NULL
+              AND original.deleted_at IS NULL AND length(original.sha256)=64)",[uid],|r|r.get(0)).ok()
+    }
+
     /// 按内容指纹找重复卡片，返回 `(id, 是否收藏, 置顶顺序)`（新的那条优先）。
     pub fn find_duplicate(&self, kind: Kind, text: &str) -> Option<(u64, bool, Option<i64>)> {
         let hash = content_hash(kind, text) as i64;

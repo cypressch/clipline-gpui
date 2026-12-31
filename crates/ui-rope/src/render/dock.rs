@@ -5,7 +5,7 @@ use gpui_kit::component::Sizable;
 use gpui_kit::prelude::FluentBuilder;
 use ui_kit::theme::{self, with_alpha};
 
-fn dock_icon_button(id: &'static str, palette: Palette, selected: bool) -> Stateful<Div> {
+pub(super) fn dock_icon_button(id: &'static str, palette: Palette, selected: bool) -> Stateful<Div> {
     div().id(id).h(px(24.)).px_2().flex().items_center().rounded(rs(12.))
         .bg(if selected { palette.accent } else { rgba(0xFFFFFF00) })
         .text_size(fs(11.))
@@ -93,50 +93,20 @@ impl LineView {
         let dock_bg = frame.dock_bg;
         // 底部胶囊栏：类型筛选 + 只看收藏。
         let mut bar_buttons = div().flex().items_center().gap_1().min_w(px(0.));
-        use clip_core::model::Kind;
-        for (value, code, key) in [
-            (None, false, "rope.dock.all"),
-            (Some(Kind::Text), false, "card.text"),
-            (Some(Kind::Link), false, "rope.menu.link"),
-            (Some(Kind::Color), false, "card.color"),
-            (Some(Kind::Text), true, "card.code"),
-            (Some(Kind::Image), false, "rope.menu.image"),
-            (Some(Kind::File), false, "rope.menu.file"),
-        ] {
-            let label = ui_kit::i18n::t(lang, key);
-            let selected = filter == value && self.code_only == code;
+        for (value, code, key) in vertical::TYPES {
+            let selected = !self.status_filter.active() && filter == value && self.code_only == code;
             bar_buttons = bar_buttons.child(
-                div()
-                    .id(ElementId::Name(format!("filter-{label}").into()))
-                    .h(px(24.))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .rounded(rs(12.))
-                    .bg(if selected { palette.accent } else { rgba(0xFFFFFF00) })
-                    .text_size(fs(11.))
-                    .text_color(if selected { rgb(0xFFFFFF) } else { palette.ink_soft })
-                    .cursor_pointer()
-                    .hover(move |s| {
-                        if selected {
-                            s.bg(palette.accent).text_color(rgb(0xFFFFFF))
-                        } else {
-                            s.bg(rgb(0xFBE9E6)).text_color(palette.accent)
-                        }
-                    })
-                    .child(label)
+                dock_icon_button(key, palette, selected)
+                    .flex_none()
+                    .child(ui_kit::i18n::t(lang, key))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.filter = value;
-                        this.code_only = code;
-                        this.page = 0;
-                        this.scroll_offset = 0.0;
-                        this.scroll_target = 0.0;
-                        // 换一批了：整排「拨一下绳」（点同一个胶囊也照给，那也是一次状态变化）。
+                        this.choose_normal_type(value, code);
                         this.start_row_jolt(cx);
                         cx.notify();
                     })),
             );
         }
+        bar_buttons = bar_buttons.children(self.status_filter_buttons(lang, palette, cx));
         // 分类栏：挂在「文件」右边，顺序 = sort_order，最后是「＋ 分类」。
         // 胶囊条不再按「上限」折叠：宽度上限 = 窗口宽（≈ 屏宽）的 80%，装不下就横向滚动。
         let pill_strip_max = width * 0.8;
@@ -389,6 +359,7 @@ impl LineView {
                 })
                 .child(ui_kit::i18n::t(lang, "rope.dock.by_date"))
                 .on_click(cx.listener(|this, _, _, cx| {
+                    this.status_filter.clear();
                     this.date_fold = !this.date_fold;
                     if this.date_fold {
                         // 开启按日期：从今日开始（稿子的默认值，四段互斥只存一个值）。
@@ -409,6 +380,7 @@ impl LineView {
             dock_icon_button("filter-fav", palette, favorites_only)
                 .child("★")
                 .on_click(cx.listener(|this, _, _, cx| {
+                    this.status_filter.clear();
                     this.favorites_only = !this.favorites_only;
                     this.page = 0;
                     this.scroll_offset = 0.0;
@@ -423,7 +395,7 @@ impl LineView {
             .child(div().flex_1())
             .children((!needle.is_empty()).then(|| div().px(px(6.)).rounded(rs(5.)).bg(palette.card)
                 .text_xs().text_color(palette.ink).child(ui_kit::i18n::t(lang, "rope.dock.page_hit_count_on_page").replace("{page_hit_count}", &page_hit_count.to_string()))))
-            .children(if self.horizontal_smooth {
+            .children(if self.horizontal_smooth || self.status_filter.active() {
                 Some(dock_icon_button("rope-scroll-home", palette, false)
                     .child(super::vertical::glyph::icon("left", palette.ink_soft))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

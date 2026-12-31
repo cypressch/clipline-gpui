@@ -108,6 +108,22 @@ impl Batch {
         Ok((!batch.changes.is_empty()).then_some(batch))
     }
 
+    pub(super) fn filter_lan(
+        mut self,
+        after: i64,
+        mut allowed: impl FnMut(&Change) -> rusqlite::Result<bool>,
+    ) -> rusqlite::Result<Self> {
+        self.after = after;
+        let mut accepted = Vec::with_capacity(self.changes.len());
+        for change in self.changes {
+            if allowed(&change)? {
+                accepted.push(change);
+            }
+        }
+        self.changes = accepted;
+        Ok(self)
+    }
+
     pub(super) fn cap_at(&mut self, seq: i64) {
         self.changes.truncate(self.changes.partition_point(|change| change.seq <= seq));
     }

@@ -222,6 +222,11 @@ impl LineView {
                 if this.pocket.showing() || this.dav_panels.over_panel {
                     return;
                 }
+                if this.status_filter.active() {
+                    let delta = event.delta.pixel_delta(px(clip_core::vertical::WHEEL_STEP));
+                    this.scroll_status_cards(if delta.x.abs() > delta.y.abs() { delta.x } else { delta.y }.as_f32(), cx);
+                    return;
+                }
                 // 预览打开时滚轮只作用于预览正文（正文区自己吃掉滚动），不翻页；
                 // 编辑浮层同理。淡出阶段也不翻页，避免收尾时页码乱跳。
                 if this.menu.is_some()

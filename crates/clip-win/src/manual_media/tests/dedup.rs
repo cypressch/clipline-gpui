@@ -4,7 +4,9 @@ use clip_store::db::asset::{AssetKind, NewAsset, make_thumbnail_at, sha256_hex};
 use rusqlite::params;
 
 fn enable_journal(db: &Db) {
-    assert!(clip_store::db::sync_records::enable_journal(db.connection()).unwrap());
+    let tx = db.connection().unchecked_transaction().unwrap();
+    clip_store::db::sync_v2::log::activate_field(&tx, "lan").unwrap();
+    tx.commit().unwrap();
 }
 
 fn normal_card(db: &mut Db, uid: &str, kind: Kind) -> i64 {
@@ -20,7 +22,7 @@ fn count(db: &Db, sql: &str, arg: impl rusqlite::Params) -> i64 {
 }
 
 fn journal_count(db: &Db) -> i64 {
-    count(db, "SELECT count(*) FROM sync_change", [])
+    count(db, "SELECT count(*) FROM sync_field_change", [])
 }
 
 fn cards(db: &Db, kind: i64) -> i64 {
@@ -95,7 +97,7 @@ fn receive_file(db: &Db, data: &Path, offer: &str, uid: &str, bytes: &[u8]) -> i
 #[test]
 fn receive_image_reuses_uid_then_alias_without_journaling() {
     let temp = tempfile::tempdir().unwrap();
-    let mut db = Db::open_at(&temp.path().join("test.db")).unwrap();
+    let mut db = Db::open_legacy_fixture(&temp.path().join("test.db"), None).unwrap();
     enable_journal(&db);
     let id = normal_card(&mut db, "cloud-image", Kind::Image);
     let alias_target = normal_card(&mut db, "alias-image", Kind::Image);
@@ -127,13 +129,13 @@ fn receive_image_keeps_manual_card_and_assets_out_of_journal() {
     assert_link(&db, "first", id);
     assert_eq!(cards(&db, 3), 1);
     assert_eq!(journal_count(&db), 0, "手动收图不发布卡片或资源");
-    println!("手动收图不发布卡片或资源: sync_change == {}", journal_count(&db));
+    println!("手动收图不发布卡片或资源: sync_field_change == {}", journal_count(&db));
     assert_eq!(receive_image(&db, temp.path(), "same-picture", "other-uid", &bytes), id);
     assert_link(&db, "same-picture", id);
     assert_eq!(cards(&db, 3), 1);
     assert_eq!(journal_count(&db), 0);
     normal_card(&mut db, "ordinary-after-image", Kind::Text);
-    assert_eq!(count(&db, "SELECT count(*) FROM sync_change WHERE entity='item' AND uid=?1",
+    assert_eq!(count(&db, "SELECT count(*) FROM sync_field_change WHERE entity='item' AND uid=?1",
         ["ordinary-after-image"]), 1);
 }
 
@@ -141,6 +143,7 @@ fn receive_image_keeps_manual_card_and_assets_out_of_journal() {
 fn receive_image_preserves_asset_log_for_shared_thumbnail() {
     let temp = tempfile::tempdir().unwrap();
     let mut db = Db::open_at(&temp.path().join("test.db")).unwrap();
+    enable_journal(&db);
     let bytes = webp();
     // PNG 原图和 WebP 原图不同，但像素相同，生成的 PNG 缩略图相同。
     let mut png = io::Cursor::new(Vec::new());
@@ -155,11 +158,12 @@ fn receive_image_preserves_asset_log_for_shared_thumbnail() {
     ordinary.image_uid = asset.uid;
     ordinary.thumb_uid = thumb.clone();
     db.insert_item(&mut ordinary, "ordinary.png").unwrap();
-    enable_journal(&db);
+    let before = journal_count(&db);
     let manual = receive_image(&db, temp.path(), "shared-thumb", "remote-uid", &bytes);
-    let entries: Vec<(String, String)> = db.connection().prepare("SELECT entity, uid FROM sync_change")
-        .unwrap().query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap()
+    let entries: Vec<(String, String)> = db.connection().prepare("SELECT entity, uid FROM sync_field_change WHERE entity='asset' AND uid=?1")
+        .unwrap().query_map([&thumb], |row| Ok((row.get(0)?, row.get(1)?))).unwrap()
         .collect::<rusqlite::Result<_>>().unwrap();
+    assert_eq!(journal_count(&db), before);
     assert_eq!(entries, vec![("asset".into(), thumb)]);
     assert_link(&db, "shared-thumb", manual);
     assert_eq!(cards(&db, 3), 2);
@@ -185,6 +189,6 @@ fn receive_file_reuses_uid_or_manifest_and_keeps_published_files() {
     assert_eq!(cards(&db, 4), 2);
     assert_eq!(journal_count(&db), before);
     normal_card(&mut db, "ordinary-after-file", Kind::Text);
-    assert_eq!(count(&db, "SELECT count(*) FROM sync_change WHERE entity='item' AND uid=?1",
+    assert_eq!(count(&db, "SELECT count(*) FROM sync_field_change WHERE entity='item' AND uid=?1",
         ["ordinary-after-file"]), 1);
 }

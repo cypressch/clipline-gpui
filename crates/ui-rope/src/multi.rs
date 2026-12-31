@@ -1,5 +1,7 @@
 use super::*;
 mod dav_panels;
+mod dav_progress;
+pub(super) use dav_progress::DavTransferProgress;
 pub(super) use dav_panels::DavPanels;
 pub(crate) use dav_panels::count_badge;
 use gpui_kit::prelude::FluentBuilder;
@@ -267,6 +269,7 @@ pub(super) use ui_card::cards::Hint;
 impl LineView {
     /// 多选按钮与快捷键共用切换和清理逻辑。
     pub fn toggle_multi(&mut self, cx: &mut Context<Self>) {
+        if self.status_filter.active() { return; }
         self.multi = !self.multi;
         if !self.multi {
             self.selected.clear();
@@ -308,6 +311,8 @@ impl LineView {
                 .filter(|item| self.selected.contains(&item.id) && !visible.contains(&item.id))
                 .map(|item| item.id),
         );
+        ids.retain(|id| self.items.iter().find(|item| item.id == *id)
+            .is_some_and(|item| !clip_store::item_file_invalid(item)));
         if ids.is_empty() {
             crate::hooks::notify::notice(crate::hooks::notify::Class::Result, "multi.need_select", "");
             return;
@@ -517,12 +522,14 @@ impl LineView {
     ) -> impl Iterator<Item = AnyElement> {
         use ::sync::sync_worker::Transfer;
         let enabled = app_state::read(cx).settings.sync.webdav_available;
-        let available = enabled && !self.dav_busy;
+        let available = enabled && self.dav_transfer_progress.is_none();
+        let reduced_motion = app_state::read(cx).settings.reduced_motion;
         [
             ("upload", Transfer::Push, "settings.sync.upload_one_batch"),
             ("download", Transfer::Pull, "settings.sync.pull_from_cloud"),
         ].map(|(icon, direction, label)| {
-            let open = self.dav_panels.open == Some(direction);
+            let open = available && self.dav_panels.open == Some(direction);
+            let progress = self.dav_transfer_progress.as_ref().filter(|p| p.direction == direction);
             let count = if enabled { self.dav_panels.rows(direction).count } else { 0 };
             let button = div()
                 .relative()
@@ -533,22 +540,43 @@ impl LineView {
                 .flex_none().flex().items_center().justify_center()
                 .bg(p.card).shadow_sm()
                 .when(vertical, |button| button.border_1().border_color(ui_kit::theme::with_alpha(p.rope, 137)))
-                .child(crate::render::vertical::glyph::icon(icon, if available { p.ink } else { p.ink_soft }))
-                .when(count == 0, |button| button.tooltip(move |_, cx| cx.new(|_| Hint(t(lang, label).to_owned())).into()))
-                .children((count > 0 && !open).then(|| count_badge(count, p)))
+                .child(if progress.is_some_and(|state| state.result.is_none()) && !reduced_motion {
+                    dav_progress::spinner(p).into_any_element()
+                } else {
+                    crate::render::vertical::glyph::icon(icon, if available || progress.is_some() { p.ink } else { p.ink_soft }).into_any_element()
+                })
+                .when(count == 0 && progress.is_none(), |button| button.tooltip(move |_, cx| cx.new(|_| Hint(t(lang, label).to_owned())).into()))
+                .children((available && count > 0 && !open).then(|| count_badge(count, p)))
                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                     this.dav_panel_hover(direction, *over, false, cx);
                 }))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.swallow_blank = true))
-                .when(!available, |button| button.opacity(0.45).cursor_default())
+                .when(!available && progress.is_none(), |button| button.opacity(0.45).cursor_default())
                 .when(available, |button| button.cursor_pointer()
                     .hover(move |style| style.bg(ui_card::clip::mix(p.card, p.accent, 0.10)))
                     .active(|style| style.opacity(0.82))
                     .on_click(cx.listener(move |this, _, _, cx| this.dav_transfer(direction, cx))));
             div().relative().child(button)
+                .children(progress.map(|state| state.paper(vertical, lang, p, reduced_motion)))
                 .children((open && count > 0).then(|| self.dav_panel(direction, vertical, label, lang, p, cx)))
                 .into_any_element()
         }).into_iter()
+    }
+
+    pub(crate) fn tidy_button(&self, vertical: bool, lang: Lang, p: Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        self.status_filter.has_invalid().then(|| {
+            let label = t(lang, "rope.dock.tidy");
+            div().id("rope-tidy").size(px(if vertical { 28. } else { 24. })).rounded(rs(8.))
+                .flex_none().flex().items_center().justify_center()
+                .bg(p.card).border_1().border_color(p.rope).shadow_sm()
+                .cursor_pointer().hover(move |button| button.border_color(p.accent))
+                .active(|button| button.opacity(0.82))
+                .child(crate::render::vertical::glyph::icon("tidy", p.ink))
+                .tooltip(move |_, cx| cx.new(|_| Hint(label.to_owned())).into())
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.swallow_blank = true))
+                .on_click(|_, _, cx| settings::open_data(cx))
+                .into_any_element()
+        })
     }
 
     fn dav_transfer(
@@ -559,11 +587,13 @@ impl LineView {
         use crate::hooks::notify::{self, Class};
         use ::sync::sync_worker::{self, Transfer};
         let settings = &app_state::read(cx).settings.sync;
-        if self.dav_busy || !settings.webdav_available {
+        if self.dav_transfer_progress.is_some() || !settings.webdav_available {
             return;
         }
-        self.dav_busy = true;
         let size = clip_store::settings::SyncChunkSize::custom(settings.chunk_kib);
+        self.close_dav_panel();
+        self.dav_transfer_progress = Some(DavTransferProgress::new(direction));
+        self.sample_dav_transfer_progress(cx);
         cx.notify();
         cx.spawn(async move |view, cx| {
             let result = cx
@@ -580,10 +610,24 @@ impl LineView {
                     notify::notice(Class::Result, "settings.sync.no_changes_to_upload", "")
                 }
                 Ok(_) => notify::notice(Class::Result, "settings.sync.sync_round_complete", ""),
+                Err(sync_worker::CODE_MARKS_WAITING) => {
+                    notify::notice(Class::Error, "settings.sync.code_marks_upload_waiting", "")
+                }
+                Err(sync_worker::CODE_MARKS_CHECK_FAILED) => {
+                    notify::notice(Class::Error, "settings.sync.code_marks_check_failed", "")
+                }
                 Err(detail) => notify::notice(Class::Error, "rope.vertical.webdav_failed", detail),
             }
             let _ = view.update(cx, |this, cx| {
-                this.dav_busy = false;
+                if let Some(state) = this.dav_transfer_progress.as_mut() {
+                    state.result = Some(result.is_ok());
+                }
+                this.invalidate_dav_panels(cx);
+                cx.notify();
+            });
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            let _ = view.update(cx, |this, cx| {
+                this.dav_transfer_progress = None;
                 cx.notify();
             });
         })
@@ -761,6 +805,7 @@ impl LineView {
         }
         if !vertical {
             badges.extend(self.dav_transfer_buttons(false, lang, p, cx));
+            badges.extend(self.tidy_button(false, lang, p, cx));
         }
         if self.memory_badge.shown {
             let value = clip_store::maintenance::human_bytes(self.memory_badge.bytes);

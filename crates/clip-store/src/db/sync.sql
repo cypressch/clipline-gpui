@@ -23,44 +23,6 @@ CREATE TABLE IF NOT EXISTS sync_device (
   UNIQUE (kind, device_uid)
 );
 
-CREATE TABLE IF NOT EXISTS sync_change (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  change_id TEXT NOT NULL UNIQUE,
-  origin_device TEXT NOT NULL,
-  origin_seq INTEGER NOT NULL,
-  parent_change_id TEXT,
-  entity TEXT NOT NULL,
-  uid TEXT NOT NULL,
-  op TEXT NOT NULL CHECK (op IN ('put', 'del')),
-  rev INTEGER NOT NULL,
-  at INTEGER NOT NULL,
-  payload TEXT,
-  UNIQUE (origin_device, origin_seq)
-);
-CREATE INDEX IF NOT EXISTS sync_change_entity ON sync_change(entity, uid, seq DESC);
-
--- 保留线上 UID 和事件原样，本机卡片仍用原有主键。
-CREATE TABLE IF NOT EXISTS sync_card_alias (
-  remote_uid TEXT PRIMARY KEY,
-  local_uid TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS sync_card_alias_local ON sync_card_alias(local_uid);
-
--- 已认领的等价首版留在日志里，但不取代本机当前版本。
-CREATE TABLE IF NOT EXISTS sync_card_equivalent (
-  change_id TEXT PRIMARY KEY,
-  same_as TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS sync_cursor (
-  device_row INTEGER PRIMARY KEY,
-  push_seq INTEGER NOT NULL DEFAULT 0,
-  pull_seq INTEGER NOT NULL DEFAULT 0,
-  remote_head TEXT,
-  remote_change_id TEXT,
-  updated_at INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS sync_object (
   device_row INTEGER NOT NULL DEFAULT 0,
   chunk_bytes INTEGER NOT NULL DEFAULT 0,
@@ -101,20 +63,6 @@ CREATE TABLE IF NOT EXISTS sync_task (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sync_task_state ON sync_task(state);
-
-CREATE TABLE IF NOT EXISTS sync_conflict (
-  id INTEGER PRIMARY KEY,
-  entity TEXT NOT NULL,
-  uid TEXT NOT NULL,
-  local_rev INTEGER NOT NULL,
-  remote_rev INTEGER NOT NULL,
-  local_json TEXT NOT NULL,
-  remote_json TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  resolved_at INTEGER,
-  choice TEXT
-);
-CREATE INDEX IF NOT EXISTS sync_conflict_open ON sync_conflict(resolved_at);
 
 CREATE TABLE IF NOT EXISTS sync_log (
   id INTEGER PRIMARY KEY,
@@ -180,3 +128,10 @@ WHEN NOT EXISTS (SELECT 1 FROM manual_media_task AS t WHERE
   (t.device_row,t.sha256,t.chunk_bytes,t.transport,t.direction,t.offer_id) =
   (NEW.device_row,NEW.sha256,NEW.chunk_bytes,NEW.transport,NEW.direction,NEW.offer_id))
 BEGIN SELECT RAISE(ABORT, 'manual media part requires task'); END;
+
+-- 手动投递的来源标识与本地卡片对应关系，独立于同步日志。
+CREATE TABLE IF NOT EXISTS manual_card_identity (
+  remote_uid TEXT PRIMARY KEY, -- 手动接收时对端的卡片标识。
+  local_uid TEXT NOT NULL -- 实际关联的本机卡片。
+);
+CREATE INDEX IF NOT EXISTS manual_card_local ON manual_card_identity(local_uid);

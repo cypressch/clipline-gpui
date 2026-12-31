@@ -1,7 +1,7 @@
 //! 本次运行的同步快照；不收集同步载荷。LAN 设备列表来自本机配对记录。
 
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -32,6 +32,26 @@ pub enum Phase {
     Pull,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DavStep {
+    #[default]
+    Connect,
+    VerifyFolder,
+    ScanLocal,
+    ScanCloud,
+    UploadAssets,
+    Publish,
+    ReadBatch,
+    DownloadAssets,
+    SaveProgress,
+    ApplyBatch,
+    RetryAssets,
+    ImportMarks,
+    RepairReceipts,
+    CompactLogs,
+    Finalize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
     pub transport: Transport,
@@ -40,6 +60,7 @@ pub struct Progress {
     pub received: usize,
     // 当前对象已校验块数，不等于已确认批次。
     pub chunks: Option<(u64, u64)>,
+    pub dav_step: DavStep,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,6 +205,8 @@ static ACTIVITY: Mutex<Snapshot> = Mutex::new(Snapshot {
     manual_lan_recent: VecDeque::new(),
     lan_peers: None,
 });
+// 与 ACTIVITY 同步读写，避免前台按钮读到自动轮次的阶段。
+static MANUAL_DAV_ROUND: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn set_lan_peers(peers: Vec<super::sync_lan_service::Peer>) {
     let mut activity = ACTIVITY.lock().unwrap();
@@ -212,6 +235,11 @@ pub(super) fn record_manual_lan(uid: &str, kind: ManualLanEventKind) {
 
 pub fn snapshot() -> Snapshot {
     ACTIVITY.lock().unwrap().clone()
+}
+
+pub fn manual_dav_progress() -> Option<Progress> {
+    let snapshot = ACTIVITY.lock().unwrap();
+    MANUAL_DAV_ROUND.load(Relaxed).then(|| snapshot.active_for(Transport::Dav)).flatten()
 }
 
 pub fn set_paused(transport: Transport, paused: bool) {
@@ -283,26 +311,85 @@ impl Snapshot {
 /// 生命周期由传输方的串行锁约束；错误提前返回也会清除忙碌状态。
 use crate::sync_worker::{DAV_PANEL_LIMIT, DavRow, DavRows};
 
-static DAV_PULL_ROWS: Mutex<Option<(i64, DavRows)>> = Mutex::new(None);
-
-pub(crate) fn dav_pull_rows(target: i64) -> DavRows {
-    DAV_PULL_ROWS.lock().unwrap().as_ref()
-        .filter(|(source, _)| *source == target)
-        .map(|(_, rows)| rows.clone()).unwrap_or_default()
+struct DavPullReceipt {
+    target: i64,
+    revision: u64,
+    rows: DavRows,
+    counted: HashSet<(String, String)>,
 }
 
-pub(super) struct Round(Transport, AtomicBool);
+impl DavPullReceipt {
+    fn record(&mut self, mut row: DavRow) {
+        if crate::sync_worker::dav_card_entity(&row.entity) {
+            row.entity = "item".into();
+        }
+        let rows = &mut self.rows;
+        if self.counted.insert((row.entity.clone(), row.uid.clone())) {
+            rows.count += 1;
+        }
+        if let Some(index) = rows.rows.iter().position(|old| old.uid == row.uid && old.entity == row.entity) {
+            let old = rows.rows.remove(index);
+            for detail in old.changes {
+                if !row.changes.contains(&detail) {
+                    row.changes.push(detail);
+                }
+            }
+        }
+        row.changes.truncate(32);
+        rows.rows.insert(0, row);
+        rows.rows.truncate(DAV_PANEL_LIMIT);
+    }
+}
+
+static DAV_PULL_ROWS: Mutex<Option<DavPullReceipt>> = Mutex::new(None);
+static DAV_PULL_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn dav_pull_rows(target: i64) -> DavRows {
+    dav_pull_snapshot(target).1
+}
+
+pub(crate) fn dav_pull_snapshot(target: i64) -> (Option<u64>, DavRows) {
+    DAV_PULL_ROWS.lock().unwrap().as_ref()
+        .filter(|receipt| receipt.target == target)
+        .map(|receipt| (Some(receipt.revision), receipt.rows.clone())).unwrap_or_default()
+}
+
+pub(crate) fn dismiss_dav_pull(revision: u64) {
+    clear_dav_receipt(&mut DAV_PULL_ROWS.lock().unwrap(), revision);
+}
+
+fn clear_dav_receipt(receipt: &mut Option<DavPullReceipt>, revision: u64) {
+    if receipt.as_ref().is_some_and(|receipt| receipt.revision == revision) {
+        *receipt = None;
+    }
+}
+
+pub(super) struct Round(Transport, AtomicBool, AtomicBool);
 
 impl Round {
     pub fn begin(transport: Transport) -> Self {
-        ACTIVITY.lock().unwrap().active[transport.slot()] = Some(Progress {
+        Self::begin_with_source(transport, false)
+    }
+
+    pub(super) fn begin_dav(manual: bool) -> Self {
+        Self::begin_with_source(Transport::Dav, manual)
+    }
+
+    fn begin_with_source(transport: Transport, manual: bool) -> Self {
+        let mut activity = ACTIVITY.lock().unwrap();
+        if transport == Transport::Dav {
+            MANUAL_DAV_ROUND.store(manual, Relaxed);
+        }
+        activity.active[transport.slot()] = Some(Progress {
             transport,
             phase: Phase::Connect,
             sent: 0,
             received: 0,
             chunks: None,
+            dav_step: DavStep::Connect,
         });
-        Self(transport, AtomicBool::new(false))
+        Self(transport, AtomicBool::new(false), AtomicBool::new(false))
     }
 
     pub fn manual_lan(&self, uid: &str, ids: Vec<u64>) {
@@ -347,19 +434,36 @@ impl Round {
         }
     }
 
-    pub fn record_dav_pull(&self, target: i64, batch: &crate::sync_batch::Batch) {
-        let first = ACTIVITY.lock().unwrap().active[Transport::Dav.slot()]
-            .is_some_and(|progress| progress.received == 0);
+    pub(crate) fn dav_step(&self, step: DavStep) {
+        debug_assert_eq!(self.0, Transport::Dav);
+        if let Some(progress) = &mut ACTIVITY.lock().unwrap().active[self.0.slot()] {
+            progress.dav_step = step;
+            progress.chunks = None;
+        }
+    }
+
+    pub(crate) fn record_field_pull(&self, target: i64, changes: impl Iterator<Item = DavRow>) {
+        let mut changes = changes.peekable();
+        if changes.peek().is_none() { return; }
+        let first = !self.2.swap(true, Relaxed);
         let mut receipt = DAV_PULL_ROWS.lock().unwrap();
-        if first || receipt.as_ref().is_none_or(|(source, _)| *source != target) {
-            *receipt = Some((target, DavRows::default()));
+        let revision = DAV_PULL_REVISION.fetch_add(1, Relaxed) + 1;
+        if first || receipt.as_ref().is_none_or(|receipt| receipt.target != target) {
+            *receipt = Some(DavPullReceipt { target, revision, rows: DavRows::default(), counted: HashSet::new() });
         }
-        if let Some((_, rows)) = receipt.as_mut() {
-            rows.count += batch.changes().len();
-            let newest = batch.changes().iter().rev().take(DAV_PANEL_LIMIT)
-                .map(|change| DavRow::new(change.entity.clone(), change.uid.clone(), &change.op));
-            rows.rows = newest.chain(rows.rows.drain(..)).take(DAV_PANEL_LIMIT).collect();
+        if let Some(receipt) = receipt.as_mut() {
+            receipt.revision = revision;
+            for row in changes {
+                receipt.record(row);
+            }
         }
+    }
+
+    #[cfg(test)]
+    pub fn record_dav_pull(&self, target: i64, batch: &crate::sync_batch::Batch) {
+        self.record_field_pull(target, batch.changes().iter().map(|change| {
+            DavRow::new(change.entity.clone(), change.uid.clone(), &change.op)
+        }));
     }
 
     pub fn committed(&self, phase: Phase) {
@@ -455,4 +559,41 @@ mod tests {
         assert_eq!(snapshot().recent[0].progress.sent, 1);
         assert!(!Round::begin(Transport::Lan).stop_requested());
     }
+}
+
+#[test]
+fn dav_receipts_group_side_fields_on_the_card_and_keep_each_source() {
+    use crate::sync_worker::DavChange;
+    let mut receipt = DavPullReceipt { target: 1, revision: 1, rows: DavRows::default(), counted: HashSet::new() };
+    for (entity, field, action, device) in [
+        ("item", "item.core", "add", "device-a"),
+        ("note", "note.body", "edit", "device-b"),
+        ("note", "note.body", "edit", "device-b"),
+        ("top", "top.body", "delete", "device-a"),
+    ] {
+        let mut row = DavRow::new(entity.into(), "one-card".into(), "put");
+        row.changes.push(DavChange {
+            field: field.into(), action: action.into(), device: Some(device.into()),
+        });
+        receipt.record(row);
+    }
+    assert_eq!(receipt.rows.count, 1);
+    let [row] = receipt.rows.rows.as_slice() else { panic!("应当按卡片合并") };
+    assert_eq!(row.changes.len(), 3);
+    assert!(row.changes.iter().any(|change| change.field == "note.body"
+        && change.action == "edit" && change.device.as_deref() == Some("device-b")));
+}
+
+#[test]
+fn acknowledging_old_pull_snapshot_preserves_newer_receipt() {
+    let mut receipt = Some(DavPullReceipt {
+        target: 1,
+        revision: 8,
+        rows: DavRows::default(),
+        counted: HashSet::new(),
+    });
+    clear_dav_receipt(&mut receipt, 7);
+    assert_eq!(receipt.as_ref().map(|receipt| receipt.revision), Some(8));
+    clear_dav_receipt(&mut receipt, 8);
+    assert!(receipt.is_none());
 }

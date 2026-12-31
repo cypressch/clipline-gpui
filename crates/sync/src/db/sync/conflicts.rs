@@ -10,6 +10,7 @@ pub(super) fn conflict_review(db: &Db, id: i64) -> Result<Option<ConflictPreview
 }
 
 pub(super) fn conflict_rows(db: &Db, card: Option<&str>) -> Result<Vec<(i64, String)>> {
+    if !clip_store::db::sync_records::has_legacy(db.connection())? { return Ok(Vec::new()); }
     let mut statement = db.connection().prepare(
         "SELECT c.id, c.entity FROM sync_conflict c WHERE c.resolved_at IS NULL AND (
             ?1 IS NULL OR (c.uid = ?1 AND c.entity IN ('item', 'image', 'note', 'top', 'files'))
@@ -21,6 +22,7 @@ pub(super) fn conflict_rows(db: &Db, card: Option<&str>) -> Result<Vec<(i64, Str
 }
 
 fn read_conflict(db: &Db, id: i64, exact: bool, limit: i64) -> Result<Option<ConflictPreview>> {
+    if !clip_store::db::sync_records::has_legacy(db.connection())? { return Ok(None); }
     let head = head_filter("item", "entry.uid");
     let image_head = head_filter("image", "entry.uid");
     let predicate = if exact { "id = ?1" } else { "id > ?1" };
@@ -78,6 +80,7 @@ fn read_conflict(db: &Db, id: i64, exact: bool, limit: i64) -> Result<Option<Con
 }
 
 pub(super) fn pending_sync_conflicts(db: &Db) -> Result<u64> {
+    if !clip_store::db::sync_records::has_legacy(db.connection())? { return Ok(0); }
     db.connection().query_row(
         "SELECT count(*) FROM sync_conflict WHERE resolved_at IS NULL",
         [],

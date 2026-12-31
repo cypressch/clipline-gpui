@@ -1,11 +1,12 @@
 //! WebDAV 请求边界：仅 HTTPS、固定目录、有界响应和限流冷却。
-#![allow(dead_code)]
 
 mod bundle;
 mod client;
+pub(crate) use client::{CLEANUP_ROOTS, CloudCleanup};
 mod code_bundle;
 mod code_marks;
 mod code_pull;
+pub(crate) mod field;
 mod merge;
 mod objects;
 mod pull;
@@ -16,6 +17,7 @@ use crate::{sync_batch, sync_crypto};
 use url::Url;
 
 pub use client::Method;
+pub use field::{FieldFault, FieldOutcome};
 #[cfg(test)]
 pub(super) use pull::walk_logs;
 #[cfg(test)]
@@ -58,6 +60,8 @@ pub(super) enum LogError {
     HeadCrypto(sync_crypto::Error),
     Object(sync_crypto::Error),
     Attachment(Box<LogError>),
+    CodeMarksWaiting,
+    CodeMarksCheckFailed,
     Stage(&'static str, &'static str, Box<LogError>),
     DbUnavailable,
     Database(rusqlite::Error),

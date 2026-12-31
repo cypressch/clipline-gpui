@@ -173,10 +173,6 @@ pub(super) fn begin_dav_round(db: &mut Db, target: i64, direction: &str) -> Resu
             |r| r.get(0),
         )?
     };
-    tx.execute(
-        "INSERT OR IGNORE INTO sync_cursor(device_row, updated_at) VALUES (?1, ?2)",
-        rusqlite::params![target, now],
-    )?;
     tx.commit()?;
     Ok(id)
 }

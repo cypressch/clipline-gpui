@@ -737,8 +737,10 @@ impl SettingsView {
     }
 
     /// 后台扫一遍失效文件与孤儿资源。
-    fn start_scan(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::settings) fn start_scan(&mut self, cx: &mut Context<Self>) {
+        if self.data.scanning { return; }
         self.data.scanning = true;
+        self.data.scan = None;
         self.data.sweep_note = None;
         cx.notify();
         cx.spawn(async move |this, cx| {

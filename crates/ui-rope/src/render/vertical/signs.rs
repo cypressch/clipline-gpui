@@ -3,7 +3,7 @@ use super::*;
 use crate::multi::{ACTIONS, Action};
 use gpui_kit::{component::Sizable, prelude::FluentBuilder};
 
-pub(super) fn tag(
+pub(in crate::render) fn tag(
     id: impl Into<ElementId>,
     label: impl IntoElement,
     active: bool,
@@ -55,7 +55,7 @@ impl LineView {
             .on_click(cx.listener(|this, _, _, cx| this.scroll_vertical_to_top(cx)))
     }
 
-    pub(super) fn vertical_signs(
+    pub(in crate::render) fn vertical_signs(
         &mut self,
         mut layer: Div,
         frame: &Frame,
@@ -86,32 +86,7 @@ impl LineView {
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_top_collapse(cx))),
             );
         }
-        let type_key = TYPES
-            .iter()
-            .find(|(value, code, _)| *value == self.filter && *code == self.code_only)
-            .map_or("rope.dock.all", |(_, _, key)| *key);
-        tools = tools
-            .child(
-                tag(
-                    "vertical-type",
-                    format!("{} ▾", t(lang, type_key)),
-                    self.filter.is_some() || self.vertical.popup == Some(Popup::Type),
-                    p,
-                )
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .min_w(px(42.))
-                .px(px(5.))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.vertical.popup = if this.vertical.popup == Some(Popup::Type) {
-                        None
-                    } else {
-                        Some(Popup::Type)
-                    };
-                    cx.notify();
-                })),
-            )
-            .child(div().flex_1());
+        tools = tools.child(self.vertical_type_filter(lang, p, cx)).child(div().flex_1());
         for (id, active, title) in [
             (
                 "category",
@@ -138,6 +113,9 @@ impl LineView {
                 })
                 .tooltip(move |_, cx| cx.new(|_| multi::Hint(t(lang, title).to_owned())).into())
                 .on_click(cx.listener(move |this, _, window, cx| {
+                    if id != "multi" {
+                        this.status_filter.clear();
+                    }
                     match id {
                         "category" => {
                             this.vertical.popup = if this.vertical.popup == Some(Popup::Category) {
@@ -164,7 +142,7 @@ impl LineView {
                 })),
             );
         }
-        let filtered = self.filter.is_some()
+        let filtered = self.status_filter.active() || self.filter.is_some()
             || self.category_filter.is_some()
             || self.date_fold
             || self.favorites_only
@@ -305,7 +283,7 @@ impl LineView {
             .children(self.sync_badges(window, frame.width, lang, p, cx));
         bottom = bottom.child(self.scroll_home_tag(lang, p, cx));
         layer = layer.child(context).child(bottom);
-        if let Some(popup) = self.vertical.popup.filter(|_| !dragging) {
+        if self.vertical.popup.is_some() && !dragging {
             // 纸片之外的点击先收筛选层；纸片锚在同一排工具的下方。
             let close = div()
                 .id("vertical-popup-dismiss")
@@ -322,7 +300,7 @@ impl LineView {
                 );
             layer = layer
                 .child(close)
-                .child(self.vertical_popup(popup, frame, cx));
+                .child(self.vertical_category_popup(frame, cx));
         }
         layer
             .child(tools)
@@ -418,6 +396,7 @@ impl LineView {
             })
             .on_click(cx.listener(|this, _, window, cx| {
                 this.vertical.popup = None;
+                this.status_filter.clear();
                 if this.vertical.search_open || this.search_focused || !this.query.is_empty() {
                     this.cancel_search(window, cx);
                 } else {
@@ -429,11 +408,12 @@ impl LineView {
                 cx.notify();
             })),
         );
-        header.children(self.dav_transfer_buttons(true, lang, p, cx))
+        header.children(self.dav_transfer_buttons(true, lang, p, cx)).children(self.tidy_button(true, lang, p, cx))
     }
 
     fn clear_vertical_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vertical.popup = None;
+        self.status_filter.clear();
         self.filter = None;
         self.code_only = false;
         self.category_filter = None;
@@ -445,23 +425,15 @@ impl LineView {
         cx.notify();
     }
 
-    fn vertical_popup(&self, popup: Popup, frame: &Frame, cx: &Context<Self>) -> Stateful<Div> {
+    fn vertical_category_popup(&self, frame: &Frame, cx: &Context<Self>) -> Stateful<Div> {
         let p = frame.palette;
         let lang = frame.lang;
         let mut panel = div()
             .id("vertical-filter-popup")
             .absolute()
             .top(px(CONTEXT_TOP - 1.))
-            .left(px(if popup == Popup::Type {
-                CARD_LEFT
-            } else {
-                122.
-            }))
-            .w(px(if popup == Popup::Type {
-                CARD_WIDTH
-            } else {
-                208.
-            }))
+            .left(px(122.))
+            .w(px(208.))
             .p_2()
             .flex()
             .flex_col()
@@ -473,104 +445,72 @@ impl LineView {
             .shadow_md()
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().text_size(px(11.)).text_color(p.ink_soft).child(t(
-                lang,
-                if popup == Popup::Type {
-                    "rope.vertical.type"
-                } else {
-                    "rope.vertical.category"
-                },
-            )));
-        if popup == Popup::Type {
-            let mut options = div().flex().gap_1();
-            for (kind, code, key) in TYPES {
-                options = options.child(
-                    tag(
-                        ElementId::Name(format!("vertical-kind-{key}").into()),
-                        div().truncate().child(t(lang, key)),
-                        self.filter == kind && self.code_only == code,
-                        p,
-                    )
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(26.))
-                    .px_0()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.filter = kind;
-                        this.code_only = code;
-                        this.vertical.popup = None;
-                        cx.notify();
-                    })),
-                );
-            }
-            panel = panel.child(options);
-        } else {
-            let mut choices = div()
-                .id("vertical-category-list")
-                .max_h(px(260.))
-                .track_scroll(&self.vertical.menu_scroll)
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    tag(
-                        "vertical-category-all",
-                        t(lang, "rope.dock.all"),
-                        self.category_filter.is_none(),
-                        p,
-                    )
-                    .justify_start()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.category_filter = None;
-                        this.vertical.popup = None;
-                        cx.notify();
-                    })),
-                );
-            for category in &self.categories {
-                let id = category.id;
-                let count = self
-                    .items
-                    .iter()
-                    .filter(|item| item.category_id == Some(id))
-                    .count();
-                let label = div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .size(px(7.))
-                            .rounded_full()
-                            .bg(rgb(crate::category::color_of(category.color))),
-                    )
-                    .child(div().flex_1().truncate().child(category.name.clone()))
-                    .child(div().text_size(px(10.)).child(count.to_string()));
-                choices = choices.child(
-                    tag(
-                        ("vertical-category", id as u64),
-                        label,
-                        self.category_filter == Some(id),
-                        p,
-                    )
-                    .w_full()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_category_filter(id, cx);
-                        this.vertical.popup = None;
-                        cx.notify();
-                    })),
-                );
-            }
-            panel = panel.child(choices).child(crate::category::add_pill(
-                lang,
-                p,
-                cx.listener(|this, _, window, cx| {
+            .child(div().text_size(px(11.)).text_color(p.ink_soft).child(t(lang, "rope.vertical.category")));
+        let mut choices = div()
+            .id("vertical-category-list")
+            .max_h(px(260.))
+            .track_scroll(&self.vertical.menu_scroll)
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                tag(
+                    "vertical-category-all",
+                    t(lang, "rope.dock.all"),
+                    self.category_filter.is_none(),
+                    p,
+                )
+                .justify_start()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.category_filter = None;
                     this.vertical.popup = None;
-                    this.open_cat_manager(window, cx);
-                }),
-            ));
+                    cx.notify();
+                })),
+            );
+        for category in &self.categories {
+            let id = category.id;
+            let count = self
+                .items
+                .iter()
+                .filter(|item| item.category_id == Some(id))
+                .count();
+            let label = div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .size(px(7.))
+                        .rounded_full()
+                        .bg(rgb(crate::category::color_of(category.color))),
+                )
+                .child(div().flex_1().truncate().child(category.name.clone()))
+                .child(div().text_size(px(10.)).child(count.to_string()));
+            choices = choices.child(
+                tag(
+                    ("vertical-category", id as u64),
+                    label,
+                    self.category_filter == Some(id),
+                    p,
+                )
+                .w_full()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle_category_filter(id, cx);
+                    this.vertical.popup = None;
+                    cx.notify();
+                })),
+            );
         }
+        panel = panel.child(choices).child(crate::category::add_pill(
+            lang,
+            p,
+            cx.listener(|this, _, window, cx| {
+                this.vertical.popup = None;
+                this.open_cat_manager(window, cx);
+            }),
+        ));
         panel
     }
 

@@ -1,24 +1,32 @@
+use super::{Error, LogError};
+#[cfg(test)]
 use super::{
-    Endpoint, Error, HEAD_LIMIT, LogError, Method,
-    bundle::{BUNDLE_MAX_BYTES, Bundle, Range, loose_after},
-    code_bundle::{self, CODE_BUNDLE_MAX_BYTES, CodeBundle},
+    Method,
+    bundle::{Bundle, Range, loose_after},
+    code_bundle::{self, CodeBundle},
     code_marks,
 };
-use crate::{db::sync::SyncDbExt as _, sync_activity, sync_batch::valid_device, sync_crypto::Keys};
-use clip_store::db::{self, sync_records};
+#[cfg(test)]
+use crate::sync_crypto::Keys;
+#[cfg(test)]
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
 const MERGE_FANOUT: usize = 8;
+#[cfg(test)]
 const MERGE_MAX_INPUTS: usize = 16;
-const MERGE_MAX_REQUESTS_PER_ROUND: usize = 40;
-const CHECK_INTERVAL: i64 = 24 * 60 * 60;
+const MERGE_MAX_REQUESTS_PER_ROUND: usize = 24;
+#[cfg(test)]
+const CHECK_INTERVAL: i64 = 6 * 60 * 60;
 
+#[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stream {
     Body,
     Code,
 }
 
+#[cfg(test)]
 impl Stream {
     fn path<'a>(self, tail: &[&'a str]) -> Vec<&'a str> {
         match self {
@@ -43,26 +51,20 @@ impl Stream {
         }
     }
 
-    fn limit(self) -> usize {
-        match self {
-            Self::Body => BUNDLE_MAX_BYTES,
-            Self::Code => CODE_BUNDLE_MAX_BYTES,
-        }
-    }
+
 }
 
 #[derive(Default)]
 pub(super) struct Budget {
     used: usize,
-    cooling: bool,
 }
 
 impl Budget {
-    fn remaining(&self) -> usize {
+    pub(super) fn remaining(&self) -> usize {
         MERGE_MAX_REQUESTS_PER_ROUND - self.used
     }
 
-    fn charge(&mut self) -> Result<(), LogError> {
+    pub(super) fn charge(&mut self) -> Result<(), LogError> {
         if self.remaining() == 0 {
             return Err(LogError::Dav(Error::Limit));
         }
@@ -71,6 +73,7 @@ impl Budget {
     }
 }
 
+#[cfg(test)]
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 struct State {
@@ -83,6 +86,7 @@ struct State {
     scan_from: i64,
 }
 
+#[cfg(test)]
 impl State {
     fn record_delete_failure(&mut self, error: &LogError) {
         match error {
@@ -102,304 +106,13 @@ impl State {
     }
 }
 
-fn save(key: &str, state: &State) -> Result<(), LogError> {
-    let json = serde_json::to_string(state).map_err(|_| LogError::Diverged)?;
-    db::with(|db| sync_records::write_dav_bundle_state(db.connection(), key, &json))
-        .ok_or(LogError::DbUnavailable)?
-        .map_err(LogError::Database)
-}
-
-impl Endpoint {
-    pub(super) fn maintain_bundles(
-        &self,
-        credentials: (&str, &str),
-        keys: &Keys,
-        root: &str,
-        device: &str,
-        activity: &sync_activity::Round,
-        stream: Stream,
-        published: usize,
-        eligible: bool,
-        budget: &mut Budget,
-    ) {
-        if !eligible && published == 0 {
-            return;
-        }
-        let prefix = match stream {
-            Stream::Body => "dav_bundle_v1",
-            Stream::Code => "dav_code_bundle_v1",
-        };
-        let key = format!("{prefix}/{root}/{device}");
-        let result = (|| {
-            let json = db::with(|db| sync_records::read_dav_bundle_state(db.connection(), &key))
-                .ok_or(LogError::DbUnavailable)?
-                .map_err(LogError::Database)?;
-            let mut state: State = json
-                .as_deref()
-                .map(serde_json::from_str)
-                .transpose()
-                .map_err(|_| LogError::Diverged)?
-                .unwrap_or_default();
-            if state.disabled {
-                return Ok(());
-            }
-            if published != 0 {
-                state.blocks = state.blocks.saturating_add(published);
-                save(&key, &state)?;
-            }
-            if !eligible
-                || budget.cooling
-                || budget.remaining() == 0
-                || activity.maintenance_should_stop()
-            {
-                return Ok(());
-            }
-            let mut io = Maintenance {
-                endpoint: self,
-                credentials,
-                keys,
-                device,
-                activity,
-                stream,
-                budget,
-            };
-            let result = io.run(&mut state);
-            if matches!(result, Err(LogError::Dav(Error::Cooldown(_)))) {
-                budget.cooling = true;
-            }
-            // 即使网络应答丢失，也保留积压和 DELETE 状态供下一轮恢复。
-            save(&key, &state)?;
-            result
-        })();
-        if result.is_err() && !matches!(result, Err(LogError::Paused)) {
-            let message = match stream {
-                Stream::Body => "WebDAV 日志包整理中止，已确认同步进度保留",
-                Stream::Code => "WebDAV 代码标记日志包整理中止，已确认同步进度保留",
-            };
-            let _ = db::with(|db| db.dav_log("info", message));
-        }
-    }
-}
-
-struct Maintenance<'a> {
-    endpoint: &'a Endpoint,
-    credentials: (&'a str, &'a str),
-    keys: &'a Keys,
-    device: &'a str,
-    activity: &'a sync_activity::Round,
-    stream: Stream,
-    budget: &'a mut Budget,
-}
-
-impl Maintenance<'_> {
-    fn charge(&mut self) -> Result<(), LogError> {
-        if self.activity.maintenance_should_stop() {
-            return Err(LogError::Paused);
-        }
-        self.budget.charge()
-    }
-
-    fn request(
-        &mut self,
-        method: Method<'_>,
-        path: &[&str],
-        body: &[u8],
-        limit: usize,
-    ) -> Result<Vec<u8>, LogError> {
-        self.charge()?;
-        self.endpoint
-            .request_bounded(method, path, self.credentials, body, limit)
-            .map_err(LogError::Dav)
-    }
-
-    fn log(
-        &mut self,
-        method: Method<'_>,
-        name: &str,
-        body: &[u8],
-        limit: usize,
-    ) -> Result<Vec<u8>, LogError> {
-        let path = self.stream.path(&["logs", self.device, name]);
-        self.request(method, &path, body, limit)
-    }
-
-    fn run(&mut self, state: &mut State) -> Result<(), LogError> {
-        if !state.marked {
-            let name = format!("{}.bundle", self.device);
-            let path = self.stream.path(&["heads", &name]);
-            let mut create = self.request(Method::CreateFile, &path, &[], HEAD_LIMIT);
-            if matches!(create, Err(LogError::Dav(Error::Http(404 | 409)))) {
-                let heads = self.stream.path(&["heads"]);
-                for dir in (1..=heads.len()).map(|len| &heads[..len]) {
-                    match self.request(Method::CreateDirectory, dir, &[], HEAD_LIMIT) {
-                        Ok(_) | Err(LogError::Dav(Error::Http(405))) => {}
-                        Err(error) => return Err(error),
-                    }
-                }
-                create = self.request(Method::CreateFile, &path, &[], HEAD_LIMIT);
-            }
-            created(create)?;
-            state.marked = true;
-        }
-        let now = chrono::Utc::now().timestamp();
-        if !state.due(now) {
-            return Ok(());
-        }
-        self.charge()?;
-        let heads = self
-            .endpoint
-            .list_files(self.credentials, &self.stream.path(&["heads"]), |name| {
-                name.strip_suffix(".head.enc")
-                    .or_else(|| name.strip_suffix(".bundle"))
-                    .is_some_and(valid_device)
-            })
-            .map_err(LogError::Dav)?;
-        if !all_capable(&heads, self.device) {
-            state.checked_at = now;
-            state.blocks = 0;
-            // 积压仍保留，下一轮兼容门槛放行后继续。
-            return Ok(());
-        }
-        self.charge()?;
-        let head = match self.stream {
-            Stream::Body => self
-                .endpoint
-                .head_cursor(self.credentials, self.keys, self.device)?,
-            Stream::Code => self
-                .endpoint
-                .code_head(self.credentials, self.keys, self.device)?,
-        };
-        if head == 0 {
-            state.checked_at = now;
-            state.blocks = 0;
-            state.backlog = false;
-            return Ok(());
-        }
-        self.charge()?;
-        let names = match self.stream {
-            Stream::Body => self.endpoint.list_logs(self.credentials, self.device),
-            Stream::Code => self.endpoint.list_code_logs(self.credentials, self.device),
-        }
-        .map_err(LogError::Dav)?;
-        let entries = ordered_entries(self.stream, names);
-        state.checked_at = now;
-        state.blocks = 0;
-        state.backlog = true;
-        if let Some((owner, covered)) = pending_cleanup(&entries, head)? {
-            if self.stream == Stream::Code && self.budget.remaining() < 1 + 2 * covered.len() {
-                return Ok(());
-            }
-            let published = self.read(owner)?;
-            verify_covered(&published, &covered, head, |entry| self.read(entry))?;
-            return self.delete_inputs(state, covered.into_iter().map(|entry| entry.name.as_str()));
-        }
-        self.merge(state, &entries, head)
-    }
-
-    fn read(&mut self, entry: &Entry) -> Result<Input, LogError> {
-        let limit = if self.stream == Stream::Code && entry.range.is_none() {
-            code_marks::LIMIT
-        } else {
-            self.stream.limit()
-        };
-        let bytes = self.log(Method::Get, &entry.name, &[], limit)?;
-        match (self.stream, entry.range) {
-            (stream, Some(range)) => Input::open(stream, self.keys, self.device, range, bytes),
-            (Stream::Body, None) => {
-                Bundle::loose(self.keys, self.device, entry.start, bytes).map(Input::Body)
-            }
-            (Stream::Code, None) => {
-                CodeBundle::loose(self.keys, self.device, entry.start + 1, bytes).map(Input::Code)
-            }
-        }
-    }
-
-    fn merge(&mut self, state: &mut State, entries: &[Entry], head: i64) -> Result<(), LogError> {
-        let mut plan = Plan::default();
-        let mut reads = 0;
-        let scan_from = state.scan_from;
-        for entry in entries.iter().filter(|entry| entry.start >= scan_from) {
-            if entry.start >= head - i64::from(self.stream == Stream::Code) {
-                break;
-            }
-            if plan
-                .bundle
-                .as_ref()
-                .is_some_and(|current| entry.start < current.range().end)
-            {
-                return Err(LogError::Diverged);
-            }
-            // 正文保留原预留策略，代码标记按候选规模使用余额。
-            let reserve = match self.stream {
-                Stream::Body => MERGE_MAX_INPUTS,
-                Stream::Code => MERGE_FANOUT.max(plan.inputs.len() + 1),
-            };
-            if reads == MERGE_MAX_INPUTS || self.budget.remaining() < 1 + 2 + reserve {
-                state.scan_from = plan
-                    .bundle
-                    .as_ref()
-                    .map_or(entry.start, |bundle| bundle.range().start);
-                if !plan.ready() {
-                    return Ok(());
-                }
-                break;
-            }
-            reads += 1;
-            let next = match self.read(entry) {
-                Ok(bundle) => Some(bundle),
-                Err(LogError::Dav(Error::Limit)) => None,
-                Err(error @ (LogError::Diverged | LogError::Head | LogError::HeadCrypto(_)))
-                    if self.stream == Stream::Code =>
-                {
-                    // 失败轮次不写不删，下一轮从坏文件之后找新段。
-                    state.scan_from = entry.range.map_or(entry.start + 1, |range| range.end);
-                    return Err(error);
-                }
-                Err(error) => return Err(error),
-            };
-            if !plan.add(&entry.name, next, head) {
-                break;
-            }
-        }
-        let ready = plan.ready();
-        let Some(bundle) = plan.bundle.filter(|_| ready) else {
-            state.scan_from = 0;
-            state.backlog = false;
-            return Ok(());
-        };
-        state.scan_from = 0;
-        let (keys, device) = (self.keys, self.device);
-        verify_publication(keys, device, &bundle, |method, name, body| {
-            self.log(method, name, body, self.stream.limit())
-        })?;
-        self.delete_inputs(state, plan.inputs.into_iter())
-    }
-
-    fn delete_inputs<'a>(
-        &mut self,
-        state: &mut State,
-        inputs: impl Iterator<Item = &'a str>,
-    ) -> Result<(), LogError> {
-        for name in inputs {
-            match self.log(Method::Delete, name, &[], HEAD_LIMIT) {
-                Ok(_) if self.stream == Stream::Code => state.delete_failures = 0,
-                Ok(_) => {}
-                Err(error) => {
-                    state.record_delete_failure(&error);
-                    return Err(error);
-                }
-            }
-        }
-        state.delete_failures = 0;
-        Ok(())
-    }
-}
-
+#[cfg(test)]
 enum Input {
     Body(Bundle),
     Code(CodeBundle),
 }
 
+#[cfg(test)]
 impl Input {
     fn range(&self) -> Range {
         match self {
@@ -416,7 +129,10 @@ impl Input {
         wire: Vec<u8>,
     ) -> Result<Self, LogError> {
         match stream {
-            Stream::Body => Bundle::open(keys, device, range, wire).map(Self::Body),
+            Stream::Body => {
+                Bundle::open_for(keys, device, range, wire, false)
+                    .map(Self::Body)
+            }
             Stream::Code => CodeBundle::open(keys, device, range, wire).map(Self::Code),
         }
     }
@@ -452,12 +168,14 @@ impl Input {
     }
 }
 
+#[cfg(test)]
 #[derive(Default)]
 struct Plan<'a> {
     bundle: Option<Input>,
     inputs: Vec<&'a str>,
 }
 
+#[cfg(test)]
 impl<'a> Plan<'a> {
     fn ready(&self) -> bool {
         self.inputs.len() >= MERGE_FANOUT
@@ -484,6 +202,7 @@ impl<'a> Plan<'a> {
     }
 }
 
+#[cfg(test)]
 fn verify_covered(
     published: &Input,
     inputs: &[&Entry],
@@ -499,6 +218,7 @@ fn verify_covered(
     Ok(())
 }
 
+#[cfg(test)]
 fn verify_publication(
     keys: &Keys,
     device: &str,
@@ -520,6 +240,7 @@ fn verify_publication(
     Ok(())
 }
 
+#[cfg(test)]
 fn all_capable(names: &[String], own: &str) -> bool {
     use std::collections::BTreeSet;
     let markers: BTreeSet<_> = names
@@ -533,6 +254,7 @@ fn all_capable(names: &[String], own: &str) -> bool {
             .all(|device| markers.contains(device))
 }
 
+#[cfg(test)]
 fn created(result: Result<Vec<u8>, LogError>) -> Result<(), LogError> {
     match result {
         Ok(_) | Err(LogError::Dav(Error::Http(412))) => Ok(()),
@@ -540,12 +262,13 @@ fn created(result: Result<Vec<u8>, LogError>) -> Result<(), LogError> {
     }
 }
 
+#[cfg(test)]
 struct Entry {
-    name: String,
     start: i64,
     range: Option<Range>,
 }
 
+#[cfg(test)]
 fn ordered_entries(stream: Stream, names: Vec<String>) -> Vec<Entry> {
     let mut entries: Vec<_> = names
         .into_iter()
@@ -554,7 +277,7 @@ fn ordered_entries(stream: Stream, names: Vec<String>) -> Vec<Entry> {
             let start = range
                 .map(|r| r.start)
                 .or_else(|| stream.loose_start(&name))?;
-            Some(Entry { name, start, range })
+            Some(Entry { start, range })
         })
         .collect();
     entries.sort_unstable_by_key(|entry| {
@@ -566,6 +289,7 @@ fn ordered_entries(stream: Stream, names: Vec<String>) -> Vec<Entry> {
     entries
 }
 
+#[cfg(test)]
 fn pending_cleanup(
     entries: &[Entry],
     head: i64,
@@ -790,7 +514,7 @@ mod tests {
     #[test]
     fn both_streams_consume_one_request_budget_and_use_distinct_paths() {
         let mut budget = Budget::default();
-        for _ in 0..36 {
+        for _ in 0..MERGE_MAX_REQUESTS_PER_ROUND - 4 {
             budget.charge().unwrap();
         }
         assert_eq!(budget.remaining(), 4);

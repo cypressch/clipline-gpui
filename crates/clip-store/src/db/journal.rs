@@ -66,7 +66,7 @@ pub fn item_snapshot(fields: &str, row: &str, category: &str, favorite: &str) ->
 
 pub const SOURCE_ON: &str =
     "EXISTS(SELECT 1 FROM meta WHERE key = 'sync_publish_source' AND value = '1')";
-const SOURCE_ICON_ON: &str =
+pub(super) const SOURCE_ICON_ON: &str =
     "EXISTS(SELECT 1 FROM meta WHERE key = 'sync_publish_source_icons' AND value = '1')";
 pub const MAX_ICON_BYTES: usize = 32 * 1024;
 
@@ -79,7 +79,8 @@ pub const PINS_ON: &str = "NOT EXISTS(SELECT 1 FROM meta WHERE key = 'sync_pins_
 pub const SEED_PINS: &str =
     "NOT EXISTS(SELECT 1 FROM meta WHERE key = 'sync_pins_favorites_skip_seed')";
 pub const JOURNAL_ACTIVE: &str =
-    "EXISTS(SELECT 1 FROM meta WHERE key = 'sync_journal_active' AND value = '1')";
+    "EXISTS(SELECT 1 FROM meta WHERE key = 'sync_journal_active' AND value = '1')
+     AND NOT EXISTS(SELECT 1 FROM sync_cutover)";
 
 pub fn card_streams(uid: &str) -> String {
     format!("SELECT {uid} UNION ALL SELECT remote_uid FROM sync_card_alias WHERE local_uid = {uid}")
@@ -123,11 +124,7 @@ fn card_can_publish(kind: &str, uid: &str) -> String {
 
 /// 临时触发器只在应用的写连接上生效；老库迁移完成后才安装。
 /// 日志与来源写入同事务，失败或回滚不会产生幽灵变更。
-pub(super) fn install(
-    conn: &Connection,
-    root: &std::path::Path,
-    recover: Option<crate::hooks::Recover>,
-) -> Result<()> {
+pub(super) fn register_functions(conn: &Connection, root: &std::path::Path) -> Result<()> {
     use base64::Engine as _;
     use std::io::Read as _;
     let icon_dir = root.join("data/icons");
@@ -183,7 +180,70 @@ pub(super) fn install(
                 .collect::<String>())
         },
     )?;
-    let tx = conn.unchecked_transaction()?;
+    Ok(())
+}
+
+// 与 sync_v2.sql 的生成列保持同序；旧库追加列，不搬动日志。
+const V2_HEADER_COLUMNS: [(&str, &str); 8] = [
+    ("at", "INTEGER"),
+    ("entity", "TEXT"),
+    ("uid", "TEXT"),
+    ("op", "TEXT"),
+    ("rev", "INTEGER"),
+    ("origin_device", "TEXT"),
+    ("origin_seq", "INTEGER"),
+    ("parent", "TEXT"),
+];
+
+fn missing_v2_header_columns(conn: &Connection) -> Result<Vec<(&'static str, &'static str)>> {
+    let mut has_column = conn.prepare(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_xinfo('sync_field_change') WHERE name=?1 AND hidden=2)",
+    )?;
+    let mut missing = Vec::new();
+    for (name, kind) in V2_HEADER_COLUMNS {
+        if !has_column.query_row([name], |row| row.get::<_, bool>(0))? {
+            missing.push((name, kind));
+        }
+    }
+    Ok(missing)
+}
+
+pub(super) fn needs_v2_header_upgrade(conn: &Connection) -> Result<bool> {
+    if names::pending(conn)? {return Ok(true);}
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='sync_field_change')",
+        [], |row| row.get(0),
+    )?;
+    Ok(exists && !missing_v2_header_columns(conn)?.is_empty())
+}
+
+fn install_v2_header_index(conn: &Connection) -> Result<()> {
+    for (name, kind) in missing_v2_header_columns(conn)? {
+        conn.execute_batch(&format!(
+            "ALTER TABLE sync_field_change ADD COLUMN {name} {kind}
+             GENERATED ALWAYS AS (json_extract(header, '$.{name}')) VIRTUAL;"
+        ))?;
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS sync_field_change_entity_uid ON sync_field_change(entity, uid);",
+    )
+}
+
+mod upgrade;
+mod names;
+
+pub(super) fn needs_legacy_backup(conn: &Connection) -> Result<bool> {
+    upgrade::needs_backup(conn)
+}
+
+pub(super) fn install(
+    conn: &Connection,
+    root: &std::path::Path,
+    recover: Option<crate::hooks::Recover>,
+    fixture: bool,
+) -> Result<()> {
+    register_functions(conn, root)?;
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let legacy: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sync_chunk') WHERE name = 'idx')
          AND NOT EXISTS(SELECT 1 FROM pragma_table_info('sync_chunk') WHERE name = 'device_row')",
@@ -197,6 +257,29 @@ pub(super) fn install(
         )?;
     }
     tx.execute_batch(include_str!("sync.sql"))?;
+    names::migrate(&tx)?;
+    tx.execute_batch(include_str!("sync_v2.sql"))?;
+    install_v2_header_index(&tx)?;
+    // 旧版本只存事件水位。冻结待核对的线路范围，后续新增日志由正常收发确认。
+    tx.execute_batch("INSERT OR IGNORE INTO meta(key,value,updated_at)
+        SELECT 'sync_v2_receipts:'||s.root, 'base',0 FROM sync_field_dav_seen s
+        WHERE NOT EXISTS(SELECT 1 FROM meta WHERE key='sync_v2_receipts:'||s.root)
+          AND EXISTS(SELECT 1 FROM sync_field f WHERE f.change_id=s.change_id
+            AND NOT EXISTS(SELECT 1 FROM sync_dav_confirmed c WHERE c.root=s.root
+              AND c.change_id=f.change_id AND c.family=f.family))
+        GROUP BY s.root;
+        INSERT OR IGNORE INTO meta(key,value,updated_at)
+        SELECT 'sync_v2_replay:'||lane, json_array(0,cursor),0 FROM sync_field_cursor
+        WHERE cursor>0 AND EXISTS(SELECT 1 FROM meta WHERE key GLOB 'sync_v2_receipts:*' AND value='base'
+            AND (instr(lane,'dav:field:wire:'||substr(key,length('sync_v2_receipts:')+1)||':')=1
+             OR instr(lane,'dav:field:pull:'||substr(key,length('sync_v2_receipts:')+1)||':')=1));")?;
+    let has_scope: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sync_device') WHERE name='scope')",
+        [], |row| row.get(0),
+    )?;
+    if !has_scope {
+        tx.execute_batch("ALTER TABLE sync_device ADD COLUMN scope TEXT NOT NULL DEFAULT '{}'")?;
+    }
     if legacy {
         tx.execute_batch("INSERT INTO sync_object(sha256, bytes, chunks, state, remote_id, updated_at)
                           SELECT sha256, bytes, chunks, state, remote_id, updated_at FROM sync_object_legacy;
@@ -208,40 +291,16 @@ pub(super) fn install(
     tx.execute_batch("UPDATE sync_chunk SET state='interrupted' WHERE state IN ('checking', 'uploading');
                       UPDATE sync_object SET state='interrupted' WHERE state IN ('preparing', 'uploading');")?;
     super::manual_media::recover(&tx)?;
-    let has_payload: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sync_change') WHERE name = 'payload')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !has_payload {
-        // 开发预览的索引没有历史正文；旧事件保持 NULL，不假造旧载荷。
-        tx.execute_batch("ALTER TABLE sync_change ADD COLUMN payload TEXT")?;
+    // 旧库保留未核销的历史；新库只安装事务内的回放标识。
+    if !fixture { upgrade::review(&tx)?; }
+    if fixture || super::sync_records::has_legacy(&tx)? {
+        tx.execute_batch(include_str!("legacy_journal.sql"))?;
+        install_legacy_records(&tx, root, recover)?;
+    } else {
+        tx.execute_batch("CREATE TEMP TABLE sync_applying(active INTEGER NOT NULL);")?;
     }
-    // 保留旧冲突记录和本地卡片，停止展示已经退出同步范围的待裁决记录。
-    tx.execute(
-        "UPDATE sync_conflict SET resolved_at = ?1, choice = 'file_sync_retired'
-         WHERE resolved_at IS NULL AND (entity = 'files' OR
-            (entity IN ('item', 'note', 'top', 'paste') AND (
-                EXISTS(SELECT 1 FROM item WHERE uid = sync_conflict.uid AND kind = 4)
-                OR EXISTS(SELECT 1 FROM sync_change AS card
-                    WHERE card.entity = 'item' AND card.uid = sync_conflict.uid AND card.op = 'put'
-                    AND CASE WHEN json_valid(card.payload) THEN
-                        COALESCE(card.payload ->> '$.value', card.payload) ->> '$.kind' = 4 END)
-                OR (remote_json ->> '$.payload') ->> '$.kind' = 4
-                OR (remote_json ->> '$.payload') ->> '$.value.kind' = 4
-            )))",
-        [super::now_ms()],
-    )?;
-    tx.execute_batch(
-        "CREATE INDEX IF NOT EXISTS sync_change_asset_sha
-         ON sync_change(json_extract(payload, '$.sha256')) WHERE entity = 'asset' AND op = 'put';
-         CREATE INDEX IF NOT EXISTS sync_change_card_seed ON sync_change(
-           (payload ->> '$.kind'), substr(payload ->> '$.text', 1, 128)
-         ) WHERE entity = 'item' AND op = 'put' AND parent_change_id IS NULL;
-         CREATE TEMP TABLE sync_applying (active INTEGER NOT NULL);",
-    )?;
-    if let Some(recover) = recover {
-        recover(&tx, root)?;
+    if !fixture {
+        tx.execute("UPDATE meta SET value='0' WHERE key='sync_journal_active' AND value='1'", [])?;
     }
     tx.execute_batch(&format!(
         "CREATE TEMP TRIGGER sync_private_attachment AFTER INSERT ON main.item
@@ -263,6 +322,15 @@ pub(super) fn install(
             ))?;
         }
     }
+    if fixture {
+        install_legacy_triggers(&tx)?;
+    }
+    super::sync_v2::triggers::install(&tx)?;
+    super::source_icon::install(&tx)?;
+    tx.commit()
+}
+
+fn install_legacy_triggers(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     for (table, entity, uid, fields, columns) in ENTITIES {
         let mut changed = fields
             .split_ascii_whitespace()
@@ -471,5 +539,44 @@ pub(super) fn install(
                  (SELECT value FROM meta WHERE key = 'device_id') AS device);
          END;"
     ))?;
-    tx.commit()
+    Ok(())
+}
+
+fn install_legacy_records(tx: &rusqlite::Transaction<'_>, root: &std::path::Path, recover: Option<crate::hooks::Recover>) -> Result<()> {
+    let has_payload: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sync_change') WHERE name = 'payload')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_payload {
+        // 开发预览的索引没有历史正文；旧事件保持 NULL，不假造旧载荷。
+        tx.execute_batch("ALTER TABLE sync_change ADD COLUMN payload TEXT")?;
+    }
+    // 保留旧冲突记录和本地卡片，停止展示已经退出同步范围的待裁决记录。
+    tx.execute(
+        "UPDATE sync_conflict SET resolved_at = ?1, choice = 'file_sync_retired'
+         WHERE resolved_at IS NULL AND (entity = 'files' OR
+            (entity IN ('item', 'note', 'top', 'paste') AND (
+                EXISTS(SELECT 1 FROM item WHERE uid = sync_conflict.uid AND kind = 4)
+                OR EXISTS(SELECT 1 FROM sync_change AS card
+                    WHERE card.entity = 'item' AND card.uid = sync_conflict.uid AND card.op = 'put'
+                    AND CASE WHEN json_valid(card.payload) THEN
+                        COALESCE(card.payload ->> '$.value', card.payload) ->> '$.kind' = 4 END)
+                OR (remote_json ->> '$.payload') ->> '$.kind' = 4
+                OR (remote_json ->> '$.payload') ->> '$.value.kind' = 4
+            )))",
+        [super::now_ms()],
+    )?;
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS sync_change_asset_sha
+         ON sync_change(json_extract(payload, '$.sha256')) WHERE entity = 'asset' AND op = 'put';
+         CREATE INDEX IF NOT EXISTS sync_change_card_seed ON sync_change(
+           (payload ->> '$.kind'), substr(payload ->> '$.text', 1, 128)
+         ) WHERE entity = 'item' AND op = 'put' AND parent_change_id IS NULL;
+         CREATE TEMP TABLE sync_applying (active INTEGER NOT NULL);",
+    )?;
+    if let Some(recover) = recover {
+        recover(&tx, root)?;
+    }
+    Ok(())
 }

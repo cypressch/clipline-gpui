@@ -19,6 +19,7 @@ mod ghost;
 mod hooks;
 pub mod memory;
 pub mod motion;
+pub mod network;
 pub mod rope;
 pub mod timefmt;
 pub use hooks::{Hooks, NotifyClass, PanEvent, register_hooks};

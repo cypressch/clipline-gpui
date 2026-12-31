@@ -12,6 +12,50 @@ fn memory() -> Db {
 }
 
 #[test]
+fn cleanup_and_exit_keep_business_registration_and_v1_history() {
+    use clip_store::db::sync_v2::{cleanup, log};
+    let db = memory();
+    let conn = db.connection();
+    conn.execute_batch(
+        "INSERT INTO item(id,uid,kind,text,ts,updated_at) VALUES(1,'current',0,'original',1,1),
+           (2,'gone',0,'remove later',1,1);
+         INSERT INTO meta VALUES('sync_dav_field_level:registered','1',0),
+           ('sync_v2_dav_archive:registered','{}',0), ('dav_bundle_v2/head','1',0),
+           ('dav_bundle_v1/head','2',0);
+         INSERT INTO sync_conflict(entity,uid,local_rev,remote_rev,local_json,remote_json,created_at,resolved_at)
+           VALUES('item','current',1,2,'{}','{}',1,NULL),('item','gone',1,2,'{}','{}',1,2);
+         INSERT INTO sync_cutover(singleton,cutover_id,state,seed_lane,frozen_digest)
+           VALUES(1,'field','active','registered',zeroblob(32));
+         INSERT INTO sync_field_cursor VALUES('lane',21);
+         UPDATE item SET text='field edit' WHERE id=1;
+         UPDATE item SET deleted_at=3 WHERE id=2;"
+    ).unwrap();
+    let last = |sql| conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+    let old = last("SELECT max(seq) FROM sync_change");
+    let scan = cleanup::count(conn).unwrap();
+    assert_eq!(scan.unresolved_v1, 1);
+    assert!(scan.v2_rows >= 5);
+    let tx = conn.unchecked_transaction().unwrap();
+    assert_eq!(cleanup::clear(&tx, true).unwrap(), scan);
+    tx.rollback().unwrap();
+    assert_eq!(cleanup::count(conn).unwrap(), scan);
+    assert!(log::active(conn).unwrap());
+
+    let tx = conn.unchecked_transaction().unwrap();
+    assert_eq!(cleanup::clear(&tx, true).unwrap(), scan);
+    super::reseed_v1(&tx, &Default::default()).unwrap();
+    tx.commit().unwrap();
+    assert!(!log::active(conn).unwrap());
+    assert_eq!(cleanup::count(conn).unwrap(), cleanup::Counts::default());
+    assert_eq!(last("SELECT count(*) FROM item"), 2);
+    assert_eq!(last("SELECT count(*) FROM sync_conflict WHERE resolved_at=2"), 1);
+    assert_eq!(last("SELECT count(*) FROM meta WHERE key='dav_bundle_v1/head'"), 1);
+    assert_eq!(last("SELECT count(*) FROM sync_change WHERE entity='item' AND uid='current' AND payload LIKE '%field edit%' AND parent_change_id IS NOT NULL"), 1);
+    assert_eq!(last("SELECT count(*) FROM sync_change WHERE entity='item' AND uid='gone' AND op='del'"), 1);
+    assert!(last("SELECT max(seq) FROM sync_change") > old);
+}
+
+#[test]
 fn dav_chunk_progress_survives_reopen_before_batch_confirmation() {
     use clip_store::settings::SyncChunkSize;
     let dir = tempfile::tempdir().unwrap();
@@ -61,7 +105,7 @@ fn dav_chunk_progress_survives_reopen_before_batch_confirmation() {
     let after: i64 = db
         .connection()
         .query_row(
-            "SELECT push_seq FROM sync_cursor WHERE device_row=1",
+            "SELECT count(*) FROM sync_cursor WHERE device_row=1",
             [],
             |r| r.get(0),
         )
@@ -88,6 +132,34 @@ fn legacy_dav_diagnostics_migrate_without_losing_rows() {
 }
 
 #[test]
+fn field_schema_reopens_without_a_legacy_journal() {
+    for old in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("field.db");
+        if old { drop(Db::open_legacy_fixture(&path, None).unwrap()); }
+        for _ in 0..2 {
+            let mut db = Db::open_at(&path).unwrap();
+            db.register_lan_peer("peer", "Laptop", "192.168.31.2:47821", "peer-key", "stream-peer").unwrap();
+            let conn = db.connection();
+            assert_eq!(conn.query_row("SELECT count(*) FROM main.sqlite_schema WHERE type='table'
+                AND name IN ('sync_change','sync_cursor','sync_conflict','sync_card_alias',
+                    'sync_card_equivalent','lan_scope_state','lan_scope_skip')", [], |r| r.get::<_,i64>(0)).unwrap(), 0);
+            crate::sync_v2::field_join::ensure_lan(conn).unwrap();
+            assert!(clip_store::db::sync_v2::log::active(conn).unwrap());
+            let peers = db.lan_peers().unwrap();
+            assert_eq!(peers.len(), 1);
+            assert_eq!(peers[0].uid, "peer");
+            assert!(peers[0].enabled);
+            assert_eq!((peers[0].scope_waiting, peers[0].scope_skipped), (0, 0));
+        }
+        if old {
+            assert!(std::fs::read_dir(root.path()).unwrap().flatten()
+                .any(|f| f.file_name().to_string_lossy().contains(".bak-")));
+        }
+    }
+}
+
+#[test]
 fn dav_card_badge_tracks_confirmed_version_and_selected_root() {
     let root = tempfile::tempdir().unwrap();
     let mut db = crate::open_sync_test_db(&root.path().join("test.db")).unwrap();
@@ -106,14 +178,18 @@ fn dav_card_badge_tracks_confirmed_version_and_selected_root() {
     let synced = |db: &Db| db.load_items_in(root.path())[0].dav_synced;
     assert!(!synced(&db));
     db.select_dav_root("first", || Ok(())).unwrap();
-    let (target, _, _, _) = db.dav_sync_state("first").unwrap();
+    use clip_store::db::sync_v2::log;
+    crate::sync_v2::field_join::ensure_lan(db.connection()).unwrap();
+    db.connection().execute_batch("INSERT INTO meta(key,value,updated_at)
+        VALUES('sync_dav_field_level:first','field',0),('sync_dav_field_level:other','field',0);
+        INSERT INTO sync_field_dav_seen SELECT 'first',change_id FROM sync_field_change;").unwrap();
     assert!(!synced(&db));
-    let seq = |db: &Db| {
-        db.connection()
-            .query_row("SELECT max(seq) FROM sync_change", [], |r| r.get(0))
-            .unwrap()
+    let confirm = |db: &Db| {
+        db.connection().execute_batch("INSERT OR IGNORE INTO sync_dav_confirmed
+            SELECT 'first',change_id,family FROM sync_field").unwrap();
+        assert!(log::pending_selection(db.connection(), &[1]).unwrap().is_empty());
     };
-    assert!(db.confirm_sync_push(target, seq(&db)).unwrap());
+    confirm(&db);
     assert!(synced(&db));
     db.select_dav_root("other", || Ok(())).unwrap();
     assert!(!synced(&db));
@@ -121,7 +197,8 @@ fn dav_card_badge_tracks_confirmed_version_and_selected_root() {
     assert!(synced(&db));
     db.update_text(1, "second").unwrap();
     assert!(!synced(&db));
-    assert!(db.confirm_sync_push(target, seq(&db)).unwrap());
+    assert_eq!(log::pending_selection(db.connection(), &[1]).unwrap(), vec![1]);
+    confirm(&db);
     assert!(synced(&db));
 }
 
@@ -437,15 +514,19 @@ fn dav_badge_remembers_success_after_retry_and_reopen_but_not_for_another_root()
 fn all_sync_tables_and_resume_cursor_exist() {
     let db = memory();
     assert_eq!(db.schema_version(), SCHEMA_VERSION);
-    let count: i64 = db
-        .connection()
-        .query_row(
-            "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name GLOB 'sync_*'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(count, 10);
+    let mut tables = db.connection().prepare(
+        "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'sync_*' ORDER BY name",
+    ).unwrap();
+    let names = tables.query_map([], |row| row.get::<_, String>(0)).unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+    assert_eq!(names, [
+        "sync_card_alias", "sync_card_equivalent", "sync_change", "sync_chunk",
+        "sync_conflict", "sync_cursor", "sync_cutover", "sync_dav_confirmed",
+        "sync_device", "sync_entity_head", "sync_field", "sync_field_change",
+        "sync_field_conflict", "sync_field_cursor", "sync_field_dav_seen", "sync_log",
+        "sync_manual_dav_change", "sync_manual_publish", "sync_object", "sync_scope_skip",
+        "sync_setting_applied", "sync_task",
+    ]);
     db.connection().execute("INSERT INTO sync_cursor(device_row, remote_change_id, updated_at) VALUES(1, 'remote:12', 1)", []).unwrap();
     let cursor: String = db
         .connection()

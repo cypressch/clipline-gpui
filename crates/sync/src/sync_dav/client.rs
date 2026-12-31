@@ -24,6 +24,10 @@ fn probe_existing<T>(
 
 type Cooldowns = BTreeMap<String, (Instant, u32)>;
 static COOLDOWNS: LazyLock<Mutex<Cooldowns>> = LazyLock::new(Mutex::default);
+mod pacing;
+mod cleanup;
+pub(crate) use cleanup::{CLEANUP_ROOTS, CloudCleanup};
+use pacing::{cooldown, penalize};
 static CONTROL_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
     agent_builder(Duration::from_secs(15))
         .timeout(Duration::from_secs(45))
@@ -58,6 +62,11 @@ fn retry_after(value: Option<&str>, now: SystemTime) -> Duration {
 }
 
 impl Endpoint {
+    #[cfg(test)]
+    pub(super) fn loopback_fixture(address: std::net::SocketAddr) -> Self {
+        assert!(address.ip().is_loopback());
+        Self(Url::parse(&format!("http://{address}/dav/")).unwrap())
+    }
     pub fn parse(raw: &str) -> Result<Self, Error> {
         let mut url = Url::parse(raw).map_err(|_| Error::Endpoint)?;
         if url.scheme() != "https"
@@ -200,7 +209,18 @@ impl Endpoint {
         body: &[u8],
         max: usize,
     ) -> Result<Vec<u8>, Error> {
-        if matches!(method, Method::Delete) && !deletable_path(path) {
+        self.request_inner(method, path, credentials, body, max, false)
+    }
+
+    fn request_inner(
+        &self, method: Method, path: &[&str], credentials: (&str, &str), body: &[u8], max: usize,
+        cleanup: bool,
+    ) -> Result<Vec<u8>, Error> {
+        if cleanup && (!matches!(method, Method::Delete)
+            || !matches!(path, [root] if cleanup::CLEANUP_ROOTS.contains(root))) {
+            return Err(Error::Path);
+        }
+        if matches!(method, Method::Delete) && !cleanup && !deletable_path(path) {
             return Err(Error::Path);
         }
         if body.len() > max {
@@ -227,7 +247,7 @@ impl Endpoint {
         };
         let target = self.target(
             path,
-            matches!(method, Method::List | Method::CreateDirectory),
+            cleanup || matches!(method, Method::List | Method::CreateDirectory),
         )?;
         let agent = if matches!(path, ["objects", _, name] if name.ends_with(".bin")) {
             &*CHUNK_AGENT
@@ -248,20 +268,22 @@ impl Endpoint {
     ) -> Result<Vec<u8>, Error> {
         // 同一服务器的测试、手动和后台请求共用冷却，不因换路径或建新 Endpoint 绕过。
         let origin = target.origin().ascii_serialization();
-        {
-            let mut limits = COOLDOWNS.lock().unwrap_or_else(|e| e.into_inner());
-            let now = Instant::now();
-            limits.retain(|_, (until, _)| *until > now);
-            if let Some((_, status)) = limits.get(&origin) {
-                return Err(Error::Cooldown(*status));
-            }
-        }
+        let gate = pacing::origin_gate(&origin);
+        let _request = gate.lock().unwrap_or_else(|e| e.into_inner());
+        cooldown(&origin)?;
+        // 真实端点只接受 HTTPS；回环 HTTP 替身无需为协议测试等待。
+        if target.scheme() == "https" { pacing::pace_request(&origin); }
         let plain = Zeroizing::new(format!("{}:{}", credentials.0, credentials.1));
         let mut auth = Zeroizing::new(String::from("Basic "));
         BASE64.encode_string(plain.as_bytes(), &mut auth);
         let mut request = agent
             .request(method.verb(), target.as_str())
             .set("Authorization", &auth);
+        let coordination_path = target.path().strip_prefix(self.0.path())
+            .is_some_and(|path| path.starts_with("field/"));
+        if coordination_path && matches!(method, Method::Get | Method::List) {
+            request = request.set("Cache-Control", "no-cache, no-store");
+        }
         request = match method {
             Method::List | Method::Probe => request
                 .set(
@@ -309,14 +331,11 @@ impl Endpoint {
         };
         let status = u32::from(response.status());
         if matches!(status, 429 | 503) {
-            let delay = retry_after(response.header("Retry-After"), SystemTime::now());
-            COOLDOWNS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(origin, (Instant::now() + delay, status));
+            let delay = penalize(&origin, status, retry_after(response.header("Retry-After"), SystemTime::now()));
             eprintln!("WebDAV {} {target} HTTP {status}：暂停请求 {} 秒", method.verb(), delay.as_secs());
             return Err(Error::Cooldown(status));
         }
+        if matches!(status, 401 | 403) { self.invalidate_cached_keys(); }
         if !method.accepts(status) {
             // target 只来自已验证的 HTTPS 地址和协议路径，不含认证信息或查询串。
             eprintln!("WebDAV {} {target} HTTP {status}", method.verb());
@@ -365,6 +384,8 @@ fn deletable_path(path: &[&str]) -> bool {
     match path {
         ["logs", device, name] => sync_batch::valid_device(device)
             && (super::bundle::loose_after(name).is_some() || super::bundle::Range::parse(name).is_some()),
+        ["field", "logs", device, name] => sync_batch::valid_device(device)
+            && super::bundle::loose_after(name).is_some(),
         [super::code_marks::ROOT, "logs", device, name] => sync_batch::valid_device(device)
             && (super::code_bundle::record_seq(name).is_some() || super::code_bundle::parse_name(name).is_some()),
         ["tmp", nonce] => nonce.len() == 48
@@ -385,6 +406,12 @@ fn parse_files(
     body: &[u8],
     max: usize,
     include: impl Fn(&str) -> bool,
+) -> Result<Vec<String>, Error> {
+    parse_resources(collection, body, max, include, false)
+}
+
+fn parse_resources(
+    collection: &Url, body: &[u8], max: usize, include: impl Fn(&str) -> bool, directories: bool,
 ) -> Result<Vec<String>, Error> {
     if body.len() > LIST_LIMIT {
         return Err(Error::Limit);
@@ -429,7 +456,9 @@ fn parse_files(
         {
             continue;
         }
-        let Some(name) = url.path().strip_prefix(collection.path()).filter(|name| {
+        let Some(name) = url.path().strip_prefix(collection.path()).map(|name| {
+            if directories { name.strip_suffix('/').unwrap_or(name) } else { name }
+        }).filter(|name| {
             !name.is_empty() && !name.contains('/') && include(name)
         })
         else {
@@ -447,8 +476,11 @@ fn parse_files(
                         .filter(|c| c.has_tag_name((DAV, "prop")))
                         .flat_map(|p| p.children())
                         .any(|c| {
-                            c.has_tag_name((DAV, "resourcetype"))
-                                && !c.children().any(|v| v.is_element())
+                            c.has_tag_name((DAV, "resourcetype")) && if directories {
+                                c.children().any(|v| v.has_tag_name((DAV, "collection")))
+                            } else {
+                                !c.children().any(|v| v.is_element())
+                            }
                         })
             });
         if successful && child("status").is_none_or(|n| n.text().is_some_and(ok)) {
@@ -474,6 +506,21 @@ fn versioned_code_metadata_heads_are_invisible_to_body_listing() {
     </d:multistatus>"#;
     assert_eq!(parse_heads(&body, xml).unwrap(), ["body-device"]);
     assert_eq!(parse_heads(&meta, xml).unwrap(), ["meta-device"]);
+}
+
+#[cfg(test)]
+#[test]
+fn attempt_listing_keeps_only_successful_direct_collections() {
+    let collection = Url::parse("https://example.test/dav/attempts/").unwrap();
+    let xml = br#"<d:multistatus xmlns:d="DAV:">
+        <d:response><d:href>/dav/attempts/00000002/</d:href>
+        <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+        <d:response><d:href>/dav/attempts/00000003</d:href>
+        <d:propstat><d:prop><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+        <d:response><d:href>/dav/attempts/nested/00000004/</d:href>
+        <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+    </d:multistatus>"#;
+    assert_eq!(parse_resources(&collection, xml, 8, |_| true, true).unwrap(), ["00000002"]);
 }
 
 #[cfg(test)]

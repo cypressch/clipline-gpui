@@ -257,13 +257,16 @@ impl SettingsView {
             self.sync.busy = true;
             let visit = self.sync.visit;
             cx.spawn(async move |this, cx| {
-                let (ready, conflicts, peers) = cx
+                let (ready, conflicts, peers, membership_locked, field_level_active, field_level_detached) = cx
                     .background_executor()
                     .spawn(async move {
                         (
                             sync_worker::configured_target(),
                             pending_conflicts(),
                             lan::peers(),
+                            sync_worker::webdav_membership_locked(),
+                            sync_worker::webdav_field_level(),
+                            sync_worker::webdav_field_detached(),
                         )
                     })
                     .await;
@@ -273,6 +276,9 @@ impl SettingsView {
                         view.sync.lan_peers = peers;
                         view.sync.set_target(ready);
                         view.sync.conflicts = conflicts;
+                        view.sync.membership_locked = membership_locked;
+                        view.sync.field_level_active = field_level_active;
+                        view.sync.field_level_detached = field_level_detached;
                     }
                     view.sync.busy = false;
                     cx.notify();
@@ -383,7 +389,7 @@ impl SettingsView {
                 "dav-register",
                 ui_kit::i18n::t(lang, "settings.sync.register_webdav_folder"),
                 Action::Register,
-                !settings.webdav_enabled && self.sync.acknowledged,
+                self.sync.can_register_webdav(settings.webdav_enabled),
                 ActionTone::Primary,
             ),
             (
@@ -527,6 +533,8 @@ impl SettingsView {
                     .child(controls().children(chunks).when(!cloud_editable, |el| el.child(note(p, format!("{mib} MiB")))).child(test)))
                 .children(transfer_hint.map(|hint| note(p, hint).text_color(p.accent)))
                 .children(confirm_passphrase)
+                .when(self.sync.membership_locked, |panel| panel.child(note(p,
+                    ui_kit::i18n::t(lang, "settings.sync.field_level.membership_locked"))))
                 .child(controls().justify_between().child(controls().child(register).child(upload).child(pull))
                     .child(controls().child(note(p, ui_kit::i18n::t(lang, "settings.sync.automatic_sync"))).child(toggle)))
                 .when_some(interval, |el, interval| el.child(controls().justify_between()
@@ -638,17 +646,29 @@ impl SettingsView {
             .children(conflicts)
             .child(tabs)
             .child(match tab { SyncTab::Lan => lan_panel, SyncTab::Dav => dav_panel })
+            .when(tab == SyncTab::Dav && ready, |page| {
+                let code_marks_waiting = clip_store::db::with(|db| db.connection().query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sync_device d JOIN meta m
+                     ON m.key='code_marks_blocked:'||d.device_uid
+                     WHERE d.kind='webdav' AND d.enabled=1 AND d.path IS NULL AND m.value='1')",
+                    [], |row| row.get::<_, bool>(0),
+                )).and_then(Result::ok).unwrap_or(false);
+                page.child(self.field_level_panel(p, lang, cx))
+                    .when(code_marks_waiting, |page| page.child(note(
+                        p, ui_kit::i18n::t(lang, "settings.sync.code_marks_waiting"),
+                    )))
+            })
             .child(channel_status)
     }
 
     pub(in crate::settings) fn scope_overlay(
         &self, settings: &SyncSettings, lang: Lang, p: Palette, cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+
         let focus = self.sync.scope_focus.as_ref()?;
-        let close = |view: &mut Self, cx: &mut Context<Self>| {
-            view.sync.scope_focus = None;
-            cx.notify();
-        };
+        if let Some(draft) = &self.sync.device_scope {
+            return Some(self.device_scope_overlay(draft, focus, settings, lang, p, cx));
+        }
         let row = |title, description, switch: AnyElement| {
             div().min_h(px(47.)).flex().items_center().gap_2().justify_between()
                 .border_t_1().border_color(theme::with_alpha(p.ink_soft, 35))
@@ -682,26 +702,42 @@ impl SettingsView {
                     })));
                 row(title, description, control.into_any_element())
             }));
-        // 遮罩和纸面是兄弟，点击纸面不冒泡成点击遮罩；底栏保留自己的命中区。
-        Some(div().absolute().top_0().left_0().right_0().bottom(px(64.))
+        let footer = controls().flex_shrink_0().justify_between()
+            .child(note(p, ui_kit::i18n::t(lang, "settings.sync.changes_apply_immediately")))
+            .child(paper_action("sync-scope-done", p, ActionTone::Primary, true)
+                .child(ui_kit::i18n::t(lang, "settings.sync.done"))
+                .on_click(cx.listener(|view, _, _, cx| view.close_scope(cx))));
+        Some(self.scope_sheet(focus, note(p, ui_kit::i18n::t(lang, "settings.sync.applies_to_all_paired_devices_and")).into_any_element(),
+            body.into_any_element(), footer.into_any_element(), lang, p, cx))
+    }
+
+    pub(super) fn close_scope(&mut self, cx: &mut Context<Self>) {
+        self.sync.scope_focus = None;
+        self.sync.device_scope = None;
+        cx.notify();
+    }
+
+    pub(super) fn scope_sheet(
+        &self, focus: &FocusHandle, details: AnyElement, body: AnyElement, footer: AnyElement,
+        lang: Lang, p: Palette, cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // 遮罩和纸面是兄弟，底栏保留自己的命中区。
+        div().absolute().top_0().left_0().right_0().bottom(px(64.))
             .flex().items_center().justify_center()
             .child(div().id("sync-scope-dismiss").absolute().inset_0().occlude()
-                .bg(rgba(0x28221E4D)).on_click(cx.listener(move |view, _, _, cx| close(view, cx))))
+                .bg(rgba(0x28221E4D)).on_click(cx.listener(|view, _, _, cx| view.close_scope(cx))))
             .child(div().id("sync-scope-dialog").occlude().track_focus(focus)
                 .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "escape" { cx.stop_propagation(); close(view, cx); }
+                    if event.keystroke.key == "escape" { cx.stop_propagation(); view.close_scope(cx); }
                 }))
                 .w(px(440.)).max_w_full().max_h_full().px(px(18.)).py_3()
                 .flex().flex_col().gap_2().rounded(theme::rs(12.)).shadow_lg()
                 .bg(p.card).text_color(p.ink)
-                .child(div().flex_shrink_0().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(ui_kit::i18n::t(lang, "settings.sync.sync_scope_2")))
-                .child(note(p, ui_kit::i18n::t(lang, "settings.sync.applies_to_all_paired_devices_and")))
+                .child(div().flex_shrink_0().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD)
+                    .child(ui_kit::i18n::t(lang, "settings.sync.sync_scope_2")))
+                .child(div().flex_shrink_0().min_w_0().whitespace_normal().child(details))
                 .child(body)
-                .child(controls().flex_shrink_0().justify_between()
-                    .child(note(p, ui_kit::i18n::t(lang, "settings.sync.changes_apply_immediately")))
-                    .child(paper_action("sync-scope-done", p, ActionTone::Primary, true)
-                        .child(ui_kit::i18n::t(lang, "settings.sync.done"))
-                        .on_click(cx.listener(move |view, _, _, cx| close(view, cx))))))
-            .into_any_element())
+                .child(div().flex_shrink_0().min_w_0().child(footer)))
+            .into_any_element()
     }
 }

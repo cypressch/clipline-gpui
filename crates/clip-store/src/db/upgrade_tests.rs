@@ -265,3 +265,150 @@ fn upgrades_v3_moves_image_columns_to_item_image() {
     assert_eq!(backups, 1, "升级前应留一份 VACUUM INTO 快照");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn v2_header_columns_upgrade_and_index_long_history() {
+    use crate::db::sync_v2::log::{LAST_FIELD_SKIPPED_SQL, last_field_skipped};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.sqlite3");
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(
+        "CREATE TABLE sync_field_change (
+             seq INTEGER PRIMARY KEY AUTOINCREMENT, change_id TEXT NOT NULL UNIQUE, header TEXT NOT NULL
+         );
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<50000)
+         INSERT INTO sync_field_change(change_id,header)
+         SELECT 'v2:peer:'||i, json_object('id','v2:peer:'||i, 'v',2,'at',10000+i,
+             'entity','item','uid',CASE WHEN i%2=0 THEN 'long-history' ELSE 'other-'||i END,
+             'op','put','rev',i,'origin_device','peer','origin_seq',i,
+             'parent',CASE WHEN i>2 AND i%2=0 THEN 'v2:peer:'||(i-2) END,
+             'other_parent',NULL,'image_head',NULL,
+             'fields_present',json_array(CASE WHEN i=2 THEN 'item.favorite' ELSE 'item.core' END))
+         FROM n;",
+    ).unwrap();
+    let history = |conn: &Connection| {
+        conn.prepare("SELECT seq,change_id,header FROM sync_field_change ORDER BY seq")
+            .unwrap()
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+    let original = history(&old);
+    drop(old);
+
+    let columns = |conn: &Connection| {
+        conn.prepare(
+            "SELECT name,type,hidden FROM pragma_table_xinfo('sync_field_change') ORDER BY cid",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+    };
+    let fresh = Db::open_at(&dir.path().join("new.sqlite3")).unwrap();
+    let schema = columns(fresh.connection());
+    assert_eq!(
+        schema[3..]
+            .iter()
+            .map(|(name, kind, hidden)| (name.as_str(), kind.as_str(), *hidden))
+            .collect::<Vec<_>>(),
+        [
+            ("at", "INTEGER", 2),
+            ("entity", "TEXT", 2),
+            ("uid", "TEXT", 2),
+            ("op", "TEXT", 2),
+            ("rev", "INTEGER", 2),
+            ("origin_device", "TEXT", 2),
+            ("origin_seq", "INTEGER", 2),
+            ("parent", "TEXT", 2)
+        ]
+    );
+    let upgraded = Db::open_at(&path).unwrap();
+    assert_eq!(columns(upgraded.connection()), schema);
+    assert_eq!(history(upgraded.connection()), original);
+    drop(upgraded);
+    let db = Db::open_at(&path).unwrap();
+    let conn = db.connection();
+    assert_eq!(history(conn), original);
+    assert_eq!(columns(conn), schema);
+    let backups = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("legacy.sqlite3.bak-")
+        })
+        .count();
+    assert_eq!(backups, 1);
+    let latest =
+        "SELECT seq FROM sync_field_change WHERE entity=?1 AND uid=?2 ORDER BY seq DESC LIMIT 100";
+    let rows = conn
+        .prepare(latest)
+        .unwrap()
+        .query_map(["item", "long-history"], |r| r.get::<_, i64>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(rows, (0..100).map(|i| 50000 - 2 * i).collect::<Vec<_>>());
+    for (query, parameters) in [
+        (latest, &["item", "long-history"][..]),
+        (
+            LAST_FIELD_SKIPPED_SQL,
+            &["item", "long-history", "item.favorite"][..],
+        ),
+    ] {
+        let plan = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
+            .unwrap()
+            .query_map(rusqlite::params_from_iter(parameters), |r| {
+                r.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .join("\n");
+        assert!(
+            plan.contains("SEARCH") && plan.contains("sync_field_change_entity_uid"),
+            "{plan}"
+        );
+        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+    }
+    conn.execute(
+        "INSERT INTO sync_scope_skip VALUES('v2:peer:2','item.favorite','receive_scope')",
+        [],
+    )
+    .unwrap();
+    assert!(last_field_skipped(conn, "item", "long-history", "item.favorite").unwrap());
+    assert!(!last_field_skipped(conn, "item", "long-history", "item.category").unwrap());
+    let deleted = r#"{"at":99999,"entity":"item","uid":"long-history","op":"del","rev":50001,"origin_device":"peer","origin_seq":50001,"parent":null,"fields_present":[]}"#;
+    for conn in [fresh.connection(), conn] {
+        conn.execute(
+            "INSERT INTO sync_field_change(change_id,header) VALUES('v2:peer:50001',?1)",
+            [deleted],
+        )
+        .unwrap();
+        let (at, parent, header): (i64, Option<String>, String) = conn.query_row(
+            "SELECT at,parent,header FROM sync_field_change WHERE origin_device='peer' AND origin_seq=50001",
+            [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+        ).unwrap();
+        assert_eq!((at, parent, header.as_str()), (99999, None, deleted));
+    }
+    assert!(!last_field_skipped(conn, "item", "long-history", "item.favorite").unwrap());
+}

@@ -195,7 +195,7 @@ fn duplicate_lookup_matches_kind_and_text() {
 
 #[test]
 fn duplicate_text_replaces_uid_without_changing_body() {
-    let mut db = Db::open_at(std::path::Path::new(":memory:")).unwrap();
+    let mut db = Db::open_legacy_fixture(std::path::Path::new(":memory:"), None).unwrap();
     let body = "fn demo() {\r\n\tprintln!(\"中文🧪\");\r\n}\r\n";
     let mut original = text_item(1, body, 1);
     db.insert_item(&mut original, body).unwrap();
@@ -317,6 +317,27 @@ fn replace_all_swaps_everything() {
     assert_eq!(loaded[0].text, "整理后剩下");
     assert_eq!(db.count_items(), 1);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn invalid_cleanup_targets_one_card_and_rechecks_its_reference() {
+    let root = tempfile::tempdir().unwrap();
+    let mut db = Db::open_at(&root.path().join("test.sqlite3")).unwrap();
+    let restored = root.path().join("restored.txt");
+    let missing = root.path().join("missing.txt");
+    for (id, path) in [(1, &restored), (2, &missing), (3, &missing)] {
+        let mut file = ClipItem::fresh(
+            id, Kind::File, format!("file {id}"), None, vec![path.clone()], 1, None, None,
+        );
+        db.insert_item(&mut file, "file").unwrap();
+    }
+    std::fs::write(&restored, b"restored").unwrap();
+    assert!(!db.delete_invalid_card(1).unwrap());
+    assert!(db.delete_invalid_card(2).unwrap());
+    assert!(!db.delete_invalid_card(2).unwrap());
+    let ids = db.load_items().into_iter().map(|item| item.id).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ids, [1, 3].into_iter().collect());
+    assert_eq!(std::fs::read(&restored).unwrap(), b"restored");
 }
 
 #[test]
@@ -639,4 +660,18 @@ fn note_roundtrip() {
     assert_eq!(db.note_of(&item.uid), None);
     assert!(db.search_ids("是备注", 100).is_empty());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn image_copy_uses_original_digest_across_asset_ids(){
+    let (_root,db)=temp_db("picture-dedup");
+    let c=db.connection();
+    c.execute_batch("INSERT INTO asset(uid,sha256,kind,rel_path,bytes,created_at,updated_at) VALUES
+        ('one',printf('%064d',1),1,'one',1,1,1),('two',printf('%064d',1),1,'two',1,1,1),('other',printf('%064d',2),1,'other',1,1,1);
+        INSERT INTO item(uid,kind,text,ts,updated_at) VALUES('photo',3,'name.jpg',1,1),('later',0,'later',2,2);
+        INSERT INTO item_image(item_uid,image_uid,updated_at) VALUES('photo','one',1);").unwrap();
+    assert_eq!(db.has_image_copy("two"),Some(true));
+    assert_eq!(db.has_image_copy("other"),Some(false));
+    c.execute("UPDATE item SET deleted_at=3 WHERE uid='photo'",[]).unwrap();
+    assert_eq!(db.has_image_copy("two"),Some(false));
 }

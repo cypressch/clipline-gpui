@@ -1,16 +1,54 @@
 use super::{
-    Endpoint, Error, LogError, Method,
-    bundle::{BUNDLE_MAX_BYTES, Bundle, Range, loose_after},
+    Endpoint, Error, LogError,
+    bundle::{Range, loose_after},
 };
+use super::{Method,bundle::{BUNDLE_MAX_BYTES,Bundle}};
+#[cfg(test)]
 use crate::db::sync::incoming::{IncomingDbExt as _, image_object};
 use crate::sync_batch::Batch;
-use crate::sync_crypto::{self, Keys};
-use crate::sync_object::{ImageObject, object_name};
-use clip_store::{db, settings::SyncChunkSize};
-use std::{collections::BTreeSet, path::Path};
+use crate::sync_crypto;
+#[cfg(test)]
+use crate::sync_object::object_name;
+use crate::sync_crypto::Keys;
+use crate::sync_object::ImageObject;
+use clip_store::db;
+use clip_store::settings::SyncChunkSize;
+#[cfg(test)]
+use std::collections::BTreeSet;
+use std::path::Path;
 
 impl Endpoint {
+    // 升级专用。只读取已认证的旧日志，不上传、不整理、不访问对象目录。
+    pub(super) fn import_archive(
+        &self, credentials: (&str, &str), keys: &Keys, root: &str, local: &str,
+        heads: &std::collections::BTreeMap<String, i64>,
+    ) -> Result<(), LogError> {
+        use crate::db::sync::{SyncDbExt as _, incoming::upgrade};
+        for (device, &head) in heads {
+            if device == local || head == 0 { continue; }
+            let (target, after) = db::with(|db| {
+                let target = db.dav_pull_target(root, device)?;
+                Ok::<_, crate::db::sync::incoming::Error>((target, upgrade::pull_cursor(db.connection(), target, device)?))
+            }).ok_or(LogError::DbUnavailable)?.map_err(LogError::Apply)?;
+            let mut logs = LogReader::default();
+            walk_logs(after, head, |cursor| {
+                logs.fetch(keys, device, head, cursor,
+                    || self.list_logs(credentials, device),
+                    |after| self.fetch_log(credentials, keys, device, after),
+                    |name| self.request_bounded(Method::Get, &["logs", device, name],
+                        credentials, &[], BUNDLE_MAX_BYTES))
+            }, |batch| {
+                db::with(|db| upgrade::accept(db, target, device, batch))
+                    .ok_or(LogError::DbUnavailable)?.map_err(LogError::Apply)?;
+                clip_store::hooks::reload_from_disk();
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
     /// 固定本轮所见的远端水位；网络请求不持有数据库锁。
+    #[cfg(test)]
     pub(super) fn pull_into_db(
         &self,
         credentials: (&str, &str),
@@ -58,7 +96,7 @@ impl Endpoint {
                     let layout = if target.exists() {
                         None
                     } else {
-                        self.read_layout(credentials, keys, &object_name(keys, &object.sha))?
+                        self.object_layout(credentials, keys, &object_name(keys, &object.sha))?
                     };
                     ensure_image(object, &target, layout, |size| {
                         self.pull_object(credentials, keys, &root, &target, object, size, activity)
@@ -195,6 +233,7 @@ impl LogReader {
     }
 }
 
+#[cfg(test)]
 fn batch_images(batch: &Batch) -> Result<BTreeSet<ImageObject>, LogError> {
     let mut images = BTreeSet::new();
     for change in batch.changes() {
@@ -203,7 +242,7 @@ fn batch_images(batch: &Batch) -> Result<BTreeSet<ImageObject>, LogError> {
     Ok(images)
 }
 
-fn ensure_image(
+pub(super) fn ensure_image(
     object: &ImageObject,
     target: &Path,
     layout: Option<SyncChunkSize>,

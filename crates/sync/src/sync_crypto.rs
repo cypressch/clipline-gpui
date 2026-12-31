@@ -83,6 +83,7 @@ impl KeyFile {
     }
 }
 
+#[derive(Clone)]
 pub struct Keys {
     manifest: Zeroizing<[u8; 32]>,
     object: Zeroizing<[u8; 32]>,

@@ -49,9 +49,11 @@ fn lan_port_input_accepts_only_nonzero_tcp_ports() {
 
 impl SettingsView {
     pub(super) fn open_scope(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         self.sync.scope_focus = Some(focus);
+        self.sync.device_scope = None;
         cx.notify();
     }
 
@@ -67,20 +69,33 @@ impl SettingsView {
                     .await;
                 let snapshot = sync_activity::snapshot();
                 let revision = snapshot.received_revision;
-                let Ok(still_here) = this.update(cx, |view, cx| {
+                let Ok((still_here, waiting)) = this.update(cx, |view, cx| {
                     if view.sync.visit != visit {
-                        return false;
+                        return (false, false);
                     }
                     if view.sync.activity.as_ref() != Some(&snapshot) {
                         view.sync.activity = Some(snapshot);
                         cx.notify();
                     }
-                    true
+                    (true, !view.sync.field_level_active && view.sync.field_level.waiting())
                 }) else {
                     break;
                 };
                 if !still_here {
                     break;
+                }
+                if waiting {
+                    let active = cx.background_executor().spawn(async {
+                        sync_worker::webdav_field_level()
+                    }).await;
+                    if active {
+                        let _ = this.update(cx, |view, cx| {
+                            if view.sync.visit == visit && !view.sync.field_level.running {
+                                view.sync.field_level_active = true;
+                                cx.notify();
+                            }
+                        });
+                    }
                 }
                 if revision != received_revision {
                     let count = cx
@@ -102,7 +117,11 @@ impl SettingsView {
 
     pub(super) fn peer_action(&mut self, uid: &str, action: PeerAction, lang: Lang, cx: &mut Context<Self>) {
         use std::time::{Duration, Instant};
-        if !app_state::read(cx).settings.sync.lan_enabled { return; }
+        if self.sync.lan_transferring
+            || (action != PeerAction::Disconnect && !app_state::read(cx).settings.sync.lan_enabled)
+        {
+            return;
+        }
         let uid = uid.to_owned();
         let visit = self.sync.visit;
         let is_confirmed = self.sync.lan_confirmation.as_ref().is_some_and(|(id, pending, until)| {
@@ -336,7 +355,7 @@ impl SettingsView {
         match action {
             Action::Transfer(_) if self.sync.target.is_none() => return,
             Action::Transfer(_) => {}
-            Action::Register if settings.webdav_enabled || !self.sync.acknowledged => return,
+            Action::Register if !self.sync.can_register_webdav(settings.webdav_enabled) => return,
             _ => {
                 let Some(fields) = &self.sync.fields else {
                     return;
@@ -412,6 +431,8 @@ impl SettingsView {
                     Err(sync_worker::ATTACHMENT_REJECTED) => ui_kit::i18n::t(lang, "settings.sync.webdav_rejected_an_attachment_chunk_http"),
                     Err(sync_worker::ATTACHMENT_FAILED) => ui_kit::i18n::t(lang, "settings.sync.attachment_upload_failed_confirmed_progress_kept"),
                     Err(sync_worker::PUBLISH_FAILED) => ui_kit::i18n::t(lang, "settings.sync.webdav_upload_not_confirmed_confirmed_progress"),
+                    Err(sync_worker::CODE_MARKS_WAITING) => ui_kit::i18n::t(lang, "settings.sync.code_marks_upload_waiting"),
+                    Err(sync_worker::CODE_MARKS_CHECK_FAILED) => ui_kit::i18n::t(lang, "settings.sync.code_marks_check_failed"),
                     Err(err) => label(lang, err, ui_kit::i18n::t(Lang::En, "settings.sync.webdav_action_failed")),
                 };
                 view.sync.status = Some((result.is_ok(), text.into()));

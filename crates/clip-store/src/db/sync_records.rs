@@ -12,6 +12,11 @@ pub fn read_dav_bundle_state(conn: &Connection, key: &str) -> Result<Option<Stri
         .optional()
 }
 
+pub fn delete_dav_bundle_state(conn: &Connection, key: &str) -> Result<()> {
+    conn.execute("DELETE FROM meta WHERE key=?1", [key])?;
+    Ok(())
+}
+
 pub fn write_dav_bundle_state(conn: &Connection, key: &str, state: &str) -> Result<()> {
     conn.execute(
         "INSERT INTO meta(key, value, updated_at) VALUES (?1, ?2, ?3)
@@ -56,6 +61,22 @@ pub fn tombstone_item(conn: &Connection, uid: &str, now: i64) -> Result<usize> {
 
 pub fn is_local_trash(conn: &Connection, uid: &str) -> Result<bool> {
     super::item::trash::is_local_trash(conn, uid)
+}
+
+pub fn picture_link_ready(
+    conn: &Connection,
+    item_uid: &str,
+    image_uid: &str,
+    thumb_uid: Option<&str>,
+) -> Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM item WHERE uid=?1 AND kind=3 AND deleted_at IS NULL)
+            AND EXISTS(SELECT 1 FROM asset WHERE uid=?2 AND kind=1 AND deleted_at IS NULL)
+            AND (?3 IS NULL OR EXISTS(
+                SELECT 1 FROM asset WHERE uid=?3 AND kind=2 AND deleted_at IS NULL))",
+        params![item_uid, image_uid, thumb_uid],
+        |row| row.get(0),
+    )
 }
 
 pub fn put_picture_link(
@@ -249,6 +270,32 @@ pub fn has_live_item(conn: &Connection, uid: &str) -> Result<bool> {
     )
 }
 
+pub fn live_picture_asset(conn: &Connection, uid: &str) -> Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM asset WHERE uid=?1 AND kind IN (1,2) AND deleted_at IS NULL)",
+        [uid],
+        |row| row.get(0),
+    )
+}
+
+pub fn patch_v2_item(
+    conn: &Connection,
+    uid: &str,
+    category: Option<Option<i64>>,
+    favorite: Option<i64>,
+    source: Option<Option<i64>>,
+    at: i64,
+) -> Result<()> {
+    let exists = conn.execute(
+        "UPDATE item SET category_id=CASE WHEN ?2 THEN ?3 ELSE category_id END,
+           pinned=COALESCE(?4,pinned),source_app_id=CASE WHEN ?5 THEN ?6 ELSE source_app_id END,
+           updated_at=?7 WHERE uid=?1 AND deleted_at IS NULL",
+        params![uid, category.is_some(), category.flatten(), favorite, source.is_some(),
+            source.flatten(), at],
+    )?;
+    if exists == 1 { Ok(()) } else { Err(rusqlite::Error::InvalidQuery) }
+}
+
 pub fn asset_path_for_hash(conn: &Connection, uid: &str, hash: &str) -> Result<Option<String>> {
     conn.query_row(
         "SELECT rel_path FROM asset WHERE uid = ?1 AND sha256 = ?2",
@@ -403,6 +450,7 @@ pub fn set_source_scope(conn: &Connection, scope: &crate::settings::SyncSettings
 }
 
 pub fn mark_settings_scope_boundary(conn: &Connection) -> Result<()> {
+    if !has_legacy(conn)? { return Ok(()); }
     conn.execute(
         "INSERT INTO meta(key, value, updated_at)
          VALUES('sync_settings_scope_boundary', (SELECT COALESCE(MAX(seq), 0) FROM sync_change), 0)
@@ -416,9 +464,13 @@ pub fn can_publish_attachments(conn: &Connection) -> Result<bool> {
     conn.query_row(&format!("SELECT {ATTACHMENTS_ON}"), [], |row| row.get(0))
 }
 
+pub fn has_legacy(conn: &Connection) -> Result<bool> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name='sync_change' AND type='table')", [], |r| r.get(0))
+}
+
 pub(super) fn latest_local_sync_seq(conn: &Connection) -> Result<i64> {
     conn.query_row(
-        "SELECT COALESCE(MAX(origin_seq), 0) FROM sync_change
+        "SELECT COALESCE(MAX(origin_seq), 0) FROM sync_field_change
          WHERE origin_device = (SELECT value FROM meta WHERE key = 'device_id')",
         [],
         |row| row.get(0),
@@ -620,7 +672,31 @@ pub fn is_legacy_file(conn: &Connection, uid: &str) -> Result<bool> {
     )
 }
 
+/// 仅无正文历史、单向指到现存卡片的手动映射可以原样接续。
+pub fn ambiguous_identity(conn: &Connection) -> Result<bool> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM sync_card_equivalent e
+        WHERE NOT EXISTS(SELECT 1 FROM sync_change x JOIN sync_change y ON y.change_id=e.same_as
+          JOIN sync_card_alias a ON a.remote_uid=x.uid AND a.local_uid=y.uid
+          WHERE x.change_id=e.change_id AND x.entity='item' AND y.entity=x.entity
+            AND x.op='put' AND y.op='put' AND x.parent_change_id IS NULL AND y.parent_change_id IS NULL
+            AND x.payload=y.payload AND json_valid(x.payload)))
+        OR EXISTS(SELECT 1 FROM sync_card_alias a WHERE
+            NOT EXISTS(SELECT 1 FROM item WHERE uid=a.local_uid AND deleted_at IS NULL)
+            OR EXISTS(SELECT 1 FROM item WHERE uid=a.remote_uid)
+            OR EXISTS(SELECT 1 FROM sync_change x WHERE uid=a.remote_uid AND NOT EXISTS(SELECT 1 FROM sync_card_equivalent e WHERE e.change_id=x.change_id))
+            OR EXISTS(SELECT 1 FROM sync_entity_head WHERE uid=a.remote_uid)
+            OR EXISTS(SELECT 1 FROM manual_card_identity m WHERE m.remote_uid=a.remote_uid AND m.local_uid<>a.local_uid))", [], |row| row.get(0))
+}
+
+pub fn identity_table(conn: &Connection) -> Result<&'static str> {
+    Ok(if has_legacy(conn)? { "sync_card_alias" } else { "manual_card_identity" })
+}
+
 pub fn has_item_history(conn: &Connection, uid: &str) -> Result<bool> {
+    if !has_legacy(conn)? {
+        return conn.query_row("SELECT EXISTS(SELECT 1 FROM item WHERE uid=?1 UNION ALL
+            SELECT 1 FROM sync_entity_head WHERE entity='item' AND uid=?1)", [uid], |r| r.get(0));
+    }
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM item WHERE uid = ?1 UNION ALL
           SELECT 1 FROM sync_change WHERE entity = 'item' AND uid = ?1)",
@@ -662,9 +738,19 @@ pub fn dav_card_sendable(conn: &Connection, id: u64) -> Result<bool> {
 }
 
 pub fn snapshots_sql(manual: bool) -> String {
+    snapshots_with_groups(manual, false)
+}
+
+pub fn reseed_snapshots_sql() -> String {
+    snapshots_with_groups(false, true)
+}
+
+fn snapshots_with_groups(manual: bool, full: bool) -> String {
+    let (notes, pins, attachments) = if full { ("1", "1", "1") }
+        else { (SEED_NOTES, SEED_PINS, ATTACHMENTS_ON) };
     let seed_card = |uid: &str| {
         format!(
-            "({ATTACHMENTS_ON} AND NOT EXISTS(
+            "({attachments} AND NOT EXISTS(
         SELECT 1 FROM meta WHERE key = 'sync_private_attachment:' || {uid}))"
         )
     };
@@ -672,20 +758,20 @@ pub fn snapshots_sql(manual: bool) -> String {
         let payload = if *entity == "item" {
             let category = if manual {
                 let head = head_filter("category", "c.uid");
-                format!("CASE WHEN {SEED_NOTES} THEN (SELECT c.uid FROM category c
+                format!("CASE WHEN {notes} THEN (SELECT c.uid FROM category c
                     WHERE c.id = src.category_id AND c.deleted_at IS NULL AND 'put' = (
                         SELECT ch.op FROM sync_change ch WHERE ch.entity = 'category' AND {head}
                         ORDER BY ch.seq DESC LIMIT 1)) END")
             } else {
-                format!("CASE WHEN {SEED_NOTES} THEN
+                format!("CASE WHEN {notes} THEN
                     (SELECT uid FROM category WHERE id = src.category_id AND deleted_at IS NULL) END")
             };
             item_snapshot(columns, "src", &category,
-                &format!("CASE WHEN {SEED_PINS} THEN src.pinned ELSE 0 END"))
+                &format!("CASE WHEN {pins} THEN src.pinned ELSE 0 END"))
         } else { snapshot(columns, "src") };
         let scope_filter = match *entity {
-            "category" | "note" => format!("AND {SEED_NOTES}"),
-            "top" => format!("AND {SEED_PINS}"),
+            "category" | "note" => format!("AND {notes}"),
+            "top" => format!("AND {pins}"),
             _ => String::new(),
         };
         let visible = seed_card("card.uid");
@@ -711,7 +797,13 @@ pub fn snapshots_sql(manual: bool) -> String {
                 _ => String::new(),
             }
         };
-        Some(format!("SELECT '{entity}', src.{uid}, src.rev, {payload} FROM {table} AS src WHERE src.deleted_at IS NULL {filter} {scope_filter}"))
+        let active = format!("SELECT '{entity}', src.{uid}, src.rev, {payload} FROM {table} AS src WHERE src.deleted_at IS NULL {filter} {scope_filter}");
+        if !full { return Some(active); }
+        // 仅补记 v1 已有的实体删除，避免将从未同步的本地实体暴露到旧协议。
+        let deleted = format!("SELECT '{entity}', src.{uid}, src.rev, NULL, 'del' FROM {table} AS src
+            WHERE src.deleted_at IS NOT NULL AND 'put' = (SELECT old.op FROM sync_change AS old
+                WHERE old.entity = '{entity}' AND old.uid = src.{uid} ORDER BY old.seq DESC LIMIT 1)");
+        Some(format!("SELECT *, 'put' FROM ({active}) UNION ALL {deleted}"))
     }).collect::<Vec<_>>().join(" UNION ALL ")
 }
 
@@ -767,10 +859,13 @@ pub fn prepare_settings_head(conn: &Connection) -> Result<rusqlite::CachedStatem
 }
 
 pub fn dav_sync_state(conn: &Connection, root: &str) -> Result<(i64, i64, String, String)> {
+    if !has_legacy(conn)? {
+        return conn.query_row("SELECT d.id, 0, m.value, d.direction FROM sync_device d JOIN meta m ON m.key='device_id' WHERE d.kind='webdav' AND d.device_uid=?1 AND d.enabled=1 AND d.direction IN ('both','push','pull')", [root], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)));
+    }
     conn.query_row(
         "SELECT d.id, COALESCE(c.push_seq, 0), m.value, d.direction
          FROM sync_device d JOIN meta m ON m.key = 'device_id'
-         LEFT JOIN sync_cursor c ON c.device_row = d.id
+                 LEFT JOIN sync_cursor c ON c.device_row = d.id
          WHERE d.kind = 'webdav' AND d.device_uid = ?1 AND d.enabled = 1 AND d.direction IN ('both', 'push', 'pull')",
         [root], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )
@@ -782,4 +877,17 @@ pub fn notes_scope_enabled(conn: &Connection) -> Result<bool> {
 
 pub fn pins_scope_enabled(conn: &Connection) -> Result<bool> {
     conn.query_row(&format!("SELECT {PINS_ON}"), [], |r| r.get(0))
+}
+
+/// 设置页只展示旧事件标识。
+pub fn pending_archive(conn:&Connection)->Result<Option<(String,String,String,String)>> {
+    conn.query_row("SELECT key,value->>'$.entity',value->>'$.op',value->>'$.uid'
+        FROM meta WHERE key GLOB 'sync_v2_review_pending:*' ORDER BY CASE value->>'$.entity' WHEN 'category' THEN 0 WHEN 'asset' THEN 1 WHEN 'item' THEN 2 WHEN 'image' THEN 3 ELSE 4 END,updated_at,value->>'$.seq',key LIMIT 1",[],
+        |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()
+}
+
+/// 保留原始事件用于跨根去重，不改动业务数据。
+pub fn preserve_archive(conn:&Connection,key:&str)->Result<bool>{
+    Ok(conn.execute("UPDATE meta SET key='sync_v2_review_saved:'||(value->>'$.change_id')
+        WHERE key=?1 AND key='sync_v2_review_pending:'||(value->>'$.change_id')",[key])?==1)
 }

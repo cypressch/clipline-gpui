@@ -108,15 +108,13 @@ fn resumes_from_flushed_watermark_and_publishes_without_journal() {
             assert_eq!(task.water().unwrap(), [BLOCK as u64]);
             let mut ch = channel(&mut server, Role::Server);
             assert!(matches!(ch.recv().unwrap(), Frame::Resume(offer) if offer.digest == task.offer.digest));
-            let before = count(&task, "sync_change");
+            let before = count(&task, "sync_field_change");
             receive_task(&mut ch, &task, |_| panic!("accepted directory must be reused"), root.path()).unwrap();
-            assert_eq!(count(&task, "sync_change"), before);
+            assert_eq!(count(&task, "sync_field_change"), before);
             assert_eq!(count(&task, "item"), 1);
             assert_eq!(count(&task, "item_file"), 1);
             task.db(|db| {
-                let batch = crate::sync_batch::Batch::read_outgoing(db, 0, clip_store::settings::SyncChunkSize::Mb20)
-                    .map_err(|error| io::Error::other(format!("{error:?}")))?;
-                assert!(batch.is_none());
+                assert!(!clip_store::db::sync_records::has_legacy(db.connection()).unwrap());
                 let path: String = db.connection().query_row(
                     "SELECT path FROM manual_media_task t JOIN item i ON i.id=t.local_card_id
                      JOIN item_file f ON f.item_uid=i.uid WHERE i.kind=4 AND t.state='complete'
@@ -128,7 +126,7 @@ fn resumes_from_flushed_watermark_and_publishes_without_journal() {
                 Ok(())
             }).unwrap();
             assert_eq!(task.state().unwrap().as_deref(), Some("complete"));
-            assert_eq!(count(&task, "sync_change"), before);
+            assert_eq!(count(&task, "sync_field_change"), before);
             assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 1);
         });
         let mut ch = channel(&mut client, Role::Client);

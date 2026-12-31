@@ -104,7 +104,9 @@ fn file_color(ext: &str) -> Rgba {
 }
 
 
-pub fn dav_status(palette: Palette, synced: bool, scale: f32) -> Div {
+pub fn dav_status(palette: Palette, state: clip_core::model::DavState, scale: f32) -> Div {
+    use clip_core::model::DavState;
+    let synced = state == DavState::Confirmed;
     let cs = move |value| px(value * scale);
     let size = cs(16.);
     let color = if synced { palette.accent } else { palette.ink_soft };
@@ -124,6 +126,20 @@ pub fn dav_status(palette: Palette, synced: bool, scale: f32) -> Div {
                 path.move_to(p(5.5, 9.5));
                 path.line_to(p(7.5, 11.5));
                 path.line_to(p(11., 8.));
+            } else if state == DavState::Attachment {
+                path.move_to(p(8., 7.));
+                path.line_to(p(8., 14.));
+                path.move_to(p(6., 12.));
+                path.line_to(p(8., 14.));
+                path.line_to(p(10., 12.));
+            } else if state == DavState::Excluded {
+                path.move_to(p(3., 14.));
+                path.line_to(p(13., 3.));
+            } else if state == DavState::Conflict {
+                path.move_to(p(8., 6.));
+                path.line_to(p(8., 9.));
+                path.move_to(p(8., 10.));
+                path.line_to(p(8., 11.));
             } else {
                 path.move_to(p(6., 10.));
                 path.line_to(p(10., 10.));
@@ -175,7 +191,7 @@ pub fn card(
     // 备注「贴在纸面上」的那一款（便签条）：必须画在卡片自己的子层里，才盖得住正文。
     // 卡下票根先于卡片绘制（见 render.rs），不从这里进来。
     note_mark: Option<AnyElement>,
-    dav_badge: Option<bool>,
+    dav_badge: Option<clip_core::model::DavState>,
     // 左上角的语言标签：由调用方决定位置，卡片只负责画在动作层下面。
     language_badge: Option<AnyElement>,
     conflict_tag: Option<AnyElement>,

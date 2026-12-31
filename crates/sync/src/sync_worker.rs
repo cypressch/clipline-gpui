@@ -1,9 +1,13 @@
 //! WebDAV 后台轮询：只连接已登记的目录，实际断点由同步游标和密文块保存。
 
 mod schedule;
+mod cleanup;
+mod field_level;
+pub use field_level::{continue_upgrade, webdav_field_detached, webdav_field_level};
+pub use cleanup::{CleanupError, CleanupPlan, CleanupResult, scan_v2_cleanup};
 
 use crate::db::sync::SyncDbExt as _;
-use schedule::{CHANGE_QUIET, auto_deadline};
+use schedule::auto_deadline;
 use std::{
     path::Path,
     sync::Mutex,
@@ -23,6 +27,7 @@ use super::sync_activity::Transport;
 use super::sync_activity::is_paused;
 use super::sync_activity::set_dav_badge;
 use super::sync_activity::set_manual_dav;
+use super::sync_crypto;
 use super::sync_dav::Endpoint;
 use super::sync_dav::Error as DavError;
 use super::sync_dav::LogError;
@@ -33,13 +38,13 @@ use super::sync_secret::Slot;
 struct Worker {
     thread: thread::Thread,
     config: (bool, bool, SyncChunkSize, Duration),
-    pending_change: Option<Instant>,
     last_success: Option<Instant>,
     manual: Option<ManualRequest>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 struct ManualRequest {
+    task: String,
     ids: Vec<u64>,
     namespace: String,
     retries: usize,
@@ -55,7 +60,12 @@ fn enqueue(slot: &mut Option<ManualRequest>, ids: Vec<u64>, namespace: String) -
     if slot.is_some() {
         return false;
     }
+    let mut token = [0u8; 16];
+    if getrandom::fill(&mut token).is_err() {
+        return false;
+    }
     *slot = Some(ManualRequest {
+        task: token.iter().map(|byte| format!("{byte:02x}")).collect(),
         ids,
         namespace,
         retries: 0,
@@ -73,18 +83,20 @@ pub fn pending_cards(ids: &[u64]) -> Option<Vec<u64>> {
 
 mod dav_panel;
 pub(crate) use dav_panel::DAV_PANEL_LIMIT;
-pub use dav_panel::{DavRow, DavRows, dav_panel_rows};
+pub use dav_panel::{DavChange, DavRow, DavRows, dav_panel_rows, dismiss_dav_pull};
+pub(crate) use dav_panel::card_entity as dav_card_entity;
 
 fn pending_cards_in(namespace: &str, ids: &[u64]) -> Option<Vec<u64>> {
-    db::with(|db| {
-        let (_, after, _, direction) = db.dav_sync_state(namespace)?;
+    db::with(|db| -> rusqlite::Result<_> {
+        let (_, _after, _, direction) = db.dav_sync_state(namespace)?;
         if direction == "pull" {
             return Ok(None);
         }
-        pending_for_cursor(db, ids, after).map(Some)
+        db::sync_v2::log::pending_selection(db.connection(), ids).map(Some)
     })?.ok().flatten()
 }
 
+#[cfg(test)]
 fn pending_for_cursor(db: &db::Db, ids: &[u64], after: i64) -> rusqlite::Result<Vec<u64>> {
     use db::sync_records::{dav_card_sendable, dav_card_sequence};
     let conn = db.connection();
@@ -117,7 +129,7 @@ pub fn queue_cards(ids: &[u64]) -> Option<SendReceipt> {
         .map(|request| request.receipt.clone())
 }
 static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
-const BACKOFF: [u64; 3] = [60, 120, 300];
+const BACKOFF: [u64; 5] = [60, 120, 300, 900, 1800];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -279,8 +291,10 @@ pub fn configure(
     }
     let remote = validate(endpoint, account, app_password)?;
     let _run = RUN.try_lock().map_err(|_| "同步正在运行，请稍后重试")?;
-    let keys = remote
-        .unlock_or_initialize((account, app_password), sync_password)
+    if webdav_membership_locked() {
+        return Err("无法更改已登记的 WebDAV 目录");
+    }
+    let keys = remote.unlock_or_initialize((account, app_password), sync_password)
         .map_err(|err| match err {
             DavError::Cooldown(_) => DAV_COOLDOWN,
             _ => "无法连接 WebDAV 或同步口令不匹配",
@@ -297,9 +311,8 @@ pub fn configure(
         .map_err(|_| "无法编码同步凭据")?,
     );
     db::with(|db| {
-        db.select_dav_root(&namespace, || {
-            sync_secret::save(&root, Slot::Credentials, &encoded)
-        })?;
+        let save = || sync_secret::save(&root, Slot::Credentials, &encoded);
+        db.select_dav_root(&namespace, save)?;
         set_dav_badge(
             db.dav_sync_state(&namespace)
                 .and_then(|state| db.dav_badge(state.0))
@@ -316,6 +329,17 @@ pub fn configure(
     Ok(())
 }
 
+pub fn webdav_membership_locked() -> bool {
+    // 手动任务持有登记时的根；其余根的进度独立保存，切换时由 RUN 串行化。
+    WORKER.lock().map(|slot| slot.as_ref().is_some_and(|w| w.manual.is_some())).unwrap_or(true)
+}
+
+pub(crate) fn dav_root_id(root: &Path) -> Option<String> {
+    let config = load_config(root).ok()?;
+    db::with(|db| db.dav_sync_state(&config.namespace)).and_then(Result::ok)?;
+    Some(config.namespace)
+}
+
 pub fn wake(available: bool, enabled: bool, size: SyncChunkSize, minutes: u16) {
     let config = (available, enabled, size, Duration::from_secs(u64::from(minutes) * 60));
     let Ok(mut worker) = WORKER.lock() else {
@@ -324,7 +348,6 @@ pub fn wake(available: bool, enabled: bool, size: SyncChunkSize, minutes: u16) {
     if let Some(worker) = worker.as_mut() {
         if worker.config != config {
             if !available || !enabled {
-                worker.pending_change = None;
                 worker.last_success = None;
             }
             worker.config = config;
@@ -341,7 +364,6 @@ pub fn wake(available: bool, enabled: bool, size: SyncChunkSize, minutes: u16) {
                     thread: handle.thread().clone(),
                     config,
                     manual: None,
-                    pending_change: None,
                     last_success: None,
                 })
             }
@@ -359,15 +381,11 @@ pub(super) fn nudge() {
 }
 
 const PAUSED: &str = "WebDAV 已暂停，已确认进度保留";
+const FIELD_PAUSED: &str = "字段级云同步已暂停，请在同步设置查看状态";
 const INVALID_SELECTION: &str = "所选卡片已不存在或图片资源不完整";
 
 pub fn local_change() {
-    if let Ok(mut slot) = WORKER.lock()
-        && let Some(worker) = slot.as_mut().filter(|worker| worker.config.0 && worker.config.1)
-    {
-        worker.pending_change = Some(Instant::now() + CHANGE_QUIET);
-        worker.thread.unpark();
-    }
+    // 本地日志自然累积到下一轮定时同步。
 }
 
 fn record_success() {
@@ -403,6 +421,8 @@ fn run() {
     }
     let mut failures = 0usize;
     let mut retry = None;
+    let mut recovery_retry = None::<Instant>;
+    let mut recovery_failures = 0usize;
     while let Some((available, enabled, size, _)) = worker_config() {
         let manual = WORKER
             .lock()
@@ -433,6 +453,22 @@ fn run() {
             }
             continue;
         }
+        if available && enabled && !is_paused(Transport::Dav)
+            && field_level::field_enable_pending(&root)
+        {
+            if let Some(wait) = recovery_retry.and_then(|due| due.checked_duration_since(Instant::now())) {
+                thread::park_timeout(wait);
+                continue;
+            }
+            use crate::sync_dav::FieldOutcome;
+            if !matches!(field_level::continue_upgrade(), Ok(FieldOutcome::Active)) {
+                recovery_retry = Some(Instant::now() + Duration::from_secs(BACKOFF[recovery_failures]));
+                recovery_failures = (recovery_failures + 1).min(BACKOFF.len() - 1);
+                continue;
+            }
+        }
+        recovery_retry = None;
+        recovery_failures = 0;
         if !available || !enabled || is_paused(Transport::Dav) {
             failures = 0;
             retry = None;
@@ -447,12 +483,11 @@ fn run() {
             }
             let now = Instant::now();
             let deadline = auto_deadline(
-                worker.pending_change, worker.last_success, worker.config.3, retry, now,
+                worker.last_success, worker.config.3, retry, now,
             );
             if deadline > now {
                 Some(deadline - now)
             } else {
-                worker.pending_change = None;
                 None
             }
         };
@@ -466,12 +501,14 @@ fn run() {
                 retry = None;
                 record_success();
             }
-            Err(PAUSED) => {}
+            Err(PAUSED) => {
+                retry = Some(Instant::now() + Duration::from_secs(300));
+            }
             Err(_) => {
                 if failures == 0 {
                     eprintln!("WebDAV 后台同步未完成，将自动重试");
                 }
-                let seconds = BACKOFF[failures];
+                let seconds = BACKOFF[failures].max(300);
                 failures = (failures + 1).min(BACKOFF.len() - 1);
                 retry = Some(Instant::now() + Duration::from_secs(seconds));
             }
@@ -490,7 +527,9 @@ fn finish_manual(request: &ManualRequest, result: Result<bool, &'static str>) {
     } else if result == Err(PAUSED) {
         set_manual_dav(&request.ids, ManualDav::Queued);
         return;
-    } else if result != Err(INVALID_SELECTION) && worker.config.0 && request.retries < BACKOFF.len() {
+    } else if !matches!(result, Err(INVALID_SELECTION | FIELD_PAUSED))
+        && worker.config.0 && request.retries < BACKOFF.len()
+    {
         let next = worker.manual.as_mut().unwrap();
         next.ready = Instant::now() + Duration::from_secs(BACKOFF[request.retries]);
         next.retries += 1;
@@ -741,183 +780,14 @@ fn run_round(
     run_round_locked(root, operation, manual_size, None)
 }
 
-fn run_round_locked(
-    root: &Path,
-    operation: Transfer,
-    manual_size: Option<SyncChunkSize>,
-    request: Option<&ManualRequest>,
-) -> Result<bool, &'static str> {
-    if is_paused(Transport::Dav) {
-        return Err(PAUSED);
-    }
-    let config = load_config(root).inspect_err(|_| set_dav_badge(None))?;
-    if config.namespace.len() != 64
-        || !config
-            .namespace
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        set_dav_badge(None);
-        return Err("本机同步目录记录无效，请重新登记");
-    }
-    // 清空历史会停用目录。停用、缺凭据或换错目录，都不允许后台自行建立目标。
-    let Some(size) = manual_size.or_else(|| {
-        worker_config()
-            .and_then(|(available, enabled, size, _)| (available && enabled).then_some(size))
-    }) else {
-        return Ok(false);
-    };
-    let endpoint = Endpoint::parse(&config.endpoint).map_err(|_| {
-        set_dav_badge(None);
-        "WebDAV 地址无效"
-    })?;
-    let credentials = (config.account.as_str(), config.app_password.as_str());
-    if request.is_some_and(|request| request.namespace != config.namespace) {
-        return Err("WebDAV 登记目录已更换");
-    }
-    let (state, task, through) = db::with(|db| {
-        let state = db
-            .dav_sync_state(&config.namespace)
-            .inspect_err(|_| set_dav_badge(None))?;
-        let through = if let Some(request) = request {
-            if state.3 == "pull" {
-                return Err(rusqlite::Error::InvalidQuery);
-            }
-            crate::db::sync::prepare_sync_journal(db)?;
-            let Some(seq) = crate::db::sync::prepare_manual_cards(db, &request.ids, state.1)? else {
-                return Ok(None);
-            };
-            Some(seq)
-        } else {
-            None
-        };
-        if already_uploaded(through, state.1) {
-            return Ok(Some((state, None, through)));
-        }
-        // 恢复该目录的上次成功记录；本批次进度另由 active 发布。
-        set_dav_badge(db.dav_badge(state.0)?);
-        let task = db.begin_dav_round(state.0, &state.3)?;
-        Ok::<_, rusqlite::Error>(Some((state, Some(task), through)))
-    })
-    .ok_or("无法打开本机数据库")?
-    .map_err(|_| "无法开始本机同步任务，请检查登记状态")?
-    .ok_or(INVALID_SELECTION)?;
-    // 自动轮次已经确认了该卡时，不连接、不重发。
-    let Some(task) = task else { return Ok(true) };
-    let target = state.0;
-    if let Some(request) = request {
-        set_manual_dav(&request.ids, ManualDav::Sending);
-    }
-    let activity = Round::begin(Transport::Dav);
-    let result = (|| {
-        let _ = db::with(|db| db.dav_log("info", "开始 WebDAV 同步，读取云端密钥"));
-        let keys = endpoint
-            .unlock_existing(credentials, &config.sync_password)
-            .map_err(|err| {
-                record_failure(
-                    &activity,
-                    ("读取云端密钥", "Read cloud key"),
-                    &LogError::Dav(err),
-                );
-                "无法连接 WebDAV 或同步口令不匹配"
-            })?;
-        if endpoint.namespace(&keys, &config.account) != config.namespace {
-            record_failure(
-                &activity,
-                ("核对已登记目录", "Verify registered folder"),
-                &LogError::Diverged,
-            );
-            return Err("云端目录的密钥已改变，请检查配置");
-        }
-        if activity.stop_requested() {
-            return Err(PAUSED);
-        }
-        let (mut state, mut temp_files) = (state, Vec::new());
-        let result = loop {
-            let round = endpoint
-                .sync_once(
-                    credentials,
-                    &keys,
-                    size,
-                    operation,
-                    state.clone(),
-                    &activity,
-                    (through, &mut temp_files),
-                )
-                .map_err(|err| {
-                    record_failure(
-                        &activity,
-                        ("处理本机同步任务", "Process local sync task"),
-                        &err,
-                    );
-                    "同步未完成，已确认进度保留"
-                })?;
-            let result = if activity.stopped() {
-                Err(PAUSED)
-            } else if let Err(error) = &round.pushed {
-                record_failure(&activity, ("上传批次", "Upload batch"), error);
-                Err(upload_failure(error))
-            } else if round.needs_retry() {
-                match round.pulled {
-                    Err(err) => record_failure(
-                        &activity,
-                        ("枚举云端进度", "List cloud progress"),
-                        &LogError::Dav(err),
-                    ),
-                    Ok(peers) => {
-                        if let Some(error) =
-                            peers.iter().find_map(|(_, result)| result.as_ref().err())
-                        {
-                            record_failure(&activity, ("接收批次", "Receive batch"), error);
-                        }
-                    }
-                }
-                Err("同步未完成，已确认进度保留")
-            } else {
-                if let Err(error) = &round.code_marks {
-                    record_failure(&activity, ("同步代码标记", "Sync code marks"), error);
-                    Err("代码标记同步未完成，正文进度已保留")
-                } else {
-                    Ok(round.pushed.unwrap_or(false))
-                }
-            };
-            let Some(through) = through else { break result };
-            if !result? {
-                return Err("所选卡片尚未确认上传");
-            }
-            let after = db::with(|db| db.dav_sync_state(&config.namespace))
-                .and_then(Result::ok)
-                .ok_or("无法读取本机上传进度")?
-                .1;
-            if after >= through {
-                break result;
-            }
-            if after <= state.1 {
-                return Err("本机上传进度未推进");
-            }
-            state.1 = after;
-        };
-        if result.is_ok() {
-            endpoint.clean_head_temps(credentials, temp_files, &activity);
-            activity.complete();
-        }
-        result
-    })();
-    db::with(|db| {
-        db.finish_dav_round(task, result.is_err())?;
-        set_dav_badge(db.dav_badge(target)?);
-        let _ = db.dav_log(if result.is_ok() { "info" } else { "error" },
-            if result.is_ok() { "WebDAV 同步完成" } else { "WebDAV 同步未完成" });
-        Ok::<_, rusqlite::Error>(())
-    })
-    .ok_or("无法打开本机数据库")?
-    .map_err(|_| "无法保存本机同步任务")?;
-    result
-}
+mod dav_round;
+use dav_round::run_round_locked;
 
 pub const ATTACHMENT_REJECTED: &str = "WebDAV 拒绝附件分块（HTTP 413），已确认进度保留";
 pub const ATTACHMENT_FAILED: &str = "附件上传失败，已确认进度保留";
 pub const PUBLISH_FAILED: &str = "WebDAV 上传未确认，已确认进度保留";
+pub const CODE_MARKS_WAITING: &str = "代码标识仍待上传，请让同目录设备升级后同步一次";
+pub const CODE_MARKS_CHECK_FAILED: &str = "无法确认目录设备是否支持代码标识，已确认进度保留";
 
 fn upload_failure(error: &LogError) -> &'static str {
     match error {
@@ -925,6 +795,8 @@ fn upload_failure(error: &LogError) -> &'static str {
             ATTACHMENT_REJECTED
         }
         LogError::Attachment(_) => ATTACHMENT_FAILED,
+        LogError::CodeMarksWaiting => CODE_MARKS_WAITING,
+        LogError::CodeMarksCheckFailed => CODE_MARKS_CHECK_FAILED,
         _ => PUBLISH_FAILED,
     }
 }
@@ -981,7 +853,16 @@ fn failure_details(stage: (&'static str, &'static str), error: &LogError) -> Fai
             ("超出大小上限", "Size limit exceeded")
         }
         LogError::Dav(DavError::Unlock(_)) => ("口令校验未通过", "Passphrase verification failed"),
+        LogError::CodeMarksWaiting => (CODE_MARKS_WAITING, "Code classifications are pending. Upgrade and sync the devices sharing this folder"),
+        LogError::CodeMarksCheckFailed => (CODE_MARKS_CHECK_FAILED, "Could not verify code classification support for this folder"),
+        LogError::Object(sync_crypto::Error::Limit) => ("附件超出大小上限", "Object size limit exceeded"),
         LogError::Object(_) => ("附件读取或校验失败", "Object read or verification failed"),
+        LogError::HeadCrypto(sync_crypto::Error::Authentication) => ("云端记录认证失败", "Cloud record authentication failed"),
+        LogError::Database(rusqlite::Error::SqliteFailure(code, _))
+            if matches!(code.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) =>
+                ("本机数据库忙", "Local database is busy"),
+        LogError::Apply(crate::db::sync::incoming::Error::MissingDependency) =>
+            ("缺少依赖记录", "Required record is missing"),
         LogError::DbUnavailable
         | LogError::Database(_)
         | LogError::Batch(super::sync_batch::Error::Db(_)) => (

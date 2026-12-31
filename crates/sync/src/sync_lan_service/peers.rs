@@ -1,6 +1,11 @@
 use super::{TRANSFER, database, service::HEARTBEAT};
 use crate::db::sync::SyncDbExt as _;
 use clip_store::db;
+pub use clip_store::db::device_scope::{CustomScope, Groups};
+
+pub fn save_scope(uid: &str, scope: Option<CustomScope>) -> bool {
+    update_peer(|db| db::device_scope::save(db.connection(), uid, scope))
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Peer {
@@ -12,6 +17,10 @@ pub struct Peer {
     pub last_seen: Option<i64>,
     pub last_sync: Option<i64>,
     pub status: String,
+    pub scope: Option<CustomScope>,
+    pub scope_invalid: bool,
+    pub scope_waiting: i64,
+    pub scope_skipped: i64,
     pub(crate) probing_since: i64,
 }
 
@@ -42,7 +51,7 @@ impl Peer {
         match self.status.as_str() {
             "online" => Presence::Online,
             "reconnecting" => Presence::Reconnecting,
-            "offline" => Presence::Offline,
+            "offline" | "offline_identity" | "offline_protocol" => Presence::Offline,
             _ => Presence::Checking,
         }
     }

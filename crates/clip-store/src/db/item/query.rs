@@ -27,43 +27,26 @@ impl Db {
         let images = self.images_by_item();
         let assets = self.asset_paths();
         let apps = self.source_apps();
+        let icon_overrides = crate::db::source_icon::overrides(&self.conn).unwrap_or_default();
 
-        let code_language = crate::db::code_marks::LANGUAGE_SQL;
-        let card_head = crate::db::journal::head_filter("item", "i.uid");
-        let image_head = crate::db::journal::head_filter("image", "i.uid");
-        let Ok(mut statement) = self.conn.prepare(
-            &format!("WITH dav AS MATERIALIZED (
-                SELECT d.device_uid, COALESCE(c.push_seq, 0) AS push_seq
-                FROM sync_device d LEFT JOIN sync_cursor c ON c.device_row = d.id
-                WHERE d.kind = 'webdav' AND d.enabled = 1 AND d.path IS NULL
-                ORDER BY d.id DESC LIMIT 1
-             )
-             SELECT i.id, i.uid, i.kind, i.preview, i.ts, i.pinned, i.paste_count, i.last_pasted_at,
-                    i.source_app_id, i.content_hash, i.category_id, t.topped_at,
-                    i.uid IN (SELECT uid FROM sync_conflict WHERE resolved_at IS NULL
+        let code_language = crate::db::code_marks::language_sql(&self.conn).unwrap_or_else(|_| "NULL".into());
+        let status = crate::db::sync_v2::log::card_status_sql();
+        let legacy_conflict = if super::super::sync_records::has_legacy(&self.conn).unwrap_or(false) { "i.uid IN (SELECT uid FROM sync_conflict WHERE resolved_at IS NULL
                         AND entity IN ('item', 'note', 'top', 'image', 'files')
                         UNION SELECT im.item_uid FROM item_image im JOIN sync_conflict c
                           ON c.uid IN (im.image_uid, im.thumb_uid)
-                        WHERE c.entity = 'asset' AND c.resolved_at IS NULL AND im.deleted_at IS NULL), i.file_count,
-                    -- 只认当前云端库的已确认水位；LAN 水位、分块完成都不算。
-                    EXISTS (SELECT 1 FROM dav WHERE i.kind <> 4
-                        AND COALESCE((SELECT ch.op = 'put' AND (ch.seq <= dav.push_seq OR EXISTS (
-                            SELECT 1 FROM sync_device peer JOIN sync_cursor receipt ON receipt.device_row = peer.id
-                            WHERE peer.kind = 'webdav' AND peer.device_uid = dav.device_uid || ':' || ch.origin_device
-                              AND peer.path = dav.device_uid AND receipt.pull_seq >= ch.origin_seq))
-                            FROM sync_change ch WHERE ch.entity = 'item' AND {card_head}
-                            ORDER BY ch.seq DESC LIMIT 1), 0)
-                        AND (i.kind <> 3 OR COALESCE((SELECT ch.op = 'put'
-                            AND EXISTS (SELECT 1 FROM item_image im WHERE im.item_uid = i.uid
-                                AND im.deleted_at IS NULL
-                                AND im.image_uid IS (COALESCE(ch.payload ->> '$.value', ch.payload) ->> '$.image_uid')
-                                AND im.thumb_uid IS (COALESCE(ch.payload ->> '$.value', ch.payload) ->> '$.thumb_uid'))
-                            AND (ch.seq <= dav.push_seq OR EXISTS (
-                            SELECT 1 FROM sync_device peer JOIN sync_cursor receipt ON receipt.device_row = peer.id
-                            WHERE peer.kind = 'webdav' AND peer.device_uid = dav.device_uid || ':' || ch.origin_device
-                              AND peer.path = dav.device_uid AND receipt.pull_seq >= ch.origin_seq))
-                            FROM sync_change ch WHERE ch.entity = 'image' AND {image_head}
-                            ORDER BY ch.seq DESC LIMIT 1), 0))), {code_language}, i.text
+                        WHERE c.entity = 'asset' AND c.resolved_at IS NULL AND im.deleted_at IS NULL)" } else { "0" };
+        let dav = crate::db::sync_v2::log::DAV_ROOT;
+        let Ok(mut statement) = self.conn.prepare(
+            &format!("{dav}
+             SELECT i.id, i.uid, i.kind, i.preview, i.ts, i.pinned, i.paste_count, i.last_pasted_at,
+                    i.source_app_id, i.content_hash, i.category_id, t.topped_at,
+                    CASE WHEN EXISTS (SELECT 1 FROM sync_cutover WHERE state='active') THEN
+                       EXISTS (SELECT 1 FROM sync_field_conflict c JOIN sync_field_change ch ON ch.change_id=c.incoming_id
+                         WHERE c.resolved_by IS NULL AND json_extract(ch.header,'$.uid')=i.uid
+                           AND json_extract(ch.header,'$.entity') IN ('item','image','note','top'))
+                    ELSE {legacy_conflict} END, i.file_count,
+                    {status}, {code_language}, i.text
              FROM item i LEFT JOIN item_top t ON t.item_uid = i.uid AND t.deleted_at IS NULL
              WHERE i.deleted_at IS NULL ORDER BY (t.topped_at IS NULL), t.topped_at, i.ts DESC, i.id DESC"),
         ) else {
@@ -90,7 +73,7 @@ impl Db {
                 row.get::<_, Option<i64>>(11)?,
                 row.get::<_, bool>(12)?,
                 row.get::<_, i64>(13)?.max(0) as usize,
-                row.get::<_, bool>(14)?,
+                row.get::<_, i64>(14)?,
                 uid,
                 row.get::<_, Option<String>>(15)?.filter(|s| s != "!"),
                 kind != Kind::Image.code() && kind != Kind::File.code()
@@ -119,7 +102,7 @@ impl Db {
                 topped_at,
                 sync_conflict,
                 file_count,
-                dav_synced,
+                dav_code,
                 item_uid,
                 code_language,
                 sensitive,
@@ -140,7 +123,7 @@ impl Db {
                 Some((name, icon_uid)) => (
                     Some(name.clone()),
                     assets
-                        .get(icon_uid)
+                        .get(icon_overrides.get(&item_uid).map_or(icon_uid.as_str(), |uid| uid.as_deref().unwrap_or("")))
                         .map(|rel| root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR))),
                 ),
                 None => (None, None),
@@ -177,7 +160,8 @@ impl Db {
                 source_app_id,
                 note: notes.get(&item_uid).cloned(),
                 sync_conflict,
-                dav_synced: dav_synced && !sync_conflict,
+                dav_synced: dav_code == 1 && !sync_conflict,
+                dav_state: clip_core::model::DavState::from_code(dav_code, sync_conflict),
                 pending_files: if kind == Kind::File {
                     file_count.saturating_sub(files_with_flags.get(&item_uid).map_or(0, Vec::len))
                 } else {

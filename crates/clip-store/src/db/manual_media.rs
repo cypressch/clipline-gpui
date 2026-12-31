@@ -181,9 +181,10 @@ pub fn mark_published(conn: &Connection, key: &Key, idx: i64) -> Result<bool> {
 
 /// 已有身份优先于内容匹配。同一 UID 的存活卡比别名更直接。
 pub fn linked_identity(conn: &Connection, key: &Key) -> Result<Option<i64>> {
+    let identity = super::sync_records::identity_table(conn)?;
     conn.query_row(&format!("SELECT COALESCE(
         (SELECT id FROM item WHERE uid=task.card_uid AND deleted_at IS NULL),
-        (SELECT item.id FROM sync_card_alias AS alias JOIN item ON item.uid=alias.local_uid
+        (SELECT item.id FROM {identity} AS alias JOIN item ON item.uid=alias.local_uid
          WHERE alias.remote_uid=task.card_uid AND item.deleted_at IS NULL))
         FROM manual_media_task AS task WHERE {MATCH}"), params_from_iter(key.values()), |row| row.get(0))
 }
@@ -215,7 +216,9 @@ pub fn finish_and_link(
     card: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<i64>,
 ) -> Result<i64> {
     let tx = conn.unchecked_transaction()?;
-    let before: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) FROM sync_change", [], |row| row.get(0))?;
+    // 手动接收不产生常规同步回声，事务回滚同步撤销标记。
+    tx.execute("INSERT INTO sync_applying(active) VALUES(1)", [])?;
+    let marker = tx.last_insert_rowid();
     let id = card(&tx)?;
     let changed = tx.execute(&format!("UPDATE manual_media_task SET local_card_id=?7,state='complete',updated_at=?8
         WHERE {MATCH} AND direction='receive' AND state='publishing' AND local_card_id IS NULL
@@ -227,24 +230,11 @@ pub fn finish_and_link(
     if changed != 1 {
         return Err(rusqlite::Error::InvalidQuery);
     }
-    suppress_new_card_changes(&tx, id, before)?;
+    tx.execute("DELETE FROM sync_applying WHERE rowid=?1", [marker])?;
     tx.commit()?;
     Ok(id)
 }
 
-fn suppress_new_card_changes(tx: &rusqlite::Transaction<'_>, id: i64, before: i64) -> Result<()> {
-    // 只处理本次事务生成的日志。复用卡原有的历史和普通卡的待同步资源都保留。
-    tx.execute("DELETE FROM sync_change WHERE seq>?1 AND uid=(SELECT uid FROM item WHERE id=?2)
-        AND entity IN ('item','image','file','note','top')", params![before, id])?;
-    tx.execute("DELETE FROM sync_change WHERE seq>?1 AND entity='asset'
-        AND EXISTS (SELECT 1 FROM item JOIN item_image ON item.uid=item_image.item_uid
-            WHERE item.id=?2 AND sync_change.uid IN (item_image.image_uid,item_image.thumb_uid))
-        AND NOT EXISTS (SELECT 1 FROM item_image JOIN item ON item.uid=item_image.item_uid
-            WHERE item.id<>?2 AND item.deleted_at IS NULL AND item_image.deleted_at IS NULL
-                AND sync_change.uid IN (item_image.image_uid,item_image.thumb_uid))",
-        params![before, id])?;
-    Ok(())
-}
 
 pub fn start_cancel(conn: &Connection, key: &Key) -> Result<bool> {
     conn.execute(&format!("UPDATE manual_media_task SET state='cancelling',updated_at=?7

@@ -1,4 +1,5 @@
 use super::*;
+use clip_store::db::sync_v2::log as v2;
 
 pub(super) fn set_attachment_scope(db: &Db, enabled: bool) -> Result<()> {
     records::set_attachment_scope(db.connection(), enabled)
@@ -43,7 +44,12 @@ pub(super) fn can_publish_attachments(db: &Db) -> Result<bool> {
 
 /// 保留同步日志的父版本，但不在重新开启时应用已经收到的旧设置。
 pub(super) fn mark_settings_scope_boundary(db: &Db) -> Result<()> {
-    records::mark_settings_scope_boundary(db.connection())
+    let conn = db.connection();
+    if v2::active(conn)? {
+        v2::mark_setting_boundary(conn)
+    } else {
+        records::mark_settings_scope_boundary(conn)
+    }
 }
 
 /// 默认值不发布首版，避免一台新设备仅凭默认配置就制造分叉。
@@ -60,7 +66,7 @@ pub(super) fn journal_settings(
     if seed && records::has_settings_scope_boundary(&tx)? {
         return Ok(());
     }
-    if !records::journal_active(&tx)? {
+    if !records::journal_active(&tx)? && !v2::active(&tx)? {
         return Ok(());
     }
     let device = records::local_sync_stream(&tx)?;
@@ -136,7 +142,7 @@ pub(super) fn flush_settings(db: &Db, force: bool) -> Result<Option<std::time::D
     if !force && remaining != 0 {
         return Ok(Some(std::time::Duration::from_millis(remaining as u64)));
     }
-    if !records::journal_active(&tx)? {
+    if !records::journal_active(&tx)? && !v2::active(&tx)? {
         return Ok(None);
     }
     let device = records::local_sync_stream(&tx)?;
@@ -148,6 +154,17 @@ pub(super) fn flush_settings(db: &Db, force: bool) -> Result<Option<std::time::D
     Ok(None)
 }
 
+pub(super) fn reseed_v1_settings(
+    conn: &rusqlite::Connection, device: &str, settings: &clip_store::settings::Settings,
+) -> Result<()> {
+    if settings.sync.sync_allowed_settings {
+        for value in Setting::snapshot(settings).into_iter().filter(Setting::valid) {
+            append_setting(conn, device, &value, false)?;
+        }
+    }
+    Ok(())
+}
+
 fn append_setting(
     conn: &rusqlite::Connection,
     device: &str,
@@ -156,6 +173,9 @@ fn append_setting(
 ) -> Result<()> {
     let key = value.key();
     let payload = serde_json::to_string(value).map_err(json_error)?;
+    if v2::active(conn)? {
+        return v2::append_setting(conn, key, &payload, seed);
+    }
     conn.execute(
             "WITH head AS (SELECT change_id, rev, COALESCE(CASE WHEN payload ->> '$.other_parent' IS NOT NULL
                    THEN payload ->> '$.value' END, payload) AS value
@@ -218,10 +238,15 @@ pub(super) fn overlay_sync_settings(
     settings: &mut clip_store::settings::Settings,
 ) -> Result<()> {
     use crate::sync_settings::{Setting, parse};
-    let mut head = records::prepare_settings_head(db.connection())?;
     if !settings.sync.sync_allowed_settings {
         return Ok(());
     }
+    let conn = db.connection();
+    let mut head = if v2::active(conn)? {
+        v2::prepare_setting(conn)?
+    } else {
+        records::prepare_settings_head(conn)?
+    };
     for current in Setting::snapshot(settings) {
         let raw: Option<String> = head
             .query_row([current.key()], |row| row.get(0))

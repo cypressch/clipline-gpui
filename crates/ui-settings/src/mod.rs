@@ -389,43 +389,58 @@ struct SettingsInstance(WeakEntity<SettingsView>);
 impl Global for SettingsInstance {}
 
 pub fn open(cx: &mut App) {
-    open_at(cx, None, false);
+    open_at(cx, None);
 }
 
 pub fn open_sync(cx: &mut App, tab: SyncTab) {
-    open_at(cx, Some(tab), false);
+    open_at(cx, Some(OpenPage::Sync(tab, false)));
 }
 
 pub fn open_sync_pairing(cx: &mut App) {
-    open_at(cx, Some(SyncTab::Lan), true);
+    open_at(cx, Some(OpenPage::Sync(SyncTab::Lan, true)));
 }
 
-fn select_sync(view: &mut SettingsView, tab: SyncTab, pairing: bool, cx: &mut Context<SettingsView>) {
-    view.page = Page::Sync;
+pub fn open_data(cx: &mut App) {
+    open_at(cx, Some(OpenPage::Data));
+}
+
+#[derive(Clone, Copy)]
+enum OpenPage { Data, Sync(SyncTab, bool) }
+
+fn select_page(view: &mut SettingsView, page: OpenPage, cx: &mut Context<SettingsView>) {
     view.font_menu_open = false;
     if view.capturing {
         clip_win::hotkey_capture::cancel();
     }
     view.capturing = false;
     view.quick_capture = None;
-    view.sync.show_tab(tab);
-    if pairing {
-        view.start_lan_pairing(i18n::resolve(&app_state::read(cx).settings.lang), cx);
+    match page {
+        OpenPage::Data => {
+            view.page = Page::Data;
+            view.start_scan(cx);
+        }
+        OpenPage::Sync(tab, pairing) => {
+            view.page = Page::Sync;
+            view.sync.show_tab(tab);
+            if pairing {
+                view.start_lan_pairing(i18n::resolve(&app_state::read(cx).settings.lang), cx);
+            }
+        }
     }
 }
 
 /// 打开设置窗口：独立面板，居中、置顶、无系统标题栏（自绘 Mac 交通灯）。
-fn open_at(cx: &mut App, tab: Option<SyncTab>, pairing: bool) {
+fn open_at(cx: &mut App, page: Option<OpenPage>) {
     // 已经有一扇活着（可能被最小化了）：还原置前，不再开第二个。
     let existing = clip_win::win_frame::settings_hwnd();
     if existing != 0 {
         if clip_win::win_frame::restore_window(existing).is_ok() {
             clip_win::win_frame::set_topmost_raw(existing);
-            if let Some(tab) = tab
+            if let Some(page) = page
                 && let Some(view) = cx.try_global::<SettingsInstance>().and_then(|entry| entry.0.upgrade())
             {
                 view.update(cx, |view, cx| {
-                    select_sync(view, tab, pairing, cx);
+                    select_page(view, page, cx);
                     cx.notify();
                 });
             }
@@ -459,8 +474,8 @@ fn open_at(cx: &mut App, tab: Option<SyncTab>, pairing: bool) {
         // 订阅全局设置，改语言/主题后立刻重绘。
         cx.set_global(SettingsInstance(view.downgrade()));
         view.update(cx, |this, cx| {
-            if let Some(tab) = tab {
-                select_sync(this, tab, pairing, cx);
+            if let Some(page) = page {
+                select_page(this, page, cx);
             }
             this.watch(cx);
         });

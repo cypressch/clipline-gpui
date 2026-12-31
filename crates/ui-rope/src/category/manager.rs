@@ -61,6 +61,7 @@ impl LineView {
 
     /// 点分类胶囊：按分类筛选（再点一次取消）。
     pub(crate) fn toggle_category_filter(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.status_filter.clear();
         self.category_filter = if self.category_filter == Some(id) {
             None
         } else {

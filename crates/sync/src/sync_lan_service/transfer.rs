@@ -13,30 +13,60 @@ use zeroize::Zeroizing;
 use clip_store::settings::SyncChunkSize;
 use crate::db::sync::incoming::CARD_SEND_BYTES;
 use crate::db::sync::incoming::SentCard;
+#[cfg(test)]
 use crate::db::sync::incoming::file_objects;
+#[cfg(test)]
 use crate::db::sync::incoming::image_object;
 use crate::sync_activity::{Failure, ManualLanEventKind, record_manual_lan};
 use crate::sync_activity::Phase;
 use crate::sync_activity::Round;
 use crate::sync_activity::Transport;
 use crate::sync_activity::is_paused;
+#[cfg(test)]
 use crate::sync_batch::Batch;
 use crate::sync_batch::wire_limit;
+#[cfg(test)]
 use crate::sync_files::FileObject;
+#[cfg(test)]
 use crate::sync_object::ImageObject;
 use crate::sync_object::ObjectStore;
-use std::{collections::BTreeSet, path::Path};
+#[cfg(test)]
+use std::collections::BTreeSet;
+use std::path::Path;
 
 pub static TRANSFER: Mutex<()> = Mutex::new(());
 
+mod v2;
+
 pub(super) enum Transfer {
-    Sync { pull_only: bool },
-    CodeMarks { pull_only: bool },
+    Sync,
+    V2 { pull_only: bool, code_marks: bool },
+    CodeMarks { pull_only: bool, verify: bool },
     Cards { cards: Vec<SentCard>, ids: Vec<u64>, extended: bool },
 }
 
+impl Transfer {
+    fn is_clt2(&self) -> bool {
+        matches!(self, Transfer::V2 { .. })
+    }
+}
+
 pub fn transfer(uid: &str, pull_only: bool) -> io::Result<()> {
-    connect_transfer(uid, Transfer::Sync { pull_only })
+    let result = match connect_transfer(uid, Transfer::V2 { pull_only, code_marks: true }) {
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+            eprintln!("LAN sync: CLT3 unavailable, trying CLT2");
+            connect_transfer(uid, Transfer::V2 { pull_only, code_marks: false })
+        }
+        result => result,
+    };
+    if let Err(err) = &result {
+        eprintln!("LAN sync: {:?}: {err}", err.kind());
+    }
+    result
+}
+
+fn at_stage(stage: &'static str) -> impl FnOnce(io::Error) -> io::Error {
+    move |err| io::Error::new(err.kind(), format!("{stage}: {err}"))
 }
 
 pub fn paused() -> bool {
@@ -111,21 +141,27 @@ fn connect_transfer(uid: &str, mode: Transfer) -> io::Result<()> {
     }
     let (_, _, _, addr, _) = database(|db| db.lan_trust(uid))?;
     let addr = address(&addr, 0).ok_or_else(invalid)?;
-    let mut wire = TcpStream::connect_timeout(&addr.into(), IO_TIMEOUT)?;
+    let mut wire = TcpStream::connect_timeout(&addr.into(), IO_TIMEOUT).map_err(at_stage("connect"))?;
     prepare(&wire)?;
-    wire.write_all(b"CLT1")?;
-    let code_mode = match &mode { Transfer::Sync { pull_only } => Some(*pull_only), _ => None };
-    transfer_connection(&mut wire, Role::Client, Some(uid), mode)?;
-    if let Some(pull_only) = code_mode {
+    wire.write_all(match mode {
+        Transfer::V2 { code_marks: true, .. } => b"CLT3",
+        Transfer::V2 { .. } => b"CLT2",
+        _ => b"CLT1",
+    })?;
+    let migrate = mode.is_clt2();
+    let verify = matches!(mode, Transfer::V2 { code_marks: true, .. });
+    transfer_connection(&mut wire, Role::Client, Some(uid), mode).map_err(at_stage("field or card transfer"))?;
+    if migrate && database(|db| clip_store::db::code_marks::legacy(db.connection()))? {
         drop(wire);
-        let result = (|| {
-            let mut wire = TcpStream::connect_timeout(&addr.into(), IO_TIMEOUT)?;
-            prepare(&wire)?;
-            wire.write_all(b"CLC1")?;
-            transfer_connection(&mut wire, Role::Client, Some(uid), Transfer::CodeMarks { pull_only })
-        })();
-        if let Err(error) = result {
-            if error.kind() != io::ErrorKind::Unsupported { return Err(error); }
+        let mut wire = TcpStream::connect_timeout(&addr.into(), IO_TIMEOUT).map_err(at_stage("legacy code marks connect"))?;
+        prepare(&wire)?;
+        wire.write_all(b"CLC1")?;
+        // 旧标识日志是独立通道，CLT2 对端也可能支持。未支持时保留迁移断点。
+        match transfer_connection(&mut wire, Role::Client, Some(uid), Transfer::CodeMarks { pull_only: true, verify }) {
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+                eprintln!("LAN sync: legacy code marks protocol unavailable; verification pending");
+            }
+            result => result.map_err(at_stage("legacy code marks verification"))?,
         }
     }
     Ok(())
@@ -159,7 +195,21 @@ pub(super) fn transfer_connection(
             _ => return Err(io::Error::new(io::ErrorKind::Unsupported, "No LAN code-mark v1 support")),
         }
     }
-    let session = sync_lan::exchange_pairing(wire, role, &identity)?;
+    if mode.is_clt2() && matches!(role, Role::Client) {
+        let mut ack = [0; 4];
+        wire.read_exact(&mut ack).map_err(|error| {
+            if matches!(error.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset) {
+                io::Error::new(io::ErrorKind::Unsupported, "No LAN v2 support")
+            } else {
+                error
+            }
+        })?;
+        let expected_tag = if matches!(mode, Transfer::V2 { code_marks: true, .. }) {
+            b"CLT3"
+        } else { b"CLT2" };
+        if &ack != expected_tag { return Err(invalid()); }
+    }
+    let session = sync_lan::exchange_pairing(wire, role, &identity).map_err(at_stage("device handshake"))?;
     let (uid, key) = session.identity();
     let uid = hex(&uid);
     if expected.is_some_and(|want| want != uid) {
@@ -178,7 +228,6 @@ pub(super) fn transfer_connection(
     )
     .map_err(|_| invalid())?;
     drop(password);
-    database(crate::db::sync::prepare_sync_journal)?;
     let local = database(|db| db.local_sync_stream())?;
     let mut channel = Channel { wire, out, input };
     let verifier = keys.verifier();
@@ -186,17 +235,25 @@ pub(super) fn transfer_connection(
     if channel.receive()?.as_slice() != verifier {
         return Err(invalid());
     }
-    if let Transfer::CodeMarks { pull_only } = mode {
+    if let Transfer::CodeMarks { pull_only, verify } = mode {
         let result = match role {
             Role::Client => {
                 channel.send(&[u8::from(!pull_only)])?;
                 if !pull_only { send_code_marks(&mut channel, &activity)?; }
-                receive_code_marks(&mut channel, &uid, &remote, &activity)
+                let before = database(|db| db.code_mark_cursor(&format!("lan/{uid}/{remote}")))?;
+                receive_code_marks(&mut channel, &uid, &remote, &activity)?;
+                let after = database(|db| db.code_mark_cursor(&format!("lan/{uid}/{remote}")))?;
+                // CLT2 对端仍可能写入旧日志，空批不能作为退役确认。
+                if verify && before == after {
+                    database(|db| clip_store::db::code_marks::mark_verified(db.connection(), "lan", &uid))?;
+                }
+                Ok(())
             }
             Role::Server => {
                 match channel.receive()?.as_slice() {
                     [0] => {},
-                    [1] => receive_code_marks(&mut channel, &uid, &remote, &activity)?,
+                    [1] if database(|db| clip_store::db::code_marks::legacy(db.connection()))? =>
+                        receive_code_marks(&mut channel, &uid, &remote, &activity)?,
                     _ => return Err(invalid()),
                 }
                 send_code_marks(&mut channel, &activity)
@@ -214,30 +271,28 @@ pub(super) fn transfer_connection(
         #[cfg(test)]
         isolated: None,
     };
+    if mode.is_clt2() {
+        database(|db| crate::sync_v2::field_join::ensure_lan(db.connection()))?;
+        round.sync_v2(&mut channel, role, matches!(&mode, Transfer::V2 { pull_only: false, .. }), &local, &remote,
+            matches!(&mode, Transfer::V2 { code_marks: true, .. }))?;
+        activity.complete();
+        return Ok(());
+    }
     match (role, mode) {
+        (_, Transfer::V2 { .. }) => unreachable!(),
         (Role::Client, Transfer::CodeMarks { .. }) => unreachable!(),
         (Role::Client, Transfer::Cards { cards, ids, extended }) => {
             activity.manual_lan(&uid, ids);
             round.send_cards(&mut channel, &cards, extended)?;
         }
-        (Role::Client, Transfer::Sync { pull_only }) => {
-            channel.send(&[u8::from(!pull_only)])?;
-            if !pull_only {
-                round.push(&mut channel, &local)?;
-            }
-            round.pull(&mut channel, &remote)?;
-        }
+        (Role::Client, Transfer::Sync) => return Err(invalid()),
         (Role::Server, _) => match channel.receive()?.as_slice() {
             [2] => round.receive_cards(&mut channel)?,
             [3] => {
                 channel.send(&[3])?;
                 round.receive_cards(&mut channel)?;
             }
-            [1] => {
-                round.pull(&mut channel, &remote)?;
-                round.push(&mut channel, &local)?;
-            }
-            [0] => round.push(&mut channel, &local)?,
+            [0] | [1] => return Err(io::Error::new(io::ErrorKind::Unsupported, "LAN peer requires CLT2")),
             _ => return Err(invalid()),
         },
     }
@@ -310,8 +365,8 @@ fn code_marks_resume_on_a_new_lan_connection() {
     use std::net::TcpListener;
 
     let dir = tempfile::tempdir().unwrap();
-    let mut sender = db::Db::open_at(&dir.path().join("sender.db")).unwrap();
-    let mut receiver = db::Db::open_at(&dir.path().join("receiver.db")).unwrap();
+    let mut sender = db::Db::open_legacy_fixture(&dir.path().join("sender.db"), None).unwrap();
+    let mut receiver = db::Db::open_legacy_fixture(&dir.path().join("receiver.db"), None).unwrap();
     let body = "fn demo() {\r\n\tprintln!(\"中文🧪\");\r\n}\r\n";
     let mut item = ClipItem::fresh(1, Kind::Text, body.into(), None, vec![], 0, None, None);
     sender.insert_item(&mut item, body).unwrap();
@@ -325,7 +380,7 @@ fn code_marks_resume_on_a_new_lan_connection() {
         let sender_path = dir.path().join("sender.db");
         std::thread::scope(|scope| {
             let client = scope.spawn(move || {
-                let sender = db::Db::open_at(&sender_path).unwrap();
+                let sender = db::Db::open_legacy_fixture(&sender_path, None).unwrap();
                 let mut wire = TcpStream::connect(addr).unwrap();
                 prepare(&wire).unwrap();
                 let (out, input) = FrameCodec::pair(&Zeroizing::new([7; 64]), Role::Client);
@@ -411,6 +466,7 @@ impl Read for Pieces<'_, '_> {
         Ok(n)
     }
 }
+#[cfg(test)]
 fn objects(batch: &Batch) -> io::Result<(BTreeSet<ImageObject>, BTreeSet<FileObject>)> {
     let mut images = BTreeSet::new();
     let mut files = BTreeSet::new();
@@ -453,6 +509,11 @@ impl Lane<'_> {
     fn begin_batch(&self) -> io::Result<()> {
         check_paused(self.activity.is_some_and(Round::stop_requested))?;
         self.live()
+    }
+
+    #[cfg(test)]
+    fn require_v1(&self) -> io::Result<()> {
+        check_paused(!self.db(|db| clip_store::db::sync_v2::v1_writable(db.connection()))?)
     }
 
     fn send_cards(&self, channel: &mut Channel, cards: &[SentCard], extended: bool) -> io::Result<()> {
@@ -520,7 +581,10 @@ impl Lane<'_> {
         channel.send(&[1])
     }
 
+    #[cfg(test)]
     fn push(&self, channel: &mut Channel, device: &str) -> io::Result<()> {
+        self.require_v1()?;
+        use crate::db::sync::device_scope;
         if let Some(activity) = self.activity {
             activity.phase(Phase::Push);
         }
@@ -530,15 +594,12 @@ impl Lane<'_> {
             let cursor = channel.receive()?;
             check_paused(self.activity.is_some_and(Round::stop_requested))?;
             let after = i64::from_be_bytes(cursor.as_slice().try_into().map_err(|_| invalid())?);
-            if after < sent || (after > sent && !self.db(|db| db.valid_lan_cursor(after))?) {
-                return Err(invalid());
-            }
-            let batch = self.db(|db| Batch::read_outgoing(db, after, SIZE))?;
+            let peer = self.db(|db| db.lan_trust(self.uid))?.2;
+            let batch = self.db(|db| device_scope::outgoing_v1(db, self.target, &peer, sent, after, SIZE))?;
             let Some(batch) = batch else {
                 channel.send(&0u32.to_be_bytes())?;
                 return Ok(());
             };
-            let batch = batch.supported_prefix().map_err(|_| invalid())?;
             let (images, _) = objects(&batch)?;
             let sealed = batch.seal(self.keys, device, SIZE).map_err(|_| invalid())?;
             channel.send(&(sealed.len() as u32).to_be_bytes())?;
@@ -558,9 +619,7 @@ impl Lane<'_> {
                 return Err(invalid());
             }
             self.live()?;
-            if !self.db(|db| db.confirm_sync_push(self.target, batch.cursor()))? {
-                return Err(invalid());
-            }
+            self.db(|db| device_scope::acknowledge(db, self.target, after, batch.cursor()))?;
             sent = batch.cursor();
             if let Some(activity) = self.activity {
                 activity.committed(Phase::Push);
@@ -568,13 +627,18 @@ impl Lane<'_> {
         }
         Ok(())
     }
+    #[cfg(test)]
     fn pull(&self, channel: &mut Channel, device: &str) -> io::Result<()> {
+        self.require_v1()?;
+        use crate::db::sync::{device_scope, incoming::apply_lan_batch};
         if let Some(activity) = self.activity {
             activity.phase(Phase::Pull);
         }
         for _ in 0..ROUNDS {
             self.begin_batch()?;
-            let after = self.db(|db| db.sync_pull_cursor(self.target, device))?;
+            let (after, scope) = self.db(|db| Ok::<_, crate::db::sync::incoming::Error>((
+                db.sync_pull_cursor(self.target, device)?, None,
+            )))?;
             channel.send(&after.to_be_bytes())?;
             let size = channel.receive()?;
             let len =
@@ -602,7 +666,18 @@ impl Lane<'_> {
             }
             drop(bytes);
             let (images, files) = objects(&batch)?;
+            let (skips, duplicates) = self.db(|db| device_scope::receive_plan(db, self.target, scope, &batch))?;
+            let mut needed = BTreeSet::new();
+            for (index, change) in batch.changes().iter().enumerate() {
+                if !skips.contains_key(&index) && !duplicates.contains(&index) {
+                    needed.extend(image_object(change).map_err(|_| invalid())?);
+                }
+            }
             for img in &images {
+                if !needed.contains(img) {
+                    channel.send(&[0])?;
+                    continue;
+                }
                 use std::io::Seek;
                 let path = self.root.join(img.relative_path());
                 img.reuse_local(self.root);
@@ -618,7 +693,7 @@ impl Lane<'_> {
             }
             self.live()?;
             let applied = self
-                .db(|db| db.apply_sync_batch_with_images(self.target, device, &batch, &images))?;
+                .db(|db| apply_lan_batch(db, self.target, device, &batch, &needed, &skips))?;
             if let Some(activity) = self.activity {
                 activity.committed(Phase::Pull);
             }
@@ -665,6 +740,8 @@ impl Lane<'_> {
     }
 }
 
+#[cfg(test)]
+mod scope_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

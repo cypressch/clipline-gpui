@@ -29,8 +29,8 @@ fn update_if_changed<T: PartialEq>(current: &mut T, next: T) -> bool {
 
 fn history_differs(a: &[clip_core::model::ClipItem], b: &[clip_core::model::ClipItem]) -> bool {
     a.len() != b.len() || a.iter().zip(b).any(|(a, b)| {
-        (a.id, a.content_hash, a.topped_at, a.ts, a.sync_conflict, a.dav_synced, a.sensitive, &a.code_language)
-            != (b.id, b.content_hash, b.topped_at, b.ts, b.sync_conflict, b.dav_synced, b.sensitive, &b.code_language)
+        (a.id, a.content_hash, a.topped_at, a.ts, a.sync_conflict, a.dav_state, a.sensitive, &a.code_language)
+            != (b.id, b.content_hash, b.topped_at, b.ts, b.sync_conflict, b.dav_state, b.sensitive, &b.code_language)
             || a.image_path != b.image_path || a.thumb_path != b.thumb_path
             || a.files != b.files || a.pending_files != b.pending_files
     })
@@ -67,7 +67,8 @@ pub struct LineView {
     _heartbeat: Task<()>,
     _update_badge_sub: Subscription,
     sync_badges: multi::SyncBadges,
-    dav_busy: bool,
+    dav_transfer_progress: Option<multi::DavTransferProgress>,
+    status_filter: render::status_filter::StatusFilter,
     dav_panels: multi::DavPanels,
     /// 左上角专用工作集内存纸签。
     memory_badge: multi::MemoryBadge,
@@ -339,6 +340,9 @@ impl LineView {
         let search_sub = cx.subscribe_in(&search, window, |this, state, event, _window, cx| {
             if matches!(event, InputEvent::Change) {
                 this.query = state.read(cx).value().to_string();
+                if !this.query.is_empty() {
+                    this.status_filter.clear();
+                }
                 this.reset_search_results();
                 // 全文搜索：先按摘要即时过滤，120ms 内没有新的输入再到库里扫全文。
                 let epoch = this.search_epoch;
@@ -474,7 +478,7 @@ impl LineView {
                             view.close_note(cx);
                         } else if view.page_editing {
                             view.page_editing = false;
-                        } else if view.vertical.close_popup() {
+                        } else if view.status_filter.close_menu() || view.vertical.close_popup() {
                             // 先收起纵向筛选纸片。
                         } else if view.vertical.search_open || view.search_focused || !view.query.is_empty() || !view.search.read(cx).value().is_empty() {
                             view.clear_search_pending = true;
@@ -601,7 +605,8 @@ impl LineView {
             _heartbeat: heartbeat_task,
             _update_badge_sub: update_badge_sub,
             sync_badges: multi::SyncBadges::current(cx),
-            dav_busy: false,
+            dav_transfer_progress: None,
+            status_filter: Default::default(),
             dav_panels: Default::default(),
             memory_badge: multi::MemoryBadge::current(cx),
             palette: ui_kit::theme::palette_with_accent(

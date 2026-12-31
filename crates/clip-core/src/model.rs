@@ -72,6 +72,29 @@ pub struct Category {
     pub sort_order: i64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DavState {
+    #[default]
+    Pending,
+    Confirmed,
+    Attachment,
+    Excluded,
+    Conflict,
+}
+
+impl DavState {
+    pub fn from_code(code: i64, conflict: bool) -> Self {
+        if conflict { return Self::Conflict; }
+        match code {
+            1 => Self::Confirmed,
+            2 => Self::Attachment,
+            3 => Self::Excluded,
+            4 => Self::Conflict,
+            _ => Self::Pending,
+        }
+    }
+}
+
 /// 一条剪贴板记录。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ClipItem {
@@ -152,6 +175,8 @@ pub struct ClipItem {
     pub sync_conflict: bool,
     /// 当前卡片正文／图片版本是否有已登记 WebDAV 库的确认记录。
     pub dav_synced: bool,
+    #[serde(skip)]
+    pub dav_state: DavState,
     /// 文件卡中已登记、尚未落盘的附件数。
     #[serde(skip)]
     pub pending_files: usize,
@@ -196,6 +221,7 @@ impl ClipItem {
             note: None,
             sync_conflict: false,
             dav_synced: false,
+            dav_state: DavState::Pending,
             pending_files: 0,
         }
     }

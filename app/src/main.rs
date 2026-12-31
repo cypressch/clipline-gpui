@@ -154,6 +154,7 @@ fn run_app() {
     shell::settings_hooks::register();
     ui_rope::register_hooks(ui_rope::Hooks {
         open_settings: settings::open,
+        open_data: settings::open_data,
         open_sync: settings::open_sync,
         open_sync_pairing: settings::open_sync_pairing,
         device_glyph: settings::device_glyph,

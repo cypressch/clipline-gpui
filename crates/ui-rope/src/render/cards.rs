@@ -331,7 +331,7 @@ impl LineView {
             let dav_badge_slot = webdav_available && item.kind != clip_core::model::Kind::File;
             // 多选没有四角操作按钮，左上角的云朵不需要为悬停让位。
             let dav_badge = (dav_badge_slot && !show_actions && !menu_target && !drag_target)
-                .then_some(item.dav_synced);
+                .then_some(item.dav_state);
             let code_language = item.code_language.as_deref();
             // 悬停只换角标，不让正文跟着跳动；纸内标签不随卡片缩放。
             let label_in_card = !webdav_available && prefs.category_card_style == "label";
@@ -862,7 +862,7 @@ impl LineView {
         self.swallow_blank = true;
         // 浮层（稿纸/预览/菜单）盖在卡片上时，卡片自己不接鼠标：occlude 理论上
         // 已经拦住了，这里再兜一层，绝不在浮层后面武装拖出或开编辑。
-        if self.menu.is_some() {
+        if self.menu.is_some() || self.status_filter.active() || item_invalid(press_item) {
             return;
         }
         // Ctrl / Shift + 点击 = 多选，不复制也不拖出。
@@ -897,6 +897,9 @@ impl LineView {
     }
 
     pub(super) fn press_card_right(&mut self, menu_id: u64, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        if self.status_filter.active() || self.items.iter().find(|item| item.id == menu_id).is_none_or(item_invalid) {
+            return;
+        }
         if self.menu.map(|menu| menu.id) == Some(menu_id) {
             self.close_menu(cx);
             self.swallow_blank = true;

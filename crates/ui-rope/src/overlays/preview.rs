@@ -10,6 +10,7 @@ impl LineView {
     /// 从绳窗打开指定卡片的预览。
     pub fn open_preview(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(item) = self.items.iter().find(|item| item.id == id).cloned() else { return };
+        if self.status_filter.active() || clip_store::item_file_invalid(&item) { return; }
         self.close_paper(cx);
         self.drag_origin = None;
         if item.kind == clip_core::model::Kind::Image {

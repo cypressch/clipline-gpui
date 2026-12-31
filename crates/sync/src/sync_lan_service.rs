@@ -17,7 +17,7 @@ use std::{
 };
 
 pub use pairing::{PairFailure, PairJob, PairState, address, start, valid_pairing_code};
-pub use peers::{Peer, Presence, disconnect, peers, reconnect, remove};
+pub use peers::{CustomScope, Groups, Peer, Presence, disconnect, peers, reconnect, remove, save_scope};
 pub use service::{card_queue_revision, cards_queued, queue_cards, wake};
 pub use transfer::{TRANSFER, paused, transfer};
 pub(crate) use service::nudge;

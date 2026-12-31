@@ -1,6 +1,8 @@
 //! 代码标记日志包的认证域和头格式独立于正文日志包。
 use super::{LogError, bundle::Range, code_marks::open_code_record};
-use crate::sync_crypto::{Keys, Kind, OVERHEAD};
+use crate::sync_crypto::{Keys, Kind};
+#[cfg(test)]
+use crate::sync_crypto::OVERHEAD;
 use serde::{Deserialize, Serialize};
 
 pub(super) const CODE_BUNDLE_MAX_BYTES: usize = 1_048_576;
@@ -27,6 +29,7 @@ pub(super) fn parse_name(name: &str) -> Option<Range> {
     })
 }
 
+#[cfg(test)]
 pub(super) fn name(range: Range) -> String {
     format!("bundle-{}-{}.meta.enc", range.start + 1, range.end)
 }
@@ -62,6 +65,7 @@ pub(super) struct CodeBundle {
 }
 
 impl CodeBundle {
+    #[cfg(test)]
     pub(super) fn loose(
         keys: &Keys,
         device: &str,
@@ -135,6 +139,7 @@ impl CodeBundle {
         })
     }
 
+    #[cfg(test)]
     fn header(&self, next: Option<&Self>) -> Option<Vec<u8>> {
         let (last, extra_frames, extra_bytes) = next.map_or((self.range.end, 0, 0), |part| {
             (part.range.end, part.frames.len(), part.data.len())
@@ -162,10 +167,12 @@ impl CodeBundle {
             .then_some(plain)
     }
 
+    #[cfg(test)]
     pub(super) fn fits(&self) -> bool {
         self.header(None).is_some()
     }
 
+    #[cfg(test)]
     pub(super) fn append(&mut self, next: &Self) -> bool {
         if self.range.end != next.range.start || self.header(Some(next)).is_none() {
             return false;
@@ -176,6 +183,7 @@ impl CodeBundle {
         true
     }
 
+    #[cfg(test)]
     pub(super) fn seal(&self, keys: &Keys, device: &str) -> Result<Vec<u8>, LogError> {
         if self.frames.len() < 2 {
             return Err(LogError::Diverged);
@@ -222,6 +230,7 @@ impl CodeBundle {
         }))
     }
 
+    #[cfg(test)]
     pub(super) fn contains(&self, other: &Self) -> bool {
         let Ok(index) = self.index(other.range.start + 1) else {
             return false;

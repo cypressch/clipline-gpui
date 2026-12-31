@@ -23,6 +23,10 @@ impl LineView {
     }
 
     pub(super) fn scroll_horizontal_home(&mut self, cx: &mut Context<Self>) {
+        if self.status_filter.active() {
+            self.scroll_status_home(cx);
+            return;
+        }
         if self.scroll_offset == 0. && self.scroll_target == 0. { return; }
         let now = Instant::now();
         self.scroll_target = 0.;
@@ -129,7 +133,9 @@ impl LineView {
     ///
     /// 渲染与「空列表不播动效」的判断共用这一个口径，避免两处筛选条件写歪。
     pub(super) fn card_passes_filters(&self, item: &clip_core::model::ClipItem) -> bool {
-        matches_filter(item, self.filter, self.favorites_only)
+        !self.status_filter.active()
+            && !self.status_filter.unavailable(item.id)
+            && matches_filter(item, self.filter, self.favorites_only)
             && (self.filter != Some(clip_core::model::Kind::Text)
                 || item.code_language.is_some() == self.code_only)
             && self.query_matches(item)
@@ -368,6 +374,9 @@ impl LineView {
     /// 把一条记录写回剪贴板，成功后点亮「已复制」并在 900ms 后清掉。
     /// 卡片点击与右键菜单共用这一个入口，免得两处各写一份。
     pub(super) fn copy_item(&mut self, item: &clip_core::model::ClipItem, cx: &mut Context<Self>) -> bool {
+        if self.status_filter.active() || clip_store::item_file_invalid(item) {
+            return false;
+        }
         let result = match item.kind {
             clip_core::model::Kind::Text | clip_core::model::Kind::Link | clip_core::model::Kind::Color => {
                 // 内存里只有 160 字摘要，复制必须取全文，否则长文本会被截断。

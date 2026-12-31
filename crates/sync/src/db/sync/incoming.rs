@@ -58,13 +58,16 @@ pub(crate) struct ReceivedCards {
 
 /// 应用端同步操作，复用存储库的写连接。
 pub(crate) trait IncomingDbExt {
+    #[cfg(test)]
     fn sync_pull_cursor(&self, target: i64, sender: &str) -> Result<i64, Error>;
+    #[cfg(test)]
     fn apply_sync_batch(
         &mut self,
         target: i64,
         sender: &str,
         batch: &Batch,
     ) -> Result<Applied, Error>;
+    #[cfg(test)]
     fn apply_sync_batch_with_images(
         &mut self,
         target: i64,
@@ -110,14 +113,20 @@ mod dedup;
 mod legacy;
 mod pictures;
 mod receive;
+pub(crate) mod upgrade;
+pub use upgrade::adopt_archive;
+pub(crate) mod v2;
 #[cfg(test)]
 mod tests;
 
 pub(super) use conflict::recover_card_resolutions;
 pub use conflict::{ConflictChoice, ConflictDbExt};
+#[cfg(test)]
 pub(crate) use pictures::image_object;
 pub(super) use pictures::recover_imported_pictures;
-pub(crate) use receive::{file_objects, validate_payload};
+#[cfg(test)]
+pub(crate) use receive::{apply_lan_batch, existing_change, file_objects};
+pub(crate) use receive::validate_payload;
 
 use conflict::{
     Resolution, close_pair, decode, direct_conflict, has_child_conflict, matching_card_resolution,

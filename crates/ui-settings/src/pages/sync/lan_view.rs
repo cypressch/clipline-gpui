@@ -8,14 +8,29 @@ use ui_kit::{app_state, i18n::Lang, theme::{self, Palette}, widgets::{ActionTone
 use super::{PeerAction, device_icon, view::{controls, note, pairing_digits, paper_input, section}};
 use crate::settings::SettingsView;
 
+
+fn offline_peer_controls(peer: &lan::Peer, lan_enabled: bool) -> (&'static str, PeerAction) {
+    if !peer.enabled {
+        return ("settings.sync.disconnected", PeerAction::Remove);
+    }
+    let key = if lan_enabled { "settings.sync.peer_offline" } else { "settings.sync.peer_lan_off" };
+    (key, PeerAction::Disconnect)
+}
+
 impl SettingsView {
     fn paired_card(&self, peer: &lan::Peer, settings: &SyncSettings, lang: Lang, p: Palette, cx: &mut Context<Self>) -> Div {
         let presence = if settings.lan_enabled { peer.presence() } else { lan::Presence::Offline };
         let gray = presence == lan::Presence::Offline;
+        let (offline_key, destructive) = offline_peer_controls(peer, settings.lan_enabled);
+        let failure = match (settings.lan_enabled && peer.enabled, peer.status.as_str()) {
+            (true, "offline_identity") => Some("settings.sync.peer_identity_changed"),
+            (true, "offline_protocol") => Some("settings.sync.peer_heartbeat_invalid"),
+            _ => None,
+        };
         let (state, color) = match presence {
             lan::Presence::Online => (ui_kit::i18n::t(lang, "settings.sync.online"), rgb(0x38805e)),
             lan::Presence::Reconnecting => (ui_kit::i18n::t(lang, "settings.sync.reconnecting"), rgb(0xad721f)),
-            lan::Presence::Offline => (ui_kit::i18n::t(lang, "settings.sync.disconnected"), p.ink_soft),
+            lan::Presence::Offline => (ui_kit::i18n::t(lang, offline_key), p.ink_soft),
             lan::Presence::Checking => (ui_kit::i18n::t(lang, "settings.sync.checking"), p.ink_soft),
         };
         let mut meta = peer.addr.clone();
@@ -28,7 +43,7 @@ impl SettingsView {
         let available = settings.lan_enabled && !self.sync.lan_transferring;
         let transfer = available && !self.sync.activity.as_ref().is_some_and(|s| s.is_paused(Transport::Lan));
         let uid = &peer.uid;
-        let mut actions = div().flex().items_center().gap_1().flex_none();
+        let mut actions = controls().gap_1().justify_end().max_w(relative(0.64));
         if gray {
             let uid = uid.clone();
             actions = actions.child(paper_action(SharedString::from(format!("lan-resume-{uid}")), p, ActionTone::Paper, available)
@@ -42,25 +57,36 @@ impl SettingsView {
                     .on_click(cx.listener(move |view, _, _, cx| view.run_lan(&uid, pull, lang, cx))));
             }
         }
-        let destructive = if gray { PeerAction::Remove } else { PeerAction::Disconnect };
+        let can_change = !self.sync.lan_transferring && (available || destructive == PeerAction::Disconnect);
         let armed = self.sync.lan_confirmation.as_ref().is_some_and(|(id, action, until)| {
             id == uid && *action == destructive && std::time::Instant::now() < *until
         });
-        let title = match (gray, armed) {
+        let title = match (destructive == PeerAction::Remove, armed) {
             (true, true) => ui_kit::i18n::t(lang, "settings.sync.confirm_removal"),
             (true, false) => ui_kit::i18n::t(lang, "settings.sync.remove_device"),
             (false, true) => ui_kit::i18n::t(lang, "settings.sync.confirm_disconnect"),
             (false, false) => ui_kit::i18n::t(lang, "settings.sync.disconnect"),
         };
         let uid = uid.clone();
+
+        let draft = super::device_scope::Draft::new(peer);
         actions = actions
-            .child(paper_action(SharedString::from(format!("lan-scope-{uid}")), p, ActionTone::Paper, true)
+            .map(|actions| actions.child(paper_action(SharedString::from(format!("lan-scope-{uid}")), p, ActionTone::Paper, true)
                 .child(ui_kit::i18n::t(lang, "settings.sync.scope"))
-                .on_click(cx.listener(|view, _, window, cx| view.open_scope(window, cx))))
-            .child(paper_action(SharedString::from(format!("lan-peer-action-{uid}")), p, ActionTone::Warning, available)
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.open_scope(window, cx);
+                    if view.sync.scope_focus.is_some() { view.sync.device_scope = Some(draft.clone()); }
+                }))))
+            .child(paper_action(SharedString::from(format!("lan-peer-action-{uid}")), p, ActionTone::Warning, can_change)
                 .child(title)
                 .on_click(cx.listener(move |view, _, _, cx| view.peer_action(&uid, destructive, lang, cx))));
-        div().h(px(58.)).px_3().flex().items_center().gap_2()
+        let scope = if peer.scope_invalid { "settings.sync.device_scope.invalid" }
+            else if peer.scope.is_some() { "settings.sync.device_scope.custom" }
+            else { "settings.sync.device_scope.follow" };
+        let summary = ui_kit::i18n::t(lang, "settings.sync.device_scope.counts")
+            .replace("{waiting}", &peer.scope_waiting.to_string())
+            .replace("{skipped}", &peer.scope_skipped.to_string());
+        div().min_h(px(58.)).px_3().py_1().flex().items_center().gap_2()
             .bg(if gray { theme::with_alpha(p.ink_soft, 18) } else { p.card })
             .rounded(theme::rs(8.))
             .child(device_icon(p, &peer.name, 34.))
@@ -68,7 +94,9 @@ impl SettingsView {
                 .child(div().flex().items_center().gap_2().text_size(px(13.))
                     .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(if peer.name.is_empty() { ui_kit::i18n::t(lang, "settings.sync.unnamed_device").to_owned() } else { peer.name.clone() }))
                     .child(div().flex_none().text_size(px(11.)).text_color(color).child(format!("● {state}"))))
-                .when(!meta.is_empty(), |el| el.child(note(p, meta))))
+                .when(!meta.is_empty(), |el| el.child(note(p, meta)))
+                .when_some(failure, |el, key| el.child(note(p, ui_kit::i18n::t(lang, key))))
+                .map(|el| el.child(note(p, format!("{} · {summary}", ui_kit::i18n::t(lang, scope))))))
             .child(actions)
     }
 
@@ -360,5 +388,29 @@ impl SettingsView {
                 note(p, text).text_color(if ok { p.ink_soft } else { p.accent })
             }));
         [devices, pairing, network]
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::{lan, offline_peer_controls, PeerAction};
+
+    #[test]
+    fn transport_pause_and_offline_presence_do_not_disconnect_the_saved_peer() {
+        let mut peer = lan::Peer::default();
+        peer.enabled = true;
+        peer.status = String::from("offline");
+        for (enabled, key) in [
+            (false, "settings.sync.peer_lan_off"),
+            (true, "settings.sync.peer_offline"),
+        ] {
+            let (state, action) = offline_peer_controls(&peer, enabled);
+            assert_eq!(state, key);
+            assert!(action == PeerAction::Disconnect);
+        }
+        peer.enabled = false;
+        assert_eq!(offline_peer_controls(&peer, false).0, "settings.sync.disconnected");
+        assert!(offline_peer_controls(&peer, false).1 == PeerAction::Remove);
     }
 }

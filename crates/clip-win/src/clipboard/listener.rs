@@ -449,10 +449,14 @@ mod privacy_tests {
         }
         let counts = || db::with(|db| {
             let conn = db.connection();
-            let journal: i64 = conn.query_row("SELECT COUNT(*) FROM sync_change", [], |r| r.get(0)).unwrap();
+            let journal: i64 = conn.query_row("SELECT COUNT(*) FROM sync_field_change", [], |r| r.get(0)).unwrap();
             (db.count_items(), journal)
         }).unwrap();
-        db::with(|db| db::sync_records::enable_journal(db.connection())).unwrap().unwrap();
+        db::with(|db| {
+            let tx = db.connection().unchecked_transaction().unwrap();
+            db::sync_v2::log::activate_field(&tx, "lan").unwrap();
+            tx.commit().unwrap();
+        }).unwrap();
         let secret = format!("ghp_{}", "a".repeat(36));
         let mut prefs = Preferences { mode: Mode::Skip, ..Preferences::default() };
         privacy::configure(&prefs);

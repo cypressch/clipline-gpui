@@ -129,7 +129,7 @@ pub(super) fn zipper_pull(p: Palette, fill: Rgba, press: f32) -> Div {
         )
 }
 
-pub(super) fn rope(p: Palette) -> Div {
+pub(in crate::render) fn rope(p: Palette) -> Div {
     let dark = clip::mix(p.rope, p.ink, 0.23);
     div()
         .absolute()
@@ -190,7 +190,7 @@ pub(super) fn rope(p: Palette) -> Div {
         }))
 }
 
-pub(super) fn peg(frame: &Frame, left: f32, height: f32) -> Div {
+pub(in crate::render) fn peg(frame: &Frame, left: f32, height: f32) -> Div {
     div()
         .absolute()
         .w(px(CLIP_W))
@@ -828,7 +828,7 @@ impl LineView {
             && !self.menu.is_some_and(|menu| menu.id == id)
             && !self.cat_drag_card.is_some_and(|(dragged, _, _, _, moved)| moved && dragged == id)
         {
-            card = card.child(ui_card::cards::dav_status(p, item.dav_synced, scale));
+            card = card.child(ui_card::cards::dav_status(p, item.dav_state, scale));
         }
         if let Some(language) = item.code_language.as_deref() {
             let x = if actions { 32. } else if cloud_slot { 32. * scale } else { 8. * scale };

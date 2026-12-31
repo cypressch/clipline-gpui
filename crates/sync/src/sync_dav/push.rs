@@ -1,19 +1,28 @@
 use super::{Endpoint, Error, LogError, Method};
+#[cfg(test)]
 use crate::db::sync::SyncDbExt as _;
-use crate::sync_batch::{self, Batch};
-use crate::sync_crypto::{self, Keys, Kind};
+use crate::sync_batch;
+#[cfg(test)]
+use crate::{sync_batch::Batch,sync_crypto};
+use crate::sync_crypto::{Keys, Kind};
+#[cfg(test)]
 use crate::db::sync::incoming::image_object;
-use clip_store::{db, settings::SyncChunkSize};
+#[cfg(test)]
+use clip_store::db;
+use clip_store::settings::SyncChunkSize;
+#[cfg(test)]
 use std::collections::BTreeSet;
 
 use super::HEAD_LIMIT;
 
+#[cfg(test)]
 pub(super) struct HeadPublication {
     cursor: i64,
     pub(super) temporary: Option<String>,
 }
 
 impl Endpoint {
+    #[cfg(test)]
     pub(super) fn push_next(
         &self,
         credentials: (&str, &str),
@@ -71,6 +80,7 @@ impl Endpoint {
         Ok(Some(publication))
     }
 
+    #[cfg(test)]
     fn push_outgoing(
         &self,
         credentials: (&str, &str),
@@ -147,6 +157,7 @@ impl Endpoint {
         self.publish_batch(credentials, keys, device, &batch, SyncChunkSize::Mb20)
     }
 
+    #[cfg(test)]
     fn matches_history(previous: &Batch) -> Result<bool, LogError> {
         db::with(|db| db.matches_sync_history(previous.changes()))
             .ok_or(LogError::DbUnavailable)?
@@ -154,6 +165,7 @@ impl Endpoint {
     }
 
     /// 日志块的发布原语。调用方先确认对象块已存在，再提交日志；此处不更新 head 或 SQLite 水位。
+    #[cfg(test)]
     pub(super) fn publish_log(
         &self,
         credentials: (&str, &str),
@@ -188,6 +200,7 @@ impl Endpoint {
     }
 
     /// 每个设备只能有一个发布者。调用前须确认对象已上传；返回值才可写入本地水位。
+    #[cfg(test)]
     fn publish_batch(
         &self,
         credentials: (&str, &str),
@@ -202,6 +215,7 @@ impl Endpoint {
         self.publish_head(credentials, keys, device, batch.after(), cursor)
     }
 
+    #[cfg(test)]
     fn publish_head(
         &self,
         credentials: (&str, &str),
@@ -292,6 +306,7 @@ fn read_head(
     Ok(head.cursor)
 }
 
+#[cfg(test)]
 fn publish_head_with(
     keys: &Keys,
     device: &str,
@@ -336,6 +351,7 @@ fn publish_head_with(
     Ok(HeadPublication { cursor, temporary })
 }
 
+#[cfg(test)]
 fn update_head(
     keys: &Keys,
     device: &str,
@@ -390,6 +406,7 @@ fn update_head(
 }
 
 #[cfg(test)]
+#[cfg(test)]
 pub(crate) fn publish_log_with(
     keys: &Keys,
     device: &str,
@@ -400,6 +417,7 @@ pub(crate) fn publish_log_with(
     publish_log_checked(keys, device, batch, wire, |_| Ok(false), request)
 }
 
+#[cfg(test)]
 pub(crate) fn publish_log_checked(
     keys: &Keys,
     device: &str,

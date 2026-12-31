@@ -39,6 +39,14 @@ impl Range {
     fn context(self, device: &str) -> String {
         format!("clipline/bundle/v1/{device}/{}-{}", self.start, self.end)
     }
+
+    fn context_for(self, device: &str, v2: bool) -> String {
+        if v2 {
+            format!("clipline/bundle/v2/{device}/{}-{}", self.start, self.end)
+        } else {
+            self.context(device)
+        }
+    }
 }
 
 pub(super) fn loose_after(name: &str) -> Option<i64> {
@@ -74,18 +82,34 @@ pub(super) struct Bundle {
     pub range: Range,
     frames: Vec<Frame>,
     data: Vec<u8>,
+    v2: bool,
 }
 
 impl Bundle {
+    #[cfg(test)]
     pub(super) fn loose(
         keys: &Keys,
         device: &str,
         after: i64,
         data: Vec<u8>,
     ) -> Result<Self, LogError> {
-        let batch = open_batch(keys, device, after, &data)?;
-        let end = batch.cursor();
-        Ok(Self {
+        Self::loose_for(keys, device, after, data, false)
+    }
+
+    #[cfg(test)]
+    pub(super) fn loose_for(
+        keys: &Keys,
+        device: &str,
+        after: i64,
+        data: Vec<u8>,
+        v2: bool,
+    ) -> Result<Self, LogError> {
+        let end = frame_end(keys, device, after, &data, v2)?;
+        Ok(Self::loose_decoded(after, end, data, v2))
+    }
+
+    pub(super) fn loose_decoded(after: i64, end: i64, data: Vec<u8>, v2: bool) -> Self {
+        Self {
             range: Range { start: after, end },
             frames: vec![Frame {
                 after,
@@ -93,14 +117,34 @@ impl Bundle {
                 len: data.len(),
             }],
             data,
-        })
+            v2,
+        }
     }
 
     pub(super) fn open(
         keys: &Keys,
         device: &str,
         range: Range,
-        mut wire: Vec<u8>,
+        wire: Vec<u8>,
+    ) -> Result<Self, LogError> {
+        Self::open_for(keys, device, range, wire, false)
+    }
+
+    pub(super) fn open_for(
+        keys: &Keys,
+        device: &str,
+        range: Range,
+        wire: Vec<u8>,
+        v2: bool,
+    ) -> Result<Self, LogError> {
+        Self::open_with(keys, &range.context_for(device, v2), range, wire, v2, |after, data| {
+            frame_end(keys, device, after, data, v2)
+        })
+    }
+
+    pub(super) fn open_with(
+        keys: &Keys, context: &str, range: Range, mut wire: Vec<u8>, v2: bool,
+        frame_end: impl Fn(i64, &[u8]) -> Result<i64, LogError>,
     ) -> Result<Self, LogError> {
         if wire.len() > BUNDLE_MAX_BYTES {
             return Err(LogError::Diverged);
@@ -114,13 +158,13 @@ impl Bundle {
         let plain = keys
             .open(
                 Kind::Manifest,
-                range.context(device).as_bytes(),
+                context.as_bytes(),
                 sealed,
                 HEADER_LIMIT,
             )
             .map_err(LogError::HeadCrypto)?;
         let header: Header = serde_json::from_slice(&plain).map_err(|_| LogError::Diverged)?;
-        if header.v != 1
+        if header.v != 1 + u8::from(v2)
             || header.start != range.start
             || header.end != range.end
             || header.frames.is_empty()
@@ -136,8 +180,7 @@ impl Bundle {
                 return Err(LogError::Diverged);
             }
             let (bytes, tail) = rest.split_at_checked(frame.len).ok_or(LogError::Diverged)?;
-            let batch = open_batch(keys, device, after, bytes)?;
-            if batch.cursor() != frame.cursor {
+            if frame_end(after, bytes)? != frame.cursor {
                 return Err(LogError::Diverged);
             }
             rest = tail;
@@ -150,6 +193,7 @@ impl Bundle {
             range,
             frames: header.frames,
             data,
+            v2,
         })
     }
 
@@ -167,7 +211,7 @@ impl Bundle {
             .copied()
             .collect();
         let mut plain = serde_json::to_vec(&Header {
-            v: 1,
+            v: 1 + u8::from(self.v2),
             start: self.range.start,
             end,
             frames,
@@ -186,7 +230,10 @@ impl Bundle {
     }
 
     pub(super) fn append(&mut self, next: &Self) -> bool {
-        if self.range.end != next.range.start || self.header(Some(next)).is_none() {
+        if self.v2 != next.v2
+            || self.range.end != next.range.start
+            || self.header(Some(next)).is_none()
+        {
             return false;
         }
         self.frames.extend_from_slice(&next.frames);
@@ -195,12 +242,17 @@ impl Bundle {
         true
     }
 
+    #[cfg(test)]
     pub(super) fn seal(&self, keys: &Keys, device: &str) -> Result<Vec<u8>, LogError> {
+        self.seal_with(keys, &self.range.context_for(device, self.v2))
+    }
+
+    pub(super) fn seal_with(&self, keys: &Keys, context: &str) -> Result<Vec<u8>, LogError> {
         let plain = self.header(None).ok_or(LogError::Diverged)?;
         let head = keys
             .seal(
                 Kind::Manifest,
-                self.range.context(device).as_bytes(),
+                context.as_bytes(),
                 &plain,
                 HEADER_LIMIT,
             )
@@ -230,23 +282,48 @@ impl Bundle {
     }
 
     pub(super) fn batch(&self, keys: &Keys, device: &str, after: i64) -> Result<Batch, LogError> {
-        let index = self.index(after)?;
-        let offset = self.offset(index);
-        open_batch(
-            keys,
-            device,
-            after,
-            &self.data[offset..offset + self.frames[index].len],
-        )
+        if self.v2 {
+            return Err(LogError::Diverged);
+        }
+        open_batch(keys, device, after, self.frame(after)?)
     }
 
+    pub(super) fn frame(&self, after: i64) -> Result<&[u8], LogError> {
+        let index = self.index(after)?;
+        let offset = self.offset(index);
+        Ok(&self.data[offset..offset + self.frames[index].len])
+    }
+
+    #[cfg(test)]
     pub(super) fn contains(&self, other: &Self) -> bool {
         let Ok(index) = self.index(other.range.start) else {
             return false;
         };
-        self.frames[index..].starts_with(&other.frames)
+        self.v2 == other.v2
+            && self.frames[index..].starts_with(&other.frames)
             && self.data[self.offset(index)..].starts_with(&other.data)
     }
+}
+
+fn frame_end(
+    keys: &Keys,
+    device: &str,
+    after: i64,
+    bytes: &[u8],
+    v2: bool,
+) -> Result<i64, LogError> {
+    if v2 {
+        return crate::sync_v2::ChangeBatchV2::open(
+            keys,
+            device,
+            after,
+            SyncChunkSize::Mb20,
+            bytes,
+        )
+        .map(|batch| batch.end())
+        .map_err(|_| LogError::Diverged);
+    }
+    open_batch(keys, device, after, bytes).map(|batch| batch.cursor())
 }
 
 fn open_batch(keys: &Keys, device: &str, after: i64, bytes: &[u8]) -> Result<Batch, LogError> {
@@ -308,9 +385,19 @@ mod tests {
         assert!(decoded.contains(&second));
         assert!(decoded.contains(&third));
         assert_eq!(decoded.data, first.data);
-        let mut different = test_blocks(&keys, 1).pop().unwrap();
+        let frame = first.frames[0];
+        let mut different = Bundle {
+            range: Range {
+                start: frame.after,
+                end: frame.cursor,
+            },
+            frames: vec![frame],
+            data: first.data[..frame.len].to_vec(),
+            v2: false,
+        };
+        different.data[0] ^= 1;
         assert!(!decoded.contains(&different));
-        different.data = first.data[..first.frames[0].len].to_vec();
+        different.data[0] ^= 1;
         assert!(decoded.contains(&different));
 
         for index in [0, PREFIX + 24, bytes.len() - 1] {
@@ -399,6 +486,7 @@ mod tests {
     #[test]
     fn append_stops_at_byte_and_frame_limits_without_changing_the_prefix() {
         let make = |start, count, size| Bundle {
+            v2: false,
             range: Range {
                 start,
                 end: start + count as i64,

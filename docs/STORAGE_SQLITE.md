@@ -253,6 +253,10 @@ CREATE INDEX IF NOT EXISTS idx_asset_repack ON asset(repack_tier) WHERE deleted_
 | `source_app.icon_uid` | `asset.uid` | 图标每个应用登记一次，`ref_count` = 被几个应用引用 |
 | `item_image.image_uid` / `thumb_uid` | `asset.uid` | 原图/缩略图，按卡片数计引用；路径统一走启动时载入的 asset map |
 
+### 代码标识
+
+新库的 item_code_mark 仅含 (uid,digest,language)。language 为 NULL 表示强制文字，空串表示未知语言代码，无行表示自动。按摘要的版本头保存在 sync_entity_head。旧库保留 clock、author、code_mark_cursor 与 code_mark_outbox，核清旧流后重开，先备份再事务迁移。
+
 ## 6｜冗余字段逐条理由（空间换时间）
 
 1. **`item.preview`**：卡片只显示前 19–24 字，但正文可能两万字。不冗余就得把溢出页读进内存再截断——列表 300 行就是几百 KB 无效读取；冗余 160 字/行，1w 条约 1.6MB。
@@ -294,15 +298,9 @@ CREATE INDEX IF NOT EXISTS idx_asset_repack ON asset(repack_tier) WHERE deleted_
 
 - **安全**：文件名只由 hex/数字组成；`rel_path` 拼绝对路径前校验只允许 `[0-9a-f/.\-]` 且不含 `..`。便携版尤其要防「U 盘里被塞了 `..\..\Windows\...` 的路径」。
 
-## 8｜同步（不在本期实现，表结构先留位）
+## 8｜字段级同步
 
-- 同步键是 `uid`，本机 `id` 不参与。`rev` 每次本地修改 `+1`，`updated_at` 取当前毫秒；`deleted_at` 做墓碑（不留墓碑就传不出「删除」）。
-- 拉取：`SELECT * FROM item WHERE updated_at > :watermark`，逐行比较 `(updated_at, rev, device_id)` 取新者（LWW）；推送时对端同规则合并。
-- 流水位存在 `meta`；墓碑保留 30 天后物理删除。
-- 图片：先比 `asset.sha256`，对端没有就按需传文件，不塞进 db。
-- 时钟不可信：`meta.device_id` 参与 tiebreak，`updated_at` 只用于水位与粗排序。
-- 已知取舍：`paste_count` 是累加型，LWW 会互相覆盖（多设备下计数可能回退）。本期容忍（它只是统计）；要准就加 `paste_count_by_device(uid, device_id, count)` 每设备一行、读时求和。
-- 设置：本期仍留 `settings.json`（便携版多机同步时整份覆盖即可）。真要同步再迁进 `setting(key, value, updated_at)`，40 个字段零改造。
+跨设备按 UID 定位，按变更标识与父链判定版本，按通道游标续传。字段值、跳过原因、冲突与 WebDAV 回执分别保存。设置按键同步，附件字节单独传输。表结构和读写路径见[同步设计 §16.11–16.14](design/sync.md#1611-本地数据库表与字段)，旧库升级与备份见 §17。
 
 ## 9｜迁移与兼容（按拍板：提示一次、点了才迁、旧文件留底）
 

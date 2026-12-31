@@ -9,7 +9,9 @@ use gpui_kit::{component::input::InputState, *};
 use ui_kit::{i18n::Lang, overlay::SyncTab, theme::{self, Palette}};
 
 mod actions;
+mod device_scope;
 mod lan_view;
+mod field_level;
 mod view;
 pub(super) use view::paper_input;
 
@@ -33,14 +35,19 @@ pub(crate) struct SyncPage {
     tab: Option<SyncTab>,
     pub(in crate::settings) scroll: ScrollHandle,
     scope_focus: Option<FocusHandle>,
+    device_scope: Option<device_scope::Draft>,
     target: Option<String>,
+    field_level_active: bool,
+    field_level_detached: bool,
     last_round: Option<RoundStatus>,
     activity: Option<sync_activity::Snapshot>,
     acknowledged: bool,
+    membership_locked: bool,
     conflicts: Option<u64>,
     visit: u64,
     busy: bool,
     status: Option<(bool, String)>,
+    field_level: field_level::Panel,
 }
 
 impl SyncPage {
@@ -50,12 +57,17 @@ impl SyncPage {
         }
         self.tab = Some(tab);
         self.scope_focus = None;
+        self.device_scope = None;
     }
 
     fn set_target(&mut self, target: Option<(String, Option<RoundStatus>)>) {
         let (url, status) = target.unzip();
         self.target = url;
         self.last_round = status.flatten();
+    }
+
+    fn can_register_webdav(&self, automatic: bool) -> bool {
+        self.checked && !self.membership_locked && !automatic && self.acknowledged
     }
 
     pub(in crate::settings) fn leave(&mut self) {
@@ -74,12 +86,37 @@ impl SyncPage {
         self.checked = false;
         self.tab = None;
         self.scope_focus = None;
+        self.device_scope = None;
         self.target = None;
+        self.field_level_active = false;
+        self.field_level_detached = false;
         self.last_round = None;
         self.activity = None;
         self.acknowledged = false;
+        self.membership_locked = false;
         self.conflicts = None;
         self.status = None;
+        self.field_level = field_level::Panel::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SyncPage;
+
+    #[test]
+    fn registration_requires_loaded_unlocked_membership_and_explicit_consent() {
+        for checked in [false, true] {
+            for membership_locked in [false, true] {
+                for acknowledged in [false, true] {
+                    for automatic in [false, true] {
+                        let page = SyncPage { checked, membership_locked, acknowledged, ..Default::default() };
+                        assert_eq!(page.can_register_webdav(automatic),
+                            checked && !membership_locked && acknowledged && !automatic);
+                    }
+                }
+            }
+        }
     }
 }
 

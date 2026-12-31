@@ -179,6 +179,20 @@ impl Db {
         }
     }
 
+    /// 删除前重新核对当前引用，与「整理」共用失效判定与删卡事务。
+    pub fn delete_invalid_card(&mut self, id: u64) -> Result<bool> {
+        let Some(item) = self.load_items().into_iter().find(|item| item.id == id) else {
+            return Ok(false);
+        };
+        if item.pending_files != 0 || !crate::item_file_invalid(&item) {
+            return Ok(false);
+        }
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        Self::delete_rows_in(&tx, &[id])?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     pub fn file_cards(&self) -> Result<Vec<(u64, String)>> {
         Self::file_cards_in(&self.conn)
     }

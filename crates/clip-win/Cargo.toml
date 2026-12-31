@@ -20,5 +20,5 @@ sha2.workspace = true
 tempfile.workspace = true
 ureq.workspace = true
 url.workspace = true
-windows = { workspace = true, features = ["Win32_Globalization", "Win32_Security", "Win32_System_IO", "Wdk_Foundation", "Wdk_Storage_FileSystem"] }
+windows = { workspace = true, features = ["Win32_Globalization", "Win32_NetworkManagement_IpHelper", "Win32_Security", "Win32_System_IO", "Wdk_Foundation", "Wdk_Storage_FileSystem"] }
 windows-core.workspace = true

@@ -13,7 +13,10 @@ pub mod item;
 pub mod journal;
 pub mod manual_media;
 pub mod sync_records;
+pub mod device_scope;
+pub mod sync_v2;
 pub mod source_app;
+pub mod source_icon;
 pub mod stats;
 
 #[cfg(test)]
@@ -65,6 +68,16 @@ impl Db {
         path: &Path,
         recover: Option<crate::hooks::Recover>,
     ) -> rusqlite::Result<Self> {
+        Self::open_schema(path, recover, false)
+    }
+
+    /// 旧协议回归专用，正常打开不创建旧日志或安装旧写入触发器。
+    #[doc(hidden)]
+    pub fn open_legacy_fixture(path: &Path, recover: Option<crate::hooks::Recover>) -> rusqlite::Result<Self> {
+        Self::open_schema(path, recover, true)
+    }
+
+    fn open_schema(path: &Path, recover: Option<crate::hooks::Recover>, fixture: bool) -> rusqlite::Result<Self> {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -96,7 +109,17 @@ impl Db {
             local_sync_seq: 0,
             root: path.parent().unwrap_or(Path::new("")).to_path_buf(),
         };
-        db.upgrade(path)?;
+        let schema_backup = journal::needs_v2_header_upgrade(&db.conn)?
+            || (!fixture && journal::needs_legacy_backup(&db.conn)?)
+            || (db.has_column("category", "name") && !db.has_column("category", "color"))
+            || ["image_uid", "source", "category_uid"].iter().any(|c| db.has_column("item", c));
+        if schema_backup {
+            db.snapshot_before_upgrade(path)?;
+        }
+        db.upgrade()?;
+        if fixture && !code_marks::legacy(&db.conn)? {
+            db.conn.execute_batch(include_str!("code_marks_legacy.sql"))?;
+        }
         // 索引放在补列之后建：老库的 idx_item_category 引用的是已被替换掉的列。
         let _ = db.conn.execute_batch(indexes);
         db.conn.execute_batch(
@@ -104,8 +127,12 @@ impl Db {
                                DROP INDEX IF EXISTS idx_asset_sha;",
         )?;
         code_marks::install(&db.conn)?;
-        journal::install(&db.conn, &db.root, recover)?;
+        journal::install(&db.conn, &db.root, recover, fixture)?;
         db.init_meta()?;
+        if !fixture && code_marks::ready_to_retire(&db.conn)? {
+            if !schema_backup { db.snapshot_before_upgrade(path)?; }
+            code_marks::retire(&db.conn)?;
+        }
         if let Some(cleanup) = crate::hooks::get().recover_manual_media {
             cleanup(&db);
         }
@@ -132,12 +159,11 @@ impl Db {
     ///
     /// 判断依据是列而不是版本号：v1 建的库一定有 `item.source`，v2 没有。
     /// 升级前先 `VACUUM INTO` 一份整库快照留底（迁移动的是表结构，出错就换回来）。
-    fn upgrade(&mut self, path: &Path) -> rusqlite::Result<()> {
+    fn upgrade(&mut self) -> rusqlite::Result<()> {
         // 补列：只加不搬数据，不用留底。
         self.add_missing_columns();
         // v2 → v3：分类加「预设色板序号」一列（表结构升级，同样先留底）。
         if self.has_column("category", "name") && !self.has_column("category", "color") {
-            self.backup_before_upgrade(path);
             let _ = self
                 .conn
                 .execute_batch("ALTER TABLE category ADD COLUMN color INTEGER NOT NULL DEFAULT 0;");
@@ -146,7 +172,6 @@ impl Db {
         // v3 → v4：图片的 image_uid / thumb_uid / thumb_rel 搬进 1:1 侧表 item_image（主表不再有空列）。
         // 判据是列：v3 建的库一定有 `item.image_uid`，v4 没有。同样先留底、事务里做、失败回滚。
         if self.has_column("item", "image_uid") {
-            self.backup_before_upgrade(path);
             self.conn.execute_batch("BEGIN IMMEDIATE")?;
             match self.migrate_v3_to_v4() {
                 Ok(()) => {
@@ -167,7 +192,6 @@ impl Db {
         if !has_text_source && !has_text_category {
             return Ok(());
         }
-        self.backup_before_upgrade(path);
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
         let result = self.migrate_v1_to_v2();
         match result {
@@ -286,7 +310,7 @@ impl Db {
     }
 
     /// 升级前留底：`VACUUM INTO` 出一份一致的整库快照（WAL 里没合并的也会写进去）。
-    fn backup_before_upgrade(&self, path: &Path) {
+    fn snapshot_before_upgrade(&self, path: &Path) -> rusqlite::Result<()> {
         let now = now_ms();
         let stamp = crate::hooks::get().backup_stamp.map_or_else(
             || clip_core::time::day_and_time(now, now, 0),
@@ -297,12 +321,12 @@ impl Db {
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| "clipline.sqlite3".to_string());
-        let backup = path.with_file_name(format!("{name}.bak-{safe}"));
-        let target = backup.to_string_lossy().replace('\'', "''");
-        match self.conn.execute_batch(&format!("VACUUM INTO '{target}';")) {
-            Ok(()) => eprintln!("升级前已留底：{}", backup.display()),
-            Err(err) => eprintln!("升级前留底失败（继续升级）：{err}"),
+        let mut backup = path.with_file_name(format!("{name}.bak-{safe}"));
+        if backup.exists() {
+            backup = path.with_file_name(format!("{name}.bak-{safe}-{}", new_uid()));
         }
+        let target = backup.to_string_lossy().replace('\'', "''");
+        self.conn.execute_batch(&format!("VACUUM INTO '{target}';"))
     }
 
     /// 表里有没有这一列（列做判断依据，比版本号抗造：v1 库一定有旧列）。

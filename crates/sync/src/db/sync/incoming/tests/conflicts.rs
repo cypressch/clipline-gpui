@@ -159,7 +159,7 @@ fn two_databases_apply_snapshot_increment_conflict_and_forwarded_duplicate() {
                     b.apply_sync_batch(b_target, &a_id, batch)
                         .map_err(LogError::Apply)?
                         .changed,
-                    1
+                    2
                 );
                 Ok(())
             }

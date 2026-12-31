@@ -8,7 +8,7 @@ use crate::sync_lan::{self, Role};
 use clip_store::db;
 use std::{
     io::{self, Read, Write},
-    net::{Ipv4Addr, TcpListener, TcpStream},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream},
     path::Path,
     sync::{Mutex, mpsc},
     thread,
@@ -199,8 +199,8 @@ fn heartbeat() {
                 *probe = fresh();
             }
             let status = presence_at(peer.last_ping, probe.started, wall).status();
-            if peer.status != status {
-                let _ = database(|db| db.mark_lan_presence(&peer.uid, peer.probing_since, status, None));
+            if peer.status != status && !matches!(peer.status.as_str(), "offline_identity" | "offline_protocol") {
+                let _ = database(|db| db.mark_lan_presence(&peer.uid, peer.probing_since, status, peer.last_ping));
             }
         }
         publish_peers();
@@ -211,7 +211,7 @@ fn heartbeat() {
             let probe = probes.get_mut(&peer.uid).unwrap();
             let delay = match ping_peer(peer) {
                 Ok(()) => {
-                    let _ = database(|db| db.mark_lan_presence(&peer.uid, probe.generation, "online", Some(db::now_ms())));
+                    let _ = database(|db| db.record_lan_pong(&peer.uid, probe.generation, db::now_ms(), None));
                     probe.failures = 0;
                     if !CARD_QUEUE.lock().unwrap().is_empty()
                         && let Some((_, worker)) = AUTO_SYNC.lock().unwrap().as_ref()
@@ -224,8 +224,15 @@ fn heartbeat() {
                 }
                 Err(err) => {
                     probe.failures = probe.failures.saturating_add(1);
-                    if probe.failures >= 2 {
-                        eprintln!("LAN heartbeat {:?}: {:?}", peer.name, err.kind());
+                    if let Some(status) = match err.kind() {
+                        io::ErrorKind::PermissionDenied if err.raw_os_error().is_none() => Some("offline_identity"),
+                        io::ErrorKind::InvalidData => Some("offline_protocol"),
+                        _ => None,
+                    } {
+                        let _ = database(|db| db.mark_lan_presence(&peer.uid, probe.generation, status, peer.last_ping));
+                    }
+                    if probe.failures == 1 || probe.failures == 2 {
+                        eprintln!("LAN heartbeat {:?}: {:?}: {}", peer.name, err.kind(), err);
                     }
                     Duration::from_secs([5, 10, 20][(probe.failures - 1).min(2)])
                 }
@@ -243,22 +250,28 @@ fn ping_peer(peer: &Peer) -> io::Result<()> {
     prepare(&wire)?;
     wire.write_all(PING_TAG)?;
     ping_connection(&mut wire, Role::Client, Some(&peer.uid), &clip_store::paths::data_dir(), |uid| {
-        database(|db| db.lan_ping_key(uid))
-    })
+        database(|db| db.lan_ping_peer(uid))
+    }).map(|_| ())
 }
 
 fn ping_connection(
     wire: &mut TcpStream, role: Role, expected: Option<&str>, root: &Path,
-    trust: impl FnOnce(&str) -> io::Result<String>,
-) -> io::Result<()> {
+    trust: impl FnOnce(&str) -> io::Result<(String, String, i64)>,
+) -> io::Result<(String, String, i64)> {
     wire.set_read_timeout(Some(Duration::from_secs(1)))?;
     wire.set_write_timeout(Some(Duration::from_secs(1)))?;
     let identity = sync_lan::load_identity(root)?;
-    let session = sync_lan::exchange_pairing(wire, role, &identity)?;
+    let session = sync_lan::exchange_pairing(wire, role, &identity)
+        .map_err(|err| io::Error::new(err.kind(), format!("heartbeat handshake: {err}")))?;
     let (uid, key) = session.identity();
     let uid = hex(&uid);
-    if expected.is_some_and(|want| want != uid) || trust(&uid)? != hex(&key) {
-        return Err(invalid());
+    let identity_changed = || io::Error::new(io::ErrorKind::PermissionDenied, "heartbeat identity differs from pairing");
+    if expected.is_some_and(|want| want != uid) {
+        return Err(identity_changed());
+    }
+    let (saved_key, saved_addr, generation) = trust(&uid)?;
+    if saved_key != hex(&key) {
+        return Err(identity_changed());
     }
     let (mut out, mut input) = session.into_verified_session();
     match role {
@@ -267,15 +280,31 @@ fn ping_connection(
             if input.receive_limited(wire, 4)?.as_slice() != b"Pong" {
                 return Err(invalid());
             }
-            Ok(())
         }
         Role::Server => {
             if input.receive_limited(&mut *wire, 4)?.as_slice() != b"Ping" {
                 return Err(invalid());
             }
-            out.send(wire, b"Pong")
+            out.send(wire, b"Pong")?;
         }
     }
+    Ok((uid, saved_addr, generation))
+}
+
+fn incoming_ping(
+    wire: &mut TcpStream,
+    source: SocketAddr,
+    root: &Path,
+    trust: impl FnOnce(&str) -> io::Result<(String, String, i64)>,
+    record: impl FnOnce(&str, i64, Option<&str>) -> io::Result<()>,
+) -> io::Result<()> {
+    let (uid, saved_addr, generation) = ping_connection(wire, Role::Server, None, root, trust)?;
+    // TCP 来路端口是临时端口，只更新通过已有身份校验的来路 IP。
+    let addr = match (source, address(&saved_addr, 0)) {
+        (SocketAddr::V4(source), Some(saved)) => Some(SocketAddrV4::new(*source.ip(), saved.port()).to_string()),
+        _ => None,
+    };
+    record(&uid, generation, addr.as_deref())
 }
 
 fn update_listener(enabled: bool, port: u16) {
@@ -323,12 +352,16 @@ fn listen(port: u16) {
         return;
     }
     // 同步轮次可能很长；监听器仍要及时应答短心跳。
-    let (transfer_tx, transfer_rx) = mpsc::sync_channel::<(TcpStream, bool)>(0);
+    // 正文后的 CLC1 可能先于接收线程收尾到达，留一个等待位。
+    let (transfer_tx, transfer_rx) = mpsc::sync_channel::<(TcpStream, Transfer)>(1);
     if thread::Builder::new().name("clipline-lan-receive".into()).spawn(move || {
-        while let Ok((mut wire, code_marks)) = transfer_rx.recv() {
+        while let Ok((mut wire, mode)) = transfer_rx.recv() {
             if let Ok(_guard) = TRANSFER.try_lock() {
-                let mode = if code_marks { Transfer::CodeMarks { pull_only: false } } else { Transfer::Sync { pull_only: false } };
-                let _ = transfer_connection(&mut wire, Role::Server, None, mode);
+                if let Err(err) = transfer_connection(&mut wire, Role::Server, None, mode) {
+                    eprintln!("LAN receive: {:?}: {err}", err.kind());
+                }
+            } else {
+                eprintln!("LAN receive: transfer busy");
             }
         }
     }).is_err() {
@@ -361,21 +394,34 @@ fn listen(port: u16) {
                     }
                 }
                 b"CLT1" => {
-                    let _ = transfer_tx.try_send((wire, false));
+                    let _ = transfer_tx.try_send((wire, Transfer::Sync));
+                }
+                b"CLT2" | b"CLT3" => {
+                    if wire.write_all(&tag).is_ok() {
+                        if transfer_tx.try_send((wire, Transfer::V2 { pull_only: false, code_marks: &tag == b"CLT3" })).is_err() {
+                            eprintln!("LAN receive: field transfer queue unavailable");
+                        }
+                    }
                 }
                 b"CLC1" => {
                     // 即使同步线程还在收尾，也让新版客户端区分忙与旧端不支持。
                     if wire.write_all(b"CLC1").is_ok() {
-                        let _ = transfer_tx.try_send((wire, true));
+                        if transfer_tx.try_send((wire, Transfer::CodeMarks { pull_only: false, verify: false })).is_err() {
+                            eprintln!("LAN receive: legacy code marks queue unavailable");
+                        }
                     }
                 }
                 b"CLM1" => {
                     let _ = media_tx.try_send(wire);
                 }
                 PING_TAG => {
-                    let _ = ping_connection(&mut wire, Role::Server, None, &clip_store::paths::data_dir(), |uid| {
-                        database(|db| db.lan_ping_key(uid))
-                    });
+                    if incoming_ping(
+                        &mut wire, addr, &clip_store::paths::data_dir(),
+                        |uid| database(|db| db.lan_ping_peer(uid)),
+                        |uid, generation, addr| database(|db| db.record_lan_pong(uid, generation, db::now_ms(), addr)),
+                    ).is_ok() {
+                        publish_peers();
+                    }
                 }
                 _ => {}
             }
@@ -405,35 +451,65 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         a.register_lan_peer(&b_uid, "B", &addr.to_string(), &b_key, "stream-b").unwrap();
-        b.register_lan_peer(&a_uid, "A", "127.0.0.1:1", &a_key, "stream-a").unwrap();
+        b.register_lan_peer(&a_uid, "A", "192.168.1.20:47821", &a_key, "stream-a").unwrap();
         let b_row = a.lan_trust(&b_uid).unwrap().0;
         let conn = rusqlite::Connection::open(a_root.path().join("a.db")).unwrap();
         conn.execute("INSERT INTO sync_cursor(device_row, push_seq, updated_at) VALUES (?1, 7, 0)", [b_row]).unwrap();
         assert!(a.set_lan_peer_enabled(&b_uid, false).unwrap());
-        assert!(a.lan_ping_key(&b_uid).is_err());
+        assert!(a.lan_ping_peer(&b_uid).is_err());
         assert!(a.set_lan_peer_enabled(&b_uid, true).unwrap());
         let server = thread::spawn(move || {
-            let (mut wire, _) = listener.accept().unwrap();
+            let (mut wire, source) = listener.accept().unwrap();
             prepare(&wire).unwrap();
             let mut tag = [0; 4];
             wire.read_exact(&mut tag).unwrap();
             assert_eq!(&tag, PING_TAG);
-            ping_connection(&mut wire, Role::Server, None, b_root.path(), |uid| b.lan_ping_key(uid).map_err(io::Error::other)).unwrap();
+            let generation = b.lan_peers().unwrap()[0].probing_since;
+            incoming_ping(
+                &mut wire, source, b_root.path(),
+                |uid| b.lan_ping_peer(uid).map_err(io::Error::other),
+                |uid, generation, addr| b.record_lan_pong(uid, generation, db::now_ms(), addr).map_err(io::Error::other),
+            ).unwrap();
+            b.mark_lan_presence(&a_uid, generation, "offline", None).unwrap();
+            let peer = b.lan_peers().unwrap().pop().unwrap();
+            assert_eq!(peer.presence(), Presence::Online);
+            assert_eq!(peer.addr, "127.0.0.1:47821");
+            assert_eq!(peer.last_sync, None);
         });
         let mut wire = TcpStream::connect(addr).unwrap();
         prepare(&wire).unwrap();
         wire.write_all(PING_TAG).unwrap();
-        ping_connection(&mut wire, Role::Client, Some(&b_uid), a_root.path(), |uid| a.lan_ping_key(uid).map_err(io::Error::other)).unwrap();
+        ping_connection(&mut wire, Role::Client, Some(&b_uid), a_root.path(), |uid| a.lan_ping_peer(uid).map_err(io::Error::other)).unwrap();
         server.join().unwrap();
         let generation = a.lan_peers().unwrap()[0].probing_since;
         let now = db::now_ms();
-        a.mark_lan_presence(&b_uid, generation, "online", Some(now)).unwrap();
+        a.record_lan_pong(&b_uid, generation, now, None).unwrap();
         let peer = a.lan_peers().unwrap().pop().unwrap();
         assert_eq!(peer.presence(), Presence::Online);
         assert_eq!(peer.last_ping, Some(now));
         assert_eq!(peer.last_seen, Some(now));
         assert_eq!(peer.last_sync, None);
         assert_eq!(a.lan_trust(&b_uid).unwrap().4, 7);
+    }
+
+    #[test]
+    fn inbound_ping_with_a_different_saved_key_cannot_update_the_address() {
+        let client_root = tempfile::tempdir().unwrap();
+        let server_root = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut server, source) = listener.accept().unwrap();
+        let worker = thread::spawn(move || {
+            let err = incoming_ping(
+                &mut server, source, server_root.path(),
+                |_| Ok(("different key".into(), "192.168.1.20:47821".into(), 1)),
+                |_, _, _| panic!("unverified heartbeat must not write"),
+            ).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        });
+        assert!(ping_connection(&mut client, Role::Client, None, client_root.path(),
+            |_| Ok(("different key".into(), "127.0.0.1:47821".into(), 1))).is_err());
+        worker.join().unwrap();
     }
 
     #[test]
