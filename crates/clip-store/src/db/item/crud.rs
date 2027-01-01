@@ -253,17 +253,21 @@ impl Db {
 
     /// 改写正文（双击编辑 / 编辑内容卡保存），摘要与去重指纹一起更新。
     pub fn update_text(&mut self, id: u64, text: &str) -> Result<usize> {
+        self.update_text_checked(id,text,None)
+    }
+
+    pub fn update_text_checked(&mut self,id:u64,text:&str,original:Option<&str>)->Result<usize>{
         self.conn.execute(
             "UPDATE item SET text = ?1, preview = ?2, text_len = ?3, content_hash = ?4,
                              rev = rev + 1, updated_at = ?5
-             WHERE id = ?6 AND deleted_at IS NULL AND text IS NOT ?1",
+             WHERE id = ?6 AND deleted_at IS NULL AND text IS NOT ?1 AND (?7 IS NULL OR (text=?7 AND kind IN (0,1,2)))",
             rusqlite::params![
                 text,
                 preview(text, PREVIEW_CHARS),
                 text.chars().count() as i64,
                 content_hash_for_id(self, id, text) as i64,
                 now_ms(),
-                id as i64,
+                id as i64, original,
             ],
         )
     }

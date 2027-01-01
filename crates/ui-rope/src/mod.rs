@@ -43,7 +43,7 @@ mod wind;
 
 use ui_card::scale;
 use ui_card::{clip, fileicon, search};
-use ui_card::cards::{item_missing, parse_hex_color, temp_text_file};
+use ui_card::cards::{item_missing, parse_hex_color};
 use ui_card::clip::peg;
 use ui_card::{fs, peekimg};
 use ui_kit::theme::rs;
@@ -87,10 +87,11 @@ pub struct LineView {
     hovered: Option<u64>,
     /// 点击四角按钮时置位，避免同一次点击也触发卡片复制。
     skip_card_click: bool,
-    /// 按下起点：文件/图片卡按下后移动超过阈值即拖出（卡片 id + 按下坐标）。
+    /// 按下起点：长按后进入绳内排序或跨窗投递（卡片 id + 按下坐标）。
     drag_origin: Option<(u64, Point<Pixels>)>,
     /// 本次手势已触发拖出，松手后不再当作点击复制。
     dragged: bool,
+    carry: render::carry::Carry,
     /// 类型筛选；None 表示全部。
     filter: Option<clip_core::model::Kind>,
     code_only: bool,
@@ -457,6 +458,13 @@ impl LineView {
                 if let Some(probe) = &mut probe { probe.input(escape); }
                 if escape {
                     let _ = this.update(cx, |view, cx| {
+                        if view.drag_origin.take().is_some() {
+                            clip_win::global_click::track_drop(false);
+                            view.carry.cancel();
+                            view.dragged = true;
+                            cx.notify();
+                            return;
+                        }
                         // 分类管理面板在最上层（画在菜单/预览之后）：先关它。
                         if view.cat_picker {
                             view.close_dye(cx);
@@ -541,7 +549,9 @@ impl LineView {
                             view.search_focused = false;
                             clip_win::esc_hook::set_search_focused(false);
                         }
-                        if view.paper.as_ref().is_some_and(|paper| paper.preview && paper.alive(cx)) {
+                        if crate::hooks::preview::is_open() {
+                            crate::hooks::preview::close();
+                        } else if view.paper.as_ref().is_some_and(|paper| paper.preview && paper.alive(cx)) {
                             view.close_paper(cx);
                         } else if let Some(id) = view
                             .hovered
@@ -625,6 +635,7 @@ impl LineView {
             skip_card_click: false,
             drag_origin: None,
             dragged: false,
+            carry: Default::default(),
             filter: None,
             code_only: false,
             search_hits: None,

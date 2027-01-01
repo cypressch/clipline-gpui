@@ -245,11 +245,11 @@ pub(in crate::settings) fn render(
     } else {
         ui_kit::i18n::t(lang, "settings.about.check_for_updates")
     };
-    let check_button = paper_action("about-check", p, ActionTone::Primary, !busy)
+    let check_button = paper_action("about-check", p, ActionTone::Paper, !busy)
         .h(px(34.))
         .px(px(14.))
         .rounded(rs(8.))
-        .bg(p.card.blend(theme::with_alpha(p.accent, if busy { 42 } else { 92 })))
+        .bg(p.card.blend(theme::with_alpha(p.accent, if busy { 42 } else { 0 })))
         .text_size(px(13.))
         .child(check_label)
         .when(!busy, |d| d.on_click(|_, _, cx| (get().update.check)(cx, true)));

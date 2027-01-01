@@ -432,6 +432,18 @@ pub fn apply_window_frame_raw(raw: isize, frame: WindowFrame) -> Result<(), Stri
     apply_frame(hwnd, frame)
 }
 
+/// 拖动整窗只改屏幕坐标，避免触发尺寸重排和抢焦点。
+pub fn move_window_raw(raw: isize, x: i32, y: i32) -> Result<(), String> {
+    if !is_own_window_alive(raw) {
+        return Err("窗口已经不在了".into());
+    }
+    unsafe {
+        SetWindowPos(HWND(raw as *mut _), None, x, y, 0, 0,
+            SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER)
+            .map_err(|err| format!("移动窗口失败：{err}"))
+    }
+}
+
 /// 返回客户区的屏幕原点与宽高，单位为物理像素。
 pub fn client_screen_rect(window: &(impl HasWindowHandle + ?Sized)) -> Result<(i32, i32, i32, i32), String> {
     let hwnd = hwnd_of(window)?;
@@ -669,6 +681,15 @@ mod settings_frame_tests {
         });
         let raw = hwnd.0.0 as isize;
         let normal = measure_frame(hwnd.0).unwrap();
+        // 模拟预览整窗拖动，外框与客户区都保持原尺寸。
+        for (dx, dy) in [(128, 64), (-12, 15), (0, 0)] {
+            let origin = (normal.x + dx, normal.y + dy);
+            super::move_window_raw(raw, origin.0, origin.1).unwrap();
+            let moved = measure_frame(hwnd.0).unwrap();
+            assert_eq!((moved.x, moved.y), origin);
+            assert_eq!((moved.width, moved.height), (normal.width, normal.height));
+            assert_eq!((moved.client_width, moved.client_height), (normal.client_width, normal.client_height));
+        }
         let rect = |f: super::WindowFrame| (f.x, f.y, f.x + f.width, f.y + f.height);
         for _ in 0..3 {
             apply_window_frame_raw(raw, work_frame_for_hwnd(hwnd.0).unwrap()).unwrap();

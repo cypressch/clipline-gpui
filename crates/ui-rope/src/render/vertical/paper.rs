@@ -779,7 +779,7 @@ impl LineView {
                 card = card.child(
                     signs::tag(
                         ("vertical-action", index),
-                        glyph::icon(
+                        ui_card::glyph::draw(ui_card::glyph::IconSize::Compact,
                             icon,
                             if index == 3 && item.pinned {
                                 p.accent

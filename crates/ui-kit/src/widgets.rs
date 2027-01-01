@@ -116,31 +116,7 @@ pub enum ActionTone {
     Armed,
 }
 
-pub fn action_peg(palette: Palette, dyed: bool) -> Div {
-    let color = if dyed {
-        palette.accent
-    } else {
-        palette.peg_top
-    };
-    div()
-        .flex_shrink_0()
-        .w(px(7.))
-        .h(px(12.))
-        .rounded(rs(2.))
-        .bg(color)
-        .border_1()
-        .border_color(if dyed { color } else { palette.rope })
-        .flex()
-        .items_center()
-        .child(
-            div()
-                .w_full()
-                .h(px(1.))
-                .bg(theme::with_alpha(palette.ink, 105)),
-        )
-}
-
-/// 操作札的木夹在纸面左侧，和顶部带绳的单选纸签区分开。
+/// 行内操作与窗口提交分开设置尺寸。
 pub fn paper_action(
     id: impl Into<ElementId>,
     palette: Palette,
@@ -149,8 +125,8 @@ pub fn paper_action(
 ) -> Stateful<Div> {
     paper_action_with_icon(
         id, palette, tone, enabled,
-        action_peg(palette, !matches!(tone, ActionTone::Paper)),
-    )
+        div().size(px(0.)),
+    ).gap_0()
 }
 
 pub fn paper_action_with_icon(
@@ -162,7 +138,7 @@ pub fn paper_action_with_icon(
 ) -> Stateful<Div> {
     let (face, edge) = match tone {
         ActionTone::Paper => (palette.card, palette.rope),
-        ActionTone::Primary => (theme::with_alpha(palette.accent, 64), palette.accent),
+        ActionTone::Primary => (palette.accent, palette.accent),
         ActionTone::Warning => (palette.card, palette.accent),
         ActionTone::Selected => (theme::with_alpha(palette.accent, 32), palette.accent),
         ActionTone::Armed => (theme::with_alpha(palette.accent, 102), palette.accent),
@@ -174,17 +150,18 @@ pub fn paper_action_with_icon(
     };
     div()
         .id(id)
-        .h(px(28.))
-        .px(px(9.))
+        .h(px(30.))
+        .px(px(10.))
         .flex()
         .items_center()
         .gap(px(6.))
-        .rounded(rs(4.))
+        .rounded(rs(6.))
         .border_1()
         .border_color(edge)
         .bg(face)
         .text_color(palette.ink)
-        .text_size(px(12.))
+        .when(matches!(tone,ActionTone::Primary),|d|d.h(px(34.)).px(px(16.)).rounded(rs(8.)).text_color(rgb(0xffffff)))
+        .text_size(px(13.)).when(!enabled,|s|s.opacity(0.48))
         .when(
             matches!(
                 tone,
@@ -197,7 +174,7 @@ pub fn paper_action_with_icon(
             d.cursor_pointer()
                 .hover(move |s| {
                     s.border_color(palette.accent)
-                        .bg(theme::with_alpha(palette.accent, hover_alpha))
+                        .bg(if matches!(tone,ActionTone::Primary){theme::with_alpha(palette.accent,225)}else{theme::with_alpha(palette.accent, hover_alpha)})
                 })
                 .active(|s| s.opacity(0.75))
         })
@@ -283,67 +260,13 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
                 .map(|(index, (value, label))| {
                     let selected = value == current;
                     let pick = on_pick.clone();
-                    // 每张纸签带一小段绳；相邻绳段无间隔，折行后也不会悬空。
-                    div()
-                        .relative()
-                        .pt(px(7.))
-                        .px(px(2.))
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .top(px(4.))
-                                .h(px(2.))
-                                .bg(palette.rope),
-                        )
-                        .child(
-                            div()
-                                .id(ElementId::Name(format!("seg-{key}-{index}").into()))
-                                .relative()
-                                .h(px(25.))
-                                .px(px(8.))
-                                .flex()
-                                .items_center()
-                                .rounded(rs(4.))
-                                .border_1()
-                                .border_color(if selected {
-                                    palette.accent
-                                } else {
-                                    palette.rope
-                                })
-                                .bg(if selected {
-                                    theme::with_alpha(palette.accent, 32)
-                                } else {
-                                    palette.card
-                                })
-                                .text_color(palette.ink)
-                                .text_size(px(12.))
-                                .font_weight(if selected {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .cursor_pointer()
-                                .hover(move |tag| tag.border_color(palette.accent))
-                                .active(|tag| tag.opacity(0.8))
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .top(px(-6.))
-                                        .left(px(9.))
-                                        .w(px(9.))
-                                        .h(px(7.))
-                                        .rounded(rs(2.))
-                                        .bg(if selected {
-                                            palette.accent
-                                        } else {
-                                            palette.peg_top
-                                        }),
-                                )
-                                .child(label)
-                                .on_click(move |_, window, cx| pick(value.clone(), window, cx)),
-                        )
+                    div().id(ElementId::Name(format!("seg-{key}-{index}").into()))
+                        .h(px(26.)).px(px(9.)).flex().items_center().rounded(rs(6.))
+                        .bg(if selected {rgb(0xffffff)}else{theme::with_alpha(palette.rope,36)})
+                        .text_color(if selected{rgb(0x302c29)}else{palette.ink_soft}).text_size(px(13.))
+                        .when(selected,|s|s.shadow_sm().font_weight(FontWeight::SEMIBOLD))
+                        .cursor_pointer().hover(move|s|s.text_color(palette.accent)).active(|s|s.opacity(0.76))
+                        .child(label).on_click(move|_,window,cx|pick(value.clone(),window,cx))
                 }),
         )
 }
@@ -503,66 +426,16 @@ pub fn rope_slider_labeled(
 
 /// 48×26 热区内画两端带绳结的细绳。木夹左关右开，夹面用 O / I 辅助辨认。
 pub fn switch_track(id: &str, on: bool, p: Palette, enabled: bool) -> Stateful<Div> {
-    let mark = if on {
-        div().w(px(2.)).h(px(7.)).rounded(rs(1.)).bg(p.ink)
-    } else {
-        div()
-            .size(px(7.))
-            .rounded(rs(3.5))
-            .border_1()
-            .border_color(p.ink)
-    };
-    div()
-        .id(ElementId::Name(id.into()))
-        .relative()
-        .w(px(48.))
-        .h(px(26.))
-        .flex_shrink_0()
-        .when(enabled, |s| {
-            s.cursor_pointer()
-                .hover(move |s| s.bg(theme::with_alpha(p.ink_soft, 22)))
-                .active(|s| s.opacity(0.75))
-        })
-        .rounded(rs(4.))
-        .child(
-            div()
-                .absolute()
-                .left(px(2.))
-                .right(px(2.))
-                .top(px(12.))
-                .h(px(2.))
-                .bg(p.rope),
-        )
-        .children([1., 43.].map(|left| {
-            div()
-                .absolute()
-                .left(px(left))
-                .top(px(11.))
-                .size(px(4.))
-                .rounded(rs(2.))
-                .bg(p.rope)
-        }))
-        .child(
-            div()
-                .absolute()
-                .left(px(if on { 25. } else { 7. }))
-                .top(px(3.))
-                .w(px(16.))
-                .h(px(20.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(3.))
-                .rounded(rs(3.))
-                .border_1()
-                .border_color(if on { p.accent } else { p.rope })
-                .bg(p.card)
-                .child(mark)
-                .child(div().w(px(10.)).h(px(3.)).rounded(rs(1.)).bg(if on {
-                    p.accent
-                } else {
-                    p.peg_top
-                })),
-        )
+    div().id(ElementId::Name(id.into())).relative().w(px(36.)).h(px(20.)).flex_none().rounded_full()
+        .bg(if on {p.accent}else{theme::with_alpha(p.ink_soft,125)})
+        .when(!enabled,|s|s.opacity(0.45))
+        .when(enabled,|s|s.cursor_pointer().hover(|s|s.shadow_sm()).active(|s|s.opacity(0.78)))
+        .child(div().absolute().top(px(2.)).left(px(if on {18.}else{2.})).size(px(16.)).rounded_full().bg(rgb(0xffffff)).shadow_sm())
+}
+
+pub fn paper_input(state:&Entity<component::input::InputState>,p:Palette,window:&Window,cx:&App)->component::input::Input{
+    let focused=state.read(cx).focus_handle(cx).is_focused(window);
+    component::input::Input::new(state).appearance(false).focus_bordered(false)
+        .rounded(rs(7.)).border_1().border_color(if focused{p.accent}else{theme::with_alpha(p.ink_soft,56)})
+        .bg(if focused{theme::with_alpha(p.accent,15)}else{p.card}).text_color(p.ink)
 }

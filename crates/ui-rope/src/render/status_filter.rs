@@ -511,7 +511,7 @@ fn status_action_button(action: StatusAction, state: &StatusFilter, frame: &Fram
         .rounded(rs(6.)).border_1()
         .border_color(if armed { p.accent } else { p.rope })
         .bg(if armed { p.accent } else { p.card })
-        .child(vertical::glyph::icon(if armed { "check" } else { icon }, if armed { rgb(0xffffff) } else { ink }))
+        .child(ui_card::glyph::draw(ui_card::glyph::IconSize::Compact,if armed { "check" } else { icon }, if armed { rgb(0xffffff) } else { ink }))
         .tooltip(move |_, cx| cx.new(|_| multi::Hint(label.to_owned())).into())
         .when(state.busy, |button| button.opacity(0.5))
         .when(!state.busy, |button| button.cursor_pointer()

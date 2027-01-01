@@ -318,7 +318,7 @@ impl Render for SettingsView {
         let save_label = ui_kit::i18n::t(lang, "settings.window.save");
         let cancel_label = ui_kit::i18n::t(lang, "settings.window.cancel");
         let cancel_btn = paper_action("cancel-settings", palette, ActionTone::Paper, true)
-            .h(px(34.)).px(px(14.)).text_size(px(13.))
+            .h(px(34.)).px(px(16.)).border_0().bg(transparent_black()).text_size(px(13.))
             .child(cancel_label)
             .on_click(cx.listener(|this, _, window, cx| {
                 if let Err(err) = this.revert(cx) {
@@ -330,7 +330,7 @@ impl Render for SettingsView {
                 window.remove_window();
             }));
         let save_btn = paper_action("save-settings", palette, ActionTone::Primary, true)
-            .h(px(34.)).px(px(14.)).text_size(px(13.))
+            .h(px(34.)).px(px(16.)).rounded(ui_kit::theme::rs(8.)).bg(palette.accent).text_color(rgb(0xffffff)).text_size(px(13.))
             .child(save_label)
             .on_click(cx.listener(|this, _, window, cx| {
                 let settings = &app_state::read(cx).settings;

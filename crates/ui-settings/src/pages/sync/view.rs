@@ -390,14 +390,14 @@ impl SettingsView {
                 ui_kit::i18n::t(lang, "settings.sync.register_webdav_folder"),
                 Action::Register,
                 self.sync.can_register_webdav(settings.webdav_enabled),
-                ActionTone::Primary,
+                ActionTone::Paper,
             ),
             (
                 "dav-upload",
                 ui_kit::i18n::t(lang, "settings.sync.upload_one_batch"),
                 Action::Transfer(Transfer::Push),
                 ready,
-                ActionTone::Primary,
+                ActionTone::Paper,
             ),
             (
                 "dav-pull",

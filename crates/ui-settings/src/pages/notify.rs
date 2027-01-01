@@ -445,7 +445,6 @@ fn sound_row(
                     .h(px(28.))
                     .outline()
                     .accessibility_label(label.clone())
-                    .child(action_peg(p, false))
                     .child(div().min_w_0().truncate().child(label))
                     .dropdown_caret(true)
                     .max_w(px(180.))

@@ -327,7 +327,7 @@ impl LineView {
                         div()
                             .text_size(fs(11.))
                             .text_color(palette.ink_soft)
-                            .child("⌕"),
+                            .child(ui_card::glyph::draw(ui_card::glyph::IconSize::Inline,"search",palette.ink_soft)),
                     )
                     .child(
                         Input::new(&self.search)
@@ -357,7 +357,8 @@ impl LineView {
                         s.bg(rgb(0xFBE9E6)).text_color(palette.accent)
                     }
                 })
-                .child(ui_kit::i18n::t(lang, "rope.dock.by_date"))
+                .child(ui_card::glyph::draw(ui_card::glyph::IconSize::Compact,"date",if date_fold_active{rgb(0xffffff)}else{palette.ink}))
+                .tooltip(move|_,cx|cx.new(|_|multi::Hint(ui_kit::i18n::t(lang,"rope.dock.by_date").into())).into())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.status_filter.clear();
                     this.date_fold = !this.date_fold;
@@ -378,7 +379,8 @@ impl LineView {
         // 按日期：放在收藏 ★ 后面，控制右侧三张折叠卡的显示/隐藏。
         bar_buttons = bar_buttons.child(
             dock_icon_button("filter-fav", palette, favorites_only)
-                .child("★")
+                .tooltip(move|_,cx|cx.new(|_|multi::Hint(ui_kit::i18n::t(lang,"rope.vertical.favorite").into())).into())
+                .child(ui_card::glyph::draw(ui_card::glyph::IconSize::Compact,"favorite",if favorites_only{rgb(0xffffff)}else{palette.ink}))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.status_filter.clear();
                     this.favorites_only = !this.favorites_only;
@@ -397,7 +399,7 @@ impl LineView {
                 .text_xs().text_color(palette.ink).child(ui_kit::i18n::t(lang, "rope.dock.page_hit_count_on_page").replace("{page_hit_count}", &page_hit_count.to_string()))))
             .children(if self.horizontal_smooth || self.status_filter.active() {
                 Some(dock_icon_button("rope-scroll-home", palette, false)
-                    .child(super::vertical::glyph::icon("left", palette.ink_soft))
+                    .child(ui_card::glyph::draw(ui_card::glyph::IconSize::Compact,"left", palette.ink_soft))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .tooltip(move |_, cx| cx.new(|_| multi::Hint(ui_kit::i18n::t(lang, "rope.pager.first").into())).into())
                     .on_click(cx.listener(|this, _, _, cx| this.scroll_horizontal_home(cx)))
@@ -584,7 +586,7 @@ impl LineView {
                 );
             }
         }
-        layer
+        self.paint_carry(layer, frame, window, cx)
     }
 }
 

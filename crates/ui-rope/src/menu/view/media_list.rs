@@ -57,7 +57,7 @@ fn close_button(entry: &ManualMedia, cx: &mut Context<LineView>) -> impl IntoEle
                 }
             }),
         )
-        .child("✕")
+        .child(ui_card::glyph::draw(ui_card::glyph::IconSize::Inline, "close", rgb(0x866D64)))
 }
 
 fn action_button(entry: &ManualMedia, label: &'static str, control: ::sync::sync_lan_service::MediaControl,
@@ -100,7 +100,7 @@ pub(super) fn build(
     ];
     for (index, entry) in media.iter().enumerate() {
         let color = phase_color(entry);
-        let arrow = if entry.direction == "send" { "↑" } else { "↓" };
+        let arrow = if entry.direction == "send" { "upload" } else { "download" };
         let mut row = div()
             .id(("manual-media", index))
             .h(px(SUB_ROW_H))
@@ -110,7 +110,7 @@ pub(super) fn build(
             .items_center()
             .gap(px(6.))
             .text_size(fs(12.))
-            .child(div().w(px(12.)).text_color(color).child(arrow))
+            .child(ui_card::glyph::draw(ui_card::glyph::IconSize::Compact, arrow, color))
             .child(div().flex_1().min_w_0().truncate().child(entry.title.clone()))
             .child(sync_pill(t(lang, phase_key(entry)), color));
         use ::sync::sync_lan_service::MediaControl;

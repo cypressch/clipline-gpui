@@ -1,7 +1,7 @@
 //! 绳窗编辑入口和稿纸正文。
 use crate::*;
 use clip_core::model::Kind;
-use gpui_kit::{component::input::{Editor, EditorState, Textarea, TextareaState}, prelude::FluentBuilder as _};
+use gpui_kit::{component::input::{Editor, EditorState, }, prelude::FluentBuilder as _};
 use ui_overlay::preview::{json, window::{self, Paper, Shell}};
 use super::editor_json::{self, Draft};
 
@@ -19,20 +19,21 @@ impl LineView {
         }
         let is_json = json::recognize(kind, &text).is_some();
         self.close_paper(cx);
+        if self.paper.is_some(){return}
         crate::hooks::preview::close();
         self.pending_copy.remove(&id);
         self.drag_origin = None;
         let rope = cx.entity().downgrade();
         if let Some((handle, view)) = window::open((760., 560.), cx, move |window, cx| {
             let editor = cx.new(|cx| {
-                let mut editor = TextareaState::new(window, cx);
+                let mut editor = EditorState::new(window, cx).searchable(false).replaceable(false).soft_wrap(true).line_number(true);
                 editor.set_value(text.clone(), window, cx);
                 editor
             });
             let focus = editor.read(cx).focus_handle(cx);
             let subscription = cx.subscribe_in(&editor, window, |shell: &mut Shell<EditorPaper>, _, event, _window, cx| match event {
                 InputEvent::PressEnter { secondary: true, .. } => shell.paper.save(cx),
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => {shell.paper.refresh_find(cx);cx.notify()},
                 _ => {}
             });
             let json = is_json.then(|| {
@@ -61,7 +62,7 @@ impl LineView {
                 }
                 _ => (focus, false),
             };
-            EditorPaper { id, kind, editor, focus, original: text, json, json_active, editor_saved: None, editor_esc_warn: None, rope, _subscription: subscription, font: 13. }
+            EditorPaper { find:None,generation:0,organize:false,conflict:None,jump:None, pending:None,wrap:true,id, kind, editor, focus, original: text, json, json_active, editor_saved: None, editor_esc_warn: None, rope, _subscription: subscription, font: 15. }
         }) {
             self.paper = Some(super::PaperWindow::new(handle, view, false));
         }
@@ -75,10 +76,27 @@ struct JsonEditor {
     _subscription: Subscription,
 }
 
+struct Find {
+    query:Entity<InputState>,
+    replacement:Option<Entity<InputState>>,
+    matches:Vec<std::ops::Range<usize>>,
+    index:usize,
+    busy:bool,
+    wrapped:bool,
+    _events:Subscription,
+}
+
 struct EditorPaper {
+    find:Option<Find>,
+    generation:u64,
+    organize:bool,
+    conflict:Option<String>,
     id: u64,
     kind: Kind,
-    editor: Entity<TextareaState>,
+    jump:Option<Entity<InputState>>,
+    pending:Option<(usize,String,std::ops::Range<usize>,String)>,
+    wrap:bool,
+    editor: Entity<EditorState>,
     focus: FocusHandle,
     original: String,
     json: Option<JsonEditor>,
@@ -154,11 +172,112 @@ impl EditorPaper {
         self.schedule_validation(cx);
     }
 
+    fn refresh_find(&mut self,cx:&mut Context<Shell<Self>>){
+        let Some(find)=&mut self.find else{return};
+        self.generation+=1;
+        let version=self.generation;
+        let query=find.query.read(cx).value();
+        find.matches.clear();find.index=0;find.wrapped=false;
+        find.busy=!query.is_empty();
+        cx.notify();
+        if !find.busy{return}
+        let body=self.editor.read(cx).value();
+        cx.spawn(async move|weak,cx|{
+            let hits=cx.background_executor().spawn(async move{
+                body.match_indices(query.as_ref()).map(|(i,v)|i..i+v.len()).collect::<Vec<_>>()
+            }).await;
+            let _=weak.update(cx,|shell,cx|{
+                let p=&mut shell.paper;
+                // 查询和正文共享代数，关窗、换词或新输入都不能套用旧偏移。
+                if version!=p.generation{return}
+                if let Some(f)=&mut p.find{
+                    f.busy=false;f.matches=hits;
+                    if let Some(hit)=f.matches.first(){p.editor.update(cx,|e,cx|e.set_selected_range(hit.clone(),cx));}
+                    cx.notify();
+                }
+            });
+        }).detach();
+    }
+
+    fn find_action(&mut self,id:usize,w:&mut Window,cx:&mut Context<Shell<Self>>){
+        if id==17{self.find=None;self.editor.read(cx).focus_handle(cx).focus(w,cx);cx.notify();return}
+        let Some(f)=&mut self.find else{return};
+        let n=f.matches.len();
+        if n==0{return}
+        if id==9||id==10{
+            f.wrapped=if id==9{f.index+1==n}else{f.index==0};
+            f.index=if id==9{(f.index+1)%n}else{(f.index+n-1)%n};
+            self.editor.update(cx,|e,cx|e.set_selected_range(f.matches[f.index].clone(),cx));
+        }else if let Some(field)=&f.replacement{
+            let text=self.editor.read(cx).value();
+            let q=f.query.read(cx).value();
+            let v=field.read(cx).value();
+            let r=f.matches[f.index].clone();
+            if text.get(r.clone())!=Some(q.as_ref()){return}
+            if id==16{
+                self.pending=Some((id,text.to_string(),0..text.len(),text.replace(q.as_ref(),v.as_ref())));
+            }else{
+                self.editor.update(cx,|e,cx|{e.set_selected_range(r,cx);e.replace(v.to_string(),w,cx);});
+            }
+        }
+        cx.notify();
+    }
+
+    fn command(&mut self,cmd:usize,window:&mut Window,cx:&mut Context<Shell<Self>>){
+        if matches!(cmd,9|10|15..=17){self.find_action(cmd,window,cx);return}
+        if cmd==0||cmd==1{
+            let ed=self.editor.read(cx);
+            let selected=ed.value()[ed.selected_range()].to_owned();
+            let query=cx.new(|cx|{let mut i=InputState::new(window,cx);i.set_value(selected,window,cx);i});
+            let replacement=(cmd==1).then(||cx.new(|cx|InputState::new(window,cx)));
+            let events=cx.subscribe(&query,|s,_,event:&InputEvent,cx|if matches!(event,InputEvent::Change){s.paper.refresh_find(cx)});
+            query.read(cx).focus_handle(cx).focus(window,cx);
+            self.find=Some(Find{query,replacement,matches:vec![],busy:false,index:0,wrapped:false,_events:events});
+            self.refresh_find(cx);return
+        }
+        if cmd==14{self.organize=!self.organize;cx.notify();return}
+        self.organize=false;
+        if cmd==12||cmd==13{
+            self.editor.read(cx).focus_handle(cx).focus(window,cx);
+            if cmd==12{window.dispatch_action(Box::new(gpui_kit::component::input::Undo),cx)}
+            else{window.dispatch_action(Box::new(gpui_kit::component::input::Redo),cx)}
+            return
+        }
+        if cmd==11 {
+            let field=cx.new(|cx|InputState::new(window,cx));
+            field.read(cx).focus_handle(cx).focus(window,cx);
+            self.jump=Some(field);cx.notify();return
+        }
+        if cmd==2{self.wrap=!self.wrap;}
+        self.editor.update(cx,|ed,cx|{
+            if ed.is_composing(){return}
+            let value=ed.value();let sel=ed.selected_range();
+            match cmd{
+                2=>ed.set_soft_wrap(self.wrap,window,cx),
+                _=>if let Some((range,replacement))=transform(&value,sel,cmd){
+                    if cmd>=6 {
+                        self.pending=Some((cmd,value.to_string(),range,replacement));
+                        return
+                    }
+                    ed.set_selected_range(range,cx);
+                    ed.replace(replacement,window,cx);
+                }
+            }
+        });
+        cx.notify();
+    }
+
     fn save(&mut self, cx: &mut Context<Shell<Self>>) {
         let text = self.value(cx);
         let json = self.active_json().map(|json| &json.draft);
-        let Some(updated) = editor_json::save_checked(&text, &self.original, json, EDIT_LIMIT, |text| clip_win::update_text(self.id, text)) else { return; };
+        let Some(updated) = editor_json::save_checked(&text, &self.original, json, EDIT_LIMIT, |text| clip_win::update_text_checked(self.id,text,Some(&self.original))) else { return; };
         let Some(updated) = updated else {
+            if let Some(current)=clip_store::db::with(|db|db.text_of(self.id)).flatten()
+                && current!=self.original && clip_store::privacy::display(&current)==current {
+                self.conflict=Some(current);
+                cx.notify();
+                return;
+            }
             crate::hooks::notify::notice(crate::hooks::notify::Class::Error, "app.save_failed", "");
             return;
         };
@@ -173,6 +292,7 @@ impl EditorPaper {
             cx.notify();
         });
         self.original = text.to_string();
+        self.editor_esc_warn=None;
         let at = Instant::now();
         self.editor_saved = Some(at);
         cx.spawn(async move |shell, cx| {
@@ -191,24 +311,19 @@ impl Paper for EditorPaper {
     fn focus(&self) -> Option<FocusHandle> { Some(self.focus.clone()) }
 
     fn escape(&mut self, cx: &mut Context<Shell<Self>>) -> bool {
-        if self.value(cx).as_ref() == self.original || self.editor_esc_warn.is_some() { return true }
-        let at = Instant::now();
-        self.editor_esc_warn = Some(at);
-        cx.spawn(async move |shell, cx| {
-            cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
-            let _ = shell.update(cx, |shell, cx| {
-                if shell.paper.editor_esc_warn == Some(at) { shell.paper.editor_esc_warn = None; cx.notify(); }
-            });
-        }).detach();
-        cx.notify();
-        false
+        if self.organize{self.organize=false;cx.notify();return false}
+        if self.conflict.take().is_some() || self.jump.take().is_some() || self.pending.take().is_some(){cx.notify();return false}
+        if self.find.take().is_some(){cx.notify();return false}
+        if self.value(cx).as_ref()==self.original{return true}
+        self.editor_esc_warn=Some(Instant::now());
+        cx.notify();false
     }
 
     fn zoom(&mut self, delta: f32, cx: &mut Context<Shell<Self>>) {
         if delta != 0. { self.font = (self.font + delta.signum()).clamp(10., 32.); cx.notify(); }
     }
 
-    fn content(&mut self, size: Size<Pixels>, _: &mut Window, cx: &mut Context<Shell<Self>>) -> AnyElement {
+    fn content(&mut self, size: Size<Pixels>, window: &mut Window, cx: &mut Context<Shell<Self>>) -> AnyElement {
         let prefs = &app_state::read(cx).settings;
         let lang = ui_kit::i18n::resolve(&prefs.lang);
         let palette = ui_kit::theme::palette_with_accent(ThemeId::from_key(&prefs.theme), &prefs.accent);
@@ -241,7 +356,7 @@ impl Paper for EditorPaper {
 
         // 左下角状态：有 Esc 二次确认提示优先，其次「未保存」。
         let status: Option<&'static str> = if self.editor_esc_warn.is_some() {
-            Some(ui_kit::i18n::t(lang, "note.discard_hint"))
+            Some(ui_kit::i18n::t(lang, "note.unsaved"))
         } else if dirty {
             Some(ui_kit::i18n::t(lang, "note.unsaved"))
         } else {
@@ -250,11 +365,41 @@ impl Paper for EditorPaper {
 
         // 白纸底由共用外壳绘制，正文保持透明，避免直角底色盖住外壳圆角。
         let mut paper = div().relative().w(size.width).h(size.height)
+            .capture_key_down(cx.listener(|this,event:&KeyDownEvent,w,cx|{
+                let p=&mut this.paper;
+                if p.json_active||p.pending.is_some()||p.editor_esc_warn.is_some()||p.conflict.is_some(){return}
+                let m=event.keystroke.modifiers;
+                if let Some(f)=&p.find && (f.query.read(cx).focus_handle(cx).is_focused(w)||f.replacement.as_ref().is_some_and(|v|v.read(cx).focus_handle(cx).is_focused(w))){
+                    if f.query.read(cx).is_composing()||f.replacement.as_ref().is_some_and(|v|v.read(cx).is_composing()){return}
+                    let id=match event.keystroke.key.as_str(){"enter"|"f3"=>if m.shift{10}else{9},"escape"=>17,_=>return};
+                    cx.stop_propagation();p.find_action(id,w,cx);
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = event.keystroke.key.to_lowercase();
-                if event.keystroke.modifiers.control && key == "s" {
+                let m=event.keystroke.modifiers;
+                if this.paper.conflict.is_some() || this.paper.pending.is_some() || this.paper.editor_esc_warn.is_some(){return}
+                if let Some(field)=&this.paper.jump && key=="enter" {
+                    if field.read(cx).is_composing(){return}
+                    cx.stop_propagation();
+                    if let Ok(line)=field.read(cx).value().trim().parse::<usize>() {
+                        let value=this.paper.editor.read(cx).value();
+                        let offset=if line<=1{0}else{value.match_indices('\n').nth(line-2).map_or(value.len(),|(i,_)|i+1)};
+                        this.paper.editor.update(cx,|ed,cx|{ed.set_selected_range(offset..offset,cx);ed.focus_handle(cx).focus(window,cx);});
+                        this.paper.jump=None;cx.notify();
+                    }
+                    return
+                }
+                if this.paper.jump.is_some(){return}
+                if let Some(f)=&this.paper.find && (f.query.read(cx).focus_handle(cx).is_focused(window)||f.replacement.as_ref().is_some_and(|v|v.read(cx).focus_handle(cx).is_focused(window))){return}
+                if !this.paper.json_active && this.paper.editor.read(cx).is_composing(){return}
+                if !this.paper.json_active && (m.control && matches!(key.as_str(),"d"|"f"|"h"|"g") || m.alt&&matches!(key.as_str(),"up"|"down") || key=="f3"){
+                    cx.stop_propagation();
+                    this.paper.command(match key.as_str(){"g"=>11,"d"=>3,"f"=>0,"h"=>1,"up"=>4,"down"=>5,_ if m.shift=>10,_=>9},window,cx);
+                } else if event.keystroke.modifiers.control && matches!(key.as_str(),"s"|"enter") {
                     cx.stop_propagation();
                     this.paper.save(cx);
+                    if !this.paper.json_active && this.paper.editor_saved.is_some() && this.paper.value(cx).as_ref()==this.paper.original { this.close(window,cx); }
                 } else if key == "enter" && this.paper.json_active
                     && !event.keystroke.modifiers.shift && !event.keystroke.modifiers.control
                 {
@@ -263,8 +408,43 @@ impl Paper for EditorPaper {
                 }
                 let _ = window;
             }));
+        if !self.json_active {
+            let mut tools=div().id("edit-tools").overflow_x_scroll().absolute().top(px(40.)).left(px(20.)).right(px(20.)).flex().gap_1().items_center();
+            let zh=lang==ui_kit::i18n::Lang::Zh;
+            let items:&[(usize,&str,&str)]=if self.organize{
+                &[(14,"‹ 返回","Back"),(6,"清除行尾空格","Trim line ends"),(7,"去空行","Remove blanks"),(8,"逐行去重","Deduplicate")]
+            }else{
+                &[(12,"撤销","Undo"),(13,"重做","Redo"),(0,"查找","Find"),(1,"替换","Replace"),(2,"自动换行","Wrap"),(11,"跳行","Go to"),(14,"整理 ▾","Tools ▾")]
+            };
+            for &(i,cn,en) in items{
+                let label=if zh{cn}else{en};
+                let key=match i{0=>"search",1=>"replace",2=>"wrap",6=>"trim",7=>"blank",8=>"unique",11=>"jump",12=>"undo",13=>"redo",_ if self.organize=>"back",_=>"tidy"};
+                tools=tools.child(ui_card::glyph::action(ui_card::glyph::IconSize::Primary,div().id(("editor-tool",i)).h(px(30.)).px(px(8.)).rounded(rs(6.)).flex().items_center().cursor_pointer()
+                  .bg(if i==2&&self.wrap{ui_kit::theme::with_alpha(palette.accent,25)}else{palette.card}).text_size(px(13.)).text_color(palette.ink)
+                  .hover(move|s|s.bg(ui_kit::theme::with_alpha(palette.ink,20))).active(|s|s.opacity(0.7)),key,label,if i==2&&self.wrap{palette.accent}else{palette.ink})
+                  .on_click(cx.listener(move|s,_,window,cx|s.paper.command(i,window,cx))));
+            }
+            if let Some(field)=&self.jump{tools=div().id("edit-jump").absolute().top(px(40.)).left(px(20.)).right(px(20.)).flex().items_center().child(if zh{"跳到行"}else{"Line"}).child(ui_kit::widgets::paper_input(field,palette,window,cx));}
+            paper=paper.child(tools);
+        }
         let paper_width = size.width.as_f32();
-        let body_top = 36.;
+        let mut body_top = if self.json_active {42.}else{78.};
+        if !self.json_active && let Some(f)=&self.find{
+            let zh=lang==ui_kit::i18n::Lang::Zh;
+            let n=f.matches.len();
+            let status=if f.busy{"…".to_owned()}else{format!("{}{} / {n}",if f.wrapped{"↻ "}else{""},if n>0{f.index+1}else{0})};
+            let mut bar=div().absolute().left(px(20.)).right(px(20.)).top(px(body_top)).flex().items_center().gap_1()
+                .child(div().flex_1().min_w_0().child(ui_kit::widgets::paper_input(&f.query,palette,window,cx))).child(status);
+            if let Some(r)=&f.replacement{bar=bar.child(div().flex_1().min_w_0().child(ui_kit::widgets::paper_input(r,palette,window,cx)));}
+            for (id,cn,en) in [(10,"上一处","Previous match"),(9,"下一处","Next match"),(15,"替换","Replace"),(16,"全部替换","Replace all"),(17,"关闭","Close")]{
+                if f.replacement.is_none()&&matches!(id,15|16){continue}
+                let enabled=id==17||n>0;
+                bar=bar.child(ui_card::glyph::action(ui_card::glyph::IconSize::Compact,div().id(("find-action",id)).h(px(30.)).flex().items_center().px_1().text_xs().rounded(rs(6.))
+                    .when(!enabled,|d|d.opacity(0.4)).when(enabled,|d|d.cursor_pointer().hover(move|s|s.bg(ui_kit::theme::with_alpha(palette.accent,22)))
+                    .on_click(cx.listener(move|s,_,w,cx|s.paper.find_action(id,w,cx)))),match id{10=>"prev",9=>"next",15=>"replace",16=>"all",_=>"close"},if zh{cn}else{en},palette.ink));
+            }
+            paper=paper.child(bar);body_top+=40.;
+        }
         let body_height = (size.height.as_f32() - body_top - 60.).max(0.);
 
         // ── 头部 h24：类型胶囊 + 字数 ──
@@ -273,7 +453,7 @@ impl Paper for EditorPaper {
             .left(px(20.))
             .right(px(20.))
             .top(px(0.))
-            .h(px(24.))
+            .h(px(36.))
             .flex()
             .items_center()
             .child(
@@ -315,10 +495,10 @@ impl Paper for EditorPaper {
                     .absolute()
                     .left(px(-8.))
                     .right(px(-8.))
-                    .top(px(24.))
+                    .top(px(36.))
                     .child(dashed_line(paper_width - 24.0, rgb(0xEDE8E4))),
             );
-        paper = paper.child(head);
+
 
         // ── 正文：横格（间距 = 实测行高）+ 红边线 + Textarea + 底部渐隐 ──
         let rows = (body_height / step).ceil() as usize;
@@ -365,7 +545,7 @@ impl Paper for EditorPaper {
                     .top(px(0.))
                     .bottom(px(0.))
                     .child(
-                        Textarea::new(&self.editor)
+                        Editor::new(&self.editor)
                             .appearance(false)
                             .bordered(false)
                             .text_size(px(self.font))
@@ -418,7 +598,7 @@ impl Paper for EditorPaper {
         if let Some(json) = self.active_json() {
             let (label, color) = json.draft.status(&value, lang);
             let (label, color) = if self.editor_esc_warn.is_some() {
-                (ui_kit::i18n::t(lang, "note.discard_hint").into(), 0xA79E99)
+                (ui_kit::i18n::t(lang, "note.unsaved").into(), 0xA79E99)
             } else { (label, color) };
             foot = foot.child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis()
                 .text_xs().text_color(rgb(color)).child(label));
@@ -438,28 +618,28 @@ impl Paper for EditorPaper {
         let cancel = div()
             .id(ElementId::Name("edit-cancel".into()))
             .h(px(30.))
-            .px(px(14.))
+            .px(px(6.))
             .flex()
             .items_center()
-            .rounded(rs(15.))
+            .rounded(rs(8.))
             .text_size(px(13.))
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(rgb(0x6F666B))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(0xF4F1EF)))
-            .child(ui_kit::i18n::t(lang, "settings.window.cancel"))
-            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
+            .child(ui_card::glyph::draw(ui_card::glyph::IconSize::Inline,"close",palette.ink_soft)).tooltip(move|_,cx|cx.new(|_|ui_card::cards::Hint(ui_kit::i18n::t(lang,"settings.window.cancel").into())).into())
+            .on_click(cx.listener(|this, _, window, cx| this.escape(window, cx)));
         // 保存：三态——已保存（600ms）→ 有改动可点 → 无改动/超限置灰。
         let saved_flash = self.editor_saved.is_some();
         let save_enabled = editor_json::can_save(&value, &self.original, self.active_json().map(|json| &json.draft), EDIT_LIMIT);
         let mut save = div()
             .id(ElementId::Name("edit-save".into()))
-            .h(px(30.))
-            .px(px(16.))
+            .h(px(24.))
+            .px(px(8.))
             .flex()
             .items_center()
-            .rounded(rs(15.))
-            .text_size(px(13.));
+            .rounded(rs(8.))
+            .text_size(px(12.));
         if saved_flash {
             save = save
                 .bg(ui_kit::theme::with_alpha(palette.accent, 31))
@@ -472,6 +652,7 @@ impl Paper for EditorPaper {
                 .text_color(rgb(0xFFFFFF))
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .cursor_pointer()
+                .hover(|s|s.opacity(0.88)).active(|s|s.opacity(0.7))
                 .child(ui_kit::i18n::t(lang, "settings.window.save"))
                 .on_click(cx.listener(|this, _, _, cx| this.paper.save(cx)));
         } else {
@@ -479,6 +660,13 @@ impl Paper for EditorPaper {
                 .bg(rgb(0xF4F1EF))
                 .text_color(rgb(0xA79E99))
                 .child(ui_kit::i18n::t(lang, "settings.window.save"));
+        }
+        if !self.json_active {
+            let ed=self.editor.read(cx);let range=ed.selected_range();
+            let prefix=&value[..ed.cursor()];
+            let line=prefix.bytes().filter(|b|*b==10).count()+1;
+            let col=prefix.rsplit('\n').next().unwrap_or("").chars().count()+1;
+            foot=foot.child(div().text_xs().ml_2().child(if lang==ui_kit::i18n::Lang::Zh{format!("第 {line} 行  第 {col} 列  ·  已选 {} 字符",value[range].chars().count())}else{format!("Line {line}  Column {col}  ·  {} selected",value[range].chars().count())}));
         }
         foot = foot.child(div().flex_1());
         if let Some(json) = self.active_json() {
@@ -494,11 +682,51 @@ impl Paper for EditorPaper {
                 foot = foot.child(button);
             }
         }
-        foot = foot.child(cancel)
-            .child(div().w(px(8.)))
-            .child(save);
+        paper=paper.child(head.child(cancel).child(save));
         paper = paper.child(foot);
+        if self.editor_esc_warn.is_some() || self.pending.is_some() {
+            let zh=lang==ui_kit::i18n::Lang::Zh;
+            let batch=self.pending.is_some();
+            let label=if let Some((_,src,r,to))=&self.pending{
+                format!("{}  {} → {}",if zh{"替换字符"}else{"Replace characters"},src[r.clone()].chars().count(),to.chars().count())
+            }else{ui_kit::i18n::t(lang,"note.unsaved").to_owned()};
+            let mut bar=div().absolute().inset_0().occlude().bg(ui_kit::theme::with_alpha(palette.card,244)).flex().flex_col().items_center().justify_center().gap_3().child(label);
+            for (idx,name) in (if zh{["继续编辑","放弃","保存"]}else{["Continue","Discard","Save"]}).into_iter().enumerate(){
+                if batch && idx==1{continue}
+                bar=bar.child(div().id(("guard",idx)).h(px(34.)).px_4().rounded(rs(8.)).flex().items_center().bg(if idx==2{palette.accent}else{palette.card}).text_color(if idx==2{rgb(0xffffff)}else{palette.ink}).cursor_pointer().hover(|s|s.opacity(0.8)).child(if batch&&idx==2{if zh{"应用"}else{"Apply"}}else{name})
+                .on_click(cx.listener(move|s,_,w,cx|{
+                    s.paper.editor_esc_warn=None;
+                    if let Some((_,src,r,to))=s.paper.pending.take(){
+                        if idx==2 && s.paper.value(cx).as_ref()==src {s.paper.editor.update(cx,|ed,cx|{ed.set_selected_range(r,cx);ed.replace(to,w,cx);});}
+                    }else if idx==1{s.close(w,cx);return}
+                    else if idx==2{s.paper.save(cx);if s.paper.value(cx).as_ref()==s.paper.original{s.close(w,cx);return}}
+                    cx.notify();
+                })));
+            }
+            paper=paper.child(bar);
+        }
 
+        if let Some(current)=&self.conflict{
+            let zh=lang==ui_kit::i18n::Lang::Zh;
+            let mut compare=div().absolute().inset_0().occlude().bg(palette.card).p_4().flex().flex_col().gap_3()
+                .child(if zh{"正文已在其他位置修改"}else{"Content changed externally"});
+            for (i,(title,body)) in [(if zh{"当前正文"}else{"Current"},current.as_str()),(if zh{"编辑草稿"}else{"Draft"},value.as_ref())].into_iter().enumerate(){
+                compare=compare.child(title).child(div().id(("comparison",i)).flex_1().min_h_0().overflow_y_scroll().child(body.to_owned()));
+            }
+            let mut actions=div().flex().gap_3();
+            for (i,label) in (if zh{["继续编辑","以草稿覆盖当前正文"]}else{["Continue","Replace current with draft"]}).into_iter().enumerate(){
+                actions=actions.child(div().id(("external",i)).cursor_pointer().rounded(rs(8.)).px_3().py_2().border_1().border_color(palette.accent)
+                    .hover(|s|s.opacity(0.8)).child(label).on_click(cx.listener(move|s,_,_,cx|{
+                        if let Some(current)=s.paper.conflict.take() && i==1{
+                            let original=std::mem::replace(&mut s.paper.original,current);
+                            s.paper.save(cx);
+                            if s.paper.value(cx).as_ref()!=s.paper.original{s.paper.original=original;}
+                        }
+                        cx.notify();
+                    })));
+            }
+            paper=paper.child(compare.child(actions));
+        }
         paper.into_any_element()
     }
 }
@@ -513,4 +741,49 @@ fn dashed_line(width: f32, color: Rgba) -> AnyElement {
         row = row.child(div().w(px(4.)).h(px(1.)).bg(color));
     }
     row.into_any_element()
+}
+
+fn transform(text:&str,sel:std::ops::Range<usize>,cmd:usize)->Option<(std::ops::Range<usize>,String)>{
+    let nl=if text.contains("\r\n"){"\r\n"}else{"\n"};
+    if cmd>=6{
+        let range=if sel.is_empty(){0..text.len()}else{sel};
+        let src=&text[range.clone()];
+        let mut seen=HashSet::new();
+        let mut out=src.lines().filter_map(|line|match cmd{
+            6=>Some(line.trim_end()),7=> (!line.trim().is_empty()).then_some(line),
+            _=>seen.insert(line).then_some(line)
+        }).collect::<Vec<_>>().join(nl);
+        if src.ends_with('\n')&&!out.is_empty(){out.push_str(nl);}
+        return (src!=out).then_some((range,out))
+    }
+    let start=text[..sel.start].rfind('\n').map_or(0,|i|i+1);
+    let end=if !sel.is_empty()&&text[..sel.end].ends_with('\n'){sel.end-1}else{text[sel.end..].find('\n').map_or(text.len(),|i|i+sel.end)};
+    let end=end-usize::from(text[..end].ends_with('\r'));
+    let block=&text[start..end];
+    match cmd{
+        3=>Some((end..end,format!("{nl}{block}"))),
+        4 if start>0=>{
+            let prev=start-1;
+            let a=text[..prev].rfind('\n').map_or(0,|i|i+1);
+            Some((a..end,format!("{block}{nl}{}",text[a..prev].trim_end_matches('\r'))))
+        }
+        5 if end<text.len()=>{
+            let next=end+text[end..].find('\n')?+1;
+            let b=text[next..].find('\n').map_or(text.len(),|i|i+next);
+            let b=b-usize::from(text[..b].ends_with('\r'));
+            Some((start..b,format!("{}{nl}{block}",&text[next..b])))
+        }
+        _=>None
+    }
+}
+#[cfg(test)]
+mod workbench_tests{
+    use super::transform;
+    #[test]fn unicode_block_and_crlf(){
+        let s="甲\r\n🐟\r\n乙\r\n";
+        let (r,v)=transform(s,5..11,4).unwrap();
+        let mut t=s.to_owned();t.replace_range(r,&v);
+        assert_eq!(t,"🐟\r\n甲\r\n乙\r\n");
+        assert_eq!(transform("a\r\na\r\nb\r\n",0..0,8).unwrap().1,"a\r\nb\r\n");
+    }
 }

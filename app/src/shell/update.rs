@@ -323,7 +323,7 @@ pub fn restart(cx: &mut App) {
             .spawn(async move { net::restart(&path) })
             .await;
         let _ = cx.update(|cx| match result {
-            Ok(()) => cx.quit(),
+            Ok(()) => crate::quit_windows(cx),
             Err(err) => set(cx, State::Error(Some(release), err.to_string())),
         });
     })

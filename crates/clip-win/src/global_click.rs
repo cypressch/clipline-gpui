@@ -11,7 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleCli
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, GetWindowRect, GetWindowThreadProcessId,
     IsWindowVisible, SetWindowsHookExW, TranslateMessage, WindowFromPoint,
-    MSLLHOOKSTRUCT, MSG, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    MSLLHOOKSTRUCT, MSG, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
 };
 
 use crate::hotkey;
@@ -96,25 +96,26 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
     if code >= 0 {
         let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
         match wparam.0 as u32 {
-            WM_LBUTTONDOWN => {
-                if bead_press(info.pt) { return LRESULT(1); }
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+                let right = wparam.0 as u32 == WM_RBUTTONDOWN;
+                if !right && bead_press(info.pt) { return LRESULT(1); }
                 // 点在预览卡里这一下同时开启一次拖拽平移（与滚轮同理，不能靠窗口自己收）。
-                let inside = preview_rect().map(|rect| contains(rect, info.pt)).unwrap_or(false);
+                let inside = crate::hooks::preview::open_hwnd().is_some_and(|raw| unsafe { WindowFromPoint(info.pt).0 as isize == raw });
+                PREVIEW_DRAG.store(if inside { if right { 2 } else { 1 } } else { 0 }, std::sync::atomic::Ordering::Relaxed);
                 if inside {
                     crate::hooks::preview::queue_pan(crate::hooks::preview::PanEvent::Start(
                         info.pt.x as f32,
-                        info.pt.y as f32,
+                        info.pt.y as f32, right,
                     ));
                 }
-                handle_click(info.pt)
+                if !right { handle_click(info.pt); }
             }
             WM_MOUSEMOVE => {
                 // 移动消息必须放行，系统光标才会随手势移动。
                 if bead_move(info.pt.y, true) {
                     return unsafe { CallNextHookEx(None, code, wparam, lparam) };
                 }
-                if crate::hooks::preview::is_open()
-                    && preview_rect().map(|rect| contains(rect, info.pt)).unwrap_or(false)
+                if PREVIEW_DRAG.load(std::sync::atomic::Ordering::Relaxed) != 0 && crate::hooks::preview::is_open()
                 {
                     crate::hooks::preview::queue_pan(crate::hooks::preview::PanEvent::Move(
                         info.pt.x as f32,
@@ -122,9 +123,11 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                     ));
                 }
             }
-            WM_LBUTTONUP => {
-                if bead_move(info.pt.y, false) { return LRESULT(1); }
-                if crate::hooks::preview::is_open() {
+            WM_LBUTTONUP | WM_RBUTTONUP => {
+                let right = wparam.0 as u32 == WM_RBUTTONUP;
+                if !right { record_release(info.pt); }
+                if !right && bead_move(info.pt.y, false) { return LRESULT(1); }
+                if PREVIEW_DRAG.compare_exchange(if right {2} else {1}, 0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed).is_ok() && crate::hooks::preview::is_open() {
                     crate::hooks::preview::queue_pan(crate::hooks::preview::PanEvent::End);
                 }
             }
@@ -206,9 +209,43 @@ fn bead_fraction(target: BeadTarget, start: i32, y: i32) -> f32 {
 }
 
 /// 预览窗当前的屏幕矩形（物理像素）；没开时 None。
-fn preview_rect() -> Option<(i32, i32, i32, i32)> {
-    let raw = crate::hooks::preview::open_hwnd()?;
-    crate::win_frame::window_rect_raw(raw)
+static PREVIEW_DRAG: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+// 仅在卡片拖动期间记录松手点，避免离开绳窗后丢失释放事件。
+static DROP_POINT: std::sync::Mutex<Option<(i32, i32, isize)>> = std::sync::Mutex::new(None);
+static TRACK_DROP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn track_drop(active: bool) {
+    *DROP_POINT.lock().unwrap() = None;
+    TRACK_DROP.store(active, std::sync::atomic::Ordering::Release);
+}
+
+fn record_release(pt: POINT) {
+    if TRACK_DROP.swap(false, std::sync::atomic::Ordering::AcqRel) {
+        use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT};
+        let root = unsafe { GetAncestor(WindowFromPoint(pt), GA_ROOT) };
+        *DROP_POINT.lock().unwrap() = Some((pt.x, pt.y, root.0 as isize));
+    }
+}
+
+pub fn take_drop() -> Option<(i32, i32, isize)> {
+    DROP_POINT.lock().unwrap().take()
+}
+
+/// 只向落点所在且成功取得前台的外部窗口粘贴，异步写入完成后还会复核前台。
+pub fn drop_target(x: i32, y: i32, expected: isize) -> Option<isize> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT, SetForegroundWindow, GetDesktopWindow, GetShellWindow};
+    unsafe {
+        let root = GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
+        if root.0 as isize != expected { return None; }
+        let mut pid = 0;
+        GetWindowThreadProcessId(root, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() || root == GetDesktopWindow() || root == GetShellWindow() {
+            return None;
+        }
+        let _ = SetForegroundWindow(root);
+        Some(root.0 as isize)
+    }
 }
 
 /// 点在矩形里（右/下边界开区间，与 Win32 的命中习惯一致）。

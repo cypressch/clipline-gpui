@@ -9,7 +9,7 @@
 //!   最上层那块 occlude 的关闭层会把它们挡在外面（评审实测：三种注入都收不到）；
 //! - 隐藏时先画一帧再显示，不对整窗淡入；图片在后台解码后替换占位；
 //! - 图片一律走 `peekimg`（显示尺寸 ×2 解码、有预算、关窗即随窗口释放）；
-//! - 卡片尺寸固定（GPUI 的逻辑视口不跟外部改尺寸，见 16.36），放大靠裁切 + 平移。
+//! - 拖边按视口重排，滚轮和平移复用纹理。
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -39,6 +39,10 @@ static PAN_QUEUE: std::sync::Mutex<Vec<PanEvent>> = std::sync::Mutex::new(Vec::n
 /// 低级鼠标钩子线程调用：把一个平移事件交给预览卡。
 pub fn queue_pan(event: PanEvent) {
     if let Ok(mut queue) = PAN_QUEUE.lock() {
+        // 高频鼠标只保留相邻移动的末点，按下和松开不能跨越。
+        if matches!(event, PanEvent::Move(..)) && matches!(queue.last(), Some(PanEvent::Move(..))) {
+            queue.pop();
+        }
         queue.push(event);
     }
     clip_win::input_wake::post(open_hwnd().unwrap_or_default());
@@ -143,11 +147,18 @@ pub fn card_size(image: (u32, u32), work: (f32, f32)) -> (f32, f32) {
     (card_w.max(1.0), card_h.max(1.0))
 }
 
-/// 平移夹取：图只在「比卡大」的那个方向能拖，最多拖到边缘对齐。
+/// 拖动时至少留一条可抓取的图像，小图也允许移动。
 pub fn clamp_pan(pan: (f32, f32), image: (f32, f32), card: (f32, f32)) -> (f32, f32) {
-    let max_x = ((image.0 - card.0) / 2.0).max(0.0);
-    let max_y = ((image.1 - card.1) / 2.0).max(0.0);
-    (pan.0.clamp(-max_x, max_x), pan.1.clamp(-max_y, max_y))
+    let axis = |p: f32, i: f32, c: f32| {
+        let limit = (i+c)*0.5 - 32_f32.min(i).min(c);
+        p.clamp(-limit, limit)
+    };
+    (axis(pan.0,image.0,card.0),axis(pan.1,image.1,card.1))
+}
+
+fn wheel_target(current: f32, delta: f32, fine: bool) -> f32 {
+    let step = if fine { ZOOM_STEP_FINE } else { ZOOM_STEP };
+    (current * step.powf(delta / 120.)).clamp(ZOOM_MIN, ZOOM_MAX)
 }
 
 /// 预览卡视图。
@@ -173,10 +184,18 @@ pub struct PreviewCard {
     base: (f32, f32),
     /// 当前缩放，1.0 = 适应窗口。
     zoom: f32,
+    target: f32,
+    tick: Option<Instant>,
+    details: bool,
+    viewport: (f32, f32),
+    resize: Option<clip_win::resize::Drag>,
+    following: bool,
+    texture: (f32, f32),
     /// 放大后的平移偏移（逻辑 px，右/下为正）。
     pan: (f32, f32),
-    /// 拖拽起点：光标逻辑坐标 + 当时的 pan（钩子给的物理像素会先除以 scale）。
-    drag_origin: Option<(f32, f32, (f32, f32))>,
+    /// 光标相对窗口左上角的物理像素偏移。
+    pan_start: Option<(f32, f32, (f32, f32))>,
+    grab: Option<(i32, i32)>,
     /// 窗口缩放因子（物理 / 逻辑），钩子的屏幕坐标要换算。
     scale: f32,
     /// 是不是「大图」（长边 ≥2560 或像素 ≥600 万）：只有大图露「用系统看图器打开」。
@@ -252,18 +271,26 @@ impl PreviewCard {
                     if pending.is_empty() && key.is_none() && pans.is_empty() {
                         continue;
                     }
-                    if this.update(cx, |view, cx| {
+                    let Ok(position) = this.update(cx, |view, cx| {
                         for (delta, ctrl) in pending {
                             view.on_wheel(delta, ctrl, cx);
                         }
                         if let Some(vk) = key {
                             view.on_zoom_vk(vk, cx);
                         }
+                        let mut position = None;
                         for event in pans {
-                            view.on_pan_event(event, cx);
+                            if let Some(next) = view.on_pan_event(event, cx) {
+                                position = Some(next);
+                            }
                         }
-                    }).is_err() {
-                        break;
+                        position
+                    }) else { break };
+                    // 在 GPUI 借用结束后移动窗口，避免同步窗口消息重入。
+                    if let Some((x, y)) = position && open_hwnd() == Some(raw) {
+                        if let Err(error) = clip_win::win_frame::move_window_raw(raw, x, y) {
+                            eprintln!("PREVIEW {error}");
+                        }
                     }
                 }
                 let _ = PREVIEW_HWND.compare_exchange(raw, 0, Ordering::Relaxed, Ordering::Relaxed);
@@ -293,8 +320,16 @@ impl PreviewCard {
             file_bytes,
             base,
             zoom: 1.0,
+            target: 1.,
+            tick: None,
+            details: true,
+            viewport: base,
+            resize: None,
+            following: false,
+            texture: base,
             pan: (0.0, 0.0),
-            drag_origin: None,
+            pan_start: None,
+            grab: None,
             scale: window.scale_factor(),
             images: peekimg::ImageCache::new(clip_store::IMAGE_CACHE_BUDGET),
             opened_at: Instant::now(),
@@ -304,9 +339,23 @@ impl PreviewCard {
         }
     }
 
-    /// 卡片尺寸：固定成适应窗口那一档（缩放不改窗口，见文件头的说明）。
     fn window_size(&self) -> (f32, f32) {
-        self.base
+        self.viewport
+    }
+
+    fn animate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(last) = self.tick else { return };
+        let now = Instant::now();
+        let dt = now.duration_since(last).as_secs_f32();
+        self.zoom += (self.target-self.zoom)*(1.-(-32.*dt).exp());
+        if (self.target-self.zoom).abs() < 0.001 || app_state::read(cx).settings.reduced_motion {
+            self.zoom = self.target;
+            self.tick = None;
+        } else {
+            self.tick = Some(now);
+            self.frames.request(window, cx, clip_win::motion::window_hz);
+        }
+        self.pan = clamp_pan(self.pan, self.image_size(), self.viewport);
     }
 
     /// 图片画多大：缩放后不封顶（卡片装不下就裁，靠平移看边角）。
@@ -316,7 +365,7 @@ impl PreviewCard {
 
     /// 解码目标：显示尺寸 × 2（给 150%/200% 缩放留余量），再卡像素上限、量化到 64px。
     fn decode_target(&self) -> (u32, u32) {
-        let (image_w, image_h) = self.image_size();
+        let (image_w, image_h) = self.texture;
         let mut target_w = image_w * 2.0;
         let mut target_h = image_h * 2.0;
         let pixels = target_w as f64 * target_h as f64;
@@ -330,11 +379,11 @@ impl PreviewCard {
 
     /// 缩放一格：`dir` 为 −1 放大、+1 缩小。
     ///
-    /// 只改「自己画多大」，**不改窗口尺寸**：GPUI 的视口在窗口被外部改尺寸后
-    /// 不会跟着更新（实测：SetWindowPos 把窗口拉大了，画面还是只画原来那块）。
     fn zoom_by(&mut self, dir: i32, step: f32, source: &str, cx: &mut Context<Self>) {
         let factor = if dir < 0 { step } else { 1.0 / step };
-        let next = (self.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+        let next = (self.target * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+        self.tick = None;
+        self.target = next;
         if (next - self.zoom).abs() < 1e-4 {
             return;
         }
@@ -356,6 +405,8 @@ impl PreviewCard {
 
     /// 回 100%（适应窗口），平移归零。
     fn zoom_reset(&mut self, cx: &mut Context<Self>) {
+        self.tick = None;
+        self.target = 1.;
         if (self.zoom - 1.0).abs() < 1e-4 && self.pan == (0.0, 0.0) {
             return;
         }
@@ -384,26 +435,18 @@ fn bucket(value: f32) -> u32 {
 impl PreviewCard {
     /// 缩放手势的公共入口：滚轮、Ctrl+滚轮都走这里。
     fn on_wheel(&mut self, delta_y: f32, fine: bool, cx: &mut Context<Self>) {
-        let dir = if delta_y > 0.0 {
-            -1
-        } else if delta_y < 0.0 {
-            1
-        } else {
-            0
-        };
-        if dir == 0 {
-            return;
-        }
-        let (step, source) = if fine {
-            (ZOOM_STEP_FINE, "Ctrl+滚轮")
-        } else {
-            (ZOOM_STEP, "滚轮")
-        };
-        self.zoom_by(dir, step, source, cx);
+        self.target = wheel_target(self.target, delta_y, fine);
+        self.tick.get_or_insert_with(Instant::now);
+        cx.notify();
     }
 
     /// 低级键盘钩子截到的键（虚拟键码）：0xBB `=` / 0xBD `-` / 0x30 `0` / 方向键平移。
     fn on_zoom_vk(&mut self, vk: i32, cx: &mut Context<Self>) {
+        if vk == 9 {
+            self.details = !self.details;
+            cx.notify();
+            return;
+        }
         let key = match vk {
             0xBB | 0x6B => "=",  // = / 小键盘 +
             0xBD | 0x6D => "-",  // - / 小键盘 -
@@ -421,37 +464,34 @@ impl PreviewCard {
         self.on_zoom_key(key, cx);
     }
 
-    /// 钩子送来的拖拽平移：屏幕物理像素 → 逻辑像素，按起点位移 1:1 走。
-    ///
-    /// 为什么不用窗口自己的 on_mouse_down：预览窗没焦点时，第一下左键会被系统拿去
-    /// 「激活窗口」，gpui 收不到按下、move 里的 pressed_button 也一直是 None
-    /// （实机与注入都是这个症状，主人报的「按住左键拖不动」就是它）。
-    fn on_pan_event(&mut self, event: PanEvent, cx: &mut Context<Self>) {
-        let scale = if self.scale > 0.1 { self.scale } else { 1.0 };
+    /// 左键拖边或平移图片，右键拖动整窗。
+    fn on_pan_event(&mut self, event: PanEvent, cx: &mut Context<Self>) -> Option<(i32, i32)> {
         match event {
-            PanEvent::Start(x, y) => {
-                self.drag_origin = Some((x / scale, y / scale, self.pan));
+            PanEvent::Start(x, y, right) => {
+                self.pan_start = None;
+                let cursor = (x as i32, y as i32);
+                self.grab = None;
+                self.resize = if right { None } else { clip_win::resize::Drag::preview(self.hwnd, cursor, self.scale) };
+                if self.resize.is_some() {
+                    cx.notify();
+                } else if !right {
+                    self.pan_start = Some((x, y, self.pan));
+                } else {
+                    let (left, top, _, _) = clip_win::win_frame::window_rect_raw(self.hwnd)?;
+                    self.grab = Some((cursor.0 - left, cursor.1 - top));
+                }
             }
             PanEvent::Move(x, y) => {
-                let Some((origin_x, origin_y, pan0)) = self.drag_origin else {
-                    return;
-                };
-                let next = clamp_pan(
-                    (pan0.0 + x / scale - origin_x, pan0.1 + y / scale - origin_y),
-                    self.image_size(),
-                    self.window_size(),
-                );
-                if (next.0 - self.pan.0).abs() > 0.01 || (next.1 - self.pan.1).abs() > 0.01 {
-                    self.pan = next;
+                if let Some((sx, sy, pan)) = self.pan_start {
+                    self.pan = clamp_pan((pan.0 + (x-sx)/self.scale, pan.1 + (y-sy)/self.scale), self.image_size(), self.viewport);
                     cx.notify();
                 }
+                let (dx, dy) = self.grab?;
+                return Some((x as i32 - dx, y as i32 - dy));
             }
-            PanEvent::End => {
-                if self.drag_origin.take().is_some() {
-                    println!("PREVIEW 平移（鼠标拖）→ {:.0},{:.0}", self.pan.0, self.pan.1);
-                }
-            }
+            PanEvent::End => { self.grab = None; self.pan_start = None; }
         }
+        None
     }
 
     /// 方向键平移：一次走卡片尺寸的 8%（看得见、又不会一下飞出去），到边就夹住。
@@ -503,6 +543,7 @@ pub fn open(target: PreviewTarget, cx: &mut App) {
     // 新窗不接收旧窗关闭时留下的输入。
     take_wheel();
     take_pan();
+    let _ = clip_win::esc_hook::take_preview_key();
     clip_win::esc_hook::take_preview_key();
     // 只读文件头算初始尺寸，窗口一出来就是对的（不在左上角先闪一下再跳）。
     let (width, height) = image::image_dimensions(&target.path).unwrap_or((0, 0));
@@ -543,6 +584,7 @@ pub fn open(target: PreviewTarget, cx: &mut App) {
         };
         let raw = hwnd.0 as isize;
         PREVIEW_HWND.store(raw, Ordering::Relaxed);
+        let _ = clip_win::win_frame::configure_paper_frame(window);
         let _ = clip_win::win_frame::center_on_monitor(window, card_w, card_h);
         let _ = clip_win::win_frame::set_topmost(window);
         let _ = clip_win::win_frame::disable_window_edge_shadow(window);
@@ -596,14 +638,17 @@ mod tests {
         assert!(w <= work.0 * 0.94 + 0.5 && h <= work.1 * 0.94 + 0.5, "长条不能超出工作区：{w}×{h}");
     }
 
-    /// 平移夹取：没放大就不能拖；放大后最多拖到边缘对齐。
     #[test]
-    fn pan_is_clamped_to_image_edges() {
-        assert_eq!(clamp_pan((50.0, -50.0), (100.0, 100.0), (100.0, 100.0)), (0.0, 0.0), "1:1 时不准拖");
-        // 图 200、卡 100：单边最多 ±50。
-        assert_eq!(clamp_pan((80.0, -80.0), (200.0, 200.0), (100.0, 100.0)), (50.0, -50.0));
-        assert_eq!(clamp_pan((30.0, 10.0), (200.0, 200.0), (100.0, 100.0)), (30.0, 10.0));
+    fn pan_keeps_a_grabbable_strip() {
+        assert_eq!(clamp_pan((50.,-50.),(100.,100.),(100.,100.)), (50.,-50.));
+        assert_eq!(clamp_pan((999.,-999.),(200.,200.),(100.,100.)), (118.,-118.));
     }
 
-
+    #[test]
+    fn wheel_preserves_fractional_input() {
+        let half = super::wheel_target(1.,60.,false);
+        assert!(half > 1. && half < 1.25);
+        assert!((super::wheel_target(half,60.,false)-1.25).abs()<0.00001);
+        assert_eq!(super::wheel_target(1.,-120.,false),1.);
+    }
 }

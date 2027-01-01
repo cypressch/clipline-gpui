@@ -252,9 +252,47 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
+// 在 App 借用结束后同步调整 HWND，避免 WM_SIZE 重入导致画面落后一帧。
+fn follow(window: &mut Window, view: WeakEntity<PreviewCard>) {
+    window.on_next_frame(move |window, cx| {
+        let handle = window.window_handle();
+        cx.spawn(async move |cx| {
+            let pressed = clip_win::win_frame::left_button_down();
+            let Ok(target) = view.update(cx, |card, _| {
+                let drag = card.resize.as_mut()?;
+                let max = clip_win::floating::for_window(drag.hwnd)
+                    .map(|m| (m.work.2 as f32 / m.scale, m.work.3 as f32 / m.scale));
+                drag.next_frame((super::MIN_CARD_W, super::MIN_CARD_H), max)
+                    .map(|frame| (drag.hwnd, frame))
+            }) else { return };
+            let ok = target.is_none_or(|(hwnd, frame)| clip_win::win_frame::apply_window_frame_raw(hwnd, frame).is_ok());
+            if pressed && ok {
+                let _ = handle.update(cx, |_, window, _| follow(window, view));
+            } else {
+                let _ = view.update(cx, |card, _| {
+                    card.resize = None;
+                    card.following = false;
+                });
+            }
+        }).detach();
+    });
+}
+
 impl Render for PreviewCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.images.flush_dropped(window);
+        if self.resize.is_some() && !self.following {
+            self.following = true;
+            follow(window, cx.entity().downgrade());
+        }
+        let viewport = window.viewport_size();
+        self.scale = window.scale_factor();
+        self.viewport = (viewport.width.as_f32(), viewport.height.as_f32());
+        let (w,h) = (self.image_size.0.max(1) as f32, self.image_size.1.max(1) as f32);
+        let fit = (self.viewport.0/w).min(self.viewport.1/h);
+        self.base = (w*fit,h*fit);
+        self.animate(window, cx);
+        self.pan = super::clamp_pan(self.pan, self.image_size(), self.viewport);
         let palette = ui_kit::theme::palette_with_accent(
             ui_kit::theme::ThemeId::from_key(&app_state::read(cx).settings.theme),
             &app_state::read(cx).settings.accent,
@@ -275,6 +313,7 @@ impl Render for PreviewCard {
             .w(px(card_w))
             .h(px(card_h))
             .overflow_hidden()
+            .bg(rgb(0xF3F0EE))
             .rounded(rs(CARD_RADIUS))
             .occlude()
             .track_focus(&self.focus)
@@ -361,7 +400,7 @@ impl Render for PreviewCard {
 
         );
         // 左上角信息面板。
-        root = root.child(self.info_panel(lang, &palette, cx));
+        if self.details { root = root.child(self.info_panel(lang, &palette, cx)); }
         // 右上角 ✕（28×28，125% 下 35 物理 px）。
         root = root.child(
             div()
@@ -461,7 +500,7 @@ impl Render for PreviewCard {
                 .border_1()
                 .border_color(rgba(CARD_EDGE)),
         );
-        root
+        root.children(clip_win::resize::grips(cx, viewport, 14., |_, _, _, _| {}))
     }
 }
 

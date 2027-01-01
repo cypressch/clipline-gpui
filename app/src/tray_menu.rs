@@ -162,7 +162,7 @@ impl Menu {
                     eprintln!("打开数据目录失败：{err}");
                 }
             }
-            Action::Quit => cx.quit(),
+            Action::Quit => crate::quit_windows(cx),
         }
     }
 }

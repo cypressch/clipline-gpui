@@ -242,7 +242,10 @@ pub(super) fn overlay_sync_settings(
         return Ok(());
     }
     let conn = db.connection();
-    let mut head = if v2::active(conn)? {
+    // 新库尚未启用字段同步，也没有旧日志，保留磁盘设置。
+    let active = v2::active(conn)?;
+    if !active && !records::has_legacy(conn)? { return Ok(()); }
+    let mut head = if active {
         v2::prepare_setting(conn)?
     } else {
         records::prepare_settings_head(conn)?

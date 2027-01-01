@@ -172,12 +172,6 @@ pub struct ClipPen {
 }
 
 impl ClipPen {
-    /// 右键菜单那枚 14×22：2.5 / 2.9 / 2.0（IMPLEMENTATION 16.5 定稿，别动）。
-    pub const MENU: ClipPen = ClipPen {
-        shadow: 2.5,
-        ink: 2.9,
-        wire: 2.0,
-    };
     /// 卡片上那枚 16×30：2.9 / 3.35 / 2.35（clips.html 交接表）。
     pub(super) const CARD: ClipPen = ClipPen {
         shadow: 2.9,

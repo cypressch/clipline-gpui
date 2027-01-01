@@ -80,7 +80,7 @@ pub(super) fn install(conn: &rusqlite::Connection) -> Result<()> {
         |ctx| Ok(clip_core::code::detect_language(clip_core::model::Kind::Text, ctx.get_raw(0).as_str()?)))
 }
 
-fn digest(text: &str) -> String {
+pub fn digest(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 

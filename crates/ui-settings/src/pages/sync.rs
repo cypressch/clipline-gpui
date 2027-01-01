@@ -146,6 +146,16 @@ pub fn device_glyph(name: &str) -> &'static str {
 
 pub fn device_icon(p: Palette, name: &str, side: f32) -> Div {
     let glyph = device_glyph(name);
+    // 紧凑菜单与同列操作共用线形图标，设备页保留大图标。
+    if side <= 20. {
+        let key = match glyph {
+            "\u{E770}" => "laptop",
+            "\u{E70A}" | "\u{E8EA}" => "phone",
+            _ => "monitor",
+        };
+        return div().size(px(side)).flex_none().flex().items_center().justify_center()
+            .child(ui_card::glyph::draw(ui_card::glyph::IconSize::Primary, key, p.ink_soft));
+    }
     div().size(px(side)).flex_none().flex().items_center().justify_center()
         .rounded(theme::rs(6.)).bg(theme::with_alpha(p.accent, 25)).text_color(p.ink)
         .font_family("Segoe MDL2 Assets").text_size(px(18.)).child(glyph)

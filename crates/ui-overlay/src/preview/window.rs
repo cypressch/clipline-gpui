@@ -79,6 +79,7 @@ fn remember(window: &Window, cx: &mut App) {
 }
 
 pub trait Paper: 'static + Sized {
+    const SPACE_CLOSE: bool = false;
     fn content(&mut self, size: Size<Pixels>, window: &mut Window, cx: &mut Context<Shell<Self>>) -> AnyElement;
     fn surface_color(&self, _cx: &App) -> Rgba { rgb(PAPER) }
     fn focus(&self) -> Option<FocusHandle> { None }
@@ -126,7 +127,7 @@ impl<P: Paper> Render for Shell<P> {
         let lang = i18n::resolve(&app_state::read(cx).settings.lang);
         let mut root = div().size_full().overflow_hidden().track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
+                if event.keystroke.key == "escape" || (P::SPACE_CLOSE && this.focus.is_focused(window) && matches!(event.keystroke.key.as_str(), "space" | " ") && !event.is_held) {
                     cx.stop_propagation();
                     this.escape(window, cx);
                 }
@@ -163,7 +164,7 @@ impl<P: Paper> Render for Shell<P> {
                     .bg(rgb(0xF4F1EF)).text_xs().text_color(rgb(0x6F666B)).cursor_pointer().occlude()
                     .hover(|s| s.bg(rgb(0xEDE8E4))).active(|s| s.bg(rgb(0xE2D9D4)))
                     .child("✕")
-                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))))
+                    .on_click(cx.listener(|this, _, window, cx| this.escape(window, cx)))))
             .child(wooden_clip(viewport.width));
         for grip in resize::grips(cx, viewport, 6., |this: &mut Self, edge, window, cx| {
             if this.moving || this.resize.is_some() { return; }
@@ -254,7 +255,7 @@ pub fn open<P: Paper>(default: (f32, f32), cx: &mut App, make: impl FnOnce(&mut 
         }
         window.on_window_should_close(cx, {
             let view = entity.downgrade();
-            move |window, cx| view.update(cx, |shell, cx| shell.close(window, cx)).is_err()
+            move |window, cx| view.update(cx, |shell, cx| shell.escape(window, cx)).is_err()
         });
         window.focus(&focus, cx);
         Some(raw)

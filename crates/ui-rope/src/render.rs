@@ -5,6 +5,7 @@ use super::scale::cs;
 use ui_kit::i18n::Lang;
 
 mod cards;
+pub(super) mod carry;
 mod text_card;
 pub(crate) mod vertical;
 pub(super) use vertical::VerticalState;
@@ -250,6 +251,11 @@ impl LineView {
             if range == selected_date {
                 visible_items.push(index);
             }
+        }
+        if !self.carry.rank.is_empty() {
+            let key = |i: &usize| self.carry.rank.get(&self.items[*i].id).copied().unwrap_or(0);
+            visible_items.sort_by_key(key);
+            topped.sort_by_key(key);
         }
         self.rows_total = visible_items.len() + topped.len();
         let transition = self.top_transition.map(|at| at.elapsed().as_secs_f32());

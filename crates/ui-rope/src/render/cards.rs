@@ -877,13 +877,12 @@ impl LineView {
             cx.notify();
             return;
         }
-        // 所有类型都支持拖出：文件/图片用真实路径，文字卡生成临时文件。
-        // 失效文件卡不拖（源文件已经不在了）。
-        self.drag_origin = if item_missing(&press_item) {
-            None
+        self.dragged = false;
+        if event.click_count == 1 && !item_missing(press_item) && press_item.pending_files == 0 {
+            self.arm_carry(press_item.id, event.position, window, cx);
         } else {
-            Some((press_item.id, event.position))
-        };
+            self.drag_origin = None;
+        }
         // 双击文字类卡片进入编辑。
         if event.click_count == 2
             && matches!(

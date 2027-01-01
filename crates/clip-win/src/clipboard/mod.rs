@@ -10,7 +10,7 @@ mod write;
 
 pub use cache::{
     add_files, move_items_to_trash, record_copy, remove_item, remove_items, set_topped_many, toggle_pin,
-    update_text,
+    update_text, update_text_checked,
 };
 pub use listener::{set_clipboard_listening, start, start_backfill};
 pub(crate) use selection::{paste_target, remember_target};

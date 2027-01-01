@@ -275,11 +275,15 @@ pub fn toggle_pin(id: u64) -> bool {
 ///
 /// 库里与缓存里存全文，内存列表只更新摘要（P2：内存不留全文）。
 pub fn update_text(id: u64, text: &str) -> Option<ClipItem> {
+    update_text_checked(id,text,None)
+}
+pub fn update_text_checked(id:u64,text:&str,original:Option<&str>)->Option<ClipItem>{
     let mut list = store().lock().unwrap();
     let item = list.iter_mut().find(|item| item.id == id)?;
-    let changed = db::with(|db| db.update_text(id, text))?
+    let changed = db::with(|db| db.update_text_checked(id,text,original))?
         .map_err(|err| eprintln!("保存正文失败：{err}"))
         .ok()?;
+    if changed==0 && original.is_some(){return None}
     if changed != 0 {
         item.dav_synced = false;
         item.dav_state = Default::default();

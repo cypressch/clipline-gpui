@@ -83,7 +83,7 @@ pub(super) fn cloud_row_visible(kind: clip_core::model::Kind) -> bool {
 
 fn sync_row(lang: Lang, enabled: bool) -> MenuRow {
     MenuRow {
-        glyph: "⇄",
+        glyph: "sync",
         label: t(lang, "settings.window.data_sync"),
         key: Some("›"),
         enabled,
@@ -96,10 +96,10 @@ fn sync_row(lang: Lang, enabled: bool) -> MenuRow {
 pub(super) fn multi_rows(lang: Lang, enabled: bool) -> Vec<MenuRow> {
     let mut rows: Vec<_> = crate::multi::ACTIONS
         .into_iter()
-        .map(|(action, glyph, key)| {
+        .map(|(action, _, key)| {
             let danger = action == crate::multi::Action::Delete;
             MenuRow {
-                glyph,
+                glyph: action.icon(),
                 label: t(lang, key),
                 key: None,
                 enabled: true,
@@ -118,8 +118,8 @@ pub(super) fn multi_rows(lang: Lang, enabled: bool) -> Vec<MenuRow> {
 
 pub(super) fn stack_rows(lang: Lang) -> Vec<MenuRow> {
     [
-        ("▾", "top.expand_all", MenuAction::TopExpand, false),
-        ("⇧", "top.clear_all", MenuAction::TopClear, true),
+        ("next", "top.expand_all", MenuAction::TopExpand, false),
+        ("up", "top.clear_all", MenuAction::TopClear, true),
     ]
     .into_iter()
     .map(|(glyph, label, action, danger)| MenuRow {
@@ -156,7 +156,7 @@ pub(super) fn rows_for(item: &clip_core::model::ClipItem, lang: Lang) -> Vec<Men
     let invalid = clip_store::item_file_invalid(item);
     let mut rows = vec![
         MenuRow {
-            glyph: "⧉",
+            glyph: "copy",
             label: t(lang, "app.copy"),
             key: Some("↵"),
             enabled: item.pending_files == 0,
@@ -165,7 +165,7 @@ pub(super) fn rows_for(item: &clip_core::model::ClipItem, lang: Lang) -> Vec<Men
             action: MenuAction::Copy,
         },
         MenuRow {
-            glyph: "⌕",
+            glyph: "preview",
             label: t(lang, "card.preview"),
             key: None,
             // 源文件没了的卡片预览出来也是空的，直接给灰的。
@@ -175,7 +175,7 @@ pub(super) fn rows_for(item: &clip_core::model::ClipItem, lang: Lang) -> Vec<Men
             action: MenuAction::Preview,
         },
         MenuRow {
-            glyph: if item.pinned { "★" } else { "☆" },
+            glyph: "favorite",
             label: t(lang, if item.pinned { "card.unpin" } else { "card.pin" }),
             key: None,
             enabled: true,
@@ -184,7 +184,7 @@ pub(super) fn rows_for(item: &clip_core::model::ClipItem, lang: Lang) -> Vec<Men
             action: MenuAction::Pin,
         },
         MenuRow {
-            glyph: "⇧",
+            glyph: "up",
             label: t(
                 lang,
                 if item.topped_at.is_some() {
@@ -202,7 +202,7 @@ pub(super) fn rows_for(item: &clip_core::model::ClipItem, lang: Lang) -> Vec<Men
     ];
     // 备注：所有卡片类型都能加（图片/文件也有备注）。
     rows.push(MenuRow {
-        glyph: if item.note.is_some() { "✎" } else { "＋" },
+        glyph: if item.note.is_some() { "note" } else { "note-add" },
         label: if item.note.is_some() {
             t(lang, "note.edit_note")
         } else {
@@ -217,7 +217,7 @@ pub(super) fn rows_for(item: &clip_core::model::ClipItem, lang: Lang) -> Vec<Men
     // 删除备注：只有真写过备注的卡片才给这一行（没有备注时这行不出现，免得点了个寂寞）。
     if item.note.is_some() {
         rows.push(MenuRow {
-            glyph: "⌫",
+            glyph: "trash",
             label: t(lang, "note.delete_note"),
             key: None,
             enabled: true,
@@ -232,7 +232,7 @@ pub(super) fn rows_for(item: &clip_core::model::ClipItem, lang: Lang) -> Vec<Men
         // 一律交给 Win32 外壳（clip_win::shell_open），不自己调 GPUI。
         clip_core::model::Kind::File | clip_core::model::Kind::Image => {
             rows.push(MenuRow {
-                glyph: "▸",
+                glyph: "folder",
                 label: t(lang, "card.open_dir"),
                 key: None,
                 // 源文件已经不存在就没得开。
@@ -244,7 +244,7 @@ pub(super) fn rows_for(item: &clip_core::model::ClipItem, lang: Lang) -> Vec<Men
         }
         // 文字 / 颜色 / 链接卡：正文可改，进编辑浮层（链接不再有单独的「编辑备注」）。
         _ => rows.push(MenuRow {
-            glyph: "✎",
+            glyph: "edit",
             label: t(lang, "note.edit_content"),
             key: None,
             enabled: true,
@@ -255,7 +255,7 @@ pub(super) fn rows_for(item: &clip_core::model::ClipItem, lang: Lang) -> Vec<Men
     }
     // 添加到分类：弹下一层分类弹窗（含「无分类」），与拖拽归类是同一个写库入口。
     rows.push(MenuRow {
-        glyph: "◈",
+        glyph: "category",
         label: t(lang, "rope.category.add_to_category"),
         key: None,
         enabled: true,
@@ -265,7 +265,7 @@ pub(super) fn rows_for(item: &clip_core::model::ClipItem, lang: Lang) -> Vec<Men
     });
     rows.push(sync_row(lang, true));
     rows.push(MenuRow {
-        glyph: "×",
+        glyph: "trash",
         label: t(lang, "app.delete"),
         key: Some("Del"),
         enabled: true,
@@ -356,7 +356,7 @@ mod tests {
         let link = rows_for(&item(Kind::Link, true), Lang::Zh);
         assert_eq!(link.len(), 9);
         assert!(link.iter().any(|row| row.action == MenuAction::Edit));
-        assert_eq!(link[2].glyph, "★");
+        assert_eq!(link[2].glyph, "favorite");
         assert_eq!(link[2].label, t(Lang::Zh, "card.unpin"));
     }
 

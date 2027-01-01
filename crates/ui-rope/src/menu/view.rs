@@ -1,7 +1,8 @@
 //! 右键菜单绘制、同步子菜单和键盘交互。
 
 use super::model::{DIVIDER_H, MENU_PAD_Y, MENU_W, MenuRow, ROW_H, menu_height, multi_rows, place, rows_for, stack_rows};
-use crate::{clip, *};
+use crate::*;
+use ui_card::glyph::{draw, IconSize};
 use crate::actions::ease_out;
 use ui_kit::i18n::{Lang, t};
 use ui_kit::theme::with_alpha;
@@ -80,46 +81,27 @@ fn version_reason(supports_manual_card_receive: Option<bool>) -> Option<&'static
     (supports_manual_card_receive == Some(false)).then_some("rope.menu.sync.version_unsupported")
 }
 
-/// 便签后面两层往下露出的距离（第三层比第二层多露 5）。
-const SHEET_SLACK: f32 = 10.0;
-/// 回形针外框（v4：21×42 → 14×24，面积不到原来的四成）。
-///
-/// 竖线位置、三个半径、切口高度全从这里推，改尺寸只动这几个常量。
-/// 注意：四根竖线 + 墨线描边在 14 宽时已接近下限（相邻白缝只剩 1.1），
-/// 再往下缩就必须同时把墨线降到 2.5 以下，否则四根线会糊成一块。
-const CLIP_W: f32 = 14.0;
-/// 回形针高度。
-const CLIP_H: f32 = 22.0;
-/// 回形针相对便签左边缘的横向位置：纸外 7、纸上 7（往右下收了一档）。
-const CLIP_LEFT: f32 = -6.0;
-/// 回形针顶边：纸外 9、纸上 15（高度的 62% 咬在纸上）。
-const CLIP_TOP: f32 = -8.0;
-
-/// 回形针（菜单版）：路径与配色复用 line/clip.rs，尺寸仍按 CLIP_W×CLIP_H（14×22）。
-///
-/// `dy` 是出现动画的位移（从 -4 落回 0），跟菜单一起淡入淡出。
-fn paperclip(palette: Palette, dy: f32) -> AnyElement {
-    let body = clip::paperclip_canvas(palette, CLIP_W, CLIP_H, clip::ClipPen::MENU, dy);
-    div()
-        .absolute()
-        // 位置：纸外露 6、纸上咬 8——纸边正好压在两个下弯之间，读作「夹住」。
-        .left(px(CLIP_LEFT))
-        .top(px(CLIP_TOP + dy))
-        .w(px(CLIP_W))
-        .h(px(CLIP_H))
-        .child(body)
-        // 14×22 这个尺寸不再画高光：线身只有 2.0 宽，再叠一条 1.2 的白条
-        // 会把线身切断，看起来像脏点（与设计稿 16×32 那版同一结论）。
+// 图标沿浅色纵带排列，分组结点与图标中心对齐。
+fn divider(accent: Rgba) -> AnyElement {
+    div().h(px(DIVIDER_H)).flex_none().flex().items_center().pl(px(17.)).pr(px(14.)).gap(px(15.))
+        .child(div().size(px(4.)).rounded_full().bg(with_alpha(accent, 115)))
+        .child(div().flex_1().h(px(1.)).bg(rgba(0x795B481A)))
         .into_any_element()
 }
 
-/// 虚线分隔：主线 172 宽按 4px 线段 + 4px 间隔摆，跟稿里的 repeating-gradient 一致。
-fn divider() -> AnyElement {
-    let mut row = div().h(px(1.)).mx(px(12.)).my(px(5.)).flex().gap(px(4.));
-    for _ in 0..21 {
-        row = row.child(div().w(px(4.)).h(px(1.)).bg(rgb(0xE3DDD8)));
+fn menu_icon(key: &'static str, color: Rgba) -> Div {
+    div().size(px(20.)).flex_none().flex().items_center().justify_center()
+        .child(draw(IconSize::Primary, key, color))
+}
+
+fn keycap(key: &'static str, color: Rgba) -> Div {
+    let cap = div().h(px(17.)).min_w(px(20.)).flex_none().flex().items_center().justify_center()
+        .rounded(rs(5.)).bg(with_alpha(color, 16)).text_color(color);
+    match key {
+        "›" => cap.bg(with_alpha(color, 0)).child(draw(IconSize::Inline, "right", color)),
+        "↵" => cap.child(draw(IconSize::Inline, "enter", color)),
+        _ => cap.px(px(5.)).text_size(fs(10.)).child(key),
     }
-    row.into_any_element()
 }
 
 impl LineView {
@@ -413,53 +395,27 @@ impl LineView {
         // 命中范围含便签下面露出的那截，点到纸边也算「菜单内」。
         self.menu_bounds = Some(Bounds {
             origin: pos,
-            size: size(px(MENU_W), px(menu_h + SHEET_SLACK)),
+            size: size(px(MENU_W), px(menu_h)),
         });
 
         // 开合：出现落 10px/120ms + 90ms 淡入；关闭上抬 6px/90ms 淡出。只动 top 与 opacity。
         let closing = menu.closing;
-        let (dy, alpha, clip_dy) = match closing {
+        let (dy, alpha) = match closing {
+            _ if app_state::read(cx).settings.reduced_motion => (0., if closing.is_some() { 0. } else { 1. }),
             Some(start) => {
                 let p = (start.elapsed().as_secs_f32() / 0.09).clamp(0.0, 1.0);
-                (-6.0 * p, 1.0 - p, -2.0 * p)
+                (-6.0 * p, 1.0 - p)
             }
             None => {
                 let t = menu.opened.elapsed().as_secs_f32();
                 let rise = ease_out(t / 0.12);
-                let clip = ease_out(t / 0.10);
                 (
                     -10.0 * (1.0 - rise),
                     (t / 0.09).clamp(0.0, 1.0),
-                    -4.0 * (1.0 - clip),
                 )
             }
         };
 
-        // 便签叠：后两层不用 transform（GPUI 没有），靠 left/right/top/bottom 撑出「一叠」。
-        let sheet_3 = div()
-            .absolute()
-            .left(px(6.))
-            .right(px(6.))
-            .top(px(8.))
-            .bottom(px(-10.))
-            .bg(rgba(0xFFFFFFD1))
-            .rounded_tl(rs(10.))
-            .rounded_tr(rs(10.))
-            .rounded_bl(rs(10.))
-            .rounded_br(rs(10.))
-            .shadow_sm();
-        let sheet_2 = div()
-            .absolute()
-            .left(px(3.))
-            .right(px(3.))
-            .top(px(4.))
-            .bottom(px(-5.))
-            .bg(rgba(0xFFFFFFEB))
-            .rounded_tl(rs(10.))
-            .rounded_tr(rs(10.))
-            .rounded_bl(rs(10.))
-            .rounded_br(rs(10.))
-            .shadow_sm();
         let mut front = div()
             .absolute()
             .left(px(0.))
@@ -469,12 +425,10 @@ impl LineView {
             .py(px(MENU_PAD_Y))
             .flex()
             .flex_col()
-            .bg(rgb(0xFFFFFF))
-            .rounded_tl(rs(10.))
-            .rounded_tr(rs(10.))
-            .rounded_bl(rs(10.))
-            .rounded_br(rs(10.))
-            // 稿里的两层投影：0 8 22 rgba(62,52,46,.18) + 0 2 6 rgba(62,52,46,.10)。
+            .bg(rgb(0xFFFDFA))
+            .rounded(rs(14.))
+            .child(div().absolute().left(px(5.)).top(px(5.)).bottom(px(5.))
+                .w(px(28.)).rounded(rs(10.)).bg(with_alpha(palette.accent, 16)))
             .shadow(vec![
                 BoxShadow::new(px(0.), px(8.), Hsla::from(rgba(0x3E342E2E))).blur_radius(px(22.)),
                 BoxShadow::new(px(0.), px(2.), Hsla::from(rgba(0x3E342E1A))).blur_radius(px(6.)),
@@ -485,7 +439,7 @@ impl LineView {
 
         for (index, row) in rows.iter().enumerate() {
             if row.divider {
-                front = front.child(divider());
+                front = front.child(divider(palette.accent));
             }
             let hovered = menu.hover == Some(index) && !closing.is_some();
             let danger = row.danger;
@@ -512,10 +466,11 @@ impl LineView {
             let mut entry = div()
                 .id(ElementId::Name(format!("menu-row-{index}").into()))
                 .h(px(ROW_H))
-                .px(px(12.))
+                .ml(px(5.)).mr(px(if index == 0 { 30. } else { 5. }))
+                .pl(px(7.)).pr(px(6.)).rounded(rs(9.))
                 .flex()
                 .items_center()
-                .gap(px(9.))
+                .gap(px(6.))
                 .text_size(fs(13.))
                 .text_color(text_color)
                 // 行自己也吞掉按下，别让根层把这一下当成「点空白」收起绳子。
@@ -559,32 +514,21 @@ impl LineView {
                         }
                     }
                 }));
-            if hovered {
-                entry = entry
-                    .bg(with_alpha(palette.accent, 20))
-                    // 悬停：左侧 2px 强调色竖条，上下各缩进 6。
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(0.))
-                            .top(px(6.))
-                            .bottom(px(6.))
-                            .w(px(2.))
-                            .bg(palette.accent)
-                            .rounded_tl(rs(2.))
-                            .rounded_tr(rs(2.))
-                            .rounded_bl(rs(2.))
-                            .rounded_br(rs(2.)),
-                    );
+            if enabled {
+                let tint = if danger { text_color } else { palette.accent };
+                entry = entry.active(move |s| s.bg(with_alpha(tint, 48)));
+                if hovered {
+                    entry = entry.bg(with_alpha(tint, 26));
+                }
             }
             entry = entry.child(
                 div()
                     .w(px(14.))
+                    .flex_none()
                     .flex()
                     .justify_center()
-                    .text_size(fs(12.))
-                    .text_color(icon_color)
-                    .child(row.glyph),
+                    .items_center()
+                    .child(ui_card::glyph::icon(row.glyph, icon_color)),
             );
             let label: SharedString =
                 if action == MenuAction::Sync && self.selected.contains(&menu.id) {
@@ -594,15 +538,9 @@ impl LineView {
                 } else {
                     row.label.into()
                 };
-            entry = entry.child(div().truncate().child(label));
-            entry = entry.child(div().flex_1());
+            entry = entry.child(div().ml(px(8.)).flex_1().min_w_0().truncate().child(label));
             if let Some(key) = row.key {
-                entry = entry.child(
-                    div()
-                        .text_size(fs(10.5))
-                        .text_color(rgb(0xA79E99))
-                        .child(key),
-                );
+                entry = entry.child(keycap(key, icon_color));
             }
             if enabled {
                 entry = entry.cursor_pointer().on_click(cx.listener(
@@ -615,8 +553,18 @@ impl LineView {
             }
             front = front.child(entry);
         }
-        // 回形针最后画：压在便签内容之上，随菜单一起位移淡入。
-        front = front.child(paperclip(palette, clip_dy));
+        // 关闭键与首行分开命中，保留原菜单高度和子菜单锚点。
+        front = front.child(ui_card::glyph::action(
+            ui_card::glyph::IconSize::Inline,
+            div().id("card-menu-close").absolute().top(px(MENU_PAD_Y + 5.)).right(px(5.))
+                .size(px(22.)).flex().items_center().justify_center().rounded(rs(6.))
+                .occlude().cursor_pointer().hover(move |s| s.bg(with_alpha(palette.accent, 28)))
+                .active(|s| s.opacity(0.65)),
+            "close", if lang == Lang::Zh { "关闭" } else { "Close" }, palette.ink_soft,
+        ).on_click(cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
+            this.close_menu(cx);
+        })));
 
         let mut layers = vec![
             div()
@@ -626,8 +574,6 @@ impl LineView {
                 .w(px(MENU_W))
                 .h(px(menu_h))
                 .opacity(alpha)
-                .child(sheet_3)
-                .child(sheet_2)
                 .child(front)
                 .into_any_element(),
         ];
@@ -699,8 +645,8 @@ impl LineView {
                 .w(px(SUB_W))
                 .h(px(h))
                 .py(px(6.))
-                .rounded(rs(10.))
-                .bg(rgb(0xFFFFFF))
+                .rounded(rs(14.))
+                .bg(rgb(0xFFFDFA))
                 .shadow_md()
                 .opacity(fade)
                 .overflow_y_scroll()
@@ -744,8 +690,8 @@ impl LineView {
                         .mb(px(6.))
                         .h(px(31.))
                         .px(px(8.))
-                        .rounded(rs(5.))
-                        .bg(rgb(0xF3EFEB))
+                        .rounded(rs(9.))
+                        .bg(with_alpha(palette.accent, 20))
                         .flex()
                         .items_center()
                         .gap(px(6.))
@@ -779,15 +725,15 @@ impl LineView {
                     .id(("sync-target", index))
                     .relative()
                     .h(px(SUB_ROW_H))
-                    .pl(px(12.))
-                    .pr(px(10.))
+                    .mx(px(5.)).rounded(rs(9.))
+                    .pl(px(7.)).pr(px(5.))
                     .flex()
                     .items_center()
                     .gap(px(6.))
                     .border_2()
                     .border_color(with_alpha(palette.accent, if focused { 140 } else { 0 }))
                     .when(enabled, |el| {
-                        el.when(!focused, |el| el.hover(|style| style.bg(with_alpha(palette.accent, 22))))
+                        el.active(move |s| s.bg(with_alpha(palette.accent, 46))).when(!focused, |el| el.hover(|style| style.bg(with_alpha(palette.accent, 22))))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.run_sync_choice(id, index, cx);
@@ -797,7 +743,7 @@ impl LineView {
                     .child(icon)
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .child(detail.flex_shrink_0())
-                    .when(focused, |el| el.child(div().text_size(fs(10.)).child("↵")))
+                    .when(focused, |el| el.child(keycap("↵", palette.accent)))
             };
             panel = panel.child(title(
                 ui_kit::i18n::t(lang, "rope.menu.local_devices"),
@@ -815,7 +761,7 @@ impl LineView {
                 if let Some(pairing) = tail.pairing {
                     panel = panel.child(row(
                         pairing,
-                        div().child("+"),
+                        menu_icon("plus", palette.accent),
                         ui_kit::i18n::t(lang, "rope.menu.open_pairing_window").into(),
                         div(),
                     ));
@@ -915,7 +861,7 @@ impl LineView {
                 panel = panel
                     .child(title(ui_kit::i18n::t(lang, "rope.menu.cloud"), String::new()))
                     .child(with_progress(
-                        row(cloud, div().child("☁"), t(lang, "rope.menu.webdav").into(), sync_pill(label, color)),
+                        row(cloud, menu_icon("cloud", palette.ink_soft), t(lang, "rope.menu.webdav").into(), sync_pill(label, color)),
                         dav_progress,
                         color,
                     ))
@@ -923,9 +869,9 @@ impl LineView {
             }
             panel = panel.child(row(
                 tail.settings,
-                div().child("⚙"),
+                menu_icon("controls", palette.ink_soft),
                 t(lang, "rope.menu.sync.manage_devices").into(),
-                div().child("›"),
+                keycap("›", palette.ink_soft),
             ));
             layers.push(panel.into_any_element());
         }

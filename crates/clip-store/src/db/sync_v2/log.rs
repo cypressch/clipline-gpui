@@ -784,3 +784,45 @@ fn code_mark_panel_uses_current_field_receipt_even_with_unscanned_history() -> R
     assert_eq!(cursor(conn, &dav_push_lane("root", "dev"))?, 1);
     Ok(())
 }
+
+/// 裁决以业务表当前值为准，独立字段沿本机第一父链回溯，不能读入未采用的第二父片段。
+pub fn review_values(conn:&Connection, uid:&str, head:&str)->Result<std::collections::BTreeMap<String,String>> {
+    let mut values=std::collections::BTreeMap::new();
+    let mut q=conn.prepare_cached("WITH RECURSIVE chain(id,n) AS (
+        SELECT ?1,0 UNION ALL SELECT json_extract(c.header,'$.parent'),n+1
+        FROM chain JOIN sync_field_change c ON c.change_id=chain.id WHERE n<4096)
+        SELECT family,payload FROM chain JOIN sync_field ON change_id=chain.id ORDER BY n")?;
+    for row in q.query_map([head],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?{
+        let(k,v)=row?;values.entry(k).or_insert(v);
+    }
+    let mut q=conn.prepare_cached("SELECT i.kind,i.text,i.pinned,c.name,s.name,n.body,i.deleted_at,
+        (SELECT name FROM category WHERE uid=?1),i.file_count,
+        (SELECT path FROM item_file WHERE item_uid=i.uid ORDER BY pos LIMIT 1),
+        (SELECT printf('%d × %d',a.width,a.height) FROM item_image im JOIN asset a ON a.uid=im.image_uid WHERE im.item_uid=i.uid),
+        (SELECT topped_at FROM item_top WHERE item_uid=i.uid AND deleted_at IS NULL)
+        FROM (SELECT ?1 AS uid) u LEFT JOIN item i ON i.uid=u.uid
+        LEFT JOIN category c ON c.id=i.category_id LEFT JOIN source_app s ON s.id=i.source_app_id
+        LEFT JOIN item_note n ON n.item_uid=i.uid AND n.deleted_at IS NULL")?;
+    q.query_row([uid],|r|{
+        if let Some(kind)=r.get::<_,Option<i64>>(0)? {
+            let text:String=r.get(1)?;
+            values.insert("item.core".into(),serde_json::json!({"kind":kind,"text":text}).to_string());
+            values.insert("item.favorite".into(),serde_json::json!({"pinned":r.get::<_,i64>(2)?}).to_string());
+            for (k,i) in [("item.category",3),("item.source",4),("note.body",5)] {
+                values.insert(k.into(),serde_json::json!(r.get::<_,Option<String>>(i)?).to_string());
+            }
+            if r.get::<_,Option<i64>>(6)?.is_none() && kind==0 {values.insert("@digest".into(),crate::db::code_marks::digest(&text));}
+            values.insert("top.body".into(),serde_json::json!(r.get::<_,Option<i64>>(11)?).to_string());
+            values.insert("@kind".into(),kind.to_string());
+            let first=r.get::<_,Option<String>>(9)?.unwrap_or_default();
+            let label=match kind {3=>r.get::<_,Option<String>>(10)?.unwrap_or_else(||uid.to_owned()),4=>format!("{} × {}",first.rsplit(['/', '\\']).next().unwrap_or(""),r.get::<_,i64>(8)?),_=>text.lines().find(|s|!s.trim().is_empty()).unwrap_or("").to_owned()};
+            values.insert("@title".into(),crate::privacy::display(&label).chars().take(72).collect());
+        } else if let Some(name)=r.get::<_,Option<String>>(7)? {values.insert("@title".into(),crate::privacy::display(&name).into_owned());}
+        Ok(())
+    })?;
+    Ok(values)
+}
+
+pub fn review_category(conn:&Connection,uid:&str)->Result<Option<String>>{
+    conn.query_row("SELECT name FROM category WHERE uid=?1 AND deleted_at IS NULL",[uid],|r|r.get(0)).optional()
+}

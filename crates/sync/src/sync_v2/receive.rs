@@ -572,7 +572,7 @@ mod tests {
                 &remote.head.id,
                 &BTreeSet::new(),
                 Some(IconChoice::Inherit),
-                &BTreeSet::new(),
+                &BTreeSet::new(), None,
             )
             .unwrap();
             assert_eq!(

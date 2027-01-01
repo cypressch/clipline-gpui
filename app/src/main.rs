@@ -248,6 +248,11 @@ fn run_app() {
         shell::update::install(cx);
         storage::install_media_picker(cx);
         notify::install(cx, &settings);
+        #[cfg(test)]
+        if paper_desktop && let Ok(mode)=std::env::var("CLIPLINE_WORKBENCH_SAMPLE"){
+            workbench_sample(&mode,theme,cx);
+            return;
+        }
         if paper_desktop {
             let json_mode = std::env::var("CLIPLINE_PAPER_JSON").unwrap_or_default();
             let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
@@ -469,4 +474,69 @@ fn run_app() {
             }).detach();
         }
     });
+}
+
+#[cfg(test)]
+fn workbench_sample(mode:&str,theme:theme::ThemeId,cx:&mut App){
+    use clip_core::model::{ClipItem,Kind};
+    let root=clip_store::paths::data_dir();
+    assert!(root.ends_with("workbench-ui-sandbox") || root.file_name().unwrap().to_string_lossy().starts_with("wbtest-"));
+    let now=clip_win::clock::now_ms();
+    if mode=="editor"{
+        let mut item=ClipItem::fresh(1,Kind::Text,String::new(),None,vec![],now,None,None);
+        let body="交付清单\n\n设计稿与图标\n检查窄窗和文字换行\n检查键盘与鼠标操作\n".repeat(80);
+        clip_store::db::with(|db|db.insert_item(&mut item,&body)).unwrap().unwrap();
+        clip_store::history::reload_from_disk();
+        let options=line_window_options(cx);
+        let (_,line)=open_transparent_window(options,theme,cx);
+        line.update(cx,|line,cx|line.open_preview(1,cx));
+    }else if mode=="files" {
+        let dir=root.join("设计交付");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut paths=vec![dir.clone()];
+        for name in ["设计交付说明.md","季度报告.pdf","明细.csv","示例.rs","配置.json","归档.zip"] {
+            let path=dir.join(name);
+            std::fs::write(&path,"sandbox").unwrap();
+            paths.push(path);
+        }
+        let mut item=ClipItem::fresh(1,Kind::File,String::new(),None,paths,now,None,None);
+        clip_store::db::with(|db|db.insert_item(&mut item,"")).unwrap().unwrap();
+        clip_store::history::reload_from_disk();
+        let item=clip_store::history::store().lock().unwrap().first().unwrap().clone();
+        preview::window::open((760.,520.),cx,|_,_|preview::body::PreviewPaper::new(item,None,None,|_,_|{})).unwrap();
+    }else if mode=="review" {
+        clip_store::db::with(|db|{
+            let c=db.connection();
+            c.execute_batch("INSERT INTO sync_cutover(singleton,cutover_id,state,frozen_digest,seed_lane) VALUES(1,'fixture','active',zeroblob(32),'test');").unwrap();
+            for n in 1..=3{
+                let uid=format!("sample-card-{n}");
+                c.execute("INSERT INTO item(uid,kind,text,ts,updated_at) VALUES(?1,0,?2,?3,?3)",(&uid,format!("交付清单\n第 {n} 版 · 待校对"),now)).unwrap();
+                let local=format!("v2:local:{n}");
+                let remote=format!("v2:remote:{n}");
+                for (device,id) in [("local",&local),("remote",&remote)]{
+                    let head=serde_json::json!({"v":2,"id":id,"origin_device":device,"origin_seq":n,"entity":"item","uid":uid,"op":"put","rev":1,"at":now,"fields_present":["item.core","item.favorite"]});
+                    c.execute("INSERT INTO sync_field_change(change_id,header) VALUES(?1,?2)",(id,head.to_string())).unwrap();
+                }
+                c.execute("INSERT OR REPLACE INTO sync_entity_head VALUES('item',?1,?2)",(&uid,&local)).unwrap();
+                let payload=serde_json::json!({"kind":0,"text":"交付清单\n已校对","ts":now,"paste_count":0});
+                c.execute("INSERT INTO sync_field VALUES(?1,'item.core',?2)",(&remote,payload.to_string())).unwrap();
+                c.execute("INSERT INTO sync_field VALUES(?1,'item.favorite',json_object('pinned',?2))",(&remote,i64::from(n!=3))).unwrap();
+                c.execute("INSERT INTO sync_field_conflict(local_id,incoming_id) VALUES(?1,?2)",(&local,&remote)).unwrap();
+            }
+        }).unwrap();
+        ui_overlay::conflict::open(None,cx);
+    }
+    let seconds=if mode=="empty"{1}else{65};
+    cx.spawn(async move|cx|{
+        cx.background_executor().timer(std::time::Duration::from_secs(seconds)).await;
+        let _=cx.update(quit_windows);
+    }).detach();
+}
+
+// 先在 UI 线程释放 HWND 和无障碍适配器，避免 COM 析构再次分发焦点事件。
+fn quit_windows(cx:&mut App){
+    for handle in cx.windows(){
+        let _=handle.update(cx,|_,window,_|window.remove_window());
+    }
+    cx.defer(|cx|cx.quit());
 }

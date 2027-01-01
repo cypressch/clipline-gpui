@@ -162,50 +162,20 @@ impl LineView {
                     this.update_cat_drag(event.position, cx);
                     return;
                 }
-                // 浮层开着时这一层根本不做拖出：打开浮层的那一下就武装过 drag_origin，
-                // 在稿纸里框选文字时鼠标一动就会被当成拖文件，启动 OLE 模态循环 → 卡死。
-                if this.menu.is_some()
-                {
-                    this.drag_origin = None;
-                    return;
-                }
-                let Some((id, start)) = this.drag_origin else {
-                    return;
-                };
-                // 左键已松开：这次按下不算拖出。
-                if event.pressed_button != Some(MouseButton::Left) {
-                    this.drag_origin = None;
-                    return;
-                }
-                let dx = (event.position.x - start.x).as_f32().abs();
-                let dy = (event.position.y - start.y).as_f32().abs();
-                if dx.max(dy) < 6.0 {
-                    return;
-                }
+                // 文件卡快速拖出仍交给资源管理器；长按接管后禁止进入 OLE 模态循环。
+                if this.dragged || event.pressed_button != Some(MouseButton::Left) { return; }
+                let Some((id, start)) = this.drag_origin else { return };
+                if (event.position.x-start.x).as_f32().abs().max((event.position.y-start.y).as_f32().abs()) < 6. { return; }
+                let Some(item) = this.items.iter().find(|item| item.id == id) else {return};
+                if item.kind != clip_core::model::Kind::File || item.files.is_empty() {return}
+                let paths = item.files.clone();
                 this.drag_origin = None;
-                let paths: Vec<std::path::PathBuf> = this
-                    .items
-                    .iter()
-                    .find(|item| item.id == id)
-                    .map(|item| match item.kind {
-                        clip_core::model::Kind::File if item.pending_files == 0 => item.files.clone(),
-                        clip_core::model::Kind::File => Vec::new(),
-                        clip_core::model::Kind::Image => item.image_path.iter().cloned().collect(),
-                        // 文字 / 链接 / 颜色卡拖出时先写一个临时文件，再走系统拖拽。
-                        _ => temp_text_file(item).into_iter().collect(),
-                    })
-                    .unwrap_or_default();
-                if paths.is_empty() {
-                    return;
-                }
-                // OLE 拖拽是模态循环，不能在事件派发中途直接进入，交给 defer 在本次派发结束后启动。
                 this.dragged = true;
-                // 开始拖出：这次点击不算单击复制。
                 this.pending_copy.remove(&id);
-                cx.defer_in(window, move |_this, window, cx| {
-                    match clip_win::drag_out::begin_file_drag(window, &paths) {
-                        Ok(dropped) => eprintln!("DRAG out id={id} dropped={dropped}"),
-                        Err(err) => eprintln!("拖出失败：{err}"),
+                clip_win::global_click::track_drop(false);
+                cx.defer_in(window, move |_, window, cx| {
+                    if let Err(err) = clip_win::drag_out::begin_file_drag(window, &paths) {
+                        eprintln!("拖出失败：{err}");
                     }
                     cx.notify();
                 });

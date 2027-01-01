@@ -1,5 +1,7 @@
 # ClipLine 设计稿约定与方案文档索引
 
+> [窗口与按钮设计](workbench.md) · [交互稿](../../design/clipline-rope/workbench.html) 覆盖字段裁决、普通预览、文本编辑及设置动作，最新实现见[实施记录 §16.169–174](../implementation/2027-01-01.md#16169-窗口与字段裁决)。
+
 > **位置约定（2026-12-04）**：`design/` 只放设计稿本体——`.html` / `.css`，**不放 md**；所有方案说明、数值表、交接与验收文档统一放 `docs/`，设计相关的在 `docs/design/`。
 > 下面提到的 `settings.html`、`multi.html` 这类文件都在 `design/clipline-rope/` 下。
 

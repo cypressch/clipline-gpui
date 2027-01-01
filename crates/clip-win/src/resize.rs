@@ -148,7 +148,31 @@ pub struct Drag {
     last_applied: (i32, i32, i32, i32),
 }
 
+fn preview_edge((x,y): (i32,i32), (w,h): (i32,i32), scale: f32) -> Option<Edge> {
+    let near = |n: i32, size: f32| (n as f32) < size * scale;
+    let (r,b) = (w-1-x,h-1-y);
+    Some(match (near(x,14.), near(r,14.), near(y,14.), near(b,14.)) {
+        (true,_,true,_) => Edge::TopLeft,
+        (true,_,_,true) => Edge::BottomLeft,
+        (_,true,true,_) => Edge::TopRight,
+        (_,true,_,true) => Edge::BottomRight,
+        _ if near(x,GRIP) => Edge::Left,
+        _ if near(r,GRIP) => Edge::Right,
+        _ if near(y,GRIP) => Edge::Top,
+        _ if near(b,GRIP) => Edge::Bottom,
+        _ => return None,
+    })
+}
+
 impl Drag {
+    pub fn preview(hwnd: isize, cursor: (i32, i32), scale: f32) -> Option<Self> {
+        let (x, y, r, b) = win_frame::window_rect_raw(hwnd)?;
+        let (width, height) = (r-x, b-y);
+        let edge = preview_edge((cursor.0-x, cursor.1-y), (width, height), scale)?;
+        let frame = win_frame::WindowFrame { x, y, width, height, client_width: width, client_height: height };
+        Some(Self { edge, cursor, frame, hwnd, scale, last_applied: (x,y,width,height) })
+    }
+
     pub fn begin(edge: Edge, window: &impl raw_window_handle::HasWindowHandle, scale: f32) -> Option<Self> {
         let cursor = win_frame::cursor_screen_pos().ok()?;
         let frame = win_frame::window_frame(window).ok()?;
@@ -211,6 +235,15 @@ impl Drag {
 #[cfg(test)]
 mod tests {
     use super::{Edge, Drag, win_frame};
+
+    #[test]
+    fn preview_grips_follow_dpi_and_leave_center_for_pan() {
+        let hit = |x,y| super::preview_edge((x,y), (800,600), 2.);
+        assert_eq!(hit(11,300), Some(Edge::Left));
+        assert_eq!(hit(12,300), None);
+        assert_eq!(hit(780,580), Some(Edge::BottomRight));
+        assert_eq!(hit(400,599), Some(Edge::Bottom));
+    }
 
     #[test]
     fn resize_keeps_opposite_corner_fixed_and_can_return_to_start() {

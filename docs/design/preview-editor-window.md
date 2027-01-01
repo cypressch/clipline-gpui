@@ -1,5 +1,7 @@
 # 预览与编辑：独立浮窗、信息区与 JSON 视图
 
+> [窗口与按钮设计](workbench.md) · [交互稿](../../design/clipline-rope/workbench.html) 覆盖字段裁决、普通预览、文本编辑及设置动作，最新实现见[实施记录 §16.169–174](../implementation/2027-01-01.md#16169-窗口与字段裁决)。
+
 日期：2026-12-12
 状态：独立浮窗与 JSON 视图已实施，当前资源生命周期见第 10 节。
 配套设计稿：`design/clipline-rope/preview-window.html`

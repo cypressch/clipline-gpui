@@ -94,6 +94,8 @@ fn handle_rope_shortcut(key: u32, message: u32) -> bool {
 
 /// 空格预览请求：钩子线程置位，界面线程 300ms 轮询消费。
 static PASTE_HELD: AtomicBool = AtomicBool::new(false);
+static SPACE_HELD: AtomicBool = AtomicBool::new(false);
+static TAB_HELD: AtomicBool = AtomicBool::new(false);
 static SPACE_PREVIEW: AtomicBool = AtomicBool::new(false);
 /// Esc 请求：钩子线程只置位，由界面线程按图层从最上层开始关闭。
 static ESCAPE_PRESSED: AtomicBool = AtomicBool::new(false);
@@ -213,6 +215,15 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
     }
     if code >= 0 && matches!(wparam.0 as u32, WM_KEYDOWN | WM_KEYUP) {
         let key = (*(lparam.0 as *const KBDLLHOOKSTRUCT)).vkCode;
+        let held = match key {
+            0x20 => Some(&SPACE_HELD),
+            0x09 => Some(&TAB_HELD),
+            _ => None,
+        };
+        if let Some(held) = held.filter(|h| h.load(Ordering::Relaxed)) {
+            if message == WM_KEYUP { held.store(false, Ordering::Relaxed); }
+            return LRESULT(1);
+        }
         if key == u32::from(VK_ESCAPE.0) && wparam.0 as u32 == WM_KEYUP
             && ESCAPE_HELD.swap(false, Ordering::Relaxed)
         {
@@ -265,6 +276,12 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         // 空格：鼠标在绳子上且搜索框没聚焦时，请求预览并吞掉这次空格，
         // 避免空格同时被搜索框吃掉、给搜索词里塞空格。
         if info.vkCode == VK_SPACE.0 as u32 {
+            if crate::hooks::preview::is_open() {
+                SPACE_HELD.store(true, Ordering::Relaxed);
+                SPACE_PREVIEW.store(true, Ordering::Relaxed);
+                crate::input_wake::post(hotkey::line_hwnd());
+                return LRESULT(1);
+            }
             let raw = hotkey::line_hwnd();
             if raw != 0 {
                 let hwnd = HWND(raw as *mut core::ffi::c_void);
@@ -273,6 +290,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                         && cursor_over_rope(hwnd)
                         && !SEARCH_FOCUSED.load(Ordering::Relaxed)
                     {
+                        SPACE_HELD.store(true, Ordering::Relaxed);
                         SPACE_PREVIEW.store(true, Ordering::Relaxed);
                         crate::input_wake::post(raw);
                         return LRESULT(1);
@@ -288,7 +306,9 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
     if code >= 0 && wparam.0 as u32 == WM_KEYDOWN && crate::hooks::preview::is_open() {
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
         let vk = info.vkCode;
-        if vk == VK_OEM_PLUS.0 as u32
+        let tab = vk == 0x09 && [0x10, 0x11, 0x12, 0x5B, 0x5C].into_iter().all(|k| GetAsyncKeyState(k) >= 0);
+        if tab { TAB_HELD.store(true, Ordering::Relaxed); }
+        if tab || vk == VK_OEM_PLUS.0 as u32
             || vk == VK_ADD.0 as u32
             || vk == VK_OEM_MINUS.0 as u32
             || vk == VK_SUBTRACT.0 as u32

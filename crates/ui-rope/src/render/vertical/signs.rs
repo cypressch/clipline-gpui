@@ -66,7 +66,7 @@ impl LineView {
         let p = frame.palette;
         let lang = frame.lang;
         let preserve = || cx.listener(|this, _, _, _| this.swallow_blank = true);
-        let mut tools = row(FILTER_TOP).on_mouse_down(MouseButton::Left, preserve());
+        let mut tools = row(FILTER_TOP).gap(px(2.)).on_mouse_down(MouseButton::Left, preserve());
         let pinned = self
             .items
             .iter()
@@ -80,13 +80,14 @@ impl LineView {
                     false,
                     p,
                 )
-                .bg(rgb(0xFFF9EE))
+                .max_w(px(62.)).truncate().bg(rgb(0xFFF9EE))
                 .border_color(rgb(0xEBD4A8))
                 .text_color(rgb(0x7C5A1E))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_top_collapse(cx))),
             );
         }
         tools = tools.child(self.vertical_type_filter(lang, p, cx)).child(div().flex_1());
+        tools = tools.children(self.sync_badges(window, frame.width, lang, p, cx));
         for (id, active, title) in [
             (
                 "category",
@@ -207,12 +208,12 @@ impl LineView {
                     p,
                 ))
                 .child(div().flex_1());
-            for (action, glyph, key) in ACTIONS {
+            for (action, _, key) in ACTIONS {
                 let empty = self.selected.is_empty();
                 context = context.child(
                     tag(
                         ElementId::Name(format!("vertical-multi-{key}").into()),
-                        glyph,
+                        glyph::icon(action.icon(), if action==Action::Delete {p.accent}else{p.ink}),
                         false,
                         p,
                     )
@@ -279,9 +280,8 @@ impl LineView {
                 .h(px(24.))
                 .cursor_default(),
             )
-            .child(div().flex_1())
-            .children(self.sync_badges(window, frame.width, lang, p, cx));
-        bottom = bottom.child(self.scroll_home_tag(lang, p, cx));
+            .child(div().flex_1());
+        bottom = bottom.children(self.memory_tag(lang, p, cx)).child(self.scroll_home_tag(lang, p, cx));
         layer = layer.child(context).child(bottom);
         if self.vertical.popup.is_some() && !dragging {
             // 纸片之外的点击先收筛选层；纸片锚在同一排工具的下方。
@@ -349,7 +349,7 @@ impl LineView {
                     .border_1()
                     .border_color(p.accent)
                     .shadow_sm()
-                    .child(div().text_color(p.accent).child("⌕"))
+                    .child(div().text_color(p.accent).child(ui_card::glyph::draw(ui_card::glyph::IconSize::Inline,"search",p.accent)))
                     .child(
                         div().flex_1().min_w_0().child(
                             Input::new(&self.search)

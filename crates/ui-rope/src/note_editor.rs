@@ -135,7 +135,11 @@ impl LineView {
             .map(|start| start.elapsed().as_millis() < 600)
             .unwrap_or(false);
         let accent = palette.accent;
+        // 备注条可能覆盖相邻卡片，整条独占命中，子控件仍可正常编辑和点击。
         let bar = div()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .absolute()
             .left(px(left))
             .top(px(top + (1. - alpha) * 8.))
@@ -213,6 +217,7 @@ impl LineView {
                     .cursor_pointer()
                     .child("✓")
                     .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
                         if this.note_target.is_some() {
                             this.save_note(cx);
                         }
@@ -232,7 +237,7 @@ impl LineView {
                     .cursor_pointer()
                     .hover(|style| style.bg(with_alpha(palette.ink_soft, 24)))
                     .child("✕")
-                    .on_click(cx.listener(|this, _, _, cx| this.close_note(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| { cx.stop_propagation(); this.close_note(cx); })),
             );
         Some(bar.into_any_element())
     }

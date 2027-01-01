@@ -4,6 +4,7 @@ pub mod cards;
 pub mod clip;
 pub mod dye;
 pub mod fileicon;
+pub mod glyph;
 pub mod note;
 pub mod peekimg;
 pub mod scale;

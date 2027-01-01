@@ -11,7 +11,7 @@ use clip_core::model::ClipItem;
 /// 低级鼠标钩子能看到所有左键，与焦点无关。
 pub enum PanEvent {
     /// 按下：记下起点。
-    Start(f32, f32),
+    Start(f32, f32, bool),
     /// 拖动到某点。
     Move(f32, f32),
     /// 松手。

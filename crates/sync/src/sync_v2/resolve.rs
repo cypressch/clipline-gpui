@@ -25,16 +25,19 @@ pub(super) fn resolve(
     accept: &BTreeSet<Field>,
     icon: Option<IconChoice>,
     images: &BTreeSet<crate::sync_object::ImageObject>,
+    expected: Option<&super::review::Review>,
 ) -> Result<Change> {
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
     log::check_active(&tx)?;
     let (local_head, remote_head) = log::open_conflict(&tx, local, incoming)?;
+    if let Some(row)=expected {super::review::verify_snapshot(&tx,row,&remote_head)?;}
     let parse =
         |header: &str| serde_json::from_str::<Header>(header).map_err(|_| Error::InvalidQuery);
     let (base, remote) = (parse(&local_head)?, parse(&remote_head)?);
-    if base.code_digest != remote.code_digest || base.entity != remote.entity || base.uid != remote.uid || !log::is_current(&tx, local)? {
+    if base.id!=local || remote.id!=incoming || base.code_digest != remote.code_digest || base.entity != remote.entity || base.uid != remote.uid || !log::is_current(&tx, local)? {
         return Err(Error::InvalidQuery);
     }
+    if let Some(d)=&base.code_digest && log::review_values(&tx,&base.uid,local)?.get("@digest")!=Some(d) {return Err(Error::InvalidQuery)}
     let received = log::fields(&tx, incoming)?
         .into_iter()
         .collect::<BTreeMap<_, _>>();

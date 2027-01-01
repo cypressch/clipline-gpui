@@ -170,7 +170,7 @@ impl SettingsView {
                 let search = (settings.lan_discovery
                     && matches!(state, PairState::Waiting | PairState::Found(_) | PairState::ManualOnly))
                 .then(|| {
-                    paper_action("lan-find", p, ActionTone::Primary, true)
+                    paper_action("lan-find", p, ActionTone::Paper, true)
                         .child(ui_kit::i18n::t(lang, "settings.sync.find_nearby_devices"))
                         .on_click(cx.listener(|view, _, _, _| {
                             if let Some(job) = &view.sync.lan_job {
@@ -193,7 +193,7 @@ impl SettingsView {
             match state {
                 PairState::Failed(_) => {
                     pairing = pairing.child(
-                        paper_action("lan-retry", p, ActionTone::Primary, settings.lan_enabled)
+                        paper_action("lan-retry", p, ActionTone::Paper, settings.lan_enabled)
                             .child(ui_kit::i18n::t(lang, "settings.sync.retry_pairing"))
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.sync.lan_job = None;
@@ -307,7 +307,7 @@ impl SettingsView {
             );
         } else {
             pairing = pairing.child(
-                paper_action("lan-open", p, ActionTone::Primary, settings.lan_enabled)
+                paper_action("lan-open", p, ActionTone::Paper, settings.lan_enabled)
                     .child(ui_kit::i18n::t(lang, "settings.sync.open_pairing_window"))
                     .on_click(cx.listener(move |view, _, _, cx| view.start_lan_pairing(lang, cx))),
             );

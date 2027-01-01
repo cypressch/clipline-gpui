@@ -290,6 +290,7 @@ fn update_text_refreshes_derived_columns() {
     }
     assert_eq!(db.update_text(7, "新的内容").unwrap(), 1);
     assert_eq!(db.update_text(7, "新的内容").unwrap(), 0);
+    assert_eq!(db.update_text_checked(7, "旧草稿", Some("旧内容")).unwrap(), 0);
     assert_eq!(revision(&db).0, before.0 + 1);
     let loaded = db.load_items_in(&root);
     assert_eq!(loaded[0].text, "新的内容");

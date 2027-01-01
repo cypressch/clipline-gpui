@@ -8,6 +8,11 @@ use super::{Change, Entity, Field, Header, resolve::{self, IconChoice}};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Review {
+    pub values: BTreeMap<String,String>,
+    pub device:String,
+    pub at:i64,
+    header:String,local_header:String,
+    pub unavailable:BTreeSet<String>,pub category_name:Option<String>,
     pub local: String,
     pub incoming: String,
     pub uid: String,
@@ -18,7 +23,7 @@ pub struct Review {
     pub has_icon: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Local,
     Received,
@@ -51,40 +56,67 @@ pub fn list(db: &Db, card: Option<&str>) -> Result<Vec<Review>> {
         let remote: Header = serde_json::from_str(&raw).map_err(|_| Error::InvalidQuery)?;
         let fields = log::fields(conn, &incoming)?;
         let has_icon = remote.entity == Entity::Item && fields.iter().any(|(key, _)| key == "item.source_icon");
-        let can_apply_remote = !fields.is_empty();
+        let local_header=log::header(conn,&local)?.ok_or(Error::InvalidQuery)?;
+        let mut unavailable=BTreeSet::new();
+        let mut category_name=None;
+        for (key,raw) in &fields {
+            let value:serde_json::Value=serde_json::from_str(raw).map_err(|_|Error::InvalidQuery)?;
+            let missing=match key.as_str(){
+                "item.category"=>if let Some(uid)=value["category_uid"].as_str(){category_name=log::review_category(conn,uid)?;category_name.is_none()}else{false},
+                "item.source_icon"=>value["icon"].as_str().is_some_and(|v|super::source_icon::decode(v).is_err()),
+                "asset.body"=>verify_objects(db.root(),&[Change{head:remote.clone(),fields:BTreeMap::from([(Field::Asset,value)])}]).is_err(),
+                _=>false,
+            };
+            if missing{unavailable.insert(key.clone());}
+        }
+        let can_apply_remote = !fields.is_empty()&&unavailable.is_empty();
+        let values=log::review_values(conn,&remote.uid,&local)?;
         Ok(Review {
-            can_resolve: log::is_current(conn, &local)?,
+            can_resolve: log::is_current(conn,&local)? && remote.code_digest.as_ref().is_none_or(|d| values.get("@digest")==Some(d)),
+            values,local_header,unavailable,category_name,device:remote.origin_device.clone(),at:remote.at,header:raw,
             local, incoming, uid: remote.uid.clone(), entity: super::receive::enum_name(&remote.entity)?,
             fields, can_apply_remote, has_icon,
         })
     }).collect()
 }
 
-pub fn submit(db: &Db, review: &Review, choice: Choice) -> Result<()> {
-    let conn = db.connection();
-    let (_, raw) = log::open_conflict(conn, &review.local, &review.incoming)?;
-    let head: Header = serde_json::from_str(&raw).map_err(|_| Error::InvalidQuery)?;
-    let fields = log::fields(conn, &review.incoming)?;
-    if fields != review.fields || head.uid != review.uid {
-        return Err(Error::InvalidQuery);
-    }
-    let mut accepted = BTreeMap::new();
-    let icon = match choice {
-        Choice::Local => None,
-        Choice::Received if review.can_apply_remote => {
-            for (key, raw) in fields {
-                let field = serde_json::from_value(serde_json::Value::String(key)).map_err(|_| Error::InvalidQuery)?;
-                accepted.insert(field, serde_json::from_str(&raw).map_err(|_| Error::InvalidQuery)?);
+pub fn submit(db:&Db,review:&Review,choice:Choice)->Result<()> {
+    let picks=review.fields.iter().map(|(k,_)|(k.clone(),match choice {
+        Choice::InheritIcon|Choice::ClearIcon if k!="item.source_icon"=>Choice::Local,_=>choice
+    })).collect();
+    if matches!(choice,Choice::InheritIcon|Choice::ClearIcon)&&!review.has_icon || choice==Choice::Received && review.fields.is_empty(){return Err(Error::InvalidQuery)}
+    submit_fields(db,review,&picks)
+}
+
+pub fn submit_fields(db:&Db,review:&Review,picks:&BTreeMap<String,Choice>)->Result<()> {
+    if picks.len()!=review.fields.len() || !review.can_resolve {return Err(Error::InvalidQuery)}
+    let head:Header=serde_json::from_str(&review.header).map_err(|_|Error::InvalidQuery)?;
+    if head.uid!=review.uid || head.id!=review.incoming || super::receive::enum_name(&head.entity)?!=review.entity {return Err(Error::InvalidQuery)}
+    let mut accepted=BTreeMap::new();
+    let mut icon=None;
+    for (key,raw) in &review.fields {
+        match picks.get(key).ok_or(Error::InvalidQuery)? {
+            Choice::Local=>{},
+            Choice::Received=>{
+                if review.unavailable.contains(key){return Err(Error::InvalidQuery)}
+                let field=serde_json::from_value(serde_json::Value::String(key.clone())).map_err(|_|Error::InvalidQuery)?;
+                accepted.insert(field,serde_json::from_str(raw).map_err(|_|Error::InvalidQuery)?);
             }
-            None
+            choice if key=="item.source_icon"=>icon=Some(if *choice==Choice::ClearIcon{IconChoice::Clear}else{IconChoice::Inherit}),
+            _=>return Err(Error::InvalidQuery),
         }
-        Choice::InheritIcon if review.has_icon => Some(IconChoice::Inherit),
-        Choice::ClearIcon if review.has_icon => Some(IconChoice::Clear),
-        _ => return Err(Error::InvalidQuery),
-    };
-    let accept = accepted.keys().copied().collect::<BTreeSet<Field>>();
-    let images = verify_objects(db.root(), &[Change { head, fields: accepted }])?;
-    resolve::resolve(conn, db.root(), &review.local, &review.incoming, &accept, icon, &images)?;
+    }
+    let accept=accepted.keys().copied().collect::<BTreeSet<Field>>();
+    let images=verify_objects(db.root(),&[Change{head,fields:accepted}])?;
+    resolve::resolve(db.connection(),db.root(),&review.local,&review.incoming,&accept,icon,&images,Some(review))?;
+    Ok(())
+}
+
+pub(super) fn verify_snapshot(conn:&rusqlite::Connection,row:&Review,raw:&str)->Result<()> {
+    if let Some((_,data))=row.fields.iter().find(|(k,_)|k=="item.category")
+        && let Some(uid)=serde_json::from_str::<serde_json::Value>(data).map_err(|_|Error::InvalidQuery)?["category_uid"].as_str()
+        && log::review_category(conn,uid)?!=row.category_name{return Err(Error::InvalidQuery)}
+    if log::header(conn,&row.local)?.as_ref()!=Some(&row.local_header)||row.header!=raw || log::fields(conn,&row.incoming)?!=row.fields || log::review_values(conn,&row.uid,&row.local)?!=row.values {return Err(Error::InvalidQuery)}
     Ok(())
 }
 
@@ -137,7 +169,28 @@ mod tests {
         assert!(list(&db, Some("b")).unwrap().is_empty());
         let row = &list(&db, Some("a")).unwrap()[0];
         assert_eq!(row.fields.iter().map(|field| field.0.as_str()).collect::<Vec<_>>(), ["item.favorite"]);
-        submit(&db, row, Choice::Received).unwrap();
+        assert!(submit_fields(&db,row,&BTreeMap::new()).is_err());
+        conn.execute_batch("SAVEPOINT missing;
+            INSERT INTO sync_field VALUES('v2:remote:1','item.category',json_object('category_uid','absent'));
+            INSERT INTO sync_field VALUES('v2:remote:1','item.source_icon',json_object('icon','invalid'));" ).unwrap();
+        let missing=&list(&db,Some("a")).unwrap()[0];
+        assert!(missing.unavailable.contains("item.category"));
+        assert!(missing.unavailable.contains("item.source_icon"));
+        assert!(submit(&db,missing,Choice::Received).is_err());
+        conn.execute_batch("ROLLBACK TO missing; RELEASE missing;").unwrap();
+        conn.execute("INSERT INTO sync_field VALUES('v2:remote:1','item.core',json_object('kind',0,'text','remote','ts',2,'paste_count',0))",[]).unwrap();
+        assert!(submit(&db,row,Choice::Received).is_err());
+        let row=&list(&db,Some("a")).unwrap()[0];
+        let picks=BTreeMap::from([("item.core".to_owned(),Choice::Local),("item.favorite".to_owned(),Choice::Received)]);
+        let mut invalid=picks.clone();
+        invalid.insert("item.favorite".into(),Choice::ClearIcon);
+        assert!(submit_fields(&db,row,&invalid).is_err());
+        let mut stale=row.clone();
+        stale.local_header.clear();
+        assert!(submit_fields(&db,&stale,&picks).is_err());
+        assert_eq!(pending(&db).unwrap(),1);
+        submit_fields(&db,row,&picks).unwrap();
+        assert!(submit_fields(&db,row,&picks).is_err());
         let (text, pinned): (String, bool) = conn.query_row(
             "SELECT text,pinned FROM item WHERE uid='a'", [], |row| Ok((row.get(0)?, row.get(1)?)),
         ).unwrap();

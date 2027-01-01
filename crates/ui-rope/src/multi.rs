@@ -256,6 +256,18 @@ pub(super) enum Action {
     Clear,
 }
 
+impl Action {
+    pub(crate) fn icon(self) -> &'static str {
+        match self {
+            Self::Copy => "copy",
+            Self::Paste => "paste",
+            Self::Category => "category",
+            Self::Delete => "trash",
+            Self::Clear => "close",
+        }
+    }
+}
+
 pub(super) const ACTIONS: [(Action, &str, &str); 5] = [
     (Action::Copy, "⧉", "merge.copy"),
     (Action::Paste, "⇩", "merge.paste"),
@@ -434,7 +446,8 @@ impl LineView {
                 })),
             );
         }
-        controls = controls.children(self.sync_badges(window, width, lang, palette, cx));
+        controls = controls.children(self.sync_badges(window, width, lang, palette, cx))
+            .children(self.memory_tag(lang, palette, cx));
         if !self.multi {
             return layer.child(controls);
         }
@@ -470,17 +483,11 @@ impl LineView {
                     .h(px(1.))
                     .bg(rgba(0xAC9E9D99)),
             );
-            for (action, glyph, key) in ACTIONS {
+            for (action, _, key) in ACTIONS {
                 let label = t(lang, key);
                 row = row.child(
-                    capsule(
-                        if width >= px(1460.) {
-                            label.into()
-                        } else {
-                            glyph.into()
-                        },
-                        false,
-                    )
+                    capsule(String::new(), false)
+                    .child(ui_card::glyph::draw(ui_card::glyph::IconSize::Compact,action.icon(), if action==Action::Delete {rgb(0xB74C44)} else {palette.ink}))
                     .relative()
                     .child(
                         div()
@@ -543,7 +550,7 @@ impl LineView {
                 .child(if progress.is_some_and(|state| state.result.is_none()) && !reduced_motion {
                     dav_progress::spinner(p).into_any_element()
                 } else {
-                    crate::render::vertical::glyph::icon(icon, if available || progress.is_some() { p.ink } else { p.ink_soft }).into_any_element()
+                    ui_card::glyph::draw(if vertical {ui_card::glyph::IconSize::Toolbar}else{ui_card::glyph::IconSize::Compact},icon, if available || progress.is_some() { p.ink } else { p.ink_soft }).into_any_element()
                 })
                 .when(count == 0 && progress.is_none(), |button| button.tooltip(move |_, cx| cx.new(|_| Hint(t(lang, label).to_owned())).into()))
                 .children((available && count > 0 && !open).then(|| count_badge(count, p)))
@@ -571,7 +578,7 @@ impl LineView {
                 .bg(p.card).border_1().border_color(p.rope).shadow_sm()
                 .cursor_pointer().hover(move |button| button.border_color(p.accent))
                 .active(|button| button.opacity(0.82))
-                .child(crate::render::vertical::glyph::icon("tidy", p.ink))
+                .child(ui_card::glyph::draw(if vertical {ui_card::glyph::IconSize::Toolbar}else{ui_card::glyph::IconSize::Compact},"tidy", p.ink))
                 .tooltip(move |_, cx| cx.new(|_| Hint(label.to_owned())).into())
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.swallow_blank = true))
                 .on_click(|_, _, cx| settings::open_data(cx))
@@ -691,7 +698,7 @@ impl LineView {
                 } else {
                     p.ink
                 })
-                .child(div().child(glyph));
+                .child(ui_card::glyph::draw(if vertical {ui_card::glyph::IconSize::Toolbar}else{ui_card::glyph::IconSize::Compact},glyph,p.ink));
             let dot = div().size(px(6.)).flex_none().rounded_full().bg(color);
             (
                 button
@@ -701,6 +708,9 @@ impl LineView {
                         SyncTab::Dav => "sync-dav",
                     })
                     .cursor_pointer()
+                    .when(vertical, |d| d.border_1().border_color(ui_kit::theme::with_alpha(p.rope, 137))
+                        .hover(move |d| d.border_color(p.accent))
+                        .active(move |d| d.bg(ui_kit::theme::with_alpha(p.accent, 60))))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|view, _, _, _| view.swallow_blank = true),
@@ -714,8 +724,14 @@ impl LineView {
             )
         };
         let mut badges = Vec::with_capacity(2);
-        if let Some((peers, tone)) = &self.sync_badges.lan && !vertical {
-            let (mut button, dot) = badge(SyncTab::Lan, "⇄", *tone);
+        let idle = (Arc::<[Peer]>::from([]), BadgeTone::Idle);
+        let lan = if vertical {
+            app_state::read(cx).settings.sync.lan_enabled.then(|| self.sync_badges.lan.as_ref().unwrap_or(&idle))
+        } else {
+            self.sync_badges.lan.as_ref()
+        };
+        if let Some((peers, tone)) = lan {
+            let (mut button, dot) = badge(SyncTab::Lan, "lan", *tone);
             if wide {
                 let mut avatars = div().flex().items_center();
                 for (index, peer) in peers.iter().take(3).enumerate() {
@@ -741,20 +757,20 @@ impl LineView {
                 if let Some(extra) = overflow_count(peers.len(), 3) {
                     button = button.child(format!("+{}", count_text(extra)));
                 }
-            } else {
+            } else if !vertical {
                 button = button.min_w(px(52.)).child(count_text(peers.len()));
             }
             let peers = peers.clone();
             badges.push(
                 button
-                    .child(dot)
+                    .when(!vertical, |d| d.child(dot))
                     .tooltip(move |_, cx| cx.new(|_| LanHint(peers.clone(), lang, p)).into())
                     .into_any_element(),
             );
         }
-        {
+        if !vertical || enabled {
             let (tone, chunks, failure) = self.sync_badges.dav.unwrap_or((BadgeTone::Idle, None, None));
-            let (button, dot) = badge(SyncTab::Dav, "☁", tone);
+            let (button, dot) = badge(SyncTab::Dav, "cloud", tone);
             let mut button = button.children((!vertical).then(|| ui_kit::i18n::t(lang, "rope.dock.cloud")));
             let hint = if let Some((done, total)) = chunks {
                 ui_kit::i18n::t(lang, "rope.dock.chunk_done_total").replace("{done}", &done.to_string()).replace("{total}", &total.to_string())
@@ -780,7 +796,7 @@ impl LineView {
                 let mut anchor = div().relative().child(button);
                 if log_progress > 0. {
                     let panel = div().absolute()
-                        .when(vertical, |d| d.bottom(px(34.)).right(px(-12.)).w(px(260.)))
+                        .when(vertical, |d| d.top(px(31.)).left(px(-110.)).w(px(260.)))
                         .when(!vertical, |d| d.top(px(27.)).left_0().w(px(402.).min(width * 0.60)))
                         .rounded(rs(10.)).border_1().border_color(p.rope).bg(p.card).shadow_md()
                         .overflow_hidden().opacity(log_progress).text_size(fs(11.)).text_color(p.ink)
@@ -807,16 +823,18 @@ impl LineView {
             badges.extend(self.dav_transfer_buttons(false, lang, p, cx));
             badges.extend(self.tidy_button(false, lang, p, cx));
         }
-        if self.memory_badge.shown {
+        badges
+    }
+
+    pub(crate) fn memory_tag(&self, lang: Lang, p: Palette, cx: &App) -> Option<AnyElement> {
+        self.memory_badge.shown.then(|| {
             let value = clip_store::maintenance::human_bytes(self.memory_badge.bytes);
             let seconds = app_state::read(cx).settings.memory_badge_refresh_seconds();
             let hint = t(lang, "rope.dock.private_working_set_hint")
                 .replace("{value}", &value)
                 .replace("{seconds}", &seconds.to_string());
             // 木夹纸签：和同步纸签同一水平线，顶部露出一小截木夹呼应晾衣绳。
-            let index = if vertical { 0 } else { badges.len() };
-            badges.insert(index,
-                div()
+            div()
                     .id("rope-memory-badge")
                     .relative()
                     .h(px(24.))
@@ -863,10 +881,8 @@ impl LineView {
                             .child(value),
                     )
                     .tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into())
-                    .into_any_element(),
-            );
-        }
-        badges
+                    .into_any_element()
+        })
     }
 
     fn open_cloud_log(&mut self, cx: &mut Context<Self>) {
